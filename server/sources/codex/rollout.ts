@@ -377,6 +377,9 @@ export interface CodexState {
   /** Formato: o do session_meta; sem ele, deduzido (o primeiro item paginated ou evento legacy decide). */
   mode?: HistoryMode;
   model?: string;
+  thinking?: string;
+  contextTokens?: number;
+  contextWindow?: number;
   gitBranch?: string;
   /** Primeira instrução (título da sessão), já mascarada e cortada. */
   title?: string;
@@ -542,13 +545,14 @@ class RolloutLineParser {
     if (!p) return;
     switch (this.j.type) {
       case 'session_meta': {
-        const meta = parseSessionMeta(p, this.at);
+        const meta = parseSessionMeta(p, toMs(this.j.timestamp));
         applyMeta(this.s, meta);
         this.out.signals.push({ type: 'meta', meta });
         this.changed();
         return;
       }
       case 'turn_context':
+        this.s.thinking = str(p.effort) ?? this.s.thinking;
         return this.model(p.model);
       case 'event_msg':
         return this.event(p);
@@ -646,7 +650,14 @@ class RolloutLineParser {
   }
 
   private tokens(p: Rec): void {
-    const total = rec(rec(p.info)?.total_token_usage);
+    const info = rec(p.info);
+    const input = num(rec(info?.last_token_usage)?.input_tokens);
+    if (input !== undefined) {
+      this.s.contextTokens = input;
+      const window = num(info?.model_context_window);
+      this.s.contextWindow = window !== undefined && window > 0 ? window : undefined;
+    }
+    const total = rec(info?.total_token_usage);
     if (total) {
       // Cumulativo: atribui (o input já inclui o cache; o output já inclui o raciocínio).
       const tin = num(total.input_tokens) ?? 0;

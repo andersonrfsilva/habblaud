@@ -65,6 +65,13 @@ class ZeroClawCapabilitiesTest {
         assertEquals(key, SessionKey.deserialize(key.serialize()))
     }
 
+    @Test fun resumePayloadKeepsRoomSessionAndAccountForNewAndExistingCharacters() {
+        val closed = item().copy(agentId = null)
+        val data = """"room":"/fixture/projeto","session":"${key.sessionId}","account":"${key.account}""""
+        assertEquals("{$data}", resumeCastBody(closed, false).toString())
+        assertEquals("""{"mode":"resume",$data}""", resumeCastBody(closed, true).toString())
+    }
+
     @Test fun dismissFromListOffersOnlyOpenCastContactsWithoutPendingJob() {
         fun open(cast: String?, opened: Boolean = true) = item().copy(key = key.copy(sessionId = "s-$cast-$opened"), cast = cast, castOpened = opened)
         val member = open("zelia")

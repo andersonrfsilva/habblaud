@@ -276,6 +276,8 @@ export interface OmpState {
   model?: string;
   /** `thinkingLevel` do último thinking_level_change. */
   thinking?: string;
+  /** Entrada (incluindo cache) da última resposta com uso conhecido. */
+  contextTokens?: number;
   /** Título: title_change > slot da linha 1 > primeira instrução. */
   title?: string;
   /** O título veio de uma fonte explícita (slot ou title_change): a primeira instrução não o troca. */
@@ -342,6 +344,11 @@ export function projectDir(cwd: string, paths: readonly { path: string; dir: boo
     if (!best || count.get(seg)! >= count.get(best)!) best = seg;
   }
   return best ? `${cwd.replace(/[\\/]+$/, '')}${sep}${best}` : cwd;
+}
+
+/** `anthropic/claude-sonnet-5-5` → `claude-sonnet-5-5`. */
+export function shortModel(model: string | undefined): string | undefined {
+  return model?.replace(/^[^/]+\//, '').replace(/:[A-Za-z]+$/, '');
 }
 
 export function createOmpState(head?: OmpHead): OmpState {
@@ -544,7 +551,11 @@ class OmpLineParser {
     }
     const usage = rec(m.usage);
     if (usage) {
-      const tokensIn = (num(usage.input) ?? 0) + (num(usage.cacheRead) ?? 0) + (num(usage.cacheWrite) ?? 0);
+      const input = num(usage.input);
+      const cacheRead = num(usage.cacheRead);
+      const cacheWrite = num(usage.cacheWrite);
+      const tokensIn = (input ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0);
+      if (input !== undefined || cacheRead !== undefined || cacheWrite !== undefined) this.s.contextTokens = tokensIn;
       const tokensOut = num(usage.output) ?? 0;
       if (tokensIn || tokensOut) {
         this.s.stats.tokensIn += tokensIn;

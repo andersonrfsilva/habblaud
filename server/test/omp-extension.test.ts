@@ -60,7 +60,7 @@ function fakeHabblaud(answer: (c: Call) => { status: number; json: unknown } | '
   return { calls, fetchImpl, of: (path: string) => calls.filter((c) => c.path === path) };
 }
 
-function setup(opts: { pi?: Partial<OmpApi>; env?: NodeJS.ProcessEnv; answer?: Parameters<typeof fakeHabblaud>[0]; home: string; onEnter?: () => void }) {
+function setup(opts: { pi?: Partial<OmpApi>; env?: NodeJS.ProcessEnv; answer?: Parameters<typeof fakeHabblaud>[0]; home: string; onEnter?: () => void; shared?: Deps['shared'] }) {
   const handlers = new Map<string, Handler>();
   const sent: Array<{ text: string; options?: unknown }> = [];
   const pi: OmpApi = {
@@ -74,7 +74,7 @@ function setup(opts: { pi?: Partial<OmpApi>; env?: NodeJS.ProcessEnv; answer?: P
     enters++;
     opts.onEnter?.();
   };
-  const deps: Deps = { env: opts.env ?? {}, home: opts.home, fetch: habblaud.fetchImpl, now: () => 1_000, shared: {}, pressEnter };
+  const deps: Deps = { env: opts.env ?? {}, home: opts.home, fetch: habblaud.fetchImpl, now: () => 1_000, shared: opts.shared ?? {}, pressEnter };
   create(pi, deps);
   return { handlers, sent, habblaud, enters: () => enters, fire: (name: string, ctx: OmpContext, event: Record<string, unknown> = {}) => handlers.get(name)?.(event, ctx) };
 }
@@ -190,7 +190,7 @@ describe('omp extension: eventos', () => {
   it('registra exatamente os nomes de evento do omp (sem tool_call fora do modo de decisão)', () => {
     const { handlers } = setup({ home: tmp.dir });
     expect([...handlers.keys()].sort()).toEqual(
-      ['agent_end', 'agent_start', 'input', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start'].sort(),
+      ['agent_end', 'agent_start', 'input', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
     );
     expect([...setup({ home: tmp.dir, env: { HABBLAUD_OMP_PERMISSOES: '1' } }).handlers.keys()]).toContain('tool_call');
   });
@@ -213,6 +213,29 @@ describe('omp extension: eventos', () => {
     expect(events[0]).toMatchObject({ cwd: '/projetos/demo', sessionFile: expect.stringContaining('sess-1.jsonl') });
     expect(events[2]).toMatchObject({ toolName: 'bash', toolCallId: 'c1' });
     expect(events[5]).toMatchObject({ approved: false });
+  });
+
+  it('subagente manda o próprio contexto nas bordas do turno, com o id do principal', async () => {
+    const shared: Deps['shared'] = {};
+    const main = setup({ home: tmp.dir, shared });
+    const sub = setup({ home: tmp.dir, shared });
+    const mainCtx = makeCtx({ context: { tokens: 120_000, contextWindow: 200_000 } });
+    const context = { tokens: 50.5, contextWindow: 100_000 };
+    const subCtx = makeCtx({ kind: 'sub', id: 'sub-1', context });
+    const sessionFile = '/home/u/.omp/agent/sessions/x/2026_sess-1/Worker.jsonl';
+    subCtx.sessionManager.getSessionFile = () => sessionFile;
+    main.fire('session_start', mainCtx);
+    main.fire('turn_end', mainCtx);
+    sub.fire('turn_start', subCtx);
+    context.tokens = 80;
+    sub.fire('turn_end', subCtx);
+    const unreadable = { ...subCtx, sessionManager: { ...subCtx.sessionManager, getSessionFile: () => { throw new Error('descartado'); } } };
+    expect(() => sub.fire('turn_end', unreadable)).not.toThrow();
+    await main.fire('session_shutdown', mainCtx);
+    expect(main.habblaud.of('/api/omp/events').map((c) => c.body?.event)).toEqual(['session_start', 'session_shutdown']);
+    await vi.waitFor(() => expect(sub.habblaud.calls.map((c) => c.body)).toEqual(
+      [51, 80].map((tokens) => ({ event: 'sub_context', sessionId: 'sess-1', at: 1_000, sessionFile, context: { tokens, window: 100_000 } })),
+    ));
   });
 
   it('sessão trocada dentro do processo: fecha a anterior e abre a nova', async () => {
@@ -386,6 +409,53 @@ describe('omp extension: mensagens', () => {
     expect(events.find((b) => b?.event === 'agent_end')?.context).toEqual({ tokens: 16_881, window: 1_000_000 });
     expect(events.find((b) => b?.event === 'heartbeat')?.context).toEqual({ tokens: 16_881, window: 1_000_000 });
     await t.fire('session_shutdown', ctx);
+  });
+
+  it('estima as partes do contexto ativo e só relê o ramo quando o leaf muda', async () => {
+    vi.useFakeTimers();
+    const t = setup({ home: tmp.dir });
+    const usage = { tokens: 40, contextWindow: 200_000 };
+    const ctx = makeCtx({ context: usage });
+    let leaf = 'output';
+    ctx.sessionManager.getLeafId = () => leaf;
+    const branch = [
+      { id: 'old', type: 'message', message: { role: 'user', content: 'z'.repeat(400) } },
+      { id: 'kept', type: 'message', message: { role: 'developer', content: 'x'.repeat(16) } },
+      { id: 'compact', type: 'compaction', firstKeptEntryId: 'kept', summary: 'y'.repeat(40) },
+      { type: 'custom_message', content: [{ type: 'text', text: 'z'.repeat(8) }] },
+      { type: 'message', message: { role: 'assistant', content: [
+        { type: 'text', text: 'a'.repeat(8) },
+        { type: 'thinking', thinking: 'b'.repeat(4) },
+        { type: 'toolCall', name: 'read', arguments: {} },
+      ] } },
+      { type: 'message', message: { role: 'bashExecution', command: 'skip', output: 'z'.repeat(400), excludeFromContext: true } },
+      { type: 'message', message: { role: 'toolResult', content: [{ type: 'text', text: 'c'.repeat(6) }] } },
+    ];
+    const getBranch = vi.fn(() => branch);
+    ctx.sessionManager.getBranch = getBranch;
+    t.fire('session_start', ctx);
+    t.fire('agent_end', ctx);
+    await vi.advanceTimersByTimeAsync(10_500);
+    expect(getBranch).toHaveBeenCalledExactlyOnceWith('output');
+    expect(t.habblaud.of('/api/omp/events').find((c) => c.body?.event === 'heartbeat')?.body?.context).toEqual({
+      tokens: 40, window: 200_000, parts: { system: 28, user: 6, assistant: 2, thinking: 1, tools: 3 },
+    });
+
+    usage.tokens = 5;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(getBranch).toHaveBeenCalledTimes(1);
+    expect(t.habblaud.of('/api/omp/events').filter((c) => c.body?.event === 'heartbeat').at(-1)?.body?.context).toEqual({
+      tokens: 5, window: 200_000, parts: { system: 0, user: 4, assistant: 0, thinking: 0, tools: 1 },
+    });
+
+    leaf = 'broken';
+    getBranch.mockImplementationOnce(() => { throw new Error('descartado'); });
+    t.fire('agent_end', ctx);
+    await t.fire('session_shutdown', ctx);
+    expect(getBranch).toHaveBeenLastCalledWith('broken');
+    expect(t.habblaud.of('/api/omp/events').filter((c) => c.body?.event === 'agent_end').at(-1)?.body?.context).toEqual({
+      tokens: 5, window: 200_000,
+    });
   });
 
   it('comando: digita no editor e aperta Enter só com a tela do omp, o agente livre e o editor vazio', async () => {

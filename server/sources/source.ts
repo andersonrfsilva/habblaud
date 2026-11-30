@@ -117,6 +117,8 @@ export class SourceSet {
 /** Sessão do histórico achada: o arquivo da conversa e o parser do terminal para ele. */
 export interface HistorySession {
   path: string;
+  /** Ausente = transcript no formato do Claude Code. */
+  provider?: Provider;
   /** Parser NOVO a cada chamada (o terminal cria outro quando o arquivo é truncado ou substituído). */
   createParser: () => TerminalParser;
 }

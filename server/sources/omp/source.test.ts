@@ -377,9 +377,50 @@ describe('fonte do omp: eventos da extensão', () => {
     c.event({ event: 'session_start', sessionFile: c.path() });
     c.event({ event: 'heartbeat', context: { tokens: 1_000, window: 200_000 } });
     expect(c.agent()!.context).toEqual({ tokens: 1_000, window: 200_000 });
+    const parts = { system: 800, user: 50, assistant: 50, thinking: 50, tools: 50 };
+    c.event({ event: 'heartbeat', context: { tokens: 1_000, window: 200_000, parts } });
+    expect(c.agent()!.context).toEqual({ tokens: 1_000, window: 200_000, parts });
+    c.event({ event: 'heartbeat', context: { tokens: 1_000, window: 200_000 } });
+    expect(c.agent()!.context).toEqual({ tokens: 1_000, window: 200_000 });
     c.event({ event: 'agent_end', context: { tokens: 400, window: 200_000 } });
     expect(c.agent()!.context).toEqual({ tokens: 400, window: 200_000 });
   });
+
+  it('sub_context atualiza somente o subagente do arquivo, com caminho normalizado', () => {
+    const c = setup();
+    const path = c.path();
+    const sub = join(path.slice(0, -'.jsonl'.length), 'Worker.jsonl');
+    c.session(path, [L.user(c)]);
+    c.session(sub, [L.user(c)], { id: 'worker', parent: path });
+    c.source.boot();
+    const key = `${KEY}:Worker`;
+    expect(c.agent(key)?.context).toBeUndefined();
+    c.event({ event: 'heartbeat', context: { tokens: 1_000, window: 200_000 } });
+
+    const context = { tokens: 500, window: 100_000 };
+    expect(c.event({ event: 'sub_context', sessionFile: sub.toUpperCase().replaceAll('/', '\\'), context })).toBe(true);
+    expect(c.agent(key)).toMatchObject({ kind: 'sub', context });
+    const parts = { system: 300, user: 200, assistant: 0, thinking: 0, tools: 0 };
+    expect(c.event({ event: 'sub_context', sessionFile: sub, context: { ...context, parts } })).toBe(true);
+    expect(c.agent(key)?.context).toEqual({ ...context, parts });
+    expect(c.agent()?.context).toEqual({ tokens: 1_000, window: 200_000 });
+  });
+
+  it('ignora sub_context de arquivo desconhecido sem criar trackers', () => {
+    const c = setup();
+    const sessionFile = join(c.path().slice(0, -'.jsonl'.length), 'Worker.jsonl');
+    const context = { tokens: 500, window: 100_000 };
+    expect(c.event({ event: 'sub_context', sessionFile, context })).toBe(false);
+    expect(c.source.terminalParser(KEY)).toBeUndefined();
+    expect(c.source.terminalParser(`${KEY}:Worker`)).toBeUndefined();
+    expect(c.agents()).toEqual([]);
+
+    c.event({ event: 'session_start', sessionFile: c.path() });
+    expect(c.event({ event: 'sub_context', sessionFile, context })).toBe(false);
+    expect(c.source.terminalParser(`${KEY}:Worker`)).toBeUndefined();
+    expect(c.agent()?.context).toBeUndefined();
+  });
+
   it('sessão retomada (arquivo termina em session_exit) entra com session_start e fica enquanto bate', () => {
     const c = setup();
     const path = c.path();

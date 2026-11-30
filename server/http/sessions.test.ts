@@ -4,7 +4,7 @@
 // servidor, as rotas passam pelo HistorySet (o do Claude Code e, num teste, o de outra ferramenta).
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { RecentSessionsResponse, TerminalEntry, TerminalInit } from '../../shared/types';
@@ -12,9 +12,12 @@ import { AccountsService } from '../accounts/service';
 import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
 import { Office } from '../model/office';
+import { CodexHistory } from '../sources/codex/history';
 import { openMainAgent, SessionHistory } from '../sources/history';
+import { OmpHistory } from '../sources/omp/history';
 import { HistorySet, type HistoryProvider } from '../sources/source';
 import { encodeCwd } from '../sources/watcher';
+import { R } from '../test/codex-fixtures';
 import { appendLines, L, symlinkOrSkip, tempDir, writeLines } from '../test/fixtures';
 import { createApiHandler } from './app';
 import { isTestSession } from './sessions';
@@ -133,13 +136,14 @@ function request(base: string, path: string, opts: { method?: string; headers?: 
 }
 
 const terminalRoute = (account: string, sid: string) => `/api/sessions/${encodeURIComponent(account)}/${encodeURIComponent(sid)}/terminal`;
+const summaryRoute = (account: string, sid: string) => `/api/sessions/${encodeURIComponent(account)}/${encodeURIComponent(sid)}/summary`;
 const waitFor = (fn: () => void) => vi.waitFor(fn, { timeout: 3_000, interval: 10 });
 
 describe('histórico de sessões: trava', () => {
-  it('recurso desligado: 403 nas duas rotas', async () => {
+  it('recurso desligado: 403 em todas as rotas', async () => {
     const env = await serve({ terminal: false });
     try {
-      for (const path of ['/api/sessions/recent', terminalRoute('.claude', SID)]) {
+      for (const path of ['/api/sessions/recent', terminalRoute('.claude', SID), summaryRoute('.claude', SID)]) {
         const r = await request(env.base, path);
         expect(r.status).toBe(403);
         expect(JSON.parse(r.body).error).toMatch(/desligado/);
@@ -154,7 +158,7 @@ describe('histórico de sessões: trava', () => {
     const env = await serve();
     try {
       for (const host of [`192.168.0.10:${env.port}`, `habblaud.lan:${env.port}`]) {
-        for (const path of ['/api/sessions/recent', terminalRoute('.claude', SID)]) {
+        for (const path of ['/api/sessions/recent', terminalRoute('.claude', SID), summaryRoute('.claude', SID)]) {
           const r = await request(env.base, path, { headers: { Host: host } });
           expect(r.status).toBe(403);
           expect(JSON.parse(r.body).error).toMatch(/próprio computador/);
@@ -200,6 +204,9 @@ describe('histórico de sessões: listagem', () => {
       expect(head.status).toBe(405);
       expect(head.headers.allow).toBe('GET');
       expect((await request(env.base, terminalRoute('.claude', SID), { method: 'PUT', headers: json })).status).toBe(405);
+      const summaryHead = await request(env.base, summaryRoute('.claude', SID), { method: 'HEAD' });
+      expect(summaryHead.status).toBe(405);
+      expect(summaryHead.headers.allow).toBe('GET');
       for (const path of ['/api/sessions/', '/api/sessions/x', `/api/sessions/.claude/${SID}`, `/api/sessions/.claude/${SID}/terminal/x`]) {
         expect((await request(env.base, path)).status).toBe(404);
       }
@@ -222,9 +229,11 @@ describe('histórico de sessões: validação (path traversal)', () => {
         `/api/sessions/%E0%A4%A/${SID}/terminal`,
       ];
       for (const path of bad400) {
-        const r = await request(env.base, path);
-        expect(r.status, path).toBe(400);
-        expect(r.events).toEqual([]);
+        for (const route of [path, path.replace(/\/terminal$/, '/summary')]) {
+          const r = await request(env.base, route);
+          expect(r.status, route).toBe(400);
+          expect(r.events).toEqual([]);
+        }
       }
       const bad404 = [
         `/api/sessions/..%2F..%2F/${SID}/terminal`,
@@ -237,17 +246,21 @@ describe('histórico de sessões: validação (path traversal)', () => {
         `/api/sessions/.claude/%2e%2e/terminal`,
       ];
       for (const path of bad404) {
-        const r = await request(env.base, path);
-        expect(r.status, path).toBe(404);
-        expect(r.events).toEqual([]);
+        for (const route of [path, path.replace(/\/terminal$/, '/summary')]) {
+          const r = await request(env.base, route);
+          expect(r.status, route).toBe(404);
+          expect(r.events).toEqual([]);
+        }
       }
       // Link dentro de projects/ apontando para fora: 404.
       const linked = '00000000-0000-4000-8000-0000000000c3';
       symlinkOrSkip(skip, join(env.root, 'segredo.jsonl'), join(env.dir, 'projects', encodeCwd(CWD), `${linked}.jsonl`));
       mkdirSync(join(env.dir, 'projects', 'vazio'), { recursive: true });
-      const r = await request(env.base, terminalRoute('.claude', linked));
-      expect(r.status).toBe(404);
-      expect(JSON.parse(r.body)).toEqual({ error: 'sessão não encontrada' });
+      for (const route of [terminalRoute, summaryRoute]) {
+        const r = await request(env.base, route('.claude', linked));
+        expect(r.status).toBe(404);
+        expect(JSON.parse(r.body)).toEqual({ error: 'sessão não encontrada' });
+      }
       expect(env.terminals.size).toBe(0);
     } finally {
       await env.close();
@@ -338,6 +351,120 @@ describe('histórico de sessões: SSE da sessão encerrada', () => {
       });
       s.close();
       await waitFor(() => expect(env.terminals.size).toBe(0));
+    } finally {
+      await env.close();
+    }
+  });
+});
+
+describe('histórico de sessões: resumo', () => {
+  it('Claude: lê o transcript inteiro, incluindo tarefas no meio de um arquivo de mais de 16 MiB', async () => {
+    const env = await serve();
+    try {
+      const at = Date.parse('2026-10-12T00:00:00Z');
+      const padding = JSON.stringify({ type: 'ignored', padding: 'x'.repeat(64 * 1024) });
+      writeLines(env.transcript, [
+        L.prompt('Arruma o carrinho', { at }),
+        ...Array<string>(128).fill(padding),
+        L.assistant([
+          L.tool('todo', 'TodoWrite', { todos: [{ content: 'Somar frete', status: 'completed' }] }),
+          L.tool('agent', 'Agent', { description: 'Verificar cálculo' }),
+        ], { at: at + 1_000, usage: { input_tokens: 10, cache_creation_input_tokens: 20, output_tokens: 5 } }),
+        ...Array<string>(128).fill(padding),
+        L.assistant([L.text('Pronto')], { at: at + 2_000, msgId: 'final', gitBranch: 'checkout', stop: 'end_turn',
+          usage: { input_tokens: 3, cache_read_input_tokens: 20, cache_creation_input_tokens: 4, output_tokens: 6 } }),
+        L.assistant([], { at: at + 2_000, msgId: 'final', gitBranch: 'checkout', usage: { input_tokens: 3, output_tokens: 1 } }),
+        L.raw('custom-title', { customTitle: 'Carrinho de compras' }),
+        L.raw('cost-state', { totalCostUSD: 0.125, totalLinesAdded: 12, totalLinesRemoved: 3 }),
+      ]);
+      const r = await request(env.base, summaryRoute('.claude', SID));
+      expect(r.status).toBe(200);
+      expect(r.headers['cache-control']).toBe('no-store');
+      expect(JSON.parse(r.body)).toEqual({
+        title: 'Carrinho de compras', project: '/projetos/demo', firstAt: at, lastAt: at + 2_000,
+        size: statSync(env.transcript).size, model: 'claude-teste-1', gitBranch: 'checkout',
+        stats: { toolCalls: 2, tokensIn: 57, tokensOut: 11, costUSD: 0.125, linesAdded: 12, linesRemoved: 3, subagents: 1 },
+        context: { tokens: 27 }, tasks: [{ id: '1', title: 'Somar frete', status: 'completed' }],
+      });
+      expect(env.terminals.size).toBe(0);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it('omp: usa o cabeçalho, nível de raciocínio, custo e contexto da última resposta', async () => {
+    const sid = '01a12d9e-b033-7000-a6b5-5c32fc303cf1';
+    const env = await serve({ extra: (root) => {
+      const dir = join(root, '.omp', 'agent');
+      const folder = join(dir, 'sessions', '-proj');
+      mkdirSync(folder, { recursive: true });
+      copyFileSync(join(import.meta.dirname, '../sources/omp/fixtures/main-clean-exit.jsonl'), join(folder, `2026-10-12T00-58-56-948Z_${sid}.jsonl`));
+      return new OmpHistory({ accounts: () => [{ id: '.omp', dir }], openAgentOf: () => undefined });
+    } });
+    try {
+      const r = await request(env.base, summaryRoute('.omp', sid));
+      expect(r.status).toBe(200);
+      expect(JSON.parse(r.body)).toEqual({
+        title: '…', project: 'D:\\proj', firstAt: Date.parse('2026-10-12T00:58:56.948Z'),
+        lastAt: Date.parse('2026-10-12T01:07:43.898Z'), size: expect.any(Number),
+        model: 'claude-sonnet-5-5', thinking: 'medium', context: { tokens: 21_138 },
+        stats: { toolCalls: 2, tokensIn: 53_079, tokensOut: 1505, costUSD: 0.102804, subagents: 0 },
+        tasks: [],
+      });
+    } finally {
+      await env.close();
+    }
+  });
+
+  it('Codex: distingue uso cumulativo de contexto e inclui a janela informada no rollout', async () => {
+    const at = Date.parse('2026-10-12T00:00:00Z');
+    const env = await serve({ extra: (root) => {
+      const dir = join(root, '.codex');
+      const turn = 'turn-1';
+      const tokens = JSON.parse(R.tokens({ input: 42, cached: 10, output: 3, at: at + 4_000 }));
+      tokens.payload.info.total_token_usage = { input_tokens: 100, output_tokens: 11 };
+      writeLines(join(dir, 'archived_sessions', `rollout-2026-10-12T00-00-00-${SID}.jsonl`), [
+        R.meta(SID, { at, branch: 'codex-summary' }),
+        R.turnContext({ at: at + 500, model: 'gpt-teste' }),
+        R.user(SID, turn, 'prompt-1', 'Arrume o checkout', at + 1_000),
+        R.command(SID, turn, 'command-1', 'npm test', { at: at + 2_000 }),
+        R.functionCall('plan', 'update_plan', { plan: [{ step: 'Testar', status: 'completed' }] }, at + 3_000),
+        JSON.stringify(tokens),
+        R.taskComplete(turn, at + 5_000),
+      ]);
+      return new CodexHistory({ accounts: () => [{ id: '.codex', dir }], openAgentOf: () => undefined });
+    } });
+    try {
+      const r = await request(env.base, summaryRoute('.codex', SID));
+      expect(r.status).toBe(200);
+      expect(JSON.parse(r.body)).toMatchObject({
+        title: 'Arrume o checkout', project: '/projetos/loja', firstAt: at, lastAt: at + 5_000,
+        size: expect.any(Number), model: 'gpt-teste', thinking: 'medium', gitBranch: 'codex-summary',
+        stats: { toolCalls: 1, tokensIn: 100, tokensOut: 11, subagents: 0 },
+        context: { tokens: 42, window: 200_000 }, tasks: [{ title: 'Testar', status: 'completed' }],
+      });
+    } finally {
+      await env.close();
+    }
+  });
+
+  it('cache: reutiliza mesmo caminho, tamanho e mtime e invalida por mtime ou tamanho', async () => {
+    const env = await serve();
+    const path = summaryRoute('.claude', SID);
+    const title = async () => JSON.parse((await request(env.base, path)).body).title;
+    const stamp = Date.parse('2026-10-12T00:00:00Z') / 1000;
+    try {
+      writeLines(env.transcript, [L.raw('custom-title', { customTitle: 'Título A' })]);
+      utimesSync(env.transcript, stamp, stamp);
+      expect(await title()).toBe('Título A');
+      writeLines(env.transcript, [L.raw('custom-title', { customTitle: 'Título B' })]);
+      utimesSync(env.transcript, stamp, stamp);
+      expect(await title()).toBe('Título A');
+      utimesSync(env.transcript, stamp + 1, stamp + 1);
+      expect(await title()).toBe('Título B');
+      appendLines(env.transcript, [L.raw('custom-title', { customTitle: 'Título C' })]);
+      utimesSync(env.transcript, stamp + 1, stamp + 1);
+      expect(await title()).toBe('Título C');
     } finally {
       await env.close();
     }

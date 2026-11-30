@@ -154,7 +154,7 @@ export class CodexHistory implements HistoryProvider {
         }
       }
     }
-    if (best) return { path: best.path, createParser: createCodexTerminalParser };
+    if (best) return { path: best.path, provider: this.provider, createParser: createCodexTerminalParser };
     return { status: 404, error: compressed ? tr('sessão compactada pelo Codex (.zst): ainda não dá para ler') : tr('sessão não encontrada') };
   }
 

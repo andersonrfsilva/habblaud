@@ -457,6 +457,20 @@ describe('Office', () => {
     expect(office.get('acc:1')!.shells).toBeUndefined();
   });
 
+  it('applyTranscript publica e remove o contexto do próprio subagente', () => {
+    const { office, now } = makeOffice();
+    office.addMain({ id: 'acc:1', provider: 'omp', account: 'acc', sessionId: 's1', cwd: '/p/a', role: 'x', startedAt: now(), status: 'working' });
+    office.addSub({ id: 's1:x', parentId: 'acc:1', sessionId: 's1', role: 'Worker', background: false, startedAt: now() });
+    const snapshot = () => office.commit().snapshot.agents.find((a) => a.id === 's1:x');
+    const summary = { tasks: [], stats: office.get('s1:x')!.stats };
+    const context = { tokens: 120_000, window: 200_000 };
+    office.applyTranscript('s1:x', { ...summary, context });
+    expect(snapshot()).toMatchObject({ kind: 'sub', context });
+    expect(office.get('acc:1')?.context).toBeUndefined();
+    office.applyTranscript('s1:x', summary);
+    expect(snapshot()?.context).toBeUndefined();
+  });
+
   it('subagente concluído fica 25 s; principal offline fica 20 s e leva a sala junto', () => {
     const { office, advance, now } = makeOffice();
     office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p/a', role: 'x', startedAt: now(), status: 'working' });

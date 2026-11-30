@@ -196,6 +196,13 @@ export interface AgentStats {
   subagents: number;
 }
 
+export interface ContextUsage {
+  tokens: number;
+  window: number;
+  /** Estimativa por categoria; a soma equivale a tokens. */
+  parts?: { system: number; user: number; assistant: number; thinking: number; tools: number };
+}
+
 export interface AgentInfo {
   /**
    * Estável enquanto o agente existir. Claude Code: principal "<conta>:<pid>", sub "<sessionId>:<agentId>".
@@ -234,8 +241,8 @@ export interface AgentInfo {
   thinking?: string;
   /** Modelos que a sessão omp aceita (`provedor/id`), informados pela extensão; só no agente principal. */
   models?: string[];
-  /** Contexto da sessão omp (getContextUsage da extensão): tokens em uso e o tamanho da janela do modelo. */
-  context?: { tokens: number; window: number };
+  /** Contexto da sessão omp, informado pela extensão. */
+  context?: ContextUsage;
   gitBranch?: string;
   permissionMode?: string;
   startedAt: number;
@@ -732,6 +739,21 @@ export interface RecentSession {
   /** A sessão ainda está aberta: `agentId` é o agente principal dela no escritório. */
   open: boolean;
   agentId?: string;
+}
+
+/** Resumo de um transcript em GET /api/sessions/:conta/:sessionId/summary. */
+export interface SessionSummary {
+  title?: string;
+  project?: string;
+  firstAt?: number;
+  lastAt?: number;
+  size: number;
+  model?: string;
+  thinking?: string;
+  gitBranch?: string;
+  stats?: AgentStats;
+  context?: { tokens: number; window?: number };
+  tasks?: TaskItem[];
 }
 
 // ------------------------------------------------------------------ entregas

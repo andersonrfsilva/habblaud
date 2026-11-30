@@ -1,6 +1,6 @@
 use crate::{
-    AppWindow, ConversationState, ConversationViewState, FindCodeMark, FindCodePreview, FindMark,
-    FindPaint, InfoRow, MarkdownFind, MdSpan, TaskRow,
+    AppWindow, ContextPartRow, ConversationState, ConversationViewState, FindCodeMark,
+    FindCodePreview, FindMark, FindPaint, InfoRow, MarkdownFind, MdSpan, TaskRow,
     feature::FeatureContext,
     state::{Event, now_millis},
     strings, update_ui,
@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use zaplaud_core::{
     api::{HabblaudApi, retry_after},
     controller::conversation::{ConversationController, snapshot_matches_session},
-    model::{AgentTask, SessionItem, StreamEvent, TaskStatus},
+    model::{AgentTask, SessionItem, SessionKey, SessionSummary, StreamEvent, TaskStatus},
     rules::conversation::{self, SummaryEffect, SummaryEvent, SummaryState},
     rules::tasks::{TaskProgress, task_phases, task_progress},
     rules::time,
@@ -684,10 +684,63 @@ fn task_labels(progress: Option<TaskProgress<'_>>) -> (slint::SharedString, slin
     (title.into(), line.into())
 }
 
+fn compact_tokens(tokens: i64) -> String {
+    let tokens = tokens.max(0) as u64;
+    let (scale, suffix) = match tokens {
+        ..1000 => return tokens.to_string(),
+        ..1_000_000 => (1000, "k"),
+        _ => (1_000_000, "M"),
+    };
+    let tenths = (tokens + scale / 20) / (scale / 10);
+    match tenths % 10 {
+        0 => format!("{} {suffix}", tenths / 10),
+        decimal => format!("{},{decimal} {suffix}", tenths / 10),
+    }
+}
+
+fn transcript_bytes(size: i64) -> String {
+    if size < 1024 {
+        return format!("{size} B");
+    }
+    let units = ["KB", "MB", "GB", "TB", "PB", "EB"];
+    let mut unit = 0;
+    let mut value = size as f64 / 1024.;
+    while value >= 1024. && unit + 1 < units.len() {
+        value /= 1024.;
+        unit += 1;
+    }
+    let tenths = (value * 10.).round() as u64;
+    let suffix = units[unit];
+    match tenths % 10 {
+        0 => format!("{} {suffix}", tenths / 10),
+        decimal => format!("{},{decimal} {suffix}", tenths / 10),
+    }
+}
+
+fn loaded_entries(entries: &[zaplaud_core::model::TerminalEntry], partial: bool) -> String {
+    let (mut prompts, mut replies) = (0, 0);
+    for entry in entries {
+        match entry.kind.as_str() {
+            "user" => prompts += 1,
+            "assistant" => replies += 1,
+            _ => {}
+        }
+    }
+    let mut loaded = crate::formatted(
+        "info_loaded_value",
+        &[&prompts.to_string(), &replies.to_string()],
+    );
+    if partial {
+        loaded.push_str(" · ");
+        loaded.push_str(strings::INFO_PARTIAL);
+    }
+    loaded
+}
+
 fn info_rows(
     item: &SessionItem,
-    entries: &[zaplaud_core::model::TerminalEntry],
-    partial: bool,
+    loaded: &str,
+    summary: Option<&SessionSummary>,
     progress: Option<TaskProgress<'_>>,
 ) -> Vec<InfoRow> {
     let mut rows = Vec::new();
@@ -702,7 +755,10 @@ fn info_rows(
             rows.extend(values);
         }
     };
-    let status = if item.agent_id.is_none() {
+    let closed = item.agent_id.is_none();
+    let started_at = summary.and_then(|s| s.first_at).or(item.started_at);
+    let last_at = summary.and_then(|s| s.last_at).or(item.last_at);
+    let status = if closed {
         strings::INFO_CLOSED
     } else {
         match item.status.as_deref() {
@@ -713,8 +769,8 @@ fn info_rows(
             None => strings::INFO_OPEN,
         }
     };
-    let last = item
-        .last_at
+    let last = last_at
+        .filter(|_| !closed)
         .map(|at| {
             let relative = time::relative_time(at, now_millis());
             let amount = relative.amount.map(|amount| amount.to_string());
@@ -724,20 +780,6 @@ fn info_rows(
             )
         })
         .unwrap_or_default();
-    let prompts = entries
-        .iter()
-        .filter(|entry| entry.kind == "user")
-        .count()
-        .to_string();
-    let replies = entries
-        .iter()
-        .filter(|entry| entry.kind == "assistant")
-        .count()
-        .to_string();
-    let mut loaded = crate::formatted("info_loaded_value", &[&prompts, &replies]);
-    if partial {
-        loaded.push_str(&format!(" · {}", strings::INFO_PARTIAL));
-    }
     section(
         &mut rows,
         strings::INFO_STATUS_SECTION,
@@ -746,12 +788,40 @@ fn info_rows(
             info_row(strings::INFO_TASK, item.task.clone().unwrap_or_default()),
             info_row(strings::INFO_STATUS, status.into()),
             InfoRow {
-                elapsed: true,
+                elapsed: !closed,
                 ..info_row(
                     strings::INFO_ELAPSED,
                     item.status_since
+                        .filter(|_| !closed)
                         .map(|at| at.to_string())
                         .unwrap_or_default(),
+                )
+            },
+            info_row(
+                strings::INFO_STARTED,
+                started_at
+                    .and_then(time::platform_deadline)
+                    .unwrap_or_default(),
+            ),
+            info_row(
+                strings::INFO_ENDED,
+                last_at
+                    .filter(|_| closed)
+                    .and_then(time::platform_deadline)
+                    .unwrap_or_default(),
+            ),
+            InfoRow {
+                elapsed: !closed,
+                ..info_row(
+                    strings::INFO_DURATION,
+                    if closed {
+                        started_at
+                            .zip(last_at)
+                            .map(|(start, end)| time::stopwatch(end.saturating_sub(start)))
+                            .unwrap_or_default()
+                    } else {
+                        started_at.map(|at| at.to_string()).unwrap_or_default()
+                    },
                 )
             },
             info_row(
@@ -759,40 +829,149 @@ fn info_rows(
                 item.activity.clone().unwrap_or_default(),
             ),
             info_row(strings::INFO_LAST_ACTIVITY, last),
-            info_row(strings::INFO_LOADED, loaded),
+            info_row(strings::INFO_LOADED, loaded.into()),
         ],
     );
     section(
         &mut rows,
         strings::INFO_MODEL_SECTION,
         vec![
-            info_row(strings::MODEL_MENU, item.model.clone().unwrap_or_default()),
+            info_row(
+                strings::MODEL_MENU,
+                summary
+                    .and_then(|s| s.model.as_deref())
+                    .or(item.model.as_deref())
+                    .unwrap_or_default()
+                    .into(),
+            ),
             info_row(
                 strings::THINKING_MENU,
-                item.thinking
-                    .as_ref()
+                summary
+                    .and_then(|s| s.thinking.as_deref())
+                    .or(item.thinking.as_deref())
                     .map(|thinking| crate::formatted(&format!("thinking_{thinking}"), &[]))
                     .unwrap_or_default(),
             ),
         ],
     );
-    let context = zaplaud_core::rules::composer::reliable_context(&item.key.provider)
-        .then(|| item.context_tokens.zip(item.context_window))
-        .flatten()
-        .filter(|(tokens, window)| *tokens >= 0 && *window > 0)
-        .map(|(tokens, window)| {
-            format!(
-                "{tokens} / {window} ({}%)",
-                (tokens as f64 / window as f64 * 100.).clamp(0., 100.) as i32
-            )
-        })
-        .unwrap_or_default();
-    section(
-        &mut rows,
-        strings::INFO_CONTEXT_SECTION,
-        vec![info_row(strings::INFO_CONTEXT, context)],
-    );
-    if !item.tasks.is_empty() {
+    let summary_context = summary.filter(|s| s.context_tokens.is_some());
+    let window = summary
+        .and_then(|s| s.context_window)
+        .or(item.context_window)
+        .filter(|n| *n > 0);
+    let tokens = summary_context
+        .and_then(|s| s.context_tokens)
+        .or(item.context_tokens);
+    let reliable = zaplaud_core::rules::composer::reliable_context(&item.key.provider);
+    if let Some(tokens) = tokens.filter(|n| *n >= 0)
+        && (closed || (reliable && window.is_some()))
+    {
+        let fraction = window.map_or(0., |window| (tokens as f64 / window as f64).min(1.));
+        let part_window = window.filter(|_| summary_context.is_none());
+        let parts = item.context_parts.zip(part_window).map(|(parts, window)| {
+            let mut used = 0;
+            let labels = [
+                strings::CONTEXT_PART_SYSTEM,
+                strings::CONTEXT_PART_USER,
+                strings::CONTEXT_PART_ASSISTANT,
+                strings::CONTEXT_PART_THINKING,
+                strings::CONTEXT_PART_TOOLS,
+            ];
+            parts
+                .values()
+                .into_iter()
+                .zip(labels)
+                .enumerate()
+                .filter(|(_, (count, _))| *count > 0)
+                .map(|(category, (count, label))| {
+                    let start = used;
+                    used += count.min(window - used);
+                    ContextPartRow {
+                        label: label.into(),
+                        value: compact_tokens(count).into(),
+                        category: category as i32,
+                        start: (start as f64 / window as f64) as f32,
+                        end: (used as f64 / window as f64) as f32,
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        section(
+            &mut rows,
+            strings::INFO_CONTEXT_SECTION,
+            vec![InfoRow {
+                context_bar: window.is_some(),
+                fraction: fraction as f32,
+                context_parts: parts.map_or_else(ModelRc::default, |parts| {
+                    ModelRc::new(VecModel::from(parts))
+                }),
+                ..info_row(
+                    strings::INFO_CONTEXT,
+                    match window {
+                        Some(window) => format!(
+                            "{} / {} · {}%",
+                            compact_tokens(tokens),
+                            compact_tokens(window),
+                            (fraction * 100.) as i32
+                        ),
+                        None => compact_tokens(tokens),
+                    },
+                )
+            }],
+        );
+    }
+    if let Some(stats) = summary.and_then(|s| s.stats).or(item.stats) {
+        let subagents = if item.sub { None } else { stats.subagents };
+        if [
+            stats.tokens_in,
+            stats.tokens_out,
+            stats.tool_calls,
+            stats.lines_added,
+            stats.lines_removed,
+            subagents,
+        ]
+        .into_iter()
+        .any(|value| value.is_some_and(|n| n != 0))
+            || stats.cost_usd.is_some_and(|cost| cost != 0.)
+        {
+            let count = |value: Option<i64>| value.map(|n| n.to_string()).unwrap_or_default();
+            let tokens = |value: Option<i64>| value.map(compact_tokens).unwrap_or_default();
+            let lines = if stats.lines_added.is_some() || stats.lines_removed.is_some() {
+                format!(
+                    "+{} −{}",
+                    stats.lines_added.unwrap_or_default(),
+                    stats.lines_removed.unwrap_or_default()
+                )
+            } else {
+                String::new()
+            };
+            section(
+                &mut rows,
+                strings::INFO_USAGE_SECTION,
+                vec![
+                    info_row(strings::INFO_TOKENS_IN, tokens(stats.tokens_in)),
+                    info_row(strings::INFO_TOKENS_OUT, tokens(stats.tokens_out)),
+                    info_row(
+                        strings::INFO_COST,
+                        stats
+                            .cost_usd
+                            .map(|cost| {
+                                let cents = (cost * 100.).round() as i64;
+                                crate::formatted(
+                                    "info_cost_value",
+                                    &[&format!("{},{:02}", cents / 100, cents % 100)],
+                                )
+                            })
+                            .unwrap_or_default(),
+                    ),
+                    info_row(strings::INFO_TOOL_CALLS, count(stats.tool_calls)),
+                    info_row(strings::INFO_LINES, lines),
+                    info_row(strings::INFO_SUBAGENTS_SPAWNED, count(subagents)),
+                ],
+            );
+        }
+    }
+    if !item.tasks.is_empty() || summary_tasks(summary).is_some() {
         let (done, total) = progress.map_or((0, 0), |progress| (progress.done, progress.total));
         rows.push(InfoRow {
             section: true,
@@ -821,7 +1000,19 @@ fn info_rows(
         vec![
             technical(
                 strings::INFO_PROJECT,
-                item.project.clone().unwrap_or_default(),
+                summary
+                    .and_then(|s| s.project.as_deref())
+                    .or(item.project.as_deref())
+                    .unwrap_or_default()
+                    .into(),
+            ),
+            technical(
+                strings::INFO_BRANCH,
+                summary
+                    .and_then(|s| s.git_branch.as_deref())
+                    .or(item.git_branch.as_deref())
+                    .unwrap_or_default()
+                    .into(),
             ),
             technical(strings::INFO_PROVIDER, item.key.provider.clone()),
             technical(strings::INFO_ACCOUNT, item.key.account.clone()),
@@ -852,10 +1043,98 @@ fn info_rows(
                     item.key.session_id.clone()
                 },
             ),
+            info_row(
+                strings::INFO_SIZE,
+                summary.and_then(|s| s.size)
+                    .or(item.transcript_size)
+                    .filter(|_| closed)
+                    .map(transcript_bytes)
+                    .unwrap_or_default(),
+            ),
             technical(strings::INFO_SERVER, item.key.origin.clone()),
         ],
     );
     rows
+}
+
+// A ficha continua disponível mesmo quando o stream do terminal já encerrou.
+#[derive(Default)]
+struct ClosedInfo {
+    api: Option<HabblaudApi>,
+    item: Option<SessionItem>,
+    loaded: String,
+    summary: Option<SessionSummary>,
+    request: u64,
+}
+
+thread_local! { static CLOSED_INFO: RefCell<ClosedInfo> = RefCell::default(); }
+
+fn summary_tasks(summary: Option<&SessionSummary>) -> Option<&[AgentTask]> {
+    summary
+        .and_then(|s| s.tasks.as_deref())
+        .filter(|tasks| !tasks.is_empty())
+}
+
+fn publish_info_details(
+    state: &ConversationViewState,
+    item: &SessionItem,
+    loaded: &str,
+    summary: Option<&SessionSummary>,
+    base_progress: Option<TaskProgress<'_>>,
+) {
+    let tasks = summary_tasks(summary);
+    let progress = tasks.map_or(base_progress, task_progress);
+    state.set_info_tasks(tasks.map_or_else(
+        || state.get_tasks(),
+        |tasks| ModelRc::new(VecModel::from(task_rows(tasks))),
+    ));
+    state.set_info(ModelRc::new(VecModel::from(info_rows(item, loaded, summary, progress))));
+    state.set_info_title(summary.and_then(|s| s.title.as_deref()).unwrap_or_default().into());
+}
+
+fn open_info(window: &AppWindow, runtime: &tokio::runtime::Handle) {
+    let state = window.global::<ConversationViewState>();
+    if state.get_info_open() {
+        return;
+    }
+    let selected = window.global::<ConversationState>().get_key();
+    let request = CLOSED_INFO.with(|closed| {
+        let mut closed = closed.borrow_mut();
+        let ClosedInfo { api, item, loaded, summary, request } = &mut *closed;
+        let item = item.as_ref()?;
+        let key = SessionKey::deserialize(&selected).ok().filter(|key| key == &item.key)?;
+        *request = request.wrapping_add(1);
+        *summary = None;
+        publish_info_details(&state, item, loaded, None, task_progress(&item.tasks));
+        Some((api.clone()?, key, *request))
+    });
+    state.set_info_open(true);
+    if let Some((api, key, request)) = request {
+        let weak = window.as_weak();
+        runtime.spawn(async move {
+            let Ok(result) = api.session_summary(&key).await else { return };
+            update_ui(&weak, move |window| {
+                let state = window.global::<ConversationViewState>();
+                if !state.get_info_open() || window.global::<ConversationState>().get_key() != selected {
+                    return;
+                }
+                CLOSED_INFO.with(|closed| {
+                    let mut closed = closed.borrow_mut();
+                    let Some(item) = closed.item.as_ref() else { return };
+                    if closed.request == request && item.key == key {
+                        publish_info_details(
+                            &state,
+                            item,
+                            &closed.loaded,
+                            Some(&result),
+                            task_progress(&item.tasks),
+                        );
+                        closed.summary = Some(result);
+                    }
+                });
+            });
+        });
+    }
 }
 
 fn publish_info(
@@ -870,9 +1149,24 @@ fn publish_info(
     state.set_tasks_title(tasks_title);
     state.set_task_progress(progress_label);
     state.set_tasks(ModelRc::new(VecModel::from(task_rows(&item.tasks))));
-    state.set_info(ModelRc::new(VecModel::from(info_rows(
-        item, entries, partial, progress,
-    ))));
+    let loaded = loaded_entries(entries, partial);
+    CLOSED_INFO.with(|closed| {
+        let mut closed = closed.borrow_mut();
+        if item.agent_id.is_none() {
+            if closed.item.as_ref() != Some(item) {
+                if closed.item.as_ref().is_none_or(|old| old.key != item.key) {
+                    closed.summary = None;
+                }
+                closed.item = Some(item.clone());
+            }
+            publish_info_details(&state, item, &loaded, closed.summary.as_ref(), progress);
+            closed.loaded = loaded;
+        } else {
+            closed.item = None;
+            closed.summary = None;
+            publish_info_details(&state, item, &loaded, None, progress);
+        }
+    });
     let current_model = item.model.as_deref().and_then(|cur| {
         if cur.contains('/') {
             return Some(cur);
@@ -945,10 +1239,12 @@ fn publish_info(
     );
     state.set_status_since(
         item.status_since
+            .filter(|_| item.agent_id.is_some())
             .map(|at| at.to_string())
             .unwrap_or_default()
             .into(),
     );
+    state.set_has_start_time(item.agent_id.is_some() && item.started_at.is_some());
 }
 
 async fn confirm(api: &HabblaudApi, item: &SessionItem) -> Result<bool, zaplaud_core::Error> {
@@ -1315,9 +1611,10 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let _ = commands.send(Event::Open(key.into()));
     });
     let weak = window.as_weak();
+    let runtime = context.runtime.clone();
     window.global::<ConversationState>().on_info(move || {
         if let Some(w) = weak.upgrade() {
-            w.global::<ConversationViewState>().set_info_open(true);
+            open_info(&w, &runtime);
         }
     });
     let weak = window.as_weak();
@@ -1435,8 +1732,9 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
             tokio::select! {
                 snapshot = snapshots.recv() => {
                     let snapshot = match snapshot { Ok(snapshot) => snapshot,Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,Err(_) => break };
-                    let key = snapshot.selected.as_ref().map(|item| {
-                        let server = snapshot.servers.iter().find(|server| server.api.origin() == item.key.origin);
+                    let item = snapshot.selected.as_ref();
+                    let server = item.and_then(|item| snapshot.servers.iter().find(|server| server.api.origin() == item.key.origin));
+                    let key = item.map(|item| {
                         (item.key.clone(), server.is_some_and(|s| s.reading.terminal_allowed), server.is_some_and(|s| s.needs_login))
                     });
                     let live = snapshot.selected.as_ref().is_some_and(|item| item.agent_id.is_some());
@@ -1454,18 +1752,24 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     selected = key;
                     current = None;
                     reading_generation = reading_generation.checked_add(1).expect("reading generation exhausted");
-                    update_ui(&weak, |w| {
+                    let api = server.map(|server| server.api.clone());
+                    update_ui(&weak, move |w| {
+                        CLOSED_INFO.with(|closed| {
+                            let mut closed = closed.borrow_mut();
+                            *closed = ClosedInfo { api, request: closed.request.wrapping_add(1), ..ClosedInfo::default() };
+                        });
                         let state = w.global::<ConversationViewState>();
                         reset_find(&state, &w.global::<MarkdownFind>());
                         state.set_reset_request(state.get_reset_request().wrapping_add(1));
                         state.set_info_open(false);
+                        state.set_info_title("".into());
                         state.set_menu_open(false);
                         state.set_model_query("".into());
                         state.set_task_progress("".into());
                         state.set_tasks(ModelRc::default());
                         set_rows(&w, Vec::new(), true);
                     });
-                    if let Some(item) = &snapshot.selected && let Some(server) = snapshot.servers.iter().find(|s| s.api.origin() == item.key.origin) {
+                    if let (Some(item), Some(server)) = (item, server) {
                         let metadata = item.clone();
                         update_ui(&weak, move |w| publish_info(&w, &metadata, &[], true));
                         if !server.reading.terminal_allowed || server.needs_login { update_ui(&weak,|w| w.global::<ConversationViewState>().set_notice(strings::TERMINAL_BLOCKED.into()));continue; }
@@ -1757,6 +2061,51 @@ mod tests {
     }
 
     #[test]
+    fn details_context_segments_skip_zero_and_clip_at_window() {
+        let mut item = SessionItem {
+            key: SessionKey {
+                provider: "omp".into(),
+                ..Default::default()
+            },
+            context_tokens: Some(21_000),
+            context_window: Some(20_000),
+            ..Default::default()
+        };
+        let context_row = |item: &SessionItem| {
+            info_rows(item, &loaded_entries(&[], false), None, None)
+                .into_iter()
+                .find(|row| row.context_bar)
+                .unwrap()
+        };
+        let legacy = context_row(&item);
+        assert_eq!(legacy.fraction, 1.);
+        assert_eq!(legacy.context_parts.row_count(), 0);
+
+        item.context_parts = Some(zaplaud_core::model::ContextParts {
+            system: 5_000,
+            user: 0,
+            assistant: 5_000,
+            thinking: 0,
+            tools: 11_000,
+        });
+        let row = context_row(&item);
+        assert_eq!(row.value, "21 k / 20 k · 100%");
+        let parts: Vec<_> = row.context_parts.iter().collect();
+        assert_eq!(
+            parts
+                .iter()
+                .map(|part| (part.label.as_str(), part.start, part.end))
+                .collect::<Vec<_>>(),
+            [
+                (strings::CONTEXT_PART_SYSTEM, 0., 0.25),
+                (strings::CONTEXT_PART_ASSISTANT, 0.25, 0.5),
+                (strings::CONTEXT_PART_TOOLS, 0.5, 1.),
+            ]
+        );
+        assert_eq!(parts[2].value, "11 k");
+    }
+
+    #[test]
     fn details_group_metadata_hide_empty_values_and_link_parent() {
         let parent = SessionKey {
             origin: "https://test".into(),
@@ -1776,12 +2125,23 @@ mod tests {
             parent_key: Some(parent.clone()),
             server_session_id: Some("actual-sub-session".into()),
             status_since: Some(1000),
+            started_at: Some(500),
+            git_branch: Some("review".into()),
+            stats: Some(zaplaud_core::model::AgentStats {
+                tokens_in: Some(120_000),
+                tokens_out: Some(0),
+                cost_usd: Some(1.25),
+                lines_added: Some(12),
+                lines_removed: Some(3),
+                subagents: Some(1),
+                ..Default::default()
+            }),
             model: Some("provider/model".into()),
-            context_tokens: Some(20),
-            context_window: Some(100),
+            context_tokens: Some(120_000),
+            context_window: Some(200_000),
             ..Default::default()
         };
-        let rows = info_rows(&item, &[], false, None);
+        let rows = info_rows(&item, &loaded_entries(&[], false), None, None);
         assert_eq!(
             rows.iter()
                 .filter(|row| row.section)
@@ -1791,6 +2151,7 @@ mod tests {
                 strings::INFO_STATUS_SECTION,
                 strings::INFO_MODEL_SECTION,
                 strings::INFO_CONTEXT_SECTION,
+                strings::INFO_USAGE_SECTION,
                 strings::INFO_TECHNICAL_SECTION,
             ]
         );
@@ -1812,19 +2173,85 @@ mod tests {
             .unwrap();
         assert_eq!(SessionKey::deserialize(&link.parent_key).unwrap(), parent);
         assert!(rows.iter().any(|row| row.elapsed && row.value == "1000"));
+        assert!(rows.iter().any(|row| row.elapsed
+            && row.label == strings::INFO_DURATION
+            && row.value == "500"));
+        assert!(rows.iter().any(|row| row.label == strings::INFO_STARTED));
+        assert!(rows.iter().any(|row| row.label == strings::INFO_BRANCH
+            && row.value == "review"
+            && row.copyable));
+        for (label, value) in [
+            (strings::INFO_CONTEXT, "120 k / 200 k · 60%"),
+            (strings::INFO_TOKENS_IN, "120 k"),
+            (strings::INFO_TOKENS_OUT, "0"),
+            (strings::INFO_COST, "US$ 1,25"),
+            (strings::INFO_LINES, "+12 −3"),
+        ] {
+            assert!(rows.iter().any(|row| row.label == label && row.value == value));
+        }
+        assert!(!rows.iter().any(|row| row.label == strings::INFO_SUBAGENTS_SPAWNED
+            || row.label == strings::INFO_TOOL_CALLS));
         assert!(!rows.iter().any(|row| row.label == strings::INFO_PROJECT));
         let missing = info_rows(
             &SessionItem {
                 sub: true,
                 ..Default::default()
             },
-            &[],
-            false,
+            &loaded_entries(&[], false),
+            None,
             None,
         );
         assert!(!missing.iter().any(|row| row.label == strings::INFO_SESSION
             || row.label == strings::INFO_CONTEXT_SECTION
             || row.label == strings::INFO_MODEL_SECTION));
+        assert!(!missing.iter().any(|row| row.label == strings::INFO_USAGE_SECTION));
+
+        let mut main = SessionItem {
+            stats: Some(zaplaud_core::model::AgentStats {
+                tokens_in: Some(0),
+                tool_calls: Some(0),
+                cost_usd: Some(0.),
+                subagents: Some(0),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(!info_rows(&main, &loaded_entries(&[], false), None, None)
+            .iter()
+            .any(|row| row.label == strings::INFO_USAGE_SECTION));
+        main.stats.as_mut().unwrap().subagents = Some(2);
+        assert!(info_rows(&main, &loaded_entries(&[], false), None, None)
+            .iter()
+            .any(|row| row.label == strings::INFO_SUBAGENTS_SPAWNED && row.value == "2"));
+    }
+
+    #[test]
+    fn closed_details_use_static_duration_and_optional_context_window() {
+        let item = SessionItem {
+            started_at: Some(1_000),
+            last_at: Some(31_000),
+            ..Default::default()
+        };
+        let mut summary = SessionSummary {
+            last_at: Some(126_000),
+            size: Some(16_252_928),
+            context_tokens: Some(15_500),
+            ..Default::default()
+        };
+        let rows = info_rows(&item, "", Some(&summary), None);
+        for (label, value) in [
+            (strings::INFO_DURATION, "2:05"),
+            (strings::INFO_CONTEXT, "15,5 k"),
+            (strings::INFO_SIZE, "15,5 MB"),
+        ] {
+            assert!(rows.iter().any(|row| row.label == label
+                && row.value == value && !row.elapsed && !row.context_bar));
+        }
+        assert!(rows.iter().any(|row| row.label == strings::INFO_ENDED));
+        summary.context_window = Some(20_000);
+        assert!(info_rows(&item, "", Some(&summary), None)
+            .iter()
+            .any(|row| row.label == strings::INFO_CONTEXT && row.context_bar));
     }
     #[test]
     fn links_allow_only_web_origins() {

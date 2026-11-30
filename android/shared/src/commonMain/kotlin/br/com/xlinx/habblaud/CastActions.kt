@@ -59,6 +59,14 @@ internal fun newCastBody(catalog: CastModelCatalog, character: Boolean, model: S
     if (character) put("mode", "new")
     if (catalog.canChoose && model != null && catalog.models.any { it.alias == model }) put("model", model)
 }
+
+internal fun resumeCastBody(session: SessionItem, character: Boolean): JsonObject = buildJsonObject {
+    if (character) put("mode", "resume")
+    put("room", session.project)
+    put("session", session.key.sessionId)
+    put("account", session.key.account)
+}
+
 private val sessionIdPattern = Regex("^[0-9a-fA-F][0-9a-fA-F-]{7,199}$")
 internal fun canResumeCast(selected: SessionItem?, runtime: String?): Boolean =
     selected != null && selected.agentId == null && supportsSessionControl(selected.key.provider) &&
@@ -169,6 +177,12 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         choice = member
         if (catalog.canChoose) dialog = "start-model" else start(member)
     }
+    fun resumeWith(member: CastChoice?) {
+        val session = selected ?: return
+        if (!canResumeCast(session, runtime)) return
+        val path = if (member == null) "/api/cast/new" else "/api/cast/${member.id.encodeURLPathPart()}/start"
+        submit(path, resumeCastBody(session, member != null))
+    }
     val current = selected?.cast?.let { id -> characters.find { it.id == id } }
     // Quem foi chamado como "Novo" não está no elenco: o pedido e o Dispensar seguem pelo id `novo-…` do agente.
     val newAgent = selected?.cast?.startsWith(NEW_CAST_PREFIX) == true
@@ -273,37 +287,26 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
             // "Novo": agente fora do elenco, com nome e visual sorteados pelo servidor, retoma a conversa.
             val newLabel = stringResource(Res.string.cast_new)
-            Row(Modifier.fillMaxWidth().clickable { choice = CastChoice("", newLabel, null); dialog = "resume" }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().clickable(enabled = resume && !sending, role = Role.Button) { resumeWith(null) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = null) }
                 Text(newLabel)
             }
             resumeChoices.forEach { member ->
-                Row(Modifier.fillMaxWidth().clickable { choice = member; dialog = "resume" }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().clickable(enabled = resume && !sending, role = Role.Button) { resumeWith(member) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CharacterAvatar(api, member.avatar, member.name, 40.dp)
                     Text(member.name)
                 }
             }
+            if (sending) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
     }, confirmButton = {}, dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(Res.string.cancel)) } })
-    if ((dialog == "dismiss" && dismissTarget != null) || dialog == "resume") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(if (dialog == "dismiss") Res.string.cast_dismiss else Res.string.cast_resume)) }, text = {
-        Text(if (dialog == "dismiss") listOfNotNull(dismissTarget?.let { it.characterName ?: it.title }, stringResource(Res.string.cast_dismiss_confirm)).joinToString("\n") else listOfNotNull(choice?.name, selected?.project).joinToString("\n"))
+    if (dialog == "dismiss" && dismissTarget != null) AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(Res.string.cast_dismiss)) }, text = {
+        Text(listOf(dismissTarget.characterName ?: dismissTarget.title, stringResource(Res.string.cast_dismiss_confirm)).joinToString("\n"))
     }, confirmButton = {
         TextButton(enabled = !sending, onClick = {
-            val s = selected
-            val c = choice
-            if (dialog == "dismiss") {
-                val id = currentDismissTarget()?.agentId
-                if (id == null) { dialog = ""; target = null }
-                else submit("/api/agents/${id.encodeURLPathPart()}/dismiss", buildJsonObject {})
-            }
-            else if (dialog == "resume") {
-                if (s == null || c == null) {
-                    dialog = ""
-                    return@TextButton
-                }
-                if (c.id.isEmpty()) submit("/api/cast/new", buildJsonObject { put("room", s.project); put("session", s.key.sessionId); put("account", s.key.account) })
-                else submit("/api/cast/${c.id.encodeURLPathPart()}/start", buildJsonObject { put("mode", "resume"); put("room", s.project); put("session", s.key.sessionId); put("account", s.key.account) })
-            }
+            val id = currentDismissTarget()?.agentId
+            if (id == null) { dialog = ""; target = null }
+            else submit("/api/agents/${id.encodeURLPathPart()}/dismiss", buildJsonObject {})
         }) { Text(stringResource(Res.string.cast_confirm)) }
     }, dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(Res.string.cancel)) } })
 }

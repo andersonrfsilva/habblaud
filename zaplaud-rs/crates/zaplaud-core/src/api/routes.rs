@@ -148,6 +148,15 @@ impl HabblaudApi {
             .filter_map(|o| SessionItem::parse(self.origin(), o, None, 0, 0))
             .collect())
     }
+    pub async fn session_summary(&self, key: &SessionKey) -> Result<SessionSummary, Error> {
+        let path = format!(
+            "/api/sessions/{}/{}/summary",
+            encode_segment(&key.account),
+            encode_segment(&key.session_id)
+        );
+        SessionSummary::parse(&self.json(&path, None).await?)
+            .ok_or(Error::InvalidResponse("resumo da sessão"))
+    }
     pub async fn cast(&self) -> Result<Vec<CastMember>, Error> {
         let value = self.json("/api/cast", None).await?;
         Ok(model::objects(&value, "members")

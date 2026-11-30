@@ -728,6 +728,7 @@ describe('porta remota', () => {
     }
     expect((await request(h.remoteBase, '/api/agents/x/terminal', { headers })).status).toBe(403);
     expect((await request(h.remoteBase, '/api/sessions/recent', { headers })).status).toBe(403);
+    expect((await request(h.remoteBase, `/api/sessions/.claude/${HISTORY_ID}/summary`, { headers })).status).toBe(403);
   });
 
   it('HABBLAUD_REMOTE_ALLOW=messages libera mensagens e "none" tira até as permissões', async () => {
@@ -823,6 +824,8 @@ it('sair fecha os terminais remotos sem afetar a resposta JSON da lista de sess�
     const recent = await request(h.remoteBase, '/api/sessions/recent', { headers });
     expect(recent.status).toBe(200);
     expect(JSON.parse(recent.body).sessions).toHaveLength(1);
+    const summary = await request(h.remoteBase, `/api/sessions/.claude/${HISTORY_ID}/summary`, { headers });
+    expect(summary.status).toBe(200);
     const logout = await request(h.remoteBase, '/api/remote/logout', { method: 'POST', headers, body: {} });
     expect(logout.status).toBe(200);
     await Promise.all([history.closed, live.closed]);

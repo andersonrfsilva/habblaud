@@ -270,7 +270,139 @@ impl AgentTask {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+fn parse_tasks(value: &Value) -> Option<Vec<AgentTask>> {
+    Some(
+        value
+            .get("tasks")?
+            .as_array()?
+            .iter()
+            .filter_map(AgentTask::parse)
+            .collect(),
+    )
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentStats {
+    pub tool_calls: Option<i64>,
+    pub tokens_in: Option<i64>,
+    pub tokens_out: Option<i64>,
+    #[serde(rename = "costUSD")]
+    pub cost_usd: Option<f64>,
+    pub lines_added: Option<i64>,
+    pub lines_removed: Option<i64>,
+    pub subagents: Option<i64>,
+}
+
+impl AgentStats {
+    fn parse(agent: &Value) -> Option<Self> {
+        let stats = agent.get("stats").filter(|value| value.is_object())?;
+        let count = |name: &str| {
+            let value = stats.get(name)?;
+            value
+                .as_i64()
+                .or_else(|| value.as_str()?.parse().ok())
+                .filter(|n| *n >= 0)
+        };
+        Some(Self {
+            tool_calls: count("toolCalls"),
+            tokens_in: count("tokensIn"),
+            tokens_out: count("tokensOut"),
+            cost_usd: stats
+                .get("costUSD")
+                .and_then(|value| value.as_f64().or_else(|| value.as_str()?.parse().ok()))
+                .filter(|value| value.is_finite() && *value >= 0.),
+            lines_added: count("linesAdded"),
+            lines_removed: count("linesRemoved"),
+            subagents: count("subagents"),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextParts {
+    pub system: i64,
+    pub user: i64,
+    pub assistant: i64,
+    pub thinking: i64,
+    pub tools: i64,
+}
+
+impl ContextParts {
+    pub fn values(self) -> [i64; 5] {
+        [self.system, self.user, self.assistant, self.thinking, self.tools]
+    }
+
+    fn parse(context: &Value, tokens: i64) -> Option<Self> {
+        let parts = context.get("parts")?;
+        let count = |key: &str| {
+            let value = parts.get(key)?;
+            value
+                .as_i64()
+                .or_else(|| value.as_str()?.parse().ok())
+                .filter(|n| *n >= 0)
+        };
+        let parts = Self {
+            system: count("system")?,
+            user: count("user")?,
+            assistant: count("assistant")?,
+            thinking: count("thinking")?,
+            tools: count("tools")?,
+        };
+        let total = parts.values().into_iter().try_fold(0_i64, i64::checked_add)?;
+        (total == tokens).then_some(parts)
+    }
+}
+
+fn context_tokens(context: &Value) -> Option<i64> {
+    integer(context, "tokens").filter(|n| *n >= 0)
+}
+
+fn context_window(context: &Value) -> Option<i64> {
+    integer(context, "window").filter(|n| *n > 0)
+}
+
+fn transcript_size(value: &Value) -> Option<i64> {
+    integer(value, "size").filter(|n| *n >= 0)
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct SessionSummary {
+    pub title: Option<String>,
+    pub project: Option<String>,
+    pub first_at: Option<i64>,
+    pub last_at: Option<i64>,
+    pub size: Option<i64>,
+    pub model: Option<String>,
+    pub thinking: Option<String>,
+    pub git_branch: Option<String>,
+    pub stats: Option<AgentStats>,
+    pub context_tokens: Option<i64>,
+    pub context_window: Option<i64>,
+    pub tasks: Option<Vec<AgentTask>>,
+}
+
+impl SessionSummary {
+    pub(crate) fn parse(value: &Value) -> Option<Self> {
+        let context = value.as_object()?.get("context");
+        Some(Self {
+            title: string(value, "title"),
+            project: string(value, "project"),
+            first_at: integer(value, "firstAt").filter(|n| *n > 0),
+            last_at: integer(value, "lastAt").filter(|n| *n > 0),
+            size: transcript_size(value),
+            model: string(value, "model"),
+            thinking: string(value, "thinking"),
+            git_branch: string(value, "gitBranch"),
+            stats: AgentStats::parse(value),
+            context_tokens: context.and_then(context_tokens),
+            context_window: context.and_then(context_window),
+            tasks: parse_tasks(value),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SessionItem {
     pub key: SessionKey,
@@ -284,6 +416,7 @@ pub struct SessionItem {
     pub can_message: bool,
     pub permission_id: Option<String>,
     pub last_at: Option<i64>,
+    pub transcript_size: Option<i64>,
     pub avatar: Option<Avatar>,
     pub cast: Option<String>,
     pub cast_opened: bool,
@@ -291,6 +424,7 @@ pub struct SessionItem {
     pub character_name: Option<String>,
     pub context_tokens: Option<i64>,
     pub context_window: Option<i64>,
+    pub context_parts: Option<ContextParts>,
     pub model: Option<String>,
     pub thinking: Option<String>,
     pub models: Vec<String>,
@@ -298,6 +432,9 @@ pub struct SessionItem {
     pub sub: bool,
     pub replies: Vec<i64>,
     pub status_since: Option<i64>,
+    pub started_at: Option<i64>,
+    pub stats: Option<AgentStats>,
+    pub git_branch: Option<String>,
     pub role: Option<String>,
     pub task: Option<String>,
     pub tasks: Vec<AgentTask>,
@@ -321,6 +458,7 @@ impl SessionItem {
                 .or_else(|| string(v, "description"))
         });
         let context = o.get("context");
+        let context_tokens = context.and_then(context_tokens);
         Some(Self {
             key: SessionKey {
                 origin: origin.into(),
@@ -342,6 +480,7 @@ impl SessionItem {
             last_at: string(o, "lastEventAt")
                 .or_else(|| string(o, "lastAt"))
                 .and_then(|v| v.parse().ok()),
+            transcript_size: transcript_size(o),
             avatar: Avatar::parse(o),
             cast: string(o, "cast"),
             cast_opened: flag(o, "castOpened"),
@@ -352,12 +491,9 @@ impl SessionItem {
             } else {
                 None
             },
-            context_tokens: context
-                .and_then(|v| integer(v, "tokens"))
-                .filter(|n| *n >= 0),
-            context_window: context
-                .and_then(|v| integer(v, "window"))
-                .filter(|n| *n > 0),
+            context_tokens,
+            context_window: context.and_then(context_window),
+            context_parts: context.and_then(|v| ContextParts::parse(v, context_tokens?)),
             model: string(o, "model"),
             thinking: string(o, "thinking"),
             models: strings(o, "models"),
@@ -365,13 +501,7 @@ impl SessionItem {
             task: (string(o, "kind").as_deref() == Some("sub"))
                 .then(|| string(o, "title"))
                 .flatten(),
-            tasks: o
-                .get("tasks")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(AgentTask::parse)
-                .collect(),
+            tasks: parse_tasks(o).unwrap_or_default(),
             server_session_id: string(o, "sessionId"),
             replies: o
                 .get("replies")
@@ -383,6 +513,12 @@ impl SessionItem {
             status_since: integer(o, "statusSince")
                 .filter(|n| *n > 0)
                 .map(|n| local_time(n, server_now, now)),
+            started_at: integer(o, "startedAt")
+                .filter(|n| *n > 0)
+                .map(|n| local_time(n, server_now, now))
+                .or_else(|| integer(o, "firstAt").filter(|n| *n > 0)),
+            stats: AgentStats::parse(o),
+            git_branch: string(o, "gitBranch"),
             ..Self::default()
         })
     }
@@ -395,7 +531,7 @@ impl SessionItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubAgent {
     pub id: String,
@@ -416,7 +552,15 @@ pub struct SubAgent {
     #[serde(default)]
     pub context_window: Option<i64>,
     #[serde(default)]
+    pub context_parts: Option<ContextParts>,
+    #[serde(default)]
     pub status_since: Option<i64>,
+    #[serde(default)]
+    pub started_at: Option<i64>,
+    #[serde(default)]
+    pub stats: Option<AgentStats>,
+    #[serde(default)]
+    pub git_branch: Option<String>,
     #[serde(default)]
     pub last_at: Option<i64>,
     #[serde(default)]
@@ -441,7 +585,11 @@ pub fn sub_session(parent: &SessionItem, sub: &SubAgent) -> SessionItem {
         thinking: sub.thinking.clone(),
         context_tokens: sub.context_tokens,
         context_window: sub.context_window,
+        context_parts: sub.context_parts,
         status_since: sub.status_since,
+        started_at: sub.started_at,
+        stats: sub.stats,
+        git_branch: sub.git_branch.clone(),
         last_at: sub.last_at,
         parent_key: Some(parent.key.clone()),
         server_session_id: sub.session_id.clone(),
@@ -497,6 +645,8 @@ impl Snapshot {
                 let activity = o
                     .get("activity")
                     .and_then(|v| string(v, "summary").or_else(|| string(v, "text")));
+                let context = o.get("context");
+                let context_tokens = context.and_then(context_tokens);
                 subs.entry(parent).or_default().push(SubAgent {
                     name: string(o, "name").unwrap_or_else(|| id.clone()),
                     id,
@@ -507,17 +657,17 @@ impl Snapshot {
                     task: string(o, "title"),
                     model: string(o, "model"),
                     thinking: string(o, "thinking"),
-                    context_tokens: o
-                        .get("context")
-                        .and_then(|v| integer(v, "tokens"))
-                        .filter(|n| *n >= 0),
-                    context_window: o
-                        .get("context")
-                        .and_then(|v| integer(v, "window"))
-                        .filter(|n| *n > 0),
+                    context_tokens,
+                    context_window: context.and_then(context_window),
+                    context_parts: context.and_then(|v| ContextParts::parse(v, context_tokens?)),
                     status_since: integer(o, "statusSince")
                         .filter(|n| *n > 0)
                         .map(|n| local_time(n, server_time, now)),
+                    started_at: integer(o, "startedAt")
+                        .filter(|n| *n > 0)
+                        .map(|n| local_time(n, server_time, now)),
+                    stats: AgentStats::parse(o),
+                    git_branch: string(o, "gitBranch"),
                     last_at: integer(o, "lastEventAt").or_else(|| integer(o, "lastAt")),
                     session_id: string(o, "sessionId"),
                 });
@@ -991,7 +1141,7 @@ pub enum Connection {
     Connected,
     Offline,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReadingState {
     pub sessions: Vec<SessionItem>,
     pub selected: Option<SessionItem>,
@@ -1052,7 +1202,7 @@ pub struct AgentWatch {
     pub status: Option<String>,
     pub permission_id: Option<String>,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum AgentEvent {
     Permission(SessionItem),
     NoticeWait(SessionItem, WaitKind, Option<String>, Option<String>),
@@ -1480,6 +1630,45 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn session_summary_parses_historical_details_without_fabricating_missing_values() {
+        let value = json!({
+            "account": "default", "sessionId": "session",
+            "title": "Historical title", "project": "/project",
+            "firstAt": 1000, "lastAt": 3000, "size": 16252928,
+            "model": "gpt", "thinking": "high", "gitBranch": "trunk",
+            "stats": {"toolCalls": "4", "tokensIn": 120000, "costUSD": 1.25, "linesRemoved": -1},
+            "context": {"tokens": 12345},
+            "tasks": [{"id": "1", "title": "Done", "status": "completed"}, {"id": "invalid"}]
+        });
+        let summary = SessionSummary::parse(&value).unwrap();
+        assert_eq!(summary.title.as_deref(), Some("Historical title"));
+        assert_eq!(summary.project.as_deref(), Some("/project"));
+        assert_eq!(summary.model.as_deref(), Some("gpt"));
+        assert_eq!(summary.thinking.as_deref(), Some("high"));
+        assert_eq!(summary.git_branch.as_deref(), Some("trunk"));
+        assert_eq!(summary.context_tokens, Some(12345));
+        assert_eq!(summary.context_window, None);
+        let stats = summary.stats.unwrap();
+        assert_eq!((stats.tool_calls, stats.tokens_in), (Some(4), Some(120000)));
+        assert_eq!((stats.cost_usd, stats.lines_removed), (Some(1.25), None));
+        let tasks = summary.tasks.unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].status, TaskStatus::Completed);
+
+        let recent = SessionItem::parse("https://test", &value, None, 100, 200).unwrap();
+        assert_eq!(
+            (summary.first_at, summary.last_at, summary.size),
+            (Some(1000), Some(3000), Some(16252928))
+        );
+        assert_eq!(
+            (recent.started_at, recent.last_at, recent.transcript_size),
+            (summary.first_at, summary.last_at, summary.size)
+        );
+        assert!(SessionSummary::parse(&Value::Null).is_none());
+        assert_eq!(SessionSummary::parse(&json!({})), Some(SessionSummary::default()));
+    }
+
+    #[test]
     fn session_tolerates_missing_or_non_array_tasks() {
         let mut agent = json!({"account":"test","sessionId":"session"});
         let parse = |agent: &Value| SessionItem::parse("https://test", agent, None, 0, 0).unwrap();
@@ -1626,6 +1815,55 @@ mod tests {
         assert_eq!(item.models, ["ok"]);
         assert!(item.subagents[0].advisor);
     }
+
+    #[test]
+    fn snapshot_parses_main_and_subagent_usage_and_start_times() {
+        let raw = json!({"serverTime":10000,"agents":[
+            {"id":"main","kind":"main","account":"default","sessionId":"parent","startedAt":5000,
+             "gitBranch":"main","stats":{"tokensIn":120000,"tokensOut":520,"toolCalls":12,
+             "costUSD":1.235,"linesAdded":12,"linesRemoved":3,"subagents":2}},
+            {"id":"sub","kind":"sub","parentId":"main","status":"working","startedAt":9000,
+             "gitBranch":"worktree","stats":{"tokensIn":70,"tokensOut":0,"toolCalls":1,"subagents":0}},
+            {"id":"other","kind":"sub","parentId":"main","status":"working"}
+        ]});
+        let snapshot = Snapshot::parse_at("https://test", &raw.to_string(), 12000).unwrap();
+        let parent = &snapshot.sessions[0];
+        assert_eq!(parent.started_at, Some(7000));
+        assert_eq!(parent.git_branch.as_deref(), Some("main"));
+        assert_eq!(
+            parent.stats,
+            Some(AgentStats {
+                tokens_in: Some(120000),
+                tokens_out: Some(520),
+                tool_calls: Some(12),
+                cost_usd: Some(1.235),
+                lines_added: Some(12),
+                lines_removed: Some(3),
+                subagents: Some(2),
+            })
+        );
+
+        let sub = sub_session(parent, &parent.subagents[0]);
+        assert_eq!(sub.started_at, Some(11000));
+        assert_eq!(sub.git_branch.as_deref(), Some("worktree"));
+        assert_eq!(
+            sub.stats,
+            Some(AgentStats {
+                tokens_in: Some(70),
+                tokens_out: Some(0),
+                tool_calls: Some(1),
+                subagents: Some(0),
+                ..Default::default()
+            })
+        );
+
+        let other = sub_session(parent, &parent.subagents[1]);
+        assert_eq!(
+            (other.stats, other.started_at, other.git_branch),
+            (None, None, None)
+        );
+    }
+
     #[test]
     fn subagent_details_keep_actual_metadata_and_parent_link() {
         let raw = json!({"serverTime":10000,"agents":[
@@ -1656,6 +1894,37 @@ mod tests {
             sub.model.is_none() && sub.context_tokens.is_none() && sub.server_session_id.is_none()
         );
     }
+
+    #[test]
+    fn snapshot_parses_context_parts_and_preserves_legacy_totals() {
+        let raw = json!({"agents":[
+            {"id":"main","kind":"main","account":"default","sessionId":"parent",
+             "context":{"tokens":15,"window":100,
+                        "parts":{"system":5,"user":4,"assistant":3,"thinking":2,"tools":1}}},
+            {"id":"sub","kind":"sub","parentId":"main","status":"working",
+             "context":{"tokens":6,"window":100,
+                        "parts":{"system":1,"user":0,"assistant":2,"thinking":0,"tools":3}}},
+            {"id":"legacy","kind":"sub","parentId":"main","status":"working",
+             "context":{"tokens":7,"window":100}},
+            {"id":"invalid","kind":"sub","parentId":"main","status":"working",
+             "context":{"tokens":5,"window":100,
+                        "parts":{"system":1,"user":0,"assistant":2,"thinking":0,"tools":3}}}
+        ]});
+        let snapshot = Snapshot::parse_at("https://test", &raw.to_string(), 0).unwrap();
+        let parent = &snapshot.sessions[0];
+        assert_eq!(parent.context_parts.unwrap().values(), [5, 4, 3, 2, 1]);
+        let sub = sub_session(parent, &parent.subagents[0]);
+        assert_eq!(sub.context_parts.unwrap().values(), [1, 0, 2, 0, 3]);
+        for (index, tokens) in [(1, 7), (2, 5)] {
+            let sub = sub_session(parent, &parent.subagents[index]);
+            assert_eq!(sub.context_parts, None);
+            assert_eq!(
+                (sub.context_tokens, sub.context_window),
+                (Some(tokens), Some(100))
+            );
+        }
+    }
+
     #[test]
     fn conversation_deduplicates_evicts_and_rejects_before_mutation() {
         let mut state = ConversationState::default();

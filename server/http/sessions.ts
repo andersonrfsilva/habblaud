@@ -1,6 +1,7 @@
 // Histórico do terminal (rotas /api/sessions/*):
 //   GET /api/sessions/recent                       -> RecentSessionsResponse (sessões dos últimos 7 dias)
 //   GET /api/sessions/:conta/:sessionId/terminal   -> SSE com o mesmo protocolo do terminal do agente
+//   GET /api/sessions/:conta/:sessionId/summary    -> SessionSummary com o resumo do transcript
 // Mesma trava do terminal (ServerConfig.terminal + Host local), porque expõem títulos e conversas. A conta
 // precisa ser uma das conhecidas, o id precisa ter formato de UUID e o transcript precisa ficar dentro da
 // pasta da conta (cada ferramenta valida o seu: sources/history.ts para o Claude Code): nada de path traversal.
@@ -9,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { RecentSession, RecentSessionsResponse } from '../../shared/types';
 import { errMsg, log } from '../log';
 import { HISTORY_STEPS, historyWindow } from '../sources/history';
+import { readSessionSummary } from '../sources/session-summary';
 import type { SessionLookup } from '../sources/source';
 import { sendJson } from './app';
 import { isLoopbackHost } from './guard';
@@ -25,8 +27,8 @@ export interface SessionRoutesDeps {
 }
 
 const RECENT_ROUTE = '/api/sessions/recent';
-/** GET /api/sessions/:conta/:sessionId/terminal (segmentos sem '/'; um %2F só aparece depois de decodificar). */
-const TERMINAL_ROUTE = /^\/api\/sessions\/([^/]+)\/([^/]+)\/terminal$/;
+/** Segmentos sem '/'; um %2F só aparece depois de decodificar. */
+const SESSION_ROUTE = /^\/api\/sessions\/([^/]+)\/([^/]+)\/(terminal|summary)$/;
 
 /** Por que a trava recusa a requisição (undefined = liberada): os mesmos textos do terminal do agente. */
 export function sessionsLockError(enabled: boolean, host: string | undefined, trusted?: boolean): string | undefined {
@@ -47,9 +49,9 @@ function decode(segment: string): string | undefined {
 /** Atende /api/sessions/* (a rota já foi reconhecida pelo prefixo em http/app.ts). */
 export function handleSessionsRoute(req: IncomingMessage, res: ServerResponse, path: string, deps: SessionRoutesDeps): void {
   const method = req.method ?? 'GET';
-  const terminalMatch = TERMINAL_ROUTE.exec(path);
+  const sessionMatch = SESSION_ROUTE.exec(path);
   const recent = path === RECENT_ROUTE;
-  if (!recent && !terminalMatch) return sendJson(res, 404, { error: tr('rota desconhecida') });
+  if (!recent && !sessionMatch) return sendJson(res, 404, { error: tr('rota desconhecida') });
   if (method !== 'GET' && !(recent && method === 'HEAD')) {
     res.setHeader('Allow', recent ? 'GET, HEAD' : 'GET');
     return sendJson(res, 405, { error: tr('método não permitido') });
@@ -80,11 +82,20 @@ export function handleSessionsRoute(req: IncomingMessage, res: ServerResponse, p
     return;
   }
 
-  const account = decode(terminalMatch![1]);
-  const sessionId = decode(terminalMatch![2]);
+  const account = decode(sessionMatch![1]);
+  const sessionId = decode(sessionMatch![2]);
   if (account === undefined || sessionId === undefined) return sendJson(res, 400, { error: tr('endereço inválido') });
   const found = history.resolve(account, sessionId);
   if ('error' in found) return sendJson(res, found.status, { error: found.error });
+  if (sessionMatch![3] === 'summary') {
+    readSessionSummary(found)
+      .then((summary) => sendJson(res, 200, summary))
+      .catch((err) => {
+        log.warnOnce(`history-summary:${errMsg(err)}`, tr('Histórico de sessões: transcript ilegível ({0}).', [errMsg(err)]));
+        if (!res.headersSent) sendJson(res, 500, { error: tr('não foi possível ler o transcript') });
+      });
+    return;
+  }
   terminals.attachSession(req, res, `session:${account}:${sessionId}`, found.path, found.createParser);
 }
 

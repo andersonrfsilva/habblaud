@@ -7,6 +7,8 @@ export global CastState {
     in-out property <bool> confirming;
     in property <bool> picking-model;
     in property <bool> resume-visible;
+    in property <bool> resume-picker;
+    in property <bool> resume-sending;
     in property <bool> dismiss-visible;
     in property <bool> enabled: true;
     in property <bool> dismiss-enabled: true;
@@ -24,7 +26,10 @@ export component CastSheet inherits Rectangle {
     if CastState.visible: Dialog {
         title: CastState.title; cancel: Labels.cancel;
         dialog-width: 560px;
-        dismissed => { CastState.close(); }
+        dismissed => {
+            if CastState.resume-picker { CastState.visible = false; }
+            CastState.close();
+        }
         VerticalLayout {
             ScrollList {
                 height: min(360px, CastState.rows.length * 64px);
@@ -33,7 +38,11 @@ export component CastSheet inherits Rectangle {
                     HorizontalLayout { padding-left: 12px; padding-right: 12px; padding-top: 12px; padding-bottom: 12px; spacing: 12px;
                         if !CastState.picking-model && row.id != "": Avatar { width: 40px; height: 40px; initials: row.initials; source: row.avatar; }
                         if !CastState.picking-model && row.id == "": Rectangle { width: 40px; height: 40px; Image { x: 8px; y: 8px; width: 24px; height: 24px; source: Icons.ic-person-add; colorize: Theme.on-surface; image-fit: contain; } }
-                        TextButton { text: row.name; text-weight: row.selected ? 600 : 400; horizontal-padding: 0px; foreground: Theme.on-surface; horizontal-alignment: left; enabled: CastState.enabled; clicked => { CastState.choose(row.id); } }
+                        TextButton {
+                            text: row.name; text-weight: row.selected ? 600 : 400; horizontal-padding: 0px; foreground: Theme.on-surface; horizontal-alignment: left;
+                            enabled: CastState.enabled && !CastState.resume-sending;
+                            clicked => { CastState.choose(row.id); }
+                        }
                     }
                 }
             }

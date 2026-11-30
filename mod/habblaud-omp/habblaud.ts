@@ -43,9 +43,9 @@
 //    diz se a pergunta deve ser abortada (o usuário apertou Parar). Uma por vez; trocar de sessão aborta.
 // 7. Elenco: HABBLAUD_CAST escolhe o membro pedido pela sessão, informado no início e no batimento.
 //
-// Subagentes (ctx.agent.kind === 'sub'): o omp refaz as extensões para cada um; eles não mandam eventos nem
-// perguntam o inbox (o escritório já vê os subagentes pelo arquivo da sessão), mas as ferramentas deles passam pelo
-// modo de decisão, no nome da sessão principal.
+// Subagentes (ctx.agent.kind === 'sub'): o omp refaz as extensões para cada um. Eles só mandam o próprio contexto nas
+// bordas do turno, sem perguntar o inbox (o escritório já vê os subagentes pelo arquivo da sessão). As ferramentas
+// deles passam pelo modo de decisão no nome da sessão principal.
 //
 // Textos que vão ao modelo ou ao terminal do omp são em português fixo: a extensão roda fora do Habblaud, sem o tr().
 import { existsSync, readFileSync } from 'node:fs';
@@ -56,6 +56,7 @@ import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, ASIDE_PROGRESS_MS, clipAnswer, ty
 import { ANSWER_OTHER_MAX, ASK_LABEL_MAX, ASK_MAX_OPTIONS, ASK_MAX_QUESTIONS, ASK_QUESTION_MAX } from '../../shared/ask-limits';
 import { maskSecrets } from '../../shared/activity';
 import type { OmpDeliverAs } from '../../shared/messages';
+import type { ContextUsage } from '../../shared/types';
 
 export const DEFAULT_PORT = 4747;
 /** Quanto esperar o Habblaud responder (qualquer rota). */
@@ -160,6 +161,8 @@ export interface OmpContext {
     getSessionId(): string;
     getSessionFile?(): string | undefined;
     getCwd?(): string;
+    getLeafId?(): string | null;
+    getBranch?(fromId?: string): readonly Rec[];
   };
 }
 
@@ -218,6 +221,92 @@ const SHARED: Deps['shared'] = {};
 // ---------------------------------------------------------------------------------------------
 // Funções puras (testadas em server/test/omp-extension.test.ts)
 // ---------------------------------------------------------------------------------------------
+
+type ContextParts = NonNullable<ContextUsage['parts']>;
+type MessageChars = Omit<ContextParts, 'system'>;
+const MESSAGE_PARTS = ['user', 'assistant', 'thinking', 'tools'] as const;
+
+/** Só mede texto: imagens e detalhes ocultos não compõem a estimativa por categoria. */
+function textLength(content: unknown): number {
+  if (typeof content === 'string') return content.length;
+  let length = 0;
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (block?.type === 'text' && typeof block.text === 'string') length += block.text.length;
+    }
+  }
+  return length;
+}
+
+function contextMessageChars(branch: readonly Rec[]): MessageChars {
+  let start = 0;
+  // O ramo começa na raiz; a última compactação mantém as mensagens a partir de firstKeptEntryId.
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const entry = branch[i];
+    if (entry.type === 'reset_boundary') {
+      start = i + 1;
+      break;
+    }
+    if (entry.type !== 'compaction') continue;
+    start = i + 1;
+    for (let j = i - 1; j >= 0 && branch[j].type !== 'reset_boundary'; j--) {
+      if (branch[j].id !== entry.firstKeptEntryId) continue;
+      start = j;
+      break;
+    }
+    break;
+  }
+  const chars: MessageChars = { user: 0, assistant: 0, thinking: 0, tools: 0 };
+  for (let i = start; i < branch.length; i++) {
+    const entry = branch[i];
+    if (entry.type === 'custom_message') chars.user += textLength(entry.content);
+    if (entry.type !== 'message') continue;
+    const m = entry.message as Rec | undefined;
+    switch (m?.role) {
+      case 'user':
+      case 'developer':
+      case 'custom':
+      case 'hookMessage':
+        chars.user += textLength(m.content);
+        break;
+      case 'assistant':
+        if (m.retryRecovery || !Array.isArray(m.content)) break;
+        for (const block of m.content) {
+          if (block?.type === 'text') chars.assistant += textLength(block.text);
+          if (block?.type === 'thinking') chars.thinking += textLength(block.thinking);
+          if (block?.type === 'toolCall') {
+            chars.tools += textLength(block.name) + (JSON.stringify(block.arguments)?.length ?? 0);
+          }
+        }
+        break;
+      case 'toolResult':
+        chars.tools += textLength(m.content);
+        break;
+      case 'bashExecution':
+      case 'pythonExecution':
+        if (!m.excludeFromContext) chars.tools += textLength(m.command ?? m.code) + textLength(m.output);
+        break;
+    }
+  }
+  return chars;
+}
+
+function estimateContextParts(chars: MessageChars, tokens: number): ContextParts {
+  const parts: ContextParts = { system: 0, user: 0, assistant: 0, thinking: 0, tools: 0 };
+  const total = chars.user + chars.assistant + chars.thinking + chars.tools;
+  const scale = total > 4 * tokens ? tokens / total : 0.25;
+  // O resíduo de uma estimativa escalada vai para a maior categoria, sem partes negativas.
+  let left = tokens;
+  let largest: (typeof MESSAGE_PARTS)[number] = 'user';
+  for (const key of MESSAGE_PARTS) {
+    parts[key] = Math.floor(chars[key] * scale);
+    left -= parts[key];
+    if (chars[key] > chars[largest]) largest = key;
+  }
+  if (scale < 0.25) parts[largest] += left;
+  else parts.system = left; // prompt do sistema, esquemas, instruções e resumo da compactação
+  return parts;
+}
 
 function validPort(n: unknown): number | undefined {
   return typeof n === 'number' && Number.isInteger(n) && n > 0 && n < 65_536 ? n : undefined;
@@ -1125,6 +1214,22 @@ export function create(pi: OmpApi, deps: Deps): void {
     void emit('approval_resolved', id, { toolName: str(e.toolName), toolCallId: str(e.toolCallId), ...(typeof e.approved === 'boolean' ? { approved: e.approved } : {}) });
   });
 
+  function reportSubContext(_event: Rec, ctx: OmpContext): void {
+    try {
+      if (!isSub(ctx)) return;
+      const id = deps.shared.mainSessionId;
+      const sessionFile = ctx.sessionManager.getSessionFile?.();
+      if (!id || !sessionFile) return;
+      const { context } = contextNow(ctx);
+      if (context) void emit('sub_context', id, { sessionFile, context });
+    } catch {
+      // contexto descartado: nenhum erro chega ao omp
+    }
+  }
+  // Bordas do turno declaradas em extensibility/extensions/types.ts (omp 19.2.1).
+  pi.on('turn_start', reportSubContext);
+  pi.on('turn_end', reportSubContext);
+
   pi.on('session_shutdown', async (_event, ctx) => {
     try {
       if (isSub(ctx)) return;
@@ -1297,17 +1402,35 @@ export function create(pi: OmpApi, deps: Deps): void {
     }
   }
 
-  /** Contexto da sessão principal para o evento (`{}` sem leitura: omp antigo ou contexto descartado). */
-  function contextNow(): Pick<OmpEvent, 'context'> {
+  let contextCache: { sessionId: string; leafId: string | null; chars: MessageChars } | undefined;
+
+  /** Contexto da sessão para o evento (`{}` sem leitura: omp antigo ou contexto descartado). */
+  function contextNow(ctx = mainCtx): Pick<OmpEvent, 'context'> {
+    if (!ctx) return {};
+    let context: ContextUsage;
     try {
-      const u = mainCtx?.getContextUsage?.();
-      const tokens = u?.tokens;
-      const window = u?.contextWindow;
-      if (typeof tokens === 'number' && typeof window === 'number' && tokens >= 0 && window > 0) return { context: { tokens: Math.round(tokens), window: Math.round(window) } };
+      const u = ctx.getContextUsage?.();
+      const tokens = Math.round(u?.tokens ?? NaN);
+      const window = Math.round(u?.contextWindow ?? NaN);
+      if (!Number.isSafeInteger(tokens) || tokens < 0 || !Number.isSafeInteger(window) || window <= 0) return {};
+      context = { tokens, window };
     } catch {
-      // contexto descartado
+      return {}; // contexto descartado
     }
-    return {};
+    try {
+      const manager = ctx.sessionManager;
+      if (manager.getLeafId && manager.getBranch) {
+        const sessionId = manager.getSessionId();
+        const leafId = manager.getLeafId();
+        if (contextCache?.sessionId !== sessionId || contextCache.leafId !== leafId) {
+          contextCache = { sessionId, leafId, chars: contextMessageChars(manager.getBranch(leafId ?? undefined)) };
+        }
+        context.parts = estimateContextParts(contextCache.chars, context.tokens);
+      }
+    } catch {
+      // Falha ao ler o ramo: os totais continuam válidos.
+    }
+    return { context };
   }
 
   /**

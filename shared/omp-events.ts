@@ -1,6 +1,7 @@
 // Eventos da extensão do Habblaud no omp (mod/habblaud-omp/habblaud.ts) para POST /api/omp/events. Módulo
 // compartilhado: a extensão monta o corpo com estes tipos e o servidor (server/omp/http.ts) o valida com
 // parseOmpEvent. JavaScript puro de dependências: a extensão roda no Bun do omp, fora do projeto.
+import type { ContextUsage } from './types';
 
 export const OMP_EVENT_KINDS = [
   'session_start',
@@ -12,6 +13,7 @@ export const OMP_EVENT_KINDS = [
   'approval_resolved',
   'heartbeat',
   'session_shutdown',
+  'sub_context',
 ] as const;
 
 export type OmpEventKind = (typeof OMP_EVENT_KINDS)[number];
@@ -32,9 +34,9 @@ export const OMP_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 
 export interface OmpEvent {
   event: OmpEventKind;
-  /** Id da sessão do omp (uuidv7 do cabeçalho do arquivo). */
+  /** Id da sessão do omp (uuidv7 do cabeçalho do arquivo); em sub_context, id do principal. */
   sessionId: string;
-  /** Caminho do arquivo .jsonl da sessão (ausente com --no-session). */
+  /** Caminho do arquivo .jsonl da sessão (ausente com --no-session); em sub_context, arquivo do subagente. */
   sessionFile?: string;
   cwd?: string;
   /** Membro do elenco pedido pela sessão omp. */
@@ -47,8 +49,8 @@ export interface OmpEvent {
   approved?: boolean;
   /** session_start e heartbeat: modelos autenticados do omp (`provedor/id`), para o seletor da gaveta. */
   models?: string[];
-  /** heartbeat e agent_end: contexto em uso (tokens) e janela do modelo, de getContextUsage(). */
-  context?: { tokens: number; window: number };
+  /** heartbeat, agent_end e sub_context: contexto em uso (tokens) e janela do modelo, de getContextUsage(). */
+  context?: ContextUsage;
 }
 
 const ID_MAX = 200;
@@ -63,6 +65,10 @@ function str(v: unknown, max: number): string | undefined {
 
 function isKind(v: unknown): v is OmpEventKind {
   return typeof v === 'string' && (OMP_EVENT_KINDS as readonly string[]).includes(v);
+}
+
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 /** Valida o corpo de POST /api/omp/events; fora do formato = undefined. */
@@ -86,8 +92,19 @@ export function parseOmpEvent(raw: unknown): OmpEvent | undefined {
     if (models.length) out.models = models;
   }
   const c = r.context && typeof r.context === 'object' ? (r.context as Rec) : undefined;
-  if (c && Number.isSafeInteger(c.tokens) && Number.isSafeInteger(c.window) && (c.tokens as number) >= 0 && (c.window as number) > 0) {
-    out.context = { tokens: c.tokens as number, window: c.window as number };
+  if (c && isTokenCount(c.tokens) && isTokenCount(c.window) && c.window > 0) {
+    out.context = { tokens: c.tokens, window: c.window };
+    if (c.parts && typeof c.parts === 'object' && !Array.isArray(c.parts)) {
+      const p = c.parts as Rec;
+      const counts = [p.system, p.user, p.assistant, p.thinking, p.tools];
+      if (counts.every(isTokenCount)) {
+        const [system, user, assistant, thinking, tools] = counts;
+        if (system + user + assistant + thinking + tools === c.tokens) {
+          out.context.parts = { system, user, assistant, thinking, tools };
+        }
+      }
+    }
   }
+  if (r.event === 'sub_context' && (!sessionFile || !out.context)) return undefined;
   return out;
 }

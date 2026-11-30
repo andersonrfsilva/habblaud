@@ -21,6 +21,19 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud (Android, iPad e desktop):** os detalhes da sessão e do subagente mostram a seção «Uso», com tokens de
+  entrada e saída, custo estimado, chamadas de ferramenta, linhas alteradas e subagentes disparados. Mostram também o
+  início, a duração e a branch. O contexto aparece abreviado, por exemplo `120 k / 200 k · 60%`.
+- **omp:** cada subagente informa o próprio contexto em uso. O Zaplaud mostra esse valor nos detalhes do subagente.
+  As sessões do omp abertas antes da atualização passam a informar esse contexto depois de reiniciadas.
+- **Zaplaud (Android, iPad e desktop):** a barra de contexto dos detalhes da sessão e do subagente aparece dividida
+  em cores: Sistema, Prompts, Respostas, Raciocínio e Ferramentas. Uma legenda mostra os tokens de cada parte. A
+  extensão do omp estima essas partes a partir do texto da conversa atual. Sem essa estimativa, a barra fica em uma cor.
+- **Zaplaud (Android, iPad e desktop):** os detalhes de uma sessão encerrada mostram início, fim, duração, modelo,
+  contexto, uso, tarefas, branch e tamanho do transcript. O servidor lê esses dados do transcript pela nova rota
+  `GET /api/sessions/<conta>/<sessão>/summary`.
+- **Zaplaud (Android, iPad e desktop):** retomar uma conversa não pede mais confirmação. Tocar no personagem ou em
+  «Novo» já retoma a conversa na pasta dela.
 - **Zaplaud e terminal web:** comentários públicos do Advisor do omp aparecem em um bloco «Advisor» recolhido.
   Abra o bloco para ler as notas sem misturá-las à resposta do agente.
 - **Zaplaud (Android, iPad e desktop):** as sessões fixadas e favoritas ficam guardadas no servidor e valem em todos

@@ -121,6 +121,9 @@ export interface TranscriptState {
   stats: AgentStats;
   costSeen: boolean;
   model?: string;
+  project?: string;
+  /** Entrada (incluindo cache) da última resposta com uso conhecido. */
+  contextTokens?: number;
   gitBranch?: string;
   permissionMode?: string;
   firstAt?: number;
@@ -384,9 +387,12 @@ class LineParser {
   private usage(msgId: string, u: unknown): void {
     if (!u || typeof u !== 'object') return;
     const r = u as Record<string, unknown>;
-    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-    const tin = n(r.input_tokens) + n(r.cache_read_input_tokens) + n(r.cache_creation_input_tokens);
-    const tout = n(r.output_tokens);
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    const input = n(r.input_tokens);
+    const cacheRead = n(r.cache_read_input_tokens);
+    const cacheWrite = n(r.cache_creation_input_tokens);
+    const tin = (input ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0);
+    const tout = n(r.output_tokens) ?? 0;
     const s = this.s;
     if (s.skipUsage?.has(msgId)) return;
     if (s.firstMsgIds && s.firstMsgIds.size < FIRST_MSG_IDS && !s.usageByMsg.has(msgId)) s.firstMsgIds.add(msgId);
@@ -394,6 +400,7 @@ class LineParser {
     const prev = s.usageByMsg.get(msgId) ?? { tin: 0, tout: 0 };
     const dIn = Math.max(0, tin - prev.tin);
     const dOut = Math.max(0, tout - prev.tout);
+    if (input !== undefined || cacheRead !== undefined || cacheWrite !== undefined) s.contextTokens = Math.max(tin, prev.tin);
     remember(s.usageByMsg, msgId, { tin: Math.max(tin, prev.tin), tout: Math.max(tout, prev.tout) }, 256);
     if (dIn || dOut) {
       s.stats.tokensIn += dIn;
@@ -720,6 +727,7 @@ export function parseLine(state: TranscriptState, raw: string, ctx: ParseContext
   }
   if (!j || typeof j !== 'object' || Array.isArray(j)) return { activities: [], signals: [], changed: false, at: ctx.now };
   const rec = j as Record<string, unknown>;
+  state.project ??= str(rec.cwd)?.trim() || undefined;
   const at = toMs(rec.timestamp);
   if (at !== undefined) {
     if (state.firstAt === undefined || at < state.firstAt) state.firstAt = at;

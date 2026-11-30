@@ -93,7 +93,7 @@ export class OmpHistory implements HistoryProvider {
     try {
       const real = realpathSync(f.path);
       if (!real.startsWith(realpathSync(acc.dir) + sep)) return { status: 404, error: tr('sessão não encontrada') };
-      return { path: real, createParser: createOmpTerminalParser };
+      return { path: real, provider: this.provider, createParser: createOmpTerminalParser };
     } catch {
       return { status: 404, error: tr('sessão não encontrada') };
     }

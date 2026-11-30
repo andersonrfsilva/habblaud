@@ -1,6 +1,11 @@
 package br.com.xlinx.habblaud
 
+import br.com.xlinx.habblaud.data.ContextParts
+import br.com.xlinx.habblaud.data.SessionStats
 import br.com.xlinx.habblaud.data.SessionKey
+import br.com.xlinx.habblaud.data.parseSessionItem
+import br.com.xlinx.habblaud.data.parseSessionSummary
+import br.com.xlinx.habblaud.data.TaskStatus
 import br.com.xlinx.habblaud.data.castOwner
 import br.com.xlinx.habblaud.data.SessionItem
 import br.com.xlinx.habblaud.data.initKeepsSession
@@ -12,6 +17,40 @@ import kotlinx.serialization.json.jsonObject
 import kotlin.test.*
 
 class SessionIdentityTest {
+    @Test fun closedSummaryDecodesMetadataUsageContextAndTasks() {
+        val summary = parseSessionSummary("""
+            {
+              "title":"Fix query", "project":"/work/app", "firstAt":1000, "lastAt":62000,
+              "size":16252928, "model":"gpt", "thinking":"high", "gitBranch":"main",
+              "stats":{"toolCalls":5,"tokensIn":1234,"tokensOut":42,"costUSD":0.25,"linesAdded":8,"linesRemoved":2,"subagents":1},
+              "context":{"tokens":1024},
+              "tasks":[{"id":"t1","title":"Fix query","status":"in_progress","activeForm":"Fixing query","phase":"Code"}]
+            }
+        """.trimIndent())
+        assertEquals("Fix query", summary.title)
+        assertEquals("/work/app", summary.project)
+        assertEquals(1_000L, summary.firstAt)
+        assertEquals(62_000L, summary.lastAt)
+        assertEquals(16_252_928L, summary.size)
+        assertEquals("gpt", summary.model)
+        assertEquals("high", summary.thinking)
+        assertEquals("main", summary.gitBranch)
+        assertEquals(SessionStats(tokensIn = 1234, tokensOut = 42, costUSD = 0.25, toolCalls = 5, linesAdded = 8, linesRemoved = 2, subagents = 1), summary.stats)
+        assertEquals(1_024L, summary.contextTokens)
+        assertNull(summary.contextWindow)
+        assertEquals(TaskStatus.IN_PROGRESS, summary.tasks.single().status)
+        assertEquals("Fixing query", summary.tasks.single().displayTitle)
+        assertEquals("Code", summary.tasks.single().phase)
+    }
+
+    @Test fun recentSessionKeepsStartEndAndSizeWithoutSummary() {
+        val recent = wireJson.parseToJsonElement("""{"account":"ac","sessionId":"session","firstAt":1000,"lastAt":62000,"size":0}""").jsonObject
+        val item = assertNotNull(parseSessionItem(recent, "https://example.test", null, serverTime = 50000))
+        assertEquals(1_000L, item.startedAt)
+        assertEquals(62_000L, item.lastAt)
+        assertEquals(0L, item.transcriptSize)
+    }
+
     @Test fun serializationPreservesSeparatorsAndOrigin() {
         val key = SessionKey("https://example.test:443", "omp", "a:b/\"", "c:d")
         assertEquals(key, SessionKey.deserialize(key.serialize()))
@@ -75,17 +114,45 @@ class SessionIdentityTest {
         assertEquals("Usando advise", subs["m"]?.first()?.activity)
         assertEquals(listOf("Eva"), subs["x"]?.map { it.name })
     }
+    @Test fun mainAgentRecordKeepsUsageAndSessionMetadata() {
+        val record = wireJson.parseToJsonElement("""{
+            "id":"main","kind":"main","account":"a","sessionId":"s","startedAt":900,"gitBranch":"main",
+            "stats":{"tokensIn":1234,"tokensOut":0,"costUSD":1.23,"toolCalls":2,"linesRemoved":3,"subagents":1}
+        }""").jsonObject
+        val session = assertNotNull(parseSessionItem(record, "https://example.test", null, serverTime = 0))
+        assertEquals(SessionStats(tokensIn = 1234, tokensOut = 0, costUSD = 1.23, toolCalls = 2, linesRemoved = 3, subagents = 1), session.stats)
+        assertEquals(900L, session.startedAt)
+        assertEquals("main", session.gitBranch)
+    }
+
+    @Test fun mainContextPartsAreOptionalAndMustMatchTokens() {
+        fun parse(context: String): SessionItem {
+            val record = wireJson.parseToJsonElement("""{"account":"a","sessionId":"s","context":$context}""").jsonObject
+            return assertNotNull(parseSessionItem(record, "https://example.test", null, serverTime = 0))
+        }
+        val parts = """{"system":6,"user":2,"assistant":0,"thinking":1,"tools":3}"""
+        assertEquals(ContextParts(6, 2, 0, 1, 3), parse("""{"tokens":12,"window":20,"parts":$parts}""").contextParts)
+        val older = parse("""{"tokens":12,"window":20}""")
+        assertEquals(12L, older.contextTokens)
+        assertEquals(20L, older.contextWindow)
+        assertNull(older.contextParts)
+        assertNull(parse("""{"tokens":13,"window":20,"parts":$parts}""").contextParts)
+    }
+
     @Test fun subagentDetailsKeepSnapshotMetadataAndRealSessionIdentity() {
         val agents = wireJson.parseToJsonElement("""{"agents":[
             {"id":"child","kind":"sub","parentId":"main","name":"Ada","status":"working","role":"Explore",
              "title":"Find callers","sessionId":"actual-child-session","statusSince":1000,"lastEventAt":2000,
-             "model":"provider/child-model","thinking":"high","context":{"tokens":1234,"window":20000}},
+             "model":"provider/child-model","thinking":"high","context":{"tokens":1234,"window":20000,
+                 "parts":{"system":1000,"user":100,"assistant":34,"thinking":0,"tools":100}},
+             "startedAt":900,"gitBranch":"child","stats":{"tokensIn":1200,"linesAdded":12}},
             {"id":"empty","kind":"sub","parentId":"main","name":"Bob","status":"working"}
         ]}""").jsonObject.objects("agents")
         val subs = br.com.xlinx.habblaud.data.activeSubagents(agents).getValue("main")
         val key = SessionKey("https://example.test", "omp", "account", "parent-session")
         val parent = SessionItem(key, "main", "Parent", "/project", "working", null,
-            model = "parent-model", contextTokens = 9999, contextWindow = 10000)
+            model = "parent-model", contextTokens = 9999, contextWindow = 10000, contextParts = ContextParts(9999, 0, 0, 0, 0),
+            stats = SessionStats(tokensIn = 9999), startedAt = 100, gitBranch = "parent")
         val child = br.com.xlinx.habblaud.data.subSession(parent, subs.first())
         assertEquals("Explore", child.role)
         assertEquals("Find callers", child.task)
@@ -93,14 +160,22 @@ class SessionIdentityTest {
         assertEquals("high", child.thinking)
         assertEquals(1234L, child.contextTokens)
         assertEquals(20000L, child.contextWindow)
+        assertEquals(ContextParts(1000, 100, 34, 0, 100), child.contextParts)
         assertEquals(1000L, child.statusSince)
         assertEquals(2000L, child.lastAt)
+        assertEquals(SessionStats(tokensIn = 1200, linesAdded = 12), child.stats)
+        assertEquals(900L, child.startedAt)
+        assertEquals("child", child.gitBranch)
         assertEquals(key, child.parentKey)
         assertEquals("actual-child-session", child.serverSessionId)
         assertNotEquals(child.key.sessionId, child.serverSessionId)
         val empty = br.com.xlinx.habblaud.data.subSession(parent, subs.last())
         assertNull(empty.model)
         assertNull(empty.contextTokens)
+        assertNull(empty.contextParts)
         assertNull(empty.serverSessionId)
+        assertNull(empty.stats)
+        assertNull(empty.startedAt)
+        assertNull(empty.gitBranch)
     }
 }

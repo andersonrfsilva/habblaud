@@ -41,7 +41,7 @@ import { detectOmpAccounts, OMP_SESSIONS_DIR } from './accounts';
 import { LivenessCache, OmpIndex, readOmpHead, statFile, subagentsOf, type OmpFile } from './files';
 import type { OmpLive } from './live';
 import { createOmpTerminalParser } from './terminal';
-import { createOmpState, describeOmpTool, describeOmpWait, parseOmpLine, projectDir, type OmpLineResult, type OmpState } from './parser';
+import { createOmpState, describeOmpTool, describeOmpWait, parseOmpLine, projectDir, shortModel, type OmpLineResult, type OmpState } from './parser';
 import { ompBinFrom, runOmpUsage, type RunOmpUsage } from './bin';
 import { ompProviderOf, parseOmpProviders, parseOmpUsage } from './usage';
 import type { OmpHead } from './parser';
@@ -142,13 +142,8 @@ interface Tracker {
   watcher?: FSWatcher;
   /** Modelos informados pela extensão no session_start. */
   models?: string[];
-  /** Contexto em uso e janela do modelo (extensão: batimento e agent_end). */
-  context?: { tokens: number; window: number };
-}
-
-/** `anthropic/claude-sonnet-5-5` → `claude-sonnet-5-5`. */
-function shortModel(model: string | undefined): string | undefined {
-  return model?.replace(/^[^/]+\//, '').replace(/:[A-Za-z]+$/, '');
+  /** Contexto em uso e janela do modelo (extensão: batimento, agent_end ou sub_context). */
+  context?: OmpEvent['context'];
 }
 
 export class OmpSource implements AgentSource, OmpLive {
@@ -726,15 +721,28 @@ export class OmpSource implements AgentSource, OmpLive {
   private accountOf(ev: OmpEvent, sessionId: string): OmpAccount | undefined {
     const file = ev.sessionFile;
     if (file) {
-      const norm = (p: string) => p.replaceAll('\\', '/').toLowerCase();
-      const f = norm(file);
-      const byPath = this.accs.find((a) => f.startsWith(`${norm(join(a.dir, OMP_SESSIONS_DIR))}/`));
+      const f = normalizeSessionPath(file);
+      const byPath = this.accs.find((a) => f.startsWith(`${normalizeSessionPath(join(a.dir, OMP_SESSIONS_DIR))}/`));
       if (byPath) return byPath;
     }
     return this.accs.find((a) => a.index.find(sessionId)) ?? this.accs[0];
   }
 
   private event(ev: OmpEvent): boolean {
+    if (ev.event === 'sub_context') {
+      if (!ev.sessionFile || !ev.context) return false;
+      const sessionId = ev.sessionId.toLowerCase();
+      const file = normalizeSessionPath(ev.sessionFile);
+      for (const sub of this.trackers.values()) {
+        if (sub.kind !== 'sub' || sub.sessionId !== sessionId || !sub.path || normalizeSessionPath(sub.path) !== file) continue;
+        if (JSON.stringify(ev.context) !== JSON.stringify(sub.context)) {
+          sub.context = ev.context;
+          this.applySummary(sub);
+        }
+        return true;
+      }
+      return false;
+    }
     const now = this.now();
     const sessionId = ev.sessionId.toLowerCase();
     const key = mainKey(sessionId);
@@ -763,7 +771,7 @@ export class OmpSource implements AgentSource, OmpLive {
       t.cast = ev.cast;
       if (t.inOffice) this.opts.office.requestCast(t.key, ev.cast);
     }
-    const ctxChanged = !!ev.context && (ev.context.tokens !== t.context?.tokens || ev.context.window !== t.context?.window);
+    const ctxChanged = !!ev.context && JSON.stringify(ev.context) !== JSON.stringify(t.context);
     if (ctxChanged) t.context = ev.context;
     if ((ev.models && JSON.stringify(ev.models) !== JSON.stringify(t.models)) || ctxChanged) {
       if (ev.models) t.models = ev.models;
@@ -848,6 +856,10 @@ export class OmpSource implements AgentSource, OmpLive {
     const { desc, tool } = name === 'wait' ? { desc: describeOmpWait(t.state.jobs), tool: 'wait' } : describeOmpTool(name, {});
     this.opts.office.addActivity(t.key, toActivity(id, now, desc, tool), true, { feed: true });
   }
+}
+
+function normalizeSessionPath(path: string): string {
+  return path.replaceAll('\\', '/').toLowerCase();
 }
 
 function mainKey(sessionId: string): string {

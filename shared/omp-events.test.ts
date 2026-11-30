@@ -26,4 +26,35 @@ describe('parseOmpEvent: context', () => {
       expect(parseOmpEvent({ ...base, event: 'heartbeat', context })?.context, JSON.stringify(context)).toBeUndefined();
     }
   });
+
+  it('aceita partes inteiras com soma exata; partes inválidas não descartam os totais', () => {
+    const context = { tokens: 10, window: 100 };
+    const parts = { system: 4, user: 2, assistant: 1, thinking: 0, tools: 3 };
+    const event = { ...base, event: 'heartbeat' };
+    expect(parseOmpEvent({ ...event, context: { ...context, parts } })?.context).toEqual({ ...context, parts });
+    for (const invalid of [
+      { ...parts, system: 5 },
+      { ...parts, thinking: undefined },
+      { ...parts, system: 5, thinking: -1 },
+      { ...parts, system: 3.5, thinking: 0.5 },
+      { ...parts, system: Number.MAX_SAFE_INTEGER + 1 },
+    ]) {
+      expect(parseOmpEvent({ ...event, context: { ...context, parts: invalid } })?.context).toEqual(context);
+    }
+  });
+});
+
+describe('parseOmpEvent: sub_context', () => {
+  const event = { ...base, event: 'sub_context', sessionFile: '/s/Sub.jsonl', context: { tokens: 0, window: 200_000 } };
+
+  it('aceita o id do principal, o arquivo do subagente e o contexto', () => {
+    expect(parseOmpEvent(event)).toEqual(event);
+  });
+
+  it('rejeita caminho ou contexto ausente ou fora dos limites', () => {
+    expect(parseOmpEvent({ ...event, sessionFile: undefined })).toBeUndefined();
+    expect(parseOmpEvent({ ...event, sessionFile: 'x'.repeat(4_097) })).toBeUndefined();
+    expect(parseOmpEvent({ ...event, context: undefined })).toBeUndefined();
+    expect(parseOmpEvent({ ...event, context: { tokens: Number.MAX_SAFE_INTEGER + 1, window: 200_000 } })).toBeUndefined();
+  });
 });

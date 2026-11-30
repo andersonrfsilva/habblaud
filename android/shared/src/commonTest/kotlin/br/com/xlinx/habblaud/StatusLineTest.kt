@@ -1,9 +1,12 @@
 package br.com.xlinx.habblaud
 
+import br.com.xlinx.habblaud.data.SessionStats
 import br.com.xlinx.habblaud.data.localTime
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 class StatusLineTest {
     @Test fun stopwatchCountsSecondsMinutesAndHours() {
@@ -11,6 +14,29 @@ class StatusLineTest {
         assertEquals("0:07", stopwatch(7_999))
         assertEquals("12:31", stopwatch(751_000))
         assertEquals("1:02:10", stopwatch(3_730_000))
+    }
+
+    @Test fun usageFormatsTokensAndCost() {
+        assertEquals("999", compactTokens(999))
+        assertEquals("1 k", compactTokens(1_000))
+        assertEquals("120,1 k", compactTokens(120_050))
+        assertEquals("1,3 M", compactTokens(1_250_000))
+        assertEquals("1,23", usageCostDecimal(1.234))
+        assertEquals("0,05", usageCostDecimal(0.049))
+    }
+
+    @Test fun transcriptSizeFormatsBytesAndRoundedBinaryUnits() {
+        assertEquals("0 B", compactBytes(0))
+        assertEquals("1023 B", compactBytes(1023))
+        assertEquals("1 KB", compactBytes(1024))
+        assertEquals("15,5 MB", compactBytes(16_252_928))
+    }
+
+    @Test fun usageNeedsAtLeastOneNonzeroVisibleStat() {
+        assertFalse(SessionStats(tokensIn = 0, costUSD = 0.0, linesAdded = 0).hasUsage(includeSubagents = true))
+        assertTrue(SessionStats(linesRemoved = 1).hasUsage(includeSubagents = false))
+        assertTrue(SessionStats(subagents = 1).hasUsage(includeSubagents = true))
+        assertFalse(SessionStats(subagents = 1).hasUsage(includeSubagents = false))
     }
 
     @Test fun activityLosesTrailingEllipsisAndBlankFallsBack() {

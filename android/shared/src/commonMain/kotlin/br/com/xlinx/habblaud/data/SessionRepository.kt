@@ -1,8 +1,10 @@
 package br.com.xlinx.habblaud.data
 
+import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Personagem dono de uma sessão omp encerrada: o único membro do elenco cujo `last` aponta para ela. */
 internal fun castOwner(cast: List<JsonObject>, key: SessionKey): JsonObject? = cast.filter { member ->
@@ -22,6 +24,44 @@ internal fun liveOrClosed(item: SessionItem): SessionItem =
 internal fun recentIsStale(before: Collection<SessionItem>, now: Collection<SessionItem>, recent: Collection<SessionItem>): Boolean =
     before.any { previous -> now.none { it.key == previous.key } && recent.none { it.key == previous.key } }
 
+private fun parseStats(agent: JsonObject): SessionStats? {
+    val stats = agent["stats"] as? JsonObject ?: return null
+    fun count(name: String): Long? = stats.string(name)?.toLongOrNull()?.takeIf { it >= 0 }
+    return SessionStats(
+        tokensIn = count("tokensIn"),
+        tokensOut = count("tokensOut"),
+        costUSD = stats.string("costUSD")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 },
+        toolCalls = count("toolCalls"),
+        linesAdded = count("linesAdded"),
+        linesRemoved = count("linesRemoved"),
+        subagents = count("subagents"),
+    )
+}
+
+private fun JsonObject.startedAt(serverTime: Long): Long? =
+    string("startedAt")?.toLongOrNull()?.takeIf { it > 0 }?.let { localTime(it, serverTime) }
+
+private fun JsonObject?.contextTokens(): Long? = this?.string("tokens")?.toLongOrNull()?.takeIf { it >= 0 }
+private fun JsonObject?.contextWindow(): Long? = this?.string("window")?.toLongOrNull()?.takeIf { it > 0 }
+
+private fun JsonObject.parseContextParts(tokens: Long?): ContextParts? {
+    val parts = this["parts"] as? JsonObject ?: return null
+    var remaining = tokens ?: return null
+    fun count(name: String, maximum: Long): Long? =
+        (parts[name] as? JsonPrimitive)?.longOrNull?.takeIf { it in 0..maximum }
+    val system = count("system", remaining) ?: return null
+    remaining -= system
+    val user = count("user", remaining) ?: return null
+    remaining -= user
+    val assistant = count("assistant", remaining) ?: return null
+    remaining -= assistant
+    val thinking = count("thinking", remaining) ?: return null
+    remaining -= thinking
+    val tools = count("tools", remaining) ?: return null
+    if (tools != remaining) return null
+    return ContextParts(system, user, assistant, thinking, tools)
+}
+
 /** Subagentes e advisors trabalhando agora, por agente principal; quem terminou ou parou não entra. */
 internal fun activeSubagents(agents: List<JsonObject>, serverTime: Long = 0): Map<String, List<SubAgent>> = agents
     .filter { it.string("kind") == "sub" && it.string("status") == "working" }
@@ -30,12 +70,15 @@ internal fun activeSubagents(agents: List<JsonObject>, serverTime: Long = 0): Ma
         val id = o.string("id") ?: return@mapNotNull null
         val activity = (o["activity"] as? JsonObject)?.let { it.string("summary") ?: it.string("text") }
         val context = o["context"] as? JsonObject
+        val contextTokens = context.contextTokens()
         parent to SubAgent(id, o.string("name") ?: id, parseAvatar(o), o.string("role") == "__advisor", activity,
             role = o.string("role"), task = o.string("title"), status = o.string("status"),
             statusSince = o.string("statusSince")?.toLongOrNull()?.takeIf { it > 0 }?.let { localTime(it, serverTime) },
             lastAt = o.string("lastEventAt")?.toLongOrNull(), model = o.string("model"), thinking = o.string("thinking"),
-            contextTokens = context?.string("tokens")?.toLongOrNull()?.takeIf { it >= 0 },
-            contextWindow = context?.string("window")?.toLongOrNull()?.takeIf { it > 0 }, sessionId = o.string("sessionId"))
+            contextTokens = contextTokens,
+            contextWindow = context.contextWindow(), sessionId = o.string("sessionId"),
+            stats = parseStats(o), startedAt = o.startedAt(serverTime), gitBranch = o.string("gitBranch"),
+            contextParts = context?.parseContextParts(contextTokens))
     }
     .groupBy({ it.first }, { it.second })
 
@@ -82,7 +125,7 @@ class SessionRepository(private val api: HabblaudApi) {
                 null
             }
         } else null
-        recent = response?.objects("sessions").orEmpty().mapNotNull { item(it, null) }
+        recent = response?.objects("sessions").orEmpty().mapNotNull { parseSessionItem(it, api.origin, null, serverTime) }
         recentWindow = response?.let { root ->
             RecentWindow(step, root.string("days")?.toIntOrNull() ?: 7, root.string("maxStep")?.toIntOrNull() ?: 1)
         }
@@ -98,7 +141,8 @@ class SessionRepository(private val api: HabblaudApi) {
         val agents = root.objects("agents")
         val subs = activeSubagents(agents, serverTime)
         val next = agents.filter { it.string("kind") == "main" && it.string("parentId") == null }.mapNotNull { agent ->
-            item(agent, rooms[agent.string("roomId")])?.let { it.copy(subagents = it.agentId?.let(subs::get).orEmpty()) }?.let(::liveOrClosed)
+            parseSessionItem(agent, api.origin, rooms[agent.string("roomId")], serverTime)
+                ?.let { it.copy(subagents = it.agentId?.let(subs::get).orEmpty()) }?.let(::liveOrClosed)
         }
         if (recentIsStale(open, next, recent)) recentStale = true
         open = next
@@ -108,30 +152,80 @@ class SessionRepository(private val api: HabblaudApi) {
     fun sessions(): List<SessionItem> {
         val live = open.associateBy { it.key }
         val historical = recent.associateBy { it.key }
-        return open.map { item -> item.copy(project = item.project ?: historical[item.key]?.project, lastAt = item.lastAt ?: historical[item.key]?.lastAt, title = if (item.title == item.characterName) historical[item.key]?.title ?: item.title else item.title) } + recent.filterNot { live.containsKey(it.key) }.map { item ->
+        return open.map { item ->
+            val previous = historical[item.key]
+            val closed = item.agentId == null
+            item.copy(
+                project = item.project ?: previous?.project,
+                lastAt = if (closed) previous?.lastAt ?: item.lastAt else item.lastAt ?: previous?.lastAt,
+                title = if (item.title == item.characterName) previous?.title ?: item.title else item.title,
+                startedAt = if (closed) previous?.startedAt ?: item.startedAt else item.startedAt,
+                transcriptSize = if (closed) previous?.transcriptSize ?: item.transcriptSize else item.transcriptSize,
+            )
+        } + recent.filterNot { live.containsKey(it.key) }.map { item ->
             val match = castOwner(cast, item.key)
             item.copy(agentId = null, avatar = match?.let(::parseAvatar), cast = match?.string("id"), characterName = match?.string("name"))
         }
     }
+}
 
-    private fun item(o: JsonObject, project: String?): SessionItem? {
-        val account = o.string("account") ?: return null
-        val id = o.string("sessionId") ?: return null
-        val key = SessionKey(api.origin, o.string("provider") ?: "claude", account, id)
-        val agent = o.string("id") ?: o.string("agentId")
-        val activity = (o["activity"] as? JsonObject)?.let { it.string("summary") ?: it.string("text") ?: it.string("description") }
-        val permission = o["permission"] as? JsonObject
-        val context = o["context"] as? JsonObject
-        return SessionItem(key, agent, o.string("title") ?: o.string("name") ?: id, project ?: o.string("project"), o.string("status"), activity, permission != null, o.string("name"), o.flag("canMessage"), permission?.string("id"), (o.string("lastEventAt") ?: o.string("lastAt"))?.toLongOrNull(), parseAvatar(o), o.string("cast"), o.flag("castOpened"), permission?.objects("questions")?.isNotEmpty() == true, o.string("name")?.takeIf { o.string("kind") == "main" },
-            contextTokens = context?.string("tokens")?.toLongOrNull()?.takeIf { it >= 0 }, contextWindow = context?.string("window")?.toLongOrNull()?.takeIf { it > 0 },
-            model = o.string("model"), thinking = o.string("thinking"),
-            models = (o["models"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty(),
-            replies = (o["replies"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull }.orEmpty(),
-            roomId = o.string("roomId"),
-            statusSince = o.string("statusSince")?.toLongOrNull()?.takeIf { it > 0 }?.let { localTime(it, serverTime) },
-            role = o.string("role"), tasks = parseAgentTasks(o["tasks"]))
-    }
+internal data class SessionSummary(
+    val title: String?,
+    val project: String?,
+    val firstAt: Long?,
+    val lastAt: Long?,
+    val size: Long?,
+    val model: String?,
+    val thinking: String?,
+    val gitBranch: String?,
+    val stats: SessionStats?,
+    val contextTokens: Long?,
+    val contextWindow: Long?,
+    val tasks: List<AgentTask>,
+)
 
+internal suspend fun HabblaudApi.sessionSummary(key: SessionKey): SessionSummary =
+    parseSessionSummary(request("/api/sessions/${key.account.encodeURLPathPart()}/${key.sessionId.encodeURLPathPart()}/summary"))
+
+internal fun parseSessionSummary(body: String): SessionSummary {
+    val o = wireJson.parseToJsonElement(body).jsonObject
+    val context = o["context"] as? JsonObject
+    return SessionSummary(
+        title = o.string("title")?.takeIf { it.isNotBlank() },
+        project = o.string("project")?.takeIf { it.isNotBlank() },
+        firstAt = o.string("firstAt")?.toLongOrNull()?.takeIf { it > 0 },
+        lastAt = o.string("lastAt")?.toLongOrNull()?.takeIf { it > 0 },
+        size = o.string("size")?.toLongOrNull()?.takeIf { it >= 0 },
+        model = o.string("model")?.takeIf { it.isNotBlank() },
+        thinking = o.string("thinking")?.takeIf { it.isNotBlank() },
+        gitBranch = o.string("gitBranch")?.takeIf { it.isNotBlank() },
+        stats = parseStats(o),
+        contextTokens = context.contextTokens(),
+        contextWindow = context.contextWindow(),
+        tasks = parseAgentTasks(o["tasks"]),
+    )
+}
+
+internal fun parseSessionItem(o: JsonObject, origin: String, project: String?, serverTime: Long): SessionItem? {
+    val account = o.string("account") ?: return null
+    val id = o.string("sessionId") ?: return null
+    val key = SessionKey(origin, o.string("provider") ?: "claude", account, id)
+    val agent = o.string("id") ?: o.string("agentId")
+    val activity = (o["activity"] as? JsonObject)?.let { it.string("summary") ?: it.string("text") ?: it.string("description") }
+    val permission = o["permission"] as? JsonObject
+    val context = o["context"] as? JsonObject
+    val contextTokens = context.contextTokens()
+    return SessionItem(key, agent, o.string("title") ?: o.string("name") ?: id, project ?: o.string("project"), o.string("status"), activity, permission != null, o.string("name"), o.flag("canMessage"), permission?.string("id"), (o.string("lastEventAt") ?: o.string("lastAt"))?.toLongOrNull(), parseAvatar(o), o.string("cast"), o.flag("castOpened"), permission?.objects("questions")?.isNotEmpty() == true, o.string("name")?.takeIf { o.string("kind") == "main" },
+        contextTokens = contextTokens, contextWindow = context.contextWindow(),
+        model = o.string("model"), thinking = o.string("thinking"),
+        models = (o["models"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty(),
+        replies = (o["replies"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull }.orEmpty(),
+        roomId = o.string("roomId"),
+        statusSince = o.string("statusSince")?.toLongOrNull()?.takeIf { it > 0 }?.let { localTime(it, serverTime) },
+        role = o.string("role"), tasks = parseAgentTasks(o["tasks"]),
+        stats = parseStats(o), startedAt = o.startedAt(serverTime) ?: o.string("firstAt")?.toLongOrNull()?.takeIf { it > 0 },
+        gitBranch = o.string("gitBranch"), contextParts = context?.parseContextParts(contextTokens),
+        transcriptSize = o.string("size")?.toLongOrNull()?.takeIf { it >= 0 })
 }
 
 /**

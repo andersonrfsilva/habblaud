@@ -259,11 +259,11 @@ export async function readSessionMeta(path: string, size: number): Promise<Sessi
     const state = createTranscriptState();
     const ctx = { idPrefix: '', now: 0, activities: false };
     for (const line of head) parseLine(state, line, ctx);
+    const project = state.project;
     if (tail !== head) for (const line of tail) parseLine(state, line, ctx);
     const meta: SessionMeta = {};
     if (state.firstAt !== undefined) meta.firstAt = state.firstAt;
     if (state.lastAt !== undefined) meta.lastAt = state.lastAt;
-    const project = projectOf(head);
     if (project) meta.project = project;
 
     // Como no watcher: o /rename do transcript vale mais; o custom-title.json da sessão cobre o que o fim não trouxe.
@@ -290,20 +290,6 @@ function splitLines(text: string, dropFirst: boolean, dropLast: boolean): string
   if (dropFirst) lines.shift();
   if (dropLast) lines.pop();
   return lines.map((l) => l.replace(/\r$/, '')).filter((l) => l.trim());
-}
-
-/** O `cwd` da primeira linha que o traz (as linhas de conversa trazem o diretório do projeto). */
-function projectOf(lines: readonly string[]): string | undefined {
-  for (const line of lines) {
-    if (!line.includes('"cwd"')) continue;
-    try {
-      const cwd = (JSON.parse(line) as { cwd?: unknown }).cwd;
-      if (typeof cwd === 'string' && cwd.trim()) return cwd.trim();
-    } catch {
-      // linha inválida: tenta a próxima
-    }
-  }
-  return undefined;
 }
 
 /** Sem nenhum título no transcript: o primeiro prompt (já limpo e com segredos mascarados pelo parser do terminal). */

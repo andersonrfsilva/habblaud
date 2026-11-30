@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { readSessionSummary } from '../session-summary';
 import { ZeroClawConnector } from './connector';
 import { ZeroClawMirror } from './mirror';
 import { ZeroClawHistory } from './history';
@@ -36,6 +37,9 @@ describe('histórico ZeroClaw', () => {
     expect(list[0].project).toBeUndefined();
     const path = s.mirror.pathOf(SID);
     const before = readFileSync(path, 'utf8');
+    const resolved = s.history.resolve('final-account~2', SID);
+    if ('error' in resolved) throw new Error(resolved.error);
+    expect(await readSessionSummary(resolved)).toMatchObject({ title: 'pergunta', size: Buffer.byteLength(before) });
     s.gateway.messages.set(SID, [{ role: 'assistant', content: 'não reimportar' }]);
     await s.history.list();
     expect(readFileSync(path, 'utf8')).toBe(before);

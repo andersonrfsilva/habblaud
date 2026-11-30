@@ -84,7 +84,7 @@ export class ZeroClawHistory implements HistoryProvider {
     try {
       const root = realpathSync(this.opts.mirror.root + '/sessions');
       const path = realpathSync(this.opts.mirror.pathOf(sessionId));
-      if (path.startsWith(root + sep) && statSync(path).isFile()) return { path, createParser: createTerminalParser };
+      if (path.startsWith(root + sep) && statSync(path).isFile()) return { path, provider: this.provider, createParser: createTerminalParser };
     } catch { /* A missing mirror is not fetched by synchronous resolve. */ }
     return { status: 404, error: 'sessão não encontrada' };
   }

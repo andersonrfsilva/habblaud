@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
@@ -57,12 +58,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -105,6 +108,7 @@ import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -115,6 +119,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 val notificationSession = MutableStateFlow<SessionKey?>(null)
 val pendingNotificationList = MutableStateFlow(false)
@@ -1558,13 +1563,60 @@ internal fun recoveredErrors(entries: List<TerminalEntry>): Set<String> {
     return recovered
 }
 
-/** Informações da sessão principal ou subagente, usando somente os campos disponíveis no snapshot. */
+internal fun compactTokens(tokens: Long): String {
+    if (tokens < 1_000) return tokens.toString()
+    val divisor = if (tokens < 1_000_000) 100 else 100_000
+    val tenths = tokens / divisor + if (tokens % divisor >= divisor / 2) 1 else 0
+    val decimal = tenths % 10
+    val suffix = if (divisor == 100) "k" else "M"
+    return if (decimal == 0L) "${tenths / 10} $suffix" else "${tenths / 10},$decimal $suffix"
+}
+
+internal fun compactBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val units = "KMGTPE"
+    var value = bytes / 1024.0
+    var unit = 0
+    while (value >= 1024 && unit < units.lastIndex) {
+        value /= 1024
+        unit++
+    }
+    val tenths = (value * 10).roundToInt()
+    val decimal = tenths % 10
+    return if (decimal == 0) "${tenths / 10} ${units[unit]}B" else "${tenths / 10},$decimal ${units[unit]}B"
+}
+
+internal fun usageCostDecimal(usd: Double): String {
+    val cents = (usd * 100).roundToLong()
+    return "${cents / 100},${(cents % 100).toString().padStart(2, '0')}"
+}
+
+/** Informações da sessão: snapshot ao vivo ou histórico enriquecido pelo resumo do transcript. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: List<TerminalEntry>, truncated: Boolean, onParent: (SessionKey) -> Unit, onClose: () -> Unit) {
+    val closed = session.agentId == null
+    var summary by remember(api, session.key, closed) { mutableStateOf<SessionSummary?>(null) }
+    if (closed) LaunchedEffect(api, session.key) {
+        try {
+            summary = api.sessionSummary(session.key)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+        }
+    }
+    val details = summary
+    val title = details?.title ?: session.title
+    val project = details?.project ?: session.project
+    val startedAt = details?.firstAt ?: session.startedAt
+    val lastAt = details?.lastAt ?: session.lastAt
+    val model = details?.model ?: session.model
+    val thinking = details?.thinking ?: session.thinking
+    val contextTokens = details?.contextTokens ?: session.contextTokens
+    val contextWindow = details?.contextWindow ?: session.contextWindow
+    val gitBranch = details?.gitBranch ?: session.gitBranch
     val owner = LocalLifecycleOwner.current
     var now by remember { mutableLongStateOf(uiNowMillis()) }
-    LaunchedEffect(owner) {
+    if (!closed) LaunchedEffect(owner) {
         owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 now = uiNowMillis()
@@ -1576,10 +1628,10 @@ private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: Li
         Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 CharacterAvatar(api, session, 72.dp)
-                Text(session.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val subtitle = listOfNotNull(session.characterName?.takeIf { it != session.title }, session.project?.substringAfterLast('/')).joinToString(" · ")
+                Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val subtitle = listOfNotNull(session.characterName?.takeIf { it != title }, project?.substringAfterLast('/')).joinToString(" · ")
                 if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val state = if (session.agentId == null) stringResource(Res.string.info_closed) else statusLabel(session.status) ?: stringResource(Res.string.info_open)
+                val state = if (closed) stringResource(Res.string.info_closed) else statusLabel(session.status) ?: stringResource(Res.string.info_open)
                 Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
                     Text(state, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                 }
@@ -1587,25 +1639,56 @@ private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: Li
             InfoSection(Res.string.info_status_section) {
                 session.role?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.info_role, it) }
                 session.task?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.info_task, it) }
-                val state = if (session.agentId == null) stringResource(Res.string.info_closed) else statusLabel(session.status) ?: session.status
+                val state = if (closed) stringResource(Res.string.info_closed) else statusLabel(session.status) ?: session.status
                 state?.let { InfoLine(Res.string.info_status, it) }
-                session.statusSince?.let { InfoLine(Res.string.info_elapsed, stopwatch((now - it).coerceAtLeast(0))) }
+                if (!closed) session.statusSince?.let { InfoLine(Res.string.info_elapsed, stopwatch((now - it).coerceAtLeast(0))) }
+                startedAt?.let { InfoLine(Res.string.info_started, remember(it) { platformDeadline(it) }) }
+                val endedAt = lastAt.takeIf { closed }
+                endedAt?.let { InfoLine(Res.string.info_ended, remember(it) { platformDeadline(it) }) }
+                val durationEnd = if (closed) endedAt else now
+                if (startedAt != null && durationEnd != null) {
+                    InfoLine(Res.string.info_duration, stopwatch((durationEnd - startedAt).coerceAtLeast(0)))
+                }
                 session.activity?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.info_activity, it) }
-                session.lastAt?.let { InfoLine(Res.string.info_last_activity, relativeTime(it)) }
+                if (!closed) lastAt?.let { InfoLine(Res.string.info_last_activity, relativeTime(it)) }
                 InfoLine(Res.string.info_loaded, stringResource(Res.string.info_loaded_value, entries.count { it.kind == "user" }, entries.count { it.kind == "assistant" }) + if (truncated) " · " + stringResource(Res.string.info_partial) else "")
             }
-            if (!session.model.isNullOrBlank() || !session.thinking.isNullOrBlank()) InfoSection(Res.string.info_model_section) {
-                session.model?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.model_menu, it) }
-                session.thinking?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.thinking_menu, thinkingLabel(it)) }
+            if (!model.isNullOrBlank() || !thinking.isNullOrBlank()) InfoSection(Res.string.info_model_section) {
+                model?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.model_menu, it) }
+                thinking?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.thinking_menu, thinkingLabel(it)) }
             }
-            if (reliableContext(session.key.provider, session.contextTokens, session.contextWindow)) InfoSection(Res.string.info_context_section) {
-                val fraction = (session.contextTokens!!.toFloat() / session.contextWindow!!).coerceIn(0f, 1f)
-                InfoLine(Res.string.info_context, "${session.contextTokens} / ${session.contextWindow} · ${(fraction * 100).toInt()}%")
-                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
+            val showContextBar = if (closed) contextWindow != null else reliableContext(session.key.provider, contextTokens, contextWindow)
+            if (contextTokens != null && (closed || showContextBar)) InfoSection(Res.string.info_context_section) {
+                val used = compactTokens(contextTokens)
+                if (showContextBar && contextWindow != null) {
+                    val fraction = (contextTokens.toFloat() / contextWindow).coerceIn(0f, 1f)
+                    InfoLine(Res.string.info_context, "$used / ${compactTokens(contextWindow)} · ${(fraction * 100).toInt()}%")
+                    val parts = session.contextParts.takeIf { details?.contextTokens == null }
+                    if (parts == null) {
+                        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
+                    } else {
+                        ContextBreakdown(parts, contextWindow, fraction)
+                    }
+                } else {
+                    InfoLine(Res.string.info_context, used)
+                }
             }
-            if (session.tasks.isNotEmpty()) SessionTasksSection(session.tasks)
+            val stats = details?.stats ?: session.stats
+            if (stats != null && stats.hasUsage(includeSubagents = !session.sub)) InfoSection(Res.string.info_usage_section) {
+                stats.tokensIn?.let { InfoLine(Res.string.info_tokens_in, compactTokens(it)) }
+                stats.tokensOut?.let { InfoLine(Res.string.info_tokens_out, compactTokens(it)) }
+                stats.costUSD?.let { InfoLine(Res.string.info_cost, stringResource(Res.string.info_cost_value, usageCostDecimal(it))) }
+                stats.toolCalls?.let { InfoLine(Res.string.info_tool_calls, it.toString()) }
+                if (stats.linesAdded != null || stats.linesRemoved != null) {
+                    InfoLine(Res.string.info_lines, "+${stats.linesAdded ?: 0} −${stats.linesRemoved ?: 0}")
+                }
+                if (!session.sub) stats.subagents?.let { InfoLine(Res.string.info_subagents_spawned, it.toString()) }
+            }
+            val tasks = details?.tasks?.takeIf { it.isNotEmpty() } ?: session.tasks
+            if (tasks.isNotEmpty()) SessionTasksSection(tasks)
             InfoSection(Res.string.info_technical_section) {
-                session.project?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.info_project, it, copyable = true) }
+                project?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.info_project, it, copyable = true) }
+                gitBranch?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.info_branch, it, copyable = true) }
                 InfoLine(Res.string.info_provider, session.key.provider, copyable = true)
                 InfoLine(Res.string.info_account, session.key.account, copyable = true)
                 session.parentKey?.let { parent ->
@@ -1614,7 +1697,47 @@ private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: Li
                 session.agentId?.let { InfoLine(Res.string.info_agent, it, copyable = true) }
                 val id = if (session.sub) session.serverSessionId else session.key.sessionId
                 id?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.info_session, it, copyable = true) }
+                if (closed) (details?.size ?: session.transcriptSize)?.let { InfoLine(Res.string.info_size, compactBytes(it)) }
                 InfoLine(Res.string.info_server, session.key.origin, copyable = true)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ContextBreakdown(parts: ContextParts, window: Long, fraction: Float) {
+    val scheme = MaterialTheme.colorScheme
+    val warning = warningColor()
+    val segments = remember(parts, scheme, warning) {
+        listOf(
+            Triple(parts.system, scheme.primary, Res.string.context_part_system),
+            Triple(parts.user, scheme.tertiary, Res.string.context_part_user),
+            Triple(parts.assistant, scheme.inverseSurface, Res.string.context_part_assistant),
+            Triple(parts.thinking, warning, Res.string.context_part_thinking),
+            Triple(parts.tools, scheme.error, Res.string.context_part_tools),
+        ).filter { (tokens) -> tokens > 0 }
+    }
+    Canvas(
+        Modifier.fillMaxWidth().height(6.dp).progressSemantics(fraction)
+            .clip(CircleShape).background(scheme.surfaceVariant)
+    ) {
+        var start = 0f
+        for ((tokens, color) in segments) {
+            val end = (start + (tokens.toDouble() / window * size.width).toFloat()).coerceAtMost(size.width)
+            drawRect(color, topLeft = Offset(start, 0f), size = Size(end - start, size.height))
+            if (end >= size.width) break
+            start = end
+        }
+    }
+    if (segments.isNotEmpty()) FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for ((tokens, color, label) in segments) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.size(8.dp).background(color, CircleShape))
+                Text("${stringResource(label)} · ${compactTokens(tokens)}", style = MaterialTheme.typography.labelSmall)
             }
         }
     }

@@ -27,7 +27,6 @@ struct Dialog {
     choice: Option<CastChoice>,
     target: Option<SessionItem>,
     from_list: bool,
-    confirming: bool,
 }
 impl Dialog {
     fn picking_model(&self, state: &State) -> bool {
@@ -194,15 +193,28 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                         Command::Dismiss { key, from_list } => {
                             let target = if from_list { list_target(snap, &origin, &key) } else { selected.filter(|s| s.key == key) };
                             if let Some(target) = target.filter(|s| dismissible(&state, s)) {
-                                dialog = Dialog { mode: "dismiss".into(), target: Some(target.clone()), from_list, confirming: true, ..Dialog::default() };
+                                dialog = Dialog { mode: "dismiss".into(), target: Some(target.clone()), from_list, ..Dialog::default() };
                             }
                         }
                         Command::Close => { dialog.close(&state); }
-                        Command::Choose(id) if !dialog.mode.is_empty() => {
+                        Command::Choose(id) if dialog.mode == "resume" => {
+                            if let Some(current) = dialog.current_target(snap, &origin).filter(|s| state.can_resume(s))
+                                && (id.is_empty() || state.free(&server.reading.sessions, Some(current)).iter().any(|c| c.id == id))
+                            {
+                                update_ui(&weak, |window| window.global::<CastState>().set_resume_sending(true));
+                                if let Err(error) = state.submit(&server.api, &id, Some(current), None, None).await { unauthorized(&commands, &origin, &error); }
+                                update_ui(&weak, |window| {
+                                    let global = window.global::<CastState>();
+                                    global.set_visible(false);
+                                    global.set_resume_sending(false);
+                                });
+                                dialog = Dialog::default(); refresh = true; loaded = false;
+                            }
+                        }
+                        Command::Choose(id) if dialog.mode == "start" => {
                             if dialog.choice.is_none() {
                                 dialog.choice = if id.is_empty() { Some(CastChoice { id, name: strings::CAST_NEW.into(), avatar: None, model: None }) } else { state.free(&server.reading.sessions, dialog.target.as_ref()).into_iter().find(|c| c.id == id) };
-                                dialog.confirming = dialog.mode == "resume" && dialog.choice.is_some();
-                                if dialog.mode == "start" && !state.picks_model() && let Some(choice) = &dialog.choice {
+                                if !state.picks_model() && let Some(choice) = &dialog.choice {
                                     if let Err(error) = state.submit(&server.api, &choice.id, None, None, None).await { unauthorized(&commands, &origin, &error); }
                                     dialog = Dialog::default(); refresh = true; loaded = false;
                                 }
@@ -213,11 +225,12 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                                 dialog = Dialog::default(); refresh = true; loaded = false;
                             }
                         }
-                        Command::Confirm(key) if dialog.confirming => {
-                            if let Some(current) = dialog.current_target(snap, &origin).filter(|s| s.key == key) {
-                                if dialog.mode == "dismiss" {
-                                    if dismissible(&state, current) && let Some(id) = current.agent_id.as_deref() && let Err(error) = state.submit(&server.api, "", None, Some(id), None).await { unauthorized(&commands, &origin, &error); }
-                                } else if let Some(choice) = &dialog.choice && state.can_resume(current) && let Err(error) = state.submit(&server.api, &choice.id, dialog.target.as_ref(), None, None).await { unauthorized(&commands, &origin, &error); }
+                        Command::Confirm(key) if dialog.mode == "dismiss" => {
+                            if let Some(current) = dialog.current_target(snap, &origin).filter(|s| s.key == key && dismissible(&state, s))
+                                && let Some(id) = current.agent_id.as_deref()
+                                && let Err(error) = state.submit(&server.api, "", None, Some(id), None).await
+                            {
+                                unauthorized(&commands, &origin, &error);
                             }
                             dialog = Dialog::default(); refresh = true; loaded = false;
                         }
@@ -311,12 +324,8 @@ fn publish(
     };
     let title = if picking_model {
         strings::ROLE_PICK_MODEL
-    } else if dialog.confirming {
-        if dialog.mode == "dismiss" {
-            strings::CAST_DISMISS
-        } else {
-            strings::CAST_RESUME
-        }
+    } else if dialog.mode == "dismiss" {
+        strings::CAST_DISMISS
     } else {
         strings::CAST_SELECT_CHARACTER
     };
@@ -332,21 +341,9 @@ fn publish(
             },
         )
     } else {
-        format!(
-            "{}\n{}",
-            dialog
-                .choice
-                .as_ref()
-                .map(|c| c.name.as_str())
-                .unwrap_or_default(),
-            dialog
-                .target
-                .as_ref()
-                .and_then(|s| s.project.as_deref())
-                .unwrap_or_default()
-        )
+        String::new()
     };
-    let confirming = dialog.confirming;
+    let confirming = dialog.mode == "dismiss";
     let confirmation_key = dialog
         .target
         .as_ref()
@@ -361,6 +358,7 @@ fn publish(
         .filter_map(|session| session.key.serialize().ok().map(Into::into))
         .collect();
     let visible = !dialog.mode.is_empty() && !confirming;
+    let resume_picker = dialog.mode == "resume";
     let origin = origin.to_owned();
     let mut status = if state.availability == "available"
         && selected
@@ -417,6 +415,7 @@ fn publish(
         global.set_status(status.into());
         global.set_visible(visible);
         global.set_confirming(confirming);
+        global.set_resume_picker(resume_picker);
         global.set_picking_model(picking_model);
         global.set_title(title.into());
         global.set_warning(warning.into());

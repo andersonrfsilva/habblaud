@@ -34,7 +34,34 @@ data class Avatar(val seed: Long, val look: String, val kind: String = "main", v
 /** Id de quem foi chamado como "Novo" (fora do elenco), igual a NEW_CAST_PREFIX de shared/types.ts no servidor. */
 const val NEW_CAST_PREFIX = "novo-"
 
-data class SessionItem(val key: SessionKey, val agentId: String?, val title: String, val project: String?, val status: String?, val activity: String?, val permission: Boolean = false, val agentName: String? = null, val canMessage: Boolean = false, val permissionId: String? = null, val lastAt: Long? = null, val avatar: Avatar? = null, val cast: String? = null, val castOpened: Boolean = false, val permissionQuestion: Boolean = false, val characterName: String? = null, val contextTokens: Long? = null, val contextWindow: Long? = null, val model: String? = null, val thinking: String? = null, val models: List<String> = emptyList(), val subagents: List<SubAgent> = emptyList(), val sub: Boolean = false, val replies: List<Long> = emptyList(), val statusSince: Long? = null, val roomId: String? = null, val role: String? = null, val task: String? = null, val parentKey: SessionKey? = null, val serverSessionId: String? = null, val tasks: List<AgentTask> = emptyList())
+data class SessionItem(val key: SessionKey, val agentId: String?, val title: String, val project: String?, val status: String?, val activity: String?, val permission: Boolean = false, val agentName: String? = null, val canMessage: Boolean = false, val permissionId: String? = null, val lastAt: Long? = null, val avatar: Avatar? = null, val cast: String? = null, val castOpened: Boolean = false, val permissionQuestion: Boolean = false, val characterName: String? = null, val contextTokens: Long? = null, val contextWindow: Long? = null, val model: String? = null, val thinking: String? = null, val models: List<String> = emptyList(), val subagents: List<SubAgent> = emptyList(), val sub: Boolean = false, val replies: List<Long> = emptyList(), val statusSince: Long? = null, val roomId: String? = null, val role: String? = null, val task: String? = null, val parentKey: SessionKey? = null, val serverSessionId: String? = null, val tasks: List<AgentTask> = emptyList(),
+    val stats: SessionStats? = null, val startedAt: Long? = null, val gitBranch: String? = null,
+    val contextParts: ContextParts? = null,
+    val transcriptSize: Long? = null,
+)
+
+data class ContextParts(
+    val system: Long,
+    val user: Long,
+    val assistant: Long,
+    val thinking: Long,
+    val tools: Long,
+)
+
+data class SessionStats(
+    val tokensIn: Long? = null,
+    val tokensOut: Long? = null,
+    val costUSD: Double? = null,
+    val toolCalls: Long? = null,
+    val linesAdded: Long? = null,
+    val linesRemoved: Long? = null,
+    val subagents: Long? = null,
+) {
+    internal fun hasUsage(includeSubagents: Boolean): Boolean =
+        (tokensIn ?: 0L) != 0L || (tokensOut ?: 0L) != 0L || (costUSD ?: 0.0) != 0.0 ||
+            (toolCalls ?: 0L) != 0L || (linesAdded ?: 0L) != 0L || (linesRemoved ?: 0L) != 0L ||
+            (includeSubagents && (subagents ?: 0L) != 0L)
+}
 
 enum class TaskStatus { PENDING, IN_PROGRESS, COMPLETED, ABANDONED }
 
@@ -43,7 +70,10 @@ data class AgentTask(val id: String, val title: String, val status: TaskStatus, 
 }
 
 /** Subagente ou advisor trabalhando agora sob um agente principal (some do snapshot ao terminar). */
-data class SubAgent(val id: String, val name: String, val avatar: Avatar?, val advisor: Boolean, val activity: String?, val role: String? = null, val task: String? = null, val status: String? = null, val statusSince: Long? = null, val lastAt: Long? = null, val model: String? = null, val thinking: String? = null, val contextTokens: Long? = null, val contextWindow: Long? = null, val sessionId: String? = null)
+data class SubAgent(val id: String, val name: String, val avatar: Avatar?, val advisor: Boolean, val activity: String?, val role: String? = null, val task: String? = null, val status: String? = null, val statusSince: Long? = null, val lastAt: Long? = null, val model: String? = null, val thinking: String? = null, val contextTokens: Long? = null, val contextWindow: Long? = null, val sessionId: String? = null,
+    val stats: SessionStats? = null, val startedAt: Long? = null, val gitBranch: String? = null,
+    val contextParts: ContextParts? = null,
+)
 
 /**
  * Conversa de um subagente para ler (sem mensagens nem controles): a chave é a do principal com o id do subagente,
@@ -54,6 +84,8 @@ fun subSession(parent: SessionItem, sub: SubAgent): SessionItem = SessionItem(
     avatar = sub.avatar, characterName = sub.name, sub = true, role = sub.role, task = sub.task,
     statusSince = sub.statusSince, lastAt = sub.lastAt, model = sub.model, thinking = sub.thinking,
     contextTokens = sub.contextTokens, contextWindow = sub.contextWindow, parentKey = parent.key, serverSessionId = sub.sessionId,
+    stats = sub.stats, startedAt = sub.startedAt, gitBranch = sub.gitBranch,
+    contextParts = sub.contextParts,
 )
 
 data class TerminalEntry(val id: String, val kind: String, val text: String, val title: String? = null, val toolUseId: String? = null, val truncated: Boolean = false, val at: Long? = null) {

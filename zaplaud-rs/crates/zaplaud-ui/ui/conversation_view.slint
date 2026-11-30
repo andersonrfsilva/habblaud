@@ -1,5 +1,5 @@
 import { Clock } from "clock.slint";
-import { Theme } from "resources.slint";
+import { Theme, StatusColors } from "resources.slint";
 import { Labels } from "labels.slint";
 import { ConversationState } from "conversation.slint";
 import { MarkdownView, MdBlock, MeasuredInput, MeasuredText, MarkdownFind } from "markdown/markdown.slint";
@@ -19,9 +19,13 @@ export struct ConversationRow {
     label: string, time: string, expanded: bool, summarized: bool,
     tools: [ToolDetail],
 }
+export struct ContextPartRow {
+    label: string, value: string, category: int, start: float, end: float,
+}
 export struct InfoRow {
     label: string, value: string, section: bool, copyable: bool, parent-key: string, elapsed: bool,
     fraction: float, tasks-section: bool,
+    context-bar: bool, context-parts: [ContextPartRow],
 }
 export struct TaskRow { label: string, marker: string, state: string }
 export struct ModelChoice { value: string, label: string, header: bool, group: string, more: bool, older: bool }
@@ -42,6 +46,7 @@ export global ConversationViewState {
     in property <bool> working;
     in property <string> activity;
     in property <string> status-since;
+    in property <bool> has-start-time;
     in property <string> aside-label;
     in property <[ModelChoice]> models;
     in property <string> model;
@@ -64,6 +69,8 @@ export global ConversationViewState {
     in-out property <bool> tasks-open;
     out property <bool> tasks-visible: tasks-open && ConversationState.selected && tasks.length > 0;
     in property <[InfoRow]> info;
+    in property <string> info-title;
+    in property <[TaskRow]> info-tasks;
     in-out property <bool> info-open;
     in-out property <bool> menu-open;
     in-out property <bool> window-focused;
@@ -839,12 +846,16 @@ export component ConversationMenu inherits Rectangle {
 }
 
 export component SessionInfoSheet inherits Sheet {
-    title: ConversationState.title;
+    title: ConversationViewState.info-title == "" ? ConversationState.title : ConversationViewState.info-title;
     dismissed => { ConversationViewState.info-open = false; }
+    function context-color(category: int) -> color {
+        return category == 0 ? Theme.primary : category == 1 ? Theme.tertiary
+            : category == 2 ? Theme.inverse-surface : category == 3 ? StatusColors.warning : Theme.error;
+    }
     ScrollContainer { VerticalLayout {
         padding: 20px; spacing: 16px;
         HorizontalLayout { Rectangle {} Avatar { width: 72px; height: 72px; source: ConversationState.avatar; initials: ConversationState.initials; } Rectangle {} }
-        Text { text: ConversationState.title; color: Theme.on-surface; font-size: 22px; horizontal-alignment: center; wrap: word-wrap; }
+        Text { text: root.title; color: Theme.on-surface; font-size: 22px; horizontal-alignment: center; wrap: word-wrap; }
         if ConversationState.subtitle != "": Text { text: ConversationState.subtitle; color: Theme.on-surface-variant; font-size: 14px; horizontal-alignment: center; wrap: word-wrap; }
         for row in ConversationViewState.info: VerticalLayout {
             spacing: 6px;
@@ -869,7 +880,7 @@ export component SessionInfoSheet inherits Sheet {
             }
             if row.tasks-section: VerticalLayout {
                 padding-top: 10px; spacing: 16px;
-                for row in ConversationViewState.tasks: TaskListRow { task: row; }
+                for row in ConversationViewState.info-tasks: TaskListRow { task: row; }
             }
             if !row.section: VerticalLayout {
                 spacing: 4px;
@@ -889,6 +900,28 @@ export component SessionInfoSheet inherits Sheet {
                         clicked => { ConversationViewState.copy(row.value); }
                     }
                 }
+                if row.context-bar: Rectangle {
+                    height: 4px; border-radius: 2px; background: Theme.secondary-container; clip: true;
+                    accessible-role: progress-indicator; accessible-label: row.value;
+                    if row.context-parts.length == 0: Rectangle {
+                        x: 0px; width: parent.width * row.fraction; height: parent.height;
+                        border-radius: 2px; background: Theme.primary;
+                    }
+                    for part in row.context-parts: Rectangle {
+                        x: parent.width * part.start; width: parent.width * part.end - self.x;
+                        height: parent.height; background: root.context-color(part.category);
+                    }
+                }
+                for part in row.context-parts: HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        width: 8px; height: 8px; border-radius: 4px;
+                        background: root.context-color(part.category);
+                    }
+                    Text { text: part.label; color: Theme.on-surface-variant; font-size: 12px; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: part.value; color: Theme.on-surface; font-size: 12px; vertical-alignment: center; }
+                }
             }
         }
     } }
@@ -898,7 +931,10 @@ export component ConversationStatus inherits Rectangle {
     visible: ConversationViewState.working || CastState.status != "";
     preferred-height: ConversationViewState.working || CastState.status != "" ? 32px : 0px;
     vertical-stretch: 0;
-    property <bool> elapsed-needed: ConversationState.selected && (ConversationViewState.info-open || (root.visible && ConversationViewState.working)) && ConversationViewState.status-since != "";
+    property <bool> elapsed-needed: ConversationState.selected && (
+        (ConversationViewState.info-open && ConversationViewState.has-start-time)
+        || ((ConversationViewState.info-open || (root.visible && ConversationViewState.working))
+            && ConversationViewState.status-since != ""));
     changed elapsed-needed => { Clock.conversation-needed = self.elapsed-needed; }
     HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 6px;
         if ConversationViewState.working: Avatar { width: 20px; height: 20px; source: ConversationState.avatar; initials: ConversationState.initials; }
