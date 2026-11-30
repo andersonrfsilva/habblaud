@@ -163,6 +163,15 @@ describe('CastLauncher', () => {
     fresh.launcher.poll({ open: [] });
     expect(fresh.launcher.isOpened('ana')).toBe(false);
   });
+  it('mantém ocupado o personagem cujo tmux está aberto, mesmo sem agente no escritório', () => {
+    const { launcher } = setup();
+    const request = { mode: 'resume', room: '/a', session: '01a17ce2-c30b-7021-a3bf-8d10a45dc21b' };
+    launcher.poll({ open: ['ana'] });
+    launcher.tick();
+    expect(launcher.start('ana', request)).toEqual({ status: 409, error: 'personagem ocupado' });
+    expect(launcher.poll({ open: [] })).toEqual([]);
+    expect(launcher.start('ana', request)).toHaveProperty('job');
+  });
   it('retoma uma conversa escolhida no histórico (session), mesmo sem last do personagem; só no modo resume', () => {
     const { launcher } = setup();
     launcher.poll();

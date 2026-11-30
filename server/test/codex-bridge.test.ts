@@ -108,7 +108,7 @@ describe('rodada do elenco', () => {
     const post: Post = async (path) => ({ status: 200, json: path.endsWith('/poll') ? { jobs: [{ id: 'a', op: 'start', cast: 'ana', folder: tmp.dir, agentDir: codexHome }, { id: 'b', op: 'stop', cast: 'bia' }] } : {} });
     const run = async (_file: string, args: string[]) => { if (args[2] === '=hb-bia') throw Object.assign(new Error('not found'), { code: 1 }); };
     const result = await castRound(post, run, () => {}, { port: 12345, dataDir: tmp.dir, omp: '/bin/omp', tmux: '/bin/tmux' });
-    expect(result).toMatchObject({ state: 'ok', results: [{ id: 'a', ok: false }, { id: 'b', ok: true }] });
+    expect(result).toMatchObject({ state: 'ok', results: [{ id: 'a', ok: false, error: 'personagem ocupado' }, { id: 'b', ok: true }] });
   });
   it('manda junto do pedido as sessões hb-* abertas (o servidor reconstrói o Dispensar depois de reiniciar)', async () => {
     const bodies: unknown[] = [];

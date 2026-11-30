@@ -57,7 +57,7 @@ export class CastLauncher {
     if (this.state(id) || this.opts.agents().some((a) => a.cast === id && a.status !== 'offline' && a.status !== 'done')) return { status: 409, error: tr('personagem ocupado') };
     const limit = this.limitError();
     if (limit) return limit;
-    if (this.opts.zeroclaw && this.isOpened(id)) return { status: 409, error: tr('personagem ocupado') };
+    if (this.isOpened(id)) return { status: 409, error: tr('personagem ocupado') };
     // Nova sessão: sempre na pasta padrão (HABBLAUD_CAST_FOLDER, ou a pessoal; o `room` de clientes antigos é ignorado).
     // Retomar: `session` escolhida no histórico (pode ser de outro agente) vem com a pasta dela; sem ela, a conversa
     // mais recente do personagem (a última chave de `last`).
@@ -339,10 +339,8 @@ export class CastLauncher {
     }
     for (const cast of this.opened.keys()) {
       const agent = agents.find((a) => a.cast === cast && a.kind === 'main' && a.status !== 'offline');
-      if (!agent) {
-        if (!this.opts.zeroclaw && !this.state(cast)) { this.opened.delete(cast); this.opts.changed(); }
-        continue;
-      }
+      // A ausência no escritório não encerra o tmux; só o auxiliar confirma que o terminal fechou.
+      if (!agent) continue;
       const idle = this.opts.member(cast)?.idleMinutes ?? CAST_IDLE_MINUTES;
       if (this.opts.zeroclaw) {
         const sessionId = this.opened.get(cast);

@@ -10,6 +10,11 @@ do meio (0.**3**.0).
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Elenco:** um personagem com terminal tmux aberto continua ocupado mesmo quando some do escritório. A tentativa
+  de chamar ou retomar com ele informa «personagem ocupado» sem fechar o terminal existente.
+
 ### Removido
 
 - A integração com o Antigravity CLI foi removida e não é mais suportada.

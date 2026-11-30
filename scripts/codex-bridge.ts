@@ -442,9 +442,10 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
       if (job.op === 'stop') {
         if (exists) await run(opts.tmux, ['kill-session', '-t', `=${name}`]);
       } else {
+        if (exists) throw new Error(tr('personagem ocupado'));
         // Sem `folder` (sessão nova), abre na pasta pessoal do host.
         const folder = job.folder ?? homedir();
-        if (exists || !opts.omp || typeof folder !== 'string' || !isAbsolute(folder) || !isDir(folder) || typeof job.agentDir !== 'string' || !isAbsolute(job.agentDir) || !isDir(join(job.agentDir, 'sessions'))) throw new Error(tr('pedido inválido'));
+        if (!opts.omp || typeof folder !== 'string' || !isAbsolute(folder) || !isDir(folder) || typeof job.agentDir !== 'string' || !isAbsolute(job.agentDir) || !isDir(join(job.agentDir, 'sessions'))) throw new Error(tr('pedido inválido'));
         if (job.instructionsFile !== undefined) {
           if (typeof job.instructionsFile !== 'string' || !isAbsolute(job.instructionsFile)) throw new Error(tr('pedido inválido'));
           const rel = relative(realpathSync(join(opts.dataDir, 'cast')), realpathSync(job.instructionsFile));
