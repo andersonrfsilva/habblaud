@@ -125,6 +125,21 @@ class SessionIdentityTest {
         assertEquals("main", session.gitBranch)
     }
 
+    @Test fun predictionsKeepSnapshotOrderAndOnlyApplyToMainAgents() {
+        fun parse(fields: String): SessionItem {
+            val record = wireJson.parseToJsonElement("""{"account":"a","sessionId":"s",$fields}""").jsonObject
+            return assertNotNull(parseSessionItem(record, "https://example.test", null, serverTime = 0))
+        }
+        assertEquals(listOf("Most likely", "Another option"), parse(
+            """"kind":"main","prediction":["Most likely",42,"Another option",null]""",
+        ).predictions)
+        assertTrue(parse(""""kind":"main"""").predictions.isEmpty())
+        assertTrue(parse(""""kind":"main","prediction":[]""").predictions.isEmpty())
+        assertTrue(parse(""""kind":"main","prediction":"not an array"""").predictions.isEmpty())
+        assertTrue(parse(""""kind":"main","parentId":"p","prediction":["Child"]""").predictions.isEmpty())
+        assertTrue(parse(""""kind":"sub","prediction":["Child"]""").predictions.isEmpty())
+    }
+
     @Test fun mainContextPartsAreOptionalAndMustMatchTokens() {
         fun parse(context: String): SessionItem {
             val record = wireJson.parseToJsonElement("""{"account":"a","sessionId":"s","context":$context}""").jsonObject

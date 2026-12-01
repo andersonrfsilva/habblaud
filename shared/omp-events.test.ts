@@ -58,3 +58,18 @@ describe('parseOmpEvent: sub_context', () => {
     expect(parseOmpEvent({ ...event, context: { tokens: Number.MAX_SAFE_INTEGER + 1, window: 200_000 } })).toBeUndefined();
   });
 });
+
+describe('parseOmpEvent: prediction', () => {
+  const event = { ...base, event: 'prediction' };
+
+  it('aceita até 4 sugestões de uma linha; lista vazia limpa', () => {
+    expect(parseOmpEvent({ ...event, predictions: [' roda os testes ', 'faz o commit'] })?.predictions).toEqual(['roda os testes', 'faz o commit']);
+    expect(parseOmpEvent({ ...event, predictions: [] })?.predictions).toEqual([]);
+  });
+
+  it('rejeita lista ausente, longa demais ou com item inválido', () => {
+    for (const predictions of [undefined, 'x', ['a', 'b', 'c', 'd', 'e'], ['a\nb'], [''], [42], ['x'.repeat(501)]]) {
+      expect(parseOmpEvent({ ...event, predictions }), JSON.stringify(predictions)).toBeUndefined();
+    }
+  });
+});

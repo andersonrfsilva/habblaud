@@ -14,6 +14,7 @@ export const OMP_EVENT_KINDS = [
   'heartbeat',
   'session_shutdown',
   'sub_context',
+  'prediction',
 ] as const;
 
 export type OmpEventKind = (typeof OMP_EVENT_KINDS)[number];
@@ -51,11 +52,16 @@ export interface OmpEvent {
   models?: string[];
   /** heartbeat, agent_end e sub_context: contexto em uso (tokens) e janela do modelo, de getContextUsage(). */
   context?: ContextUsage;
+  /** prediction: sugestões do omp para a próxima mensagem, a mais provável primeiro; vazio = a sugestão saiu. */
+  predictions?: string[];
 }
 
 const ID_MAX = 200;
 const PATH_MAX = 4_096;
 const MODELS_MAX = 1_000;
+/** O omp oferece até 4 sugestões, de uma linha e no máximo 500 caracteres cada. */
+const PREDICTIONS_MAX = 4;
+const PREDICTION_MAX = 500;
 
 type Rec = Record<string, unknown>;
 
@@ -106,5 +112,11 @@ export function parseOmpEvent(raw: unknown): OmpEvent | undefined {
     }
   }
   if (r.event === 'sub_context' && (!sessionFile || !out.context)) return undefined;
+  if (r.event === 'prediction') {
+    if (!Array.isArray(r.predictions) || r.predictions.length > PREDICTIONS_MAX) return undefined;
+    const predictions = r.predictions.map((p) => str(p, PREDICTION_MAX));
+    if (predictions.some((p) => p === undefined || /[\r\n]/.test(p))) return undefined;
+    out.predictions = predictions as string[];
+  }
   return out;
 }

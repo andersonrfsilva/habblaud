@@ -112,6 +112,8 @@ export component TextField inherits Rectangle {
     in property <length> trailing-space;
     callback trailing-clicked();
     init => { if root.autofocus { input.focus(); } }
+    /// Foco com o cursor no fim do texto (texto preenchido pelo app, como uma sugestão aceita).
+    public function focus-end() { input.focus(); input.select-all(); input.clear-selection(); }
     callback edited(string);
     callback accepted();
     callback input-key-pressed(KeyEvent) -> EventResult;

@@ -14,6 +14,8 @@ do meio (0.**3**.0).
 
 - **Elenco:** um personagem com terminal tmux aberto continua ocupado mesmo quando some do escritório. A tentativa
   de chamar ou retomar com ele informa «personagem ocupado» sem fechar o terminal existente.
+- **Zaplaud (Android, iPad e desktop):** «Nova conversa» no bate-papo paralelo põe o cursor direto na caixa da
+  pergunta.
 
 ### Removido
 
@@ -26,6 +28,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud (Android, iPad e desktop):** as sugestões do omp para a próxima mensagem aparecem acima da caixa de texto
+  vazia. Tocar numa sugestão a coloca no rascunho sem enviar; no desktop, Tab aceita a primeira. Requer o omp do fork
+  com o evento `composer_prediction` e as sugestões ligadas no omp (`composer.predictions`).
 - **Zaplaud (Android, iPad e desktop):** os detalhes da sessão e do subagente mostram a seção «Uso», com tokens de
   entrada e saída, custo estimado, chamadas de ferramenta, linhas alteradas e subagentes disparados. Mostram também o
   início, a duração e a branch. O contexto aparece abreviado, por exemplo `120 k / 200 k · 60%`.

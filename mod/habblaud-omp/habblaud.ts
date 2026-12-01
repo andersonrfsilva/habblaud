@@ -1192,6 +1192,12 @@ export function create(pi: OmpApi, deps: Deps): void {
     busy = false;
     void emit('agent_end', id, contextNow());
   });
+  // Sugestão da próxima mensagem do omp (fork com o evento composer_prediction): até 4 linhas; [] = a sugestão saiu.
+  observe('composer_prediction', (e, _c, id) => {
+    const choices = Array.isArray(e.choices) ? e.choices : [];
+    const predictions = choices.flatMap((c) => (typeof c === 'string' && c.trim() && c.length <= 500 && !/[\r\n]/.test(c) ? [c.trim()] : [])).slice(0, 4);
+    void emit('prediction', id, { predictions });
+  });
   observe('tool_execution_start', (e, _c, id) => {
     void emit('tool_start', id, { toolName: str(e.toolName), toolCallId: str(e.toolCallId) });
   });

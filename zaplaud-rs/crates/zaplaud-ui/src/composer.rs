@@ -1,5 +1,5 @@
 use crate::{
-    AppWindow, ComposerAttachment, ComposerState,
+    AppWindow, ComposerAttachment, ComposerPrediction, ComposerState,
     feature::{AppSnapshot, FeatureContext},
     state, strings, update_ui,
 };
@@ -763,6 +763,22 @@ fn publish(
                     .is_some_and(|c| matches!(c.status.as_str(), "queued" | "sent")),
         );
         global.set_can_shake(enabled && selected.as_ref().is_some_and(|s| s.key.provider == "omp"));
+        // Sugestões só para a sessão principal ao vivo em que dá para mandar mensagem.
+        let predictions = selected
+            .as_ref()
+            .filter(|s| enabled && s.agent_id.is_some() && !s.sub)
+            .map(|s| {
+                s.predictions
+                    .iter()
+                    .map(|text| ComposerPrediction {
+                        text: text.into(),
+                        label: crate::formatted("prediction_chip", &[text]).into(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        global.set_predictions(ModelRc::new(VecModel::from(predictions)));
+        global.set_prediction_title(strings::PREDICTION_TITLE.into());
         let ring = selected
             .as_ref()
             .filter(|s| composer::reliable_context(&s.key.provider))

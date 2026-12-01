@@ -103,6 +103,8 @@ export interface TranscriptSummary {
   models?: string[];
   /** omp: contexto em uso e janela do modelo (extensão). */
   context?: AgentInfo['context'];
+  /** omp: sugestões da próxima mensagem (extensão); só no principal. */
+  prediction?: string[];
   gitBranch?: string;
   permissionMode?: string;
   /** Primeiro evento conhecido (subagentes: o início real, depois de ler o começo do arquivo). */
@@ -749,6 +751,7 @@ export class Office {
     set('thinking', t.thinking);
     if (info.kind === 'main') set('models', t.models);
     set('context', t.context);
+    if (info.kind === 'main') set('prediction', t.prediction);
     set('gitBranch', t.gitBranch);
     set('permissionMode', t.permissionMode);
     if (info.kind === 'sub' && t.firstAt !== undefined && t.firstAt < info.startedAt) {

@@ -243,6 +243,8 @@ export interface AgentInfo {
   models?: string[];
   /** Contexto da sessão omp, informado pela extensão. */
   context?: ContextUsage;
+  /** Sugestões do omp para a próxima mensagem (a mais provável primeiro); só no agente principal, até o próximo turno. */
+  prediction?: string[];
   gitBranch?: string;
   permissionMode?: string;
   startedAt: number;

@@ -3,9 +3,13 @@ import { TextField, IconButton, Chip, Banner, Dialog, ScrollContainer, ProgressR
 import { ListState } from "list.slint";
 import { MaterialIcons } from "widgets/material-icons.slint";
 export struct ComposerAttachment { uri: string, name: string, error: bool, label: string }
+export struct ComposerPrediction { text: string, label: string }
 export global ComposerState {
     in-out property <bool> visible;
     in-out property <string> text;
+    /// Sugestões do omp para a próxima mensagem; aparecem só com a caixa vazia.
+    in-out property <[ComposerPrediction]> predictions;
+    in-out property <string> prediction-title;
     in-out property <string> draft-key;
     in-out property <int> input-revision;
     in-out property <string> placeholder;
@@ -74,6 +78,13 @@ export component ComposerPane inherits Rectangle {
     vertical-stretch: 0;
     preferred-height: ComposerState.visible ? content.preferred-height : 0px;
     min-height: ComposerState.visible ? content.preferred-height : 0px;
+    // A sugestão vira rascunho (não é enviada); o cursor vai para o fim para editar.
+    function use-prediction(text: string) {
+        ComposerState.text = text;
+        ComposerState.input-revision += 1;
+        ComposerState.edited(text);
+        field.focus-end();
+    }
     content := VerticalLayout {
         padding-top: 4px; padding-bottom: 8px; spacing: 4px;
         if ComposerState.progress != "": Text { text: ComposerState.progress; color: Theme.on-surface-variant; font-size: 12px; }
@@ -93,6 +104,18 @@ export component ComposerPane inherits Rectangle {
                 }
             }
         }
+        if ComposerState.predictions.length > 0 && ComposerState.text == "" && !ComposerState.sending: ScrollContainer {
+            height: 36px;
+            accessible-role: list; accessible-label: ComposerState.prediction-title;
+            HorizontalLayout { spacing: 6px;
+                Text { text: ComposerState.prediction-title; vertical-alignment: center; color: Theme.on-surface-variant; font-size: 12px; }
+                for prediction in ComposerState.predictions: Chip {
+                    text: prediction.text; max-width: 360px;
+                    accessible-label: prediction.label;
+                    clicked => { root.use-prediction(prediction.text); }
+                }
+            }
+        }
         HorizontalLayout {
             spacing: 4px;
             Rectangle {
@@ -109,6 +132,14 @@ export component ComposerPane inherits Rectangle {
                         enabled: !ComposerState.loading;
                         edited(value) => { ComposerState.input-revision += 1; ComposerState.edited(value); }
                         accepted => { if ComposerState.send-enabled { ComposerState.send(); } }
+                        // Tab com a caixa vazia aceita a primeira sugestão; fora disso, o Tab segue normal.
+                        input-key-pressed(event) => {
+                            if event.text == Key.Tab && !event.modifiers.shift && ComposerState.text == "" && !ComposerState.sending && ComposerState.predictions.length > 0 {
+                                root.use-prediction(ComposerState.predictions[0].text);
+                                return accept;
+                            }
+                            return reject;
+                        }
                     }
                     if ComposerState.context-visible: VerticalLayout { alignment: center;
                     Rectangle {

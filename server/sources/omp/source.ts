@@ -144,6 +144,8 @@ interface Tracker {
   models?: string[];
   /** Contexto em uso e janela do modelo (extensão: batimento, agent_end ou sub_context). */
   context?: OmpEvent['context'];
+  /** Sugestões da próxima mensagem (extensão); somem quando o próximo turno começa. */
+  prediction?: string[];
 }
 
 export class OmpSource implements AgentSource, OmpLive {
@@ -701,6 +703,7 @@ export class OmpSource implements AgentSource, OmpLive {
     if (s.thinking) summary.thinking = s.thinking;
     if (t.models) summary.models = t.models;
     if (t.context) summary.context = t.context;
+    if (t.prediction) summary.prediction = t.prediction;
     if (s.firstAt !== undefined) summary.firstAt = s.firstAt;
     if (s.lastAt !== undefined) summary.lastAt = s.lastAt;
     this.opts.office.applyTranscript(t.key, summary);
@@ -748,6 +751,7 @@ export class OmpSource implements AgentSource, OmpLive {
     const key = mainKey(sessionId);
     let t = this.trackers.get(key);
     if (ev.event === 'heartbeat' && t?.closeReason === 'shutdown') return true; // batimento atrasado de quem já saiu
+    if (ev.event === 'prediction' && !t?.inOffice) return false; // sugestão sem sessão no escritório: nada a mostrar
     if (!t) {
       const acc = this.accountOf(ev, sessionId);
       if (!acc) return false;
@@ -779,6 +783,7 @@ export class OmpSource implements AgentSource, OmpLive {
     }
     switch (ev.event) {
       case 'session_start':
+        this.setPrediction(t, undefined);
         t.lastBeatAt = now;
         delete t.closedAt;
         delete t.closeReason;
@@ -793,6 +798,7 @@ export class OmpSource implements AgentSource, OmpLive {
         }
         break;
       case 'agent_start':
+        this.setPrediction(t, undefined);
         this.touch(t, now);
         this.pumpNow(t, now);
         this.decide(t, 'working', now, undefined, true);
@@ -821,6 +827,10 @@ export class OmpSource implements AgentSource, OmpLive {
         this.touch(t, now);
         if (t.status === 'waiting') this.decide(t, 'working', now, undefined, true);
         break;
+      case 'prediction':
+        this.touch(t, now);
+        this.setPrediction(t, ev.predictions?.length ? ev.predictions : undefined);
+        break;
       case 'session_shutdown':
         t.closedAt = now;
         t.closeReason = 'shutdown';
@@ -838,6 +848,12 @@ export class OmpSource implements AgentSource, OmpLive {
       delete t.closedAt;
       delete t.closeReason;
     }
+  }
+
+  private setPrediction(t: Tracker, prediction: string[] | undefined): void {
+    if (JSON.stringify(prediction) === JSON.stringify(t.prediction)) return;
+    t.prediction = prediction;
+    this.applySummary(t);
   }
 
   /** Lê o arquivo agora (o evento chegou antes do próximo ciclo de 1 s). */

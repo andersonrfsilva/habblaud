@@ -1,6 +1,7 @@
 package br.com.xlinx.habblaud.data
 
 import io.ktor.http.encodeURLPathPart
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
@@ -225,7 +226,10 @@ internal fun parseSessionItem(o: JsonObject, origin: String, project: String?, s
         role = o.string("role"), tasks = parseAgentTasks(o["tasks"]),
         stats = parseStats(o), startedAt = o.startedAt(serverTime) ?: o.string("firstAt")?.toLongOrNull()?.takeIf { it > 0 },
         gitBranch = o.string("gitBranch"), contextParts = context?.parseContextParts(contextTokens),
-        transcriptSize = o.string("size")?.toLongOrNull()?.takeIf { it >= 0 })
+        transcriptSize = o.string("size")?.toLongOrNull()?.takeIf { it >= 0 },
+        predictions = if (o.string("kind") == "main" && o.string("parentId") == null) {
+            (o["prediction"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
+        } else emptyList())
 }
 
 /**

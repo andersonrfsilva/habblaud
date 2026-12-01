@@ -386,6 +386,20 @@ describe('fonte do omp: eventos da extensão', () => {
     expect(c.agent()!.context).toEqual({ tokens: 400, window: 200_000 });
   });
 
+  it('sugestões da próxima mensagem viram AgentInfo.prediction até o próximo turno', () => {
+    const c = setup();
+    expect(c.event({ event: 'prediction', predictions: ['antes'] })).toBe(false);
+    expect(c.agents()).toEqual([]);
+    c.event({ event: 'session_start', sessionFile: c.path() });
+    c.event({ event: 'prediction', predictions: ['roda os testes', 'faz o commit'] });
+    expect(c.agent()!.prediction).toEqual(['roda os testes', 'faz o commit']);
+    c.event({ event: 'prediction', predictions: [] });
+    expect(c.agent()!.prediction).toBeUndefined();
+    c.event({ event: 'prediction', predictions: ['continua'] });
+    c.event({ event: 'agent_start' });
+    expect(c.agent()!.prediction).toBeUndefined();
+  });
+
   it('sub_context atualiza somente o subagente do arquivo, com caminho normalizado', () => {
     const c = setup();
     const path = c.path();

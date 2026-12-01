@@ -428,6 +428,8 @@ pub struct SessionItem {
     pub model: Option<String>,
     pub thinking: Option<String>,
     pub models: Vec<String>,
+    /// Sugestões do omp para a próxima mensagem (a mais provável primeiro); só no principal ao vivo.
+    pub predictions: Vec<String>,
     pub subagents: Vec<SubAgent>,
     pub sub: bool,
     pub replies: Vec<i64>,
@@ -497,6 +499,7 @@ impl SessionItem {
             model: string(o, "model"),
             thinking: string(o, "thinking"),
             models: strings(o, "models"),
+            predictions: strings(o, "prediction"),
             role: string(o, "role"),
             task: (string(o, "kind").as_deref() == Some("sub"))
                 .then(|| string(o, "title"))
@@ -1628,6 +1631,15 @@ impl EntryRow {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn session_item_parses_next_message_predictions() {
+        let value = json!({"account": "a", "sessionId": "s", "prediction": ["roda os testes", "faz o commit"]});
+        let item = SessionItem::parse("https://test", &value, None, 0, 0).unwrap();
+        assert_eq!(item.predictions, ["roda os testes", "faz o commit"]);
+        let without = SessionItem::parse("https://test", &json!({"account": "a", "sessionId": "s"}), None, 0, 0).unwrap();
+        assert!(without.predictions.is_empty());
+    }
 
     #[test]
     fn session_summary_parses_historical_details_without_fabricating_missing_values() {

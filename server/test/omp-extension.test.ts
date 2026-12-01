@@ -190,7 +190,7 @@ describe('omp extension: eventos', () => {
   it('registra exatamente os nomes de evento do omp (sem tool_call fora do modo de decisão)', () => {
     const { handlers } = setup({ home: tmp.dir });
     expect([...handlers.keys()].sort()).toEqual(
-      ['agent_end', 'agent_start', 'input', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
+      ['agent_end', 'agent_start', 'composer_prediction', 'input', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
     );
     expect([...setup({ home: tmp.dir, env: { HABBLAUD_OMP_PERMISSOES: '1' } }).handlers.keys()]).toContain('tool_call');
   });
@@ -213,6 +213,18 @@ describe('omp extension: eventos', () => {
     expect(events[0]).toMatchObject({ cwd: '/projetos/demo', sessionFile: expect.stringContaining('sess-1.jsonl') });
     expect(events[2]).toMatchObject({ toolName: 'bash', toolCallId: 'c1' });
     expect(events[5]).toMatchObject({ approved: false });
+  });
+
+  it('repassa as sugestões da próxima mensagem do omp; vazio limpa e subagente não manda', async () => {
+    const t = setup({ home: tmp.dir });
+    const ctx = makeCtx();
+    t.fire('session_start', ctx, {});
+    t.fire('composer_prediction', ctx, { choices: ['roda os testes', 42, 'faz o commit'] });
+    t.fire('composer_prediction', makeCtx({ kind: 'sub', id: 'sub-1' }), { choices: ['não'] });
+    t.fire('composer_prediction', ctx, { choices: [] });
+    await t.fire('session_shutdown', ctx);
+    const sent = t.habblaud.of('/api/omp/events').map((c) => c.body).filter((b) => b?.event === 'prediction');
+    expect(sent.map((b) => b?.predictions)).toEqual([['roda os testes', 'faz o commit'], []]);
   });
 
   it('subagente manda o próprio contexto nas bordas do turno, com o id do principal', async () => {

@@ -77,6 +77,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.style.TextAlign
@@ -85,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -1001,18 +1003,58 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     confirmButton = { TextButton(onClick = { stickToEnd(); controller.messages.send(agentId, confirmed = true) }) { Text(stringResource(Res.string.confirm)) } },
                     dismissButton = { TextButton(onClick = { controller.messages.dismissConfirmation() }) { Text(stringResource(Res.string.cancel)) } }
                 )
+                val inputFocus = remember(selected.key) { FocusRequester() }
+                var fieldValue by remember(selected.key) { mutableStateOf(TextFieldValue()) }
+                val draftText = composer.draft.text
+                val inputValue = if (fieldValue.text == draftText) fieldValue else TextFieldValue(draftText, TextRange(draftText.length))
+                SideEffect { if (inputValue != fieldValue) fieldValue = inputValue }
+                val showPredictions = state.connection == "connected" && !composer.loading && !composer.sending &&
+                    draftText.isEmpty() && composer.draft.attachments.isEmpty() && selected.predictions.isNotEmpty()
+                fun acceptPrediction(text: String) {
+                    fieldValue = TextFieldValue(text, TextRange(text.length))
+                    controller.messages.edit(text = text)
+                    inputFocus.requestFocus()
+                }
+                if (showPredictions) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(Res.string.prediction_title), style = MaterialTheme.typography.labelMedium)
+                        selected.predictions.take(4).forEach { text ->
+                            val description = stringResource(Res.string.prediction_chip, text)
+                            AssistChip(
+                                onClick = { acceptPrediction(text) },
+                                label = { Text(text, Modifier.clearAndSetSemantics {}, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.widthIn(max = 240.dp).semantics { contentDescription = description },
+                            )
+                        }
+                    }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     val attachLabel = stringResource(Res.string.attach_files)
                     val canSend = enabled && !composer.loading && !composer.sending && composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
                     fun send() { stickToEnd(); controller.messages.send(agentId) }
                     TextField(
-                        composer.draft.text,
-                        { controller.messages.edit(text = it) },
-                        Modifier.weight(1f).testTag("message-input").onPreviewKeyEvent { event ->
-                            if (platformSendsOnEnter() && event.type == KeyEventType.KeyDown && event.key == Key.Enter && !event.isShiftPressed) {
-                                if (canSend) send()
-                                true
-                            } else false
+                        inputValue,
+                        { value ->
+                            fieldValue = value
+                            if (value.text != draftText) controller.messages.edit(text = value.text)
+                        },
+                        Modifier.weight(1f).testTag("message-input").focusRequester(inputFocus).onPreviewKeyEvent { event ->
+                            if (!platformSendsOnEnter() || event.type != KeyEventType.KeyDown || event.isShiftPressed) false
+                            else when {
+                                event.key == Key.Tab && showPredictions && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed -> {
+                                    acceptPrediction(selected.predictions.first())
+                                    true
+                                }
+                                event.key == Key.Enter -> {
+                                    if (canSend) send()
+                                    true
+                                }
+                                else -> false
+                            }
                         },
                         enabled = !composer.loading,
                         label = { Text(stringResource(Res.string.message_text)) },

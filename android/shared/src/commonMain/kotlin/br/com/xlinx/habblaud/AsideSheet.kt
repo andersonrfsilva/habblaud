@@ -20,6 +20,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -66,6 +69,16 @@ internal fun AsideSheet(asides: AsideController, api: HabblaudApi, onClose: () -
         }
     }
     var draft by remember { mutableStateOf("") }
+    val inputFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focusNew by remember { mutableIntStateOf(0) }
+    // "Nova conversa": o cursor vai para a pergunta depois que o menu fecha (senão o menu devolve o foco ao botão).
+    LaunchedEffect(focusNew) {
+        if (focusNew == 0) return@LaunchedEffect
+        withFrameNanos { }
+        inputFocus.requestFocus()
+        keyboard?.show()
+    }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().imePadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -73,7 +86,7 @@ internal fun AsideSheet(asides: AsideController, api: HabblaudApi, onClose: () -
                     Text(stringResource(Res.string.aside_title), style = MaterialTheme.typography.titleLarge)
                     Text(stringResource(Res.string.aside_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TopicPicker(state, asides)
+                TopicPicker(state, asides) { focusNew++ }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -89,7 +102,7 @@ internal fun AsideSheet(asides: AsideController, api: HabblaudApi, onClose: () -
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextField(
                     draft, { if (it.length <= ASIDE_QUESTION_MAX) draft = it },
-                    Modifier.weight(1f).testTag("aside-input"),
+                    Modifier.weight(1f).testTag("aside-input").focusRequester(inputFocus),
                     placeholder = { Text(stringResource(Res.string.aside_input)) },
                     maxLines = 4, shape = RoundedCornerShape(24.dp), colors = pillFieldColors(),
                 )
@@ -111,7 +124,7 @@ internal fun AsideSheet(asides: AsideController, api: HabblaudApi, onClose: () -
 
 /** Seletor das conversas da sessão (a primeira pergunta e a hora) e "Nova conversa". */
 @Composable
-private fun TopicPicker(state: AsideState, asides: AsideController) {
+private fun TopicPicker(state: AsideState, asides: AsideController, onNew: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         val label = stringResource(Res.string.aside_topics)
@@ -120,7 +133,7 @@ private fun TopicPicker(state: AsideState, asides: AsideController) {
             Icon(Icons.Default.ArrowDropDown, contentDescription = null)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text(stringResource(Res.string.aside_new)) }, leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) }, onClick = { asides.startNew(); open = false })
+            DropdownMenuItem(text = { Text(stringResource(Res.string.aside_new)) }, leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) }, onClick = { asides.startNew(); open = false; onNew() })
             state.topics.forEach { topic ->
                 val first = topic.turns.firstOrNull()?.question.orEmpty().replace(Regex("\\s+"), " ").trim()
                 DropdownMenuItem(

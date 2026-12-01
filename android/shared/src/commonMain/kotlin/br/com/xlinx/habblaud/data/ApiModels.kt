@@ -38,6 +38,7 @@ data class SessionItem(val key: SessionKey, val agentId: String?, val title: Str
     val stats: SessionStats? = null, val startedAt: Long? = null, val gitBranch: String? = null,
     val contextParts: ContextParts? = null,
     val transcriptSize: Long? = null,
+    val predictions: List<String> = emptyList(),
 )
 
 data class ContextParts(
