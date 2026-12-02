@@ -2054,3 +2054,93 @@ fn zeroclaw_stop_and_new_persist_and_guard_session_without_touching_draft() {
         assert_eq!(h.state.composer.draft.text, "Rascunho anterior");
     }
 }
+
+#[test]
+fn commandcode_delivery_and_controls_match_the_page() {
+    let cc = || {
+        let mut k = key("cc");
+        k.provider = "commandcode".into();
+        k
+    };
+    assert_eq!(c::delivery_modes("commandcode"), ["followUp", "steer"]);
+    for (preference, expected) in [
+        ("steer", "steer"),
+        ("followUp", "followUp"),
+        ("aside", "followUp"),
+    ] {
+        let mut h = Harness::default();
+        h.open(cc());
+        h.event(c::Event::SetDeliverAs(preference.into()));
+        h.edit("Pedido");
+        let (_, body) = h.send(false);
+        assert_eq!(
+            body,
+            json!({"agentId":"agent","text":"Pedido","expectedSessionId":"cc","deliverAs":expected})
+        );
+    }
+    let command = |kind: &str, value: &str| {
+        let mut h = Harness::default();
+        h.open(cc());
+        h.event(c::Event::Command {
+            agent_id: "agent".into(),
+            kind: kind.into(),
+            value: value.into(),
+            thinking: None,
+            eligible: true,
+        })
+        .into_iter()
+        .find_map(|e| match e {
+            c::Effect::OmpControl { body, .. } => Some(body),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        command("model", "anthropic/claude-sonnet"),
+        Some(json!({"agentId":"agent","model":"anthropic/claude-sonnet","expectedSessionId":"cc"}))
+    );
+    assert_eq!(
+        command("thinking", "xhigh"),
+        Some(json!({"agentId":"agent","thinking":"xhigh","expectedSessionId":"cc"}))
+    );
+    assert_eq!(
+        command("compact", ""),
+        Some(json!({"agentId":"agent","command":"compact","expectedSessionId":"cc"}))
+    );
+    assert_eq!(command("shake", ""), None);
+    assert_eq!(
+        c::thinking_levels("commandcode"),
+        ["off", "low", "medium", "high", "xhigh", "max"]
+    );
+    assert!(c::reliable_context("commandcode"));
+    let mut h = Harness::default();
+    h.open(cc());
+    let stop = h.event(c::Event::Interrupt {
+        agent_id: "agent".into(),
+        confirmed: false,
+        eligible: true,
+    });
+    assert!(stop.iter().any(|e| matches!(e, c::Effect::Interrupt { body, .. } if *body == json!({"agentId":"agent","stop":true,"expectedSessionId":"cc"}))));
+    let mut h = Harness::default();
+    h.open(cc());
+    assert!(
+        h.event(c::Event::NewSession {
+            agent_id: "agent".into(),
+            confirmed: true,
+            eligible: true
+        })
+        .is_empty()
+    );
+    assert_eq!(c::control_kinds("omp"), ["model", "thinking", "shake"]);
+    let snapshot = Snapshot::parse_at(
+        "https://example.test",
+        r#"{"agents":[{"id":"agent","kind":"main","provider":"commandcode","account":"a","sessionId":"cc","context":{"tokens":40000,"window":200000}}]}"#,
+        0,
+    )
+    .unwrap();
+    let item = &snapshot.sessions[0];
+    assert!(c::reliable_context(&item.key.provider));
+    assert_eq!(
+        (item.context_tokens, item.context_window),
+        (Some(40000), Some(200000))
+    );
+}

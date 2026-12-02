@@ -38,6 +38,7 @@ do meio (0.**3**.0).
   escritório. O instalador remove os hooks de shell das versões anteriores.
 - **Elenco:** **Novo agente** abre o Command Code no host com `npm run codex:bridge`.
 - **Zaplaud (Android, iPad e desktop):** mostra o nome Command Code e oferece «Novo Command Code» nos servidores com uma conta desse runtime.
+- **Zaplaud (Android, iPad e desktop):** manda mensagens ao Command Code («Enfileirar» ou «Mudar direção»), para depois da etapa atual, troca modelo e raciocínio, compacta a conversa e mostra o uso de contexto.
 - **Zaplaud (Android, iPad e desktop):** até 5 atalhos de modelo no cabeçalho das conversas do omp. Configure cada
   atalho em Configurações › Atalhos de modelo, com modelo e, se quiser, o raciocínio. Tocar troca o modelo da sessão.
   Os atalhos ficam salvos no aparelho.

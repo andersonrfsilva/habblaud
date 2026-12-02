@@ -256,6 +256,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     global.set_send_label(strings::SEND_MESSAGE.into());
     global.set_stop_label(strings::STOP_AGENT.into());
     global.set_new_label(strings::SESSION_NEW.into());
+    global.set_compact_label(strings::COMPACT.into());
     global.set_new_text(strings::SESSION_NEW_CONFIRM.into());
     global.set_retry_label(strings::CONFIRM.into());
     global.set_confirm_label(strings::CONFIRM.into());
@@ -461,7 +462,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                         Action::Flush(_) | Action::ShortcutsChanged => unreachable!(),
                         Action::Send(confirmed) => Some(Event::Send { agent_id, confirmed, eligible }),
                         Action::Stop(confirmed) => Some(Event::Interrupt { agent_id, confirmed, eligible }),
-                        Action::Command(kind, _) if kind == "new" && eligible && composer::deliver_modes_available(item)
+                        Action::Command(kind, _) if kind == "new" && eligible && composer::deliver_modes_available(item) && composer::supports_new_session(&item.key.provider)
                             && !state.composer.loading && !state.composer.sending
                             && !state.composer.control.as_ref().is_some_and(|c| matches!(c.status.as_str(), "queued" | "sent")) => {
                             new_target = Some((item.key.clone(), agent_id.clone()));
@@ -760,7 +761,13 @@ fn publish(
         backend.eligible(&item.key, item.agent_id.as_deref().unwrap_or_default())
     });
     let provider = selected.as_ref().map_or("", |s| s.key.provider.as_str());
-    let can_control = enabled && provider == "omp";
+    let kinds = composer::control_kinds(provider);
+    let can_control = enabled && !kinds.is_empty();
+    let stop_label = if provider == "commandcode" {
+        strings::STOP_AFTER_STEP
+    } else {
+        strings::STOP_AGENT
+    };
     let can_command = can_control
         && state.visible
         && !composer.loading
@@ -769,7 +776,7 @@ fn publish(
         && selected.as_ref().is_some_and(|item| composer.key.as_ref() == Some(&item.key));
     let shortcut_update = shortcuts.map(|slots| {
         let rows = selected.as_ref().map_or_else(Vec::new, |item| {
-            model_shortcuts(item, slots, can_control)
+            model_shortcuts(item, slots, can_control && provider == "omp")
         });
         let key = selected
             .as_ref()
@@ -863,11 +870,16 @@ fn publish(
                 .as_ref()
                 .is_some_and(|s| s.key.provider == "omp" && s.agent_id.is_some() && !s.sub),
         );
-        global.set_new_visible(
-            selected
-                .as_ref()
-                .is_some_and(composer::deliver_modes_available),
-        );
+        global.set_new_visible(selected.as_ref().is_some_and(|s| {
+            composer::deliver_modes_available(s) && composer::supports_new_session(&s.key.provider)
+        }));
+        // Modelo e raciocínio: omp e Command Code; /compact só no Command Code.
+        let main = selected
+            .as_ref()
+            .is_some_and(|s| s.agent_id.is_some() && !s.sub);
+        global.set_model_tools(main && kinds.contains(&"model"));
+        global.set_compact_visible(main && kinds.contains(&"compact"));
+        global.set_stop_label(stop_label.into());
         global.set_modes_visible(
             selected
                 .as_ref()
@@ -1037,6 +1049,7 @@ fn publish(
                 let what = match result.kind.as_str() {
                     "model" => strings::MODEL_MENU,
                     "thinking" => strings::THINKING_MENU,
+                    "compact" => strings::COMPACT,
                     _ => strings::SHAKE_SHORT,
                 };
                 crate::formatted(

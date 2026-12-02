@@ -127,6 +127,7 @@
     <string name="permission_deny">Recusar</string>
     <string name="permission_terminal">Terminal</string>
     <string name="stop_agent">Parar agente</string>
+    <string name="stop_after_step">Parar depois da etapa atual</string>
     <string name="stop_pending">Controle na fila; aguardando confirmação.</string>
     <string name="stop_ack">Controle confirmado pela sessão. O efeito não é garantido.</string>
     <string name="stop_failed">A entrega do controle falhou.</string>
@@ -214,6 +215,7 @@
     <string name="thinking_max">Máximo</string>
     <string name="shake">Shake (liberar contexto)</string>
     <string name="shake_short">Shake</string>
+    <string name="compact">Compactar conversa (/compact)</string>
     <string name="shake_confirm">Fazer shake e liberar o contexto desta sessão?</string>
     <string name="session_new">Nova sessão</string>
     <string name="session_new_confirm">Começar uma nova sessão com este contato? A conversa e o rascunho anteriores ficam separados. Se um pedido anterior não foi confirmado, confira o estado antes de repetir.</string>

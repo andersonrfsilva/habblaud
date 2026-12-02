@@ -330,4 +330,41 @@ class MessageSendTest {
             assertEquals(1, server.requestCount); restored.stop()
         } finally { server.shutdown() }
     }
+
+    @Test fun commandCodeSendsDeliveryModesAndOnlyDeliveredControls() = runBlocking {
+        val key = a.copy(provider = "commandcode")
+        for ((preference, expected) in listOf("steer" to "steer", "followUp" to "followUp", "aside" to "followUp")) {
+            val server = MockWebServer(); server.start()
+            try {
+                server.enqueue(MockResponse().setBody("{\"id\":\"cc\",\"status\":\"delivered\"}"))
+                val c = controller(this, MemoryStore(), server); open(c, key)
+                c.deliverAs = preference; c.edit(text = "pedido"); c.send("agent")
+                waitFor { c.state.value.operation?.status == "delivered" }
+                assertEquals("{\"agentId\":\"agent\",\"text\":\"pedido\",\"expectedSessionId\":\"one\",\"deliverAs\":\"$expected\"}", server.takeRequest().body.readUtf8())
+                c.stop()
+            } finally { server.shutdown() }
+        }
+        val server = MockWebServer(); server.start()
+        try {
+            val c = controller(this, MemoryStore(), server); open(c, key)
+            c.shake("agent"); c.newSession("agent")
+            assertEquals(0, server.requestCount)
+            for ((kind, call) in listOf<Pair<String, () -> Unit>>(
+                "{\"agentId\":\"agent\",\"model\":\"anthropic/claude-sonnet\",\"expectedSessionId\":\"one\"}" to { c.setModel("agent", "anthropic/claude-sonnet") },
+                "{\"agentId\":\"agent\",\"thinking\":\"xhigh\",\"expectedSessionId\":\"one\"}" to { c.setThinking("agent", "xhigh") },
+                "{\"agentId\":\"agent\",\"command\":\"compact\",\"expectedSessionId\":\"one\"}" to { c.compact("agent") },
+            )) {
+                server.enqueue(MockResponse().setBody("{\"id\":\"cmd\",\"status\":\"delivered\"}"))
+                call(); waitFor { c.state.value.commandResult?.status == "sent" }
+                val request = server.takeRequest()
+                assertEquals("/api/messages/control", request.path)
+                assertEquals(kind, request.body.readUtf8())
+                c.dismissCommandResult()
+            }
+            server.enqueue(MockResponse().setBody("{\"id\":\"stop\",\"status\":\"delivered\"}"))
+            c.interrupt("agent"); waitFor { c.state.value.control?.id == "stop" }
+            assertEquals("{\"agentId\":\"agent\",\"stop\":true,\"expectedSessionId\":\"one\"}", server.takeRequest().body.readUtf8())
+            c.stop()
+        } finally { server.shutdown() }
+    }
 }

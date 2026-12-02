@@ -1222,6 +1222,19 @@ fn publish_info(
             .into(),
     );
     state.set_thinking(item.thinking.clone().unwrap_or_default().into());
+    let levels = zaplaud_core::rules::composer::thinking_levels(&item.key.provider);
+    state.set_thinking_values(ModelRc::new(VecModel::from(
+        levels
+            .iter()
+            .map(|level| (*level).into())
+            .collect::<Vec<slint::SharedString>>(),
+    )));
+    state.set_thinking_labels(ModelRc::new(VecModel::from(
+        levels
+            .iter()
+            .map(|level| crate::formatted(&format!("thinking_{level}"), &[]).into())
+            .collect::<Vec<slint::SharedString>>(),
+    )));
     state.set_working(item.agent_id.is_some() && item.status.as_deref() == Some("working"));
     state.set_codex(item.key.provider == "codex");
     state.set_activity(
@@ -1592,12 +1605,6 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     state.set_models_less(strings::MODELS_LESS.into());
     state.set_shake_label(strings::SHAKE.into());
     state.set_aside_label(strings::ASIDE_MENU.into());
-    state.set_thinking_labels(ModelRc::new(VecModel::from(
-        zaplaud_core::model::THINKING_LEVELS
-            .iter()
-            .map(|level| crate::formatted(&format!("thinking_{level}"), &[]).into())
-            .collect::<Vec<_>>(),
-    )));
     let commands = context.commands.clone();
     state.on_open_parent(move |key| {
         let _ = commands.send(Event::Open(key.into()));
