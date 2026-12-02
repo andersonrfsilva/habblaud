@@ -1,0 +1,8 @@
+{
+ "session_id": "7e254e8f-d04e-2405-4252-ec5722147de3",
+ "transcript_path": "/home/user/.commandcode/projects/tmp-cc-spike/7e254e8f-d04e-2405-4252-ec5722147de3.jsonl",
+ "cwd": "/tmp/cc-spike",
+ "hook_event_name": "SessionStart",
+ "permission_mode": "default",
+ "source": "startup"
+}

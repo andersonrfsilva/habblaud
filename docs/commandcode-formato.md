@@ -1,0 +1,171 @@
+# Command Code (`cmd`): formato das sessões, hooks e canal de mensagens
+
+Levantado em 2026-12-02 (plano 170) com o Command Code **1.93.6** (`npm i -g --prefix ~/.local command-code`),
+Node 26, Linux, modelo grátis `stealth/glyph-cluster:free`, numa pasta descartável (`/tmp/cc-spike`). As amostras
+anonimizadas estão em `server/sources/commandcode/fixtures/` (caminhos de casa trocados por `/home/user`, ids de
+sessão trocados por UUIDs fixos e coerentes entre arquivos).
+
+## Binários e login
+
+- Binários: `cmd`, `cmdc`, `commandcode`, `command-code` (use `command-code`: `cmd` colide com o `cmd.exe` do Windows).
+- Login: `command-code login` abre `https://commandcode.ai/studio/auth/cli?callback=http://127.0.0.1:<porta>/callback…`.
+  O site só aceita retorno em `localhost` ("Only localhost URLs are allowed for security"). Fora do navegador da
+  própria máquina, use um túnel SSH (`ssh -N -L <porta>:127.0.0.1:<porta> <host>`) e o link original. A credencial
+  fica em `~/.commandcode/auth.json` (modo 600). O Habblaud nunca deve ler esse arquivo.
+- Na primeira vez numa pasta, o TUI pergunta "Do you trust the files in this folder?" (`-t/--trust` pula).
+
+## Arquivos
+
+| Caminho | Conteúdo |
+|---|---|
+| `~/.commandcode/projects/<slug>/<id>.jsonl` | a conversa (ver abaixo) |
+| `~/.commandcode/projects/<slug>/<id>.meta.json` | `{"traceIds":[…],"title":"Create And Read File"}`: **o título fica aqui**, não no `.jsonl` |
+| `~/.commandcode/projects/<slug>/<id>.checkpoints.jsonl` | pontos de restauração de arquivos (não é conversa) |
+| `~/.commandcode/sessions/hooks-audit-<id>.jsonl` | auditoria dos hooks que rodaram |
+| `~/.commandcode/history.jsonl` | prompts digitados, global, **sem id de sessão**: `{"p":"<texto>","t":<ms>}` |
+| `~/.commandcode/settings.json` | configuração do usuário, incluindo `hooks` (não existia antes do teste) |
+| `~/.commandcode/trusted-hooks.json` | `{"<pasta>":[{"fingerprint":"…","trustedAt":"…"}]}` |
+| `<projeto>/.commandcode/` | criado na pasta do projeto (`taste/`) |
+| `/tmp/commandcode-<uid>/<cwd com / trocado por ->/<id>/scratchpad` | rascunho da sessão |
+
+Slug da pasta de projeto: `/tmp/cc-spike` → `tmp-cc-spike` (barras viram `-`, sem o `-` inicial; o rascunho em
+`/tmp/commandcode-<uid>/` usa `-tmp-cc-spike`, com o `-` inicial). Não testei caminhos com espaço ou acentos.
+
+## O `.jsonl` da conversa
+
+- **Só existe depois do primeiro passo gravado.** Enquanto o modelo pensa ou espera aprovação, não há arquivo
+  (só `.meta.json` e `.checkpoints.jsonl`). A primeira mensagem do usuário, digitada às 14:18:06, entrou no arquivo
+  às 14:18:35, quando a primeira ferramenta terminou.
+- **Grava em blocos**: o usuário, a resposta e o resultado da ferramenta entram juntos, com o mesmo `timestamp` (hora
+  da gravação). A hora real de cada mensagem está em `message.meta.createdAt` (ms).
+- Só cresce durante a sessão; não vi reescrita. **Sem marca de fim**: saída limpa (`/exit`) e `kill -9` deixam o
+  arquivo igual. Sem trava nem pid.
+- **Pode bifurcar**: `cmd -p --session <id>` com o TUI da mesma sessão aberto grava num ramo; o TUI continua no dele
+  (o `parentId` da mensagem seguinte do TUI aponta para antes do ramo do `-p`). Os dois ramos ficam no mesmo arquivo
+  (`fixtures/main-headless-fork.jsonl`, linhas 10–13). Para mostrar a conversa, siga a cadeia de `parentId` a partir
+  da **última** linha.
+- `/clear` (ou `/new`) abre outro arquivo com outro id; o anterior fica no disco.
+
+Linhas:
+
+```json
+{"type":"session","version":3,"id":"<uuid>","timestamp":"<iso>","cwd":"/tmp/cc-spike"}
+{"type":"message","id":"db978ab0","parentId":null,"timestamp":"<iso>","message":{"role":"user","content":[{"type":"text","text":"…"}],"meta":{"source":"user","createdAt":<ms>,"messageId":"<uuid>"}}}
+{"type":"message","id":"e21b6498","parentId":"db978ab0","timestamp":"<iso>","message":{"role":"assistant","content":[{"type":"thinking","thinking":"…","signature":""},{"type":"tool_use","id":"call_…","name":"write_file","input":{"file_path":"/tmp/cc-spike/a.txt","content":"ola"}}],"meta":{"source":"model","createdAt":<ms>,"messageId":"<uuid>"}},"usage":{"inputTokens":22202,"outputTokens":59,"cacheReadTokens":22016,"cacheWriteTokens":0,"costUsd":0},"model":"stealth/glyph-cluster:free"}
+{"type":"message","id":"5571ba74","parentId":"e21b6498","timestamp":"<iso>","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_…","content":[{"type":"text","text":"File created successfully at: /tmp/cc-spike/a.txt"}]}],"meta":{"source":"tool","messageId":"<uuid>"}}}
+```
+
+- `id` da entrada: 8 hex. `id` da sessão: UUID.
+- Papéis vistos: só `user` e `assistant`. **Resultado de ferramenta é `role:"user"`** com blocos `tool_result`
+  (`meta.source:"tool"`); texto do usuário tem `meta.source:"user"`.
+- Blocos: `text`, `thinking` (`{thinking, signature}`), `tool_use` (`{id, name, input}`), `tool_result`
+  (`{tool_use_id, content:[{type:"text",text}]}`).
+- `usage`, `model` (e `effort`, quando há) ficam **fora** de `message`, só nas linhas de `assistant`.
+- Ferramenta recusada: `tool_result` com o texto `"Permission denied by the user."`.
+- Nomes das ferramentas vistos: `write_file`, `read_file`, `shell_command` (`input.command`, `input.description`);
+  nos hooks, `tool_display_name` dá `WRITE`, `READ`, `SHELL`. Não são os nomes do Claude Code.
+- Só vi `type` `session` e `message` nas três sessões. O pacote também grava `model_change`, `compaction`, `custom`,
+  `label`, `branch_summary`, `session_info`: o parser deve ignorar o que não conhece.
+
+## Hooks
+
+Configuração usada (em `~/.commandcode/settings.json`):
+
+```json
+{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node /tmp/cc-spike/log-hook.mjs","timeout":5}]}],
+          "PreToolUse":[…mesmo…],"PostToolUse":[…],"Stop":[…]}}
+```
+
+- **Confiança**: hook do `settings.json` do usuário foi confiado sozinho, sem pergunta; o `cmd` gravou
+  `trusted-hooks.json` com a impressão digital e mostrou "◼ Ran 1 session start hook". (Hooks de projeto não testados.)
+- Payload (stdin), amostras em `fixtures/hooks/`:
+  - todos: `session_id`, `transcript_path` (caminho do `.jsonl`, mesmo antes de ele existir), `cwd`,
+    `hook_event_name`, `permission_mode`;
+  - `SessionStart`: `source` = `startup` (abriu), `clear` (`/clear`, **com o id novo**), `resume` (`--session`);
+  - `PreToolUse`/`PostToolUse`: `tool_use_id`, `tool_name`, `tool_display_name`, `tool_input`; o `PostToolUse` traz
+    `tool_response` (texto);
+  - `Stop`: `stop_hook_active`.
+- Ambiente do hook: `COMMANDCODE_SESSION_ID`, `COMMANDCODE_CWD`, `COMMANDCODE_PROJECT_DIR`,
+  `COMMANDCODE_PERMISSION_MODE`, `COMMANDCODE_HOOK_EVENT`, `COMMANDCODE_SCRATCHPAD`, mais o ambiente do processo
+  (`HABBLAUD_CAST`, `TMUX`, `TMUX_PANE` chegaram). `cwd` do hook = pasta do projeto.
+- **`PreToolUse` só dispara depois da aprovação.** Enquanto a pergunta "Do you want to create a.txt?" está na tela,
+  nenhum hook roda.
+- **Recusa (Esc no pedido de aprovação) não dispara nenhum hook**: nem `PreToolUse`, nem `Stop`. **Interromper o
+  turno com Esc também não dispara `Stop`.** Depois disso, o último hook visto pode ser `PreToolUse`/`PostToolUse`
+  com o agente parado.
+- Não há evento de prompt enviado (`UserPromptSubmit`) nem de saída (`SessionEnd`): `/exit` e `kill -9` não disparam
+  nada.
+- Ferramentas em paralelo disparam vários `PreToolUse` no mesmo milissegundo (o registro de teste perdeu um por
+  nome de arquivo repetido).
+- No modo sem tela (`-p`) os hooks também rodam.
+
+## Presença
+
+Nenhum sinal no disco. O que existe:
+- processo: o pane do `tmux` mostra `#{pane_current_command}` = `command-code` e `/proc/<pid>/cmdline` =
+  `command-code`; o processo não abre o `.jsonl` (não dá para ligar processo a sessão pelos arquivos abertos);
+- `mtime` do `.jsonl` (só muda quando um passo é gravado);
+- hooks (`SessionStart` abre; não há fim).
+Com `-- command-code …` como comando do `tmux new-session`, `/exit` e `kill -9` encerram a sessão do `tmux`.
+
+## Modo sem tela
+
+- `command-code -p "<texto>" --output-format json -m <modelo> --skip-onboarding` → NDJSON. Linhas
+  `{"type":"event","event":{"type":…}}` com `run_start`, `turn_start`, `model_request_start/end`, `model_trace`,
+  `message_start/update/end`, `thinking_start/delta/end`, `text_delta`, `tool_queued`, `tool_running`,
+  `tool_completed`, `tool_hook_blocked`, `turn_end`, `run_end`; última linha
+  `{"type":"result","subtype":"success","sessionId":"<uuid>","stopReason":"end_turn","usage":{…},"durationMs":…,"finalText":"…"}`.
+- Sem `--yolo`, o `-p` **bloqueia shell e escrita** (`tool_hook_blocked`: "requires permissions. Use --yolo …").
+- `--session <prefixo do id>` retoma e grava no mesmo arquivo; com o TUI da sessão aberto, bifurca (ver acima).
+- Outros recursos vistos no `--help`, não testados: `command-code acp` ("Run as an ACP agent over stdio"),
+  `--mod <caminho>`, `/rc` no TUI ("Drive this session from Telegram or Discord").
+
+## Tela do TUI (`fixtures/screens/`)
+
+- Parado, campo vazio (`idle.txt`): as últimas linhas não vazias são
+  ```
+  ──────…
+  ❯ Ask your question...
+  ──────…
+    ? for shortcuts · taste on
+  ```
+- **Ocupado também mostra o campo vazio** (`busy.txt`, `busy3-queued.txt`), às vezes com uma linha
+  `esc to interrupt • <tempo>` acima, às vezes sem. Mensagem digitada com o agente ocupado **entra na fila**
+  ("Queued (1) shift+↑ to edit") e sai no fim do turno.
+- Pedido de aprovação (`approval.txt`): sem a linha `❯ Ask your question...`; termina em
+  `↑/↓ navigate · enter select`. Menus (`/model`, `model-menu.txt`) e a lista de comandos (`slash-menu.txt`, campo
+  com `❯ /`) também não mostram a linha do campo vazio. Texto digitado aparece como `❯ <texto>` (`typed.txt`).
+
+## Decisão: canal de mensagens
+
+**Nenhuma das três opções ficou provada. Decisão: sem canal de mensagens** neste ciclo. O "Novo agente" do plano 173
+vale; o envio de mensagens não.
+
+- **B (tmux)**, provas do plano 170:
+  1. Processo certo: **provado** (`#{pane_pid}` = `command-code`, 1 pane, a sessão do `tmux` some com `/exit` e
+     com `kill -9`).
+  2. Sessão certa: **provado** (`HABBLAUD_CAST=teste` chega ao hook; `/clear` dispara `SessionStart` com `source:"clear"`
+     e o id novo).
+  3. Prompt vazio: **falhou.** O padrão `❯ Ask your question...` + `? for shortcuts` não casa em aprovação, menu,
+     lista de comandos nem campo preenchido, **mas casa com o turno em andamento**. E o turno em andamento é
+     justamente quando um pedido de aprovação pode abrir entre a conferência e o `send-keys`. **Isso aconteceu no
+     teste**: uma mensagem digitada pelo `tmux` caiu num pedido de aprovação que abriu nesse intervalo, e o `Enter`
+     aprovou um comando de shell (`sleep 8`), duas vezes; o texto da mensagem se perdeu. Os hooks não fecham a
+     brecha: não há evento de prompt enviado, a recusa e a interrupção não disparam `Stop`, e o `PreToolUse` só vem
+     depois da aprovação.
+  4. Confirmação pela conversa: **parcial.** A mensagem do usuário aparece no `.jsonl` da sessão, mas só quando o
+     primeiro passo do turno é gravado (4–11 s com o modelo grátis; 29 s quando havia aprovação pendente; sem limite
+     quando a aprovação fica esperando).
+- **C (`cmd -p --session`)**: não serve com o TUI aberto (bifurca a conversa sem o TUI saber) e, sem `--yolo`, não
+  roda shell nem escrita.
+- **A (mod)**: não estudado (a API de mods não está documentada no `--help`).
+- **Caminho que parece certo, não testado**: `command-code acp` (Agent Client Protocol por stdio). O Habblaud seria o
+  cliente: manda prompts por protocolo, recebe pedidos de aprovação como mensagens e responde a eles, sem digitar em
+  terminal. Exige rodar o agente sob o Habblaud (sem o TUI do `tmux`). Precisa de plano próprio.
+
+## Sem resposta
+
+- Subagentes (há `/agents`; não testado: o modelo grátis entrou em laço de ferramentas e foi interrompido).
+- Hooks de projeto (`.commandcode/settings.json`) e se pedem confiança.
+- Comportamento com caminhos de projeto com espaço ou acentos (slug).
+- `async: true` nos hooks (não testado; o hook síncrono de 5 s não atrasou a sessão de forma perceptível).

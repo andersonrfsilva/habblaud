@@ -1,0 +1,45 @@
+ └ (no output)
+
+ SHELL  [true]
+ └ (no output)
+
+ SHELL  [true]
+ └ (no output)
+
+ SHELL  [true]
+ └ (no output)
+
+ SHELL  [true]
+ └ (no output)
+
+ SHELL  [true]
+ └ (no output)
+
+ SHELL  [true]
+ └ (no output)
+
+ SHELL  [true]
+ └ (no output)
+
+ SHELL  [true]
+ └ (no output)
+
+ SHELL  [true]
+ └ (no output)
+
+❯ Interrupted · What should Command Code do instead?
+
+✻ Worked for 1m 42s
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ /add-dir                Add directory to workspace context
+ /worktree               Create, list, or switch git worktrees — /worktree [name|list|remove <name>]
+ /agents                 Manage agent configurations
+ /clear (new)            Start a new session with empty context; previous stays on disk, resumable with /resume
+ /clone                  Clone the current branch into a new session and switch to it
+ /theme                  Switch the color theme (dark, light or auto)
+ /language               Switch the interface language (English / 简体中文)
+ /compact                Compact the conversation history
+
