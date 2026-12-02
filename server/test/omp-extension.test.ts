@@ -378,13 +378,15 @@ describe('omp extension: mensagens', () => {
     ]);
   });
 
-  it('o batimento repete a lista de modelos', async () => {
+  it('o batimento repete a lista de modelos e os preços', async () => {
     vi.useFakeTimers();
     const t = setup({ home: tmp.dir });
-    const ctx = makeCtx({ models: [{ provider: 'anthropic', id: 'a' }] });
+    const ctx = makeCtx({ models: [{ provider: 'anthropic', id: 'a', cost: { input: 3, output: 15 } }] });
     t.fire('session_start', ctx);
     await vi.advanceTimersByTimeAsync(10_500);
-    expect(t.habblaud.of('/api/omp/events').find((c) => c.body?.event === 'heartbeat')?.body?.models).toEqual(['anthropic/a']);
+    const beat = t.habblaud.of('/api/omp/events').find((c) => c.body?.event === 'heartbeat')?.body;
+    expect(beat?.models).toEqual(['anthropic/a']);
+    expect(beat?.prices).toEqual({ 'anthropic/a': { input: 3, output: 15 } });
     await t.fire('session_shutdown', ctx);
   });
 

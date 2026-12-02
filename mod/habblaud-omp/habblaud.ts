@@ -1160,7 +1160,8 @@ export function create(pi: OmpApi, deps: Deps): void {
     if (closed) return;
     if (!heartbeat) {
       heartbeat = setInterval(() => {
-        if (sessionId) void emit('heartbeat', sessionId, { ...location(mainCtx), ...(models?.length ? { models } : {}), ...(env.HABBLAUD_CAST && /^[a-z0-9-]{1,40}$/.test(env.HABBLAUD_CAST) ? { cast: env.HABBLAUD_CAST } : {}), ...contextNow() });
+        // Os preços acompanham a lista: o servidor troca os dois juntos a cada evento com `models`.
+        if (sessionId) void emit('heartbeat', sessionId, { ...location(mainCtx), ...(models?.length ? { models, ...(Object.keys(prices).length ? { prices } : {}) } : {}), ...(env.HABBLAUD_CAST && /^[a-z0-9-]{1,40}$/.test(env.HABBLAUD_CAST) ? { cast: env.HABBLAUD_CAST } : {}), ...contextNow() });
       }, OMP_HEARTBEAT_MS);
       heartbeat.unref?.();
     }
