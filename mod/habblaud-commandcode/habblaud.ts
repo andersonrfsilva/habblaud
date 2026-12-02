@@ -31,16 +31,20 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
+  COMMANDCODE_CATALOG_URL,
   COMMANDCODE_HEARTBEAT_MS,
   COMMANDCODE_TOOL_TEXT_MAX,
+  matchCommandCodePrices,
   parseCommandCodeModels,
   type CommandCodeEvent,
   type CommandCodeEventKind,
   type CommandCodeTool,
 } from '../../shared/commandcode-events';
+import type { ModelPrices } from '../../shared/model-prices';
 
 export const DEFAULT_PORT = 4747;
 export const FETCH_TIMEOUT_MS = 2_000;
+const CATALOG_TIMEOUT_MS = 5_000;
 export const INBOX_IDLE_MS = 2_000;
 export const INBOX_BUSY_MS = 5_000;
 export const INBOX_OFFLINE_MS = 30_000;
@@ -223,6 +227,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
 
   let sessionId: string | undefined;
   let models: string[] | undefined;
+  let prices: ModelPrices = {};
   /** O último evento não chegou: o próximo batimento vai como session_start (o Habblaud pode ter reiniciado). */
   let lost = false;
   /** STOP pedido: para depois da etapa atual e bloqueia as ferramentas que faltam, até o run_end. */
@@ -306,7 +311,18 @@ export function create(cmd: CmdApi, deps: Deps): void {
   }
 
   function sessionStart(): Promise<unknown> {
-    return emit('session_start', { ...state(), ...(models?.length ? { models } : {}) }, true);
+    return emit('session_start', { ...state(), ...(models?.length ? { models, ...(Object.keys(prices).length ? { prices } : {}) } : {}) }, true);
+  }
+
+  /** Preços do catálogo público (o `cmd` já fala com commandcode.ai); falhou = sem preços, só os ids. */
+  async function loadPrices(list: string[]): Promise<ModelPrices> {
+    try {
+      const res = await deps.fetch(COMMANDCODE_CATALOG_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS) });
+      return res.ok ? matchCommandCodePrices(list, await res.json()) : {};
+    } catch (err) {
+      warn(err);
+      return {};
+    }
   }
 
   async function loadModels(): Promise<void> {
@@ -319,6 +335,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
     const list = r.code === 0 ? parseCommandCodeModels(r.stdout) : [];
     if (!list.length) return;
     models = list;
+    prices = await loadPrices(list);
     await sessionStart();
   }
 

@@ -46,6 +46,7 @@ vai para a tabela abaixo, com o motivo. Textos ficam em `android/shared/src/comm
 | Configurações, papéis, resumos por HTTP | sim | sim | Cotas, papéis e resumos carregam de forma independente: a falha de um não esconde os outros. Servidor omp sem resumidor mostra como ativar o Tiny. |
 | Acesso por servidor em Configurações | sim | sim | Mostra conversas, mensagens, aprovações e arquivos. Campo ausente não vira bloqueio; mensagens sem proteção de sessão aparecem bloqueadas com um aviso. |
 | Seletores de modelo: nomes normalizados, busca, OpenRouter por fabricante e preservação do modelo atual | sim | sim | sessão e papéis; datas e variantes distinguem rótulos sem alterar o ID escolhido. Sem busca, cada provedor mostra só a versão mais nova de cada família e «Ver mais (N)» abre as antigas; com busca, todas as que casam. A busca aparece sempre, mesmo em catálogos pequenos. |
+| Seletor de modelo da sessão: preço por 1M tokens (entrada / saída) e «grátis» | sim | sim | Só quando o mod do omp ou do Command Code informa `modelPrices`; uma dica acima da lista explica os valores; modelo sem preço mostra só o nome. |
 | ZeroClaw: controles permitidos, sem anel de contexto, elenco pelo runtime | sim | sim | |
 | Espera de `Retry-After` no login limitada a 24 h | sim | sim | |
 | Status HTTP preservado quando o corpo de erro é truncado | sim (streams: 401, 403, 404 e 500) | sim | No Rust, vale para chamadas HTTP e para a abertura de streams SSE; no Kotlin, para a abertura de streams. |

@@ -1194,7 +1194,15 @@ fn publish_info(
             (models, Vec::new())
         };
         let option = |value: String, older: bool| crate::ModelChoice {
-            label: zaplaud_core::rules::composer::model_option_label(&value).into(),
+            label: format!(
+                "{}{}",
+                zaplaud_core::rules::composer::model_option_label(&value),
+                zaplaud_core::rules::composer::model_price_suffix(
+                    item.model_prices.get(&value),
+                    strings::PRICE_FREE
+                )
+            )
+            .into(),
             value: value.into(),
             group: provider.as_str().into(),
             older,
@@ -1212,6 +1220,12 @@ fn publish_info(
         choices.extend(older.into_iter().map(|value| option(value, true)));
     }
     state.set_has_models(has_models);
+    let price_hint = if item.model_prices.is_empty() {
+        ""
+    } else {
+        strings::PRICE_PER_MILLION_HINT
+    };
+    state.set_model_price_hint(price_hint.into());
     state.set_models(ModelRc::new(VecModel::from(choices)));
     state.set_model(current_model.unwrap_or_default().into());
     state.set_model_detail(

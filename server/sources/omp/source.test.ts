@@ -454,8 +454,9 @@ describe('fonte do omp: eventos da extensão', () => {
 
   it('session_start com models expõe AgentInfo.models', () => {
     const c = setup();
-    c.event({ event: 'session_start', models: ['anthropic/a', 'openai/b'] });
+    c.event({ event: 'session_start', models: ['anthropic/a', 'openai/b'], prices: { 'openai/b': { input: 2, output: 10 } } });
     expect(c.agent()!.models).toEqual(['anthropic/a', 'openai/b']);
+    expect(c.agent()!.modelPrices).toEqual({ 'openai/b': { input: 2, output: 10 } });
   });
 
   it('heartbeat com models, sem session_start antes (Habblaud reiniciou), expõe AgentInfo.models', () => {

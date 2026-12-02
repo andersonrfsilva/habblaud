@@ -444,10 +444,13 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     modelQuery = ""
                     close()
                 }
+                val prices = selected.modelPrices
+                val free = stringResource(Res.string.price_free)
+                if (prices.isNotEmpty()) Text(stringResource(Res.string.price_per_million_hint), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
                 if (groups.isEmpty()) Text(stringResource(Res.string.models_no_results), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                 groups.forEach { (provider, latest, older) ->
                     Text(providerLabel(provider), Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    latest.forEach { model -> Choice(modelOptionLabel(model), model == currentModel, enabled = canChangeModel) { chooseModel(model) } }
+                    latest.forEach { model -> Choice(modelOptionLabel(model) + modelPriceSuffix(prices[model], free), model == currentModel, enabled = canChangeModel) { chooseModel(model) } }
                     if (older.isNotEmpty()) {
                         val expanded = expandedProvider == provider
                         DropdownMenuItem(
@@ -456,7 +459,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                             onClick = { expandedProvider = if (expanded) null else provider },
                         )
                         if (expanded) older.forEach { model ->
-                            Choice(modelOptionLabel(model), model == currentModel, Modifier.padding(start = 16.dp), enabled = canChangeModel) { chooseModel(model) }
+                            Choice(modelOptionLabel(model) + modelPriceSuffix(prices[model], free), model == currentModel, Modifier.padding(start = 16.dp), enabled = canChangeModel) { chooseModel(model) }
                         }
                     }
                 }

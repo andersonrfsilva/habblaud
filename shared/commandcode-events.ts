@@ -2,6 +2,7 @@
 // Módulo compartilhado: o mod monta o corpo com estes tipos e o servidor (server/commandcode/http.ts) o valida com
 // parseCommandCodeEvent. Sem dependências: o mod roda no Node do `cmd`, fora do projeto.
 import type { ContextUsage } from './types';
+import { modelPrice, parseModelPrices, type ModelPrices } from './model-prices';
 
 export const COMMANDCODE_EVENT_KINDS = [
   'session_start',
@@ -50,6 +51,8 @@ export interface CommandCodeEvent {
   tool?: CommandCodeTool;
   /** session_start: ids de `command-code --list-models`. */
   models?: string[];
+  /** session_start: preço (US$ por 1M tokens) dos ids de `models` que têm preço no catálogo do Command Code. */
+  prices?: ModelPrices;
   /** heartbeat: o agente está parado (cmd.isIdle()); corrige o estado se um run_start/run_end se perdeu. */
   idle?: boolean;
   /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
@@ -65,7 +68,7 @@ export const COMMANDCODE_TOOL_TEXT_MAX = 2_000;
 
 type Rec = Record<string, unknown>;
 
-const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, idle: true, at: true };
+const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, idle: true, at: true };
 
 function rec(v: unknown): Rec | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
@@ -92,6 +95,36 @@ export function parseCommandCodeModels(stdout: string): string[] {
     // O id não termina em ":" ("Docs:  https://…" no rodapé).
     const m = /^([A-Za-z0-9][\w.:/-]*[\w.-])\s{2,}\S/.exec(line);
     if (m && m[1].length <= ID_MAX && !out.includes(m[1])) out.push(m[1]);
+  }
+  return out;
+}
+
+/** Catálogo público de modelos do Command Code (preços em US$ por 1M tokens); o mod o lê, nunca o servidor. */
+export const COMMANDCODE_CATALOG_URL = 'https://api.commandcode.ai/provider/v1/models?view=client';
+
+/**
+ * Preços dos `models` no catálogo (`{data:[{id, pricing:{inputCost, outputCost}}]}` ou a lista pura): o id inteiro sem
+ * diferença de caixa, senão o último segmento (`zai-org/glm-5.3` = `zai-org/GLM-5.3`). Catálogo fora do formato = {}.
+ */
+export function matchCommandCodePrices(models: string[], catalog: unknown): ModelPrices {
+  const list = Array.isArray(catalog) ? catalog : rec(catalog) && Array.isArray(rec(catalog)!.data) ? (rec(catalog)!.data as unknown[]) : [];
+  const full = new Map<string, ModelPrices[string]>();
+  const last = new Map<string, ModelPrices[string]>();
+  for (const item of list) {
+    const r = rec(item);
+    const pr = rec(r?.pricing);
+    const price = pr && modelPrice({ input: pr.inputCost, output: pr.outputCost });
+    if (typeof r?.id !== 'string' || !price) continue;
+    const id = r.id.toLowerCase();
+    if (!full.has(id)) full.set(id, price);
+    const seg = id.slice(id.lastIndexOf('/') + 1);
+    if (!last.has(seg)) last.set(seg, price);
+  }
+  const out: ModelPrices = {};
+  for (const m of models) {
+    const id = m.toLowerCase();
+    const price = full.get(id) ?? last.get(id.slice(id.lastIndexOf('/') + 1));
+    if (price) out[m] = price;
   }
   return out;
 }
@@ -141,6 +174,11 @@ export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefine
     const models = r.models.map((m) => str(m, ID_MAX));
     if (models.some((m) => !m)) return undefined;
     out.models = models as string[];
+  }
+  if (r.prices !== undefined) {
+    const prices = out.models && parseModelPrices(r.prices, out.models);
+    if (!prices) return undefined;
+    out.prices = prices;
   }
   if ((out.event === 'tool_running' || out.event === 'tool_done') && !out.tool) return undefined;
   return out;

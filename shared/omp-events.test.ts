@@ -17,6 +17,14 @@ describe('parseOmpEvent: models', () => {
     expect(parseOmpEvent({ ...base, event: 'heartbeat', models: ['a/b'] })?.models).toEqual(['a/b']);
     expect(parseOmpEvent({ ...base, event: 'agent_start', models: ['a/b'] })?.models).toBeUndefined();
   });
+
+  it('aceita prices dos ids de models e recusa preço inválido, id fora da lista ou sem models', () => {
+    const prices = { 'a/b': { input: 0.15, output: 0.6 } };
+    expect(parseOmpEvent({ ...base, event: 'heartbeat', models: ['a/b', 'c/d'], prices })?.prices).toEqual(prices);
+    expect(parseOmpEvent({ ...base, event: 'heartbeat', models: ['a/b'], prices: { 'a/b': { input: -1, output: 1 } } })).toBeUndefined();
+    expect(parseOmpEvent({ ...base, event: 'heartbeat', models: ['a/b'], prices: { 'x/y': { input: 1, output: 1 } } })).toBeUndefined();
+    expect(parseOmpEvent({ ...base, event: 'agent_start', prices })).toBeUndefined();
+  });
 });
 
 describe('parseOmpEvent: context', () => {

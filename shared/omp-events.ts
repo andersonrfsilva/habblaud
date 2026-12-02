@@ -2,6 +2,7 @@
 // compartilhado: a extensão monta o corpo com estes tipos e o servidor (server/omp/http.ts) o valida com
 // parseOmpEvent. JavaScript puro de dependências: a extensão roda no Bun do omp, fora do projeto.
 import type { ContextUsage } from './types';
+import { parseModelPrices, type ModelPrices } from './model-prices';
 
 export const OMP_EVENT_KINDS = [
   'session_start',
@@ -50,6 +51,8 @@ export interface OmpEvent {
   approved?: boolean;
   /** session_start e heartbeat: modelos autenticados do omp (`provedor/id`), para o seletor da gaveta. */
   models?: string[];
+  /** Com `models`: preço (US$ por 1M tokens, o `cost` do catálogo do omp) dos ids que o têm. */
+  prices?: ModelPrices;
   /** heartbeat, agent_end e sub_context: contexto em uso (tokens) e janela do modelo, de getContextUsage(). */
   context?: ContextUsage;
   /** prediction: sugestões do omp para a próxima mensagem, a mais provável primeiro; vazio = a sugestão saiu. */
@@ -96,6 +99,11 @@ export function parseOmpEvent(raw: unknown): OmpEvent | undefined {
   if ((r.event === 'session_start' || r.event === 'heartbeat') && Array.isArray(r.models)) {
     const models = r.models.slice(0, MODELS_MAX).flatMap((m) => str(m, ID_MAX) ?? []);
     if (models.length) out.models = models;
+  }
+  if (r.prices !== undefined) {
+    const prices = out.models && parseModelPrices(r.prices, out.models);
+    if (!prices) return undefined;
+    out.prices = prices;
   }
   const c = r.context && typeof r.context === 'object' ? (r.context as Rec) : undefined;
   if (c && isTokenCount(c.tokens) && isTokenCount(c.window) && c.window > 0) {

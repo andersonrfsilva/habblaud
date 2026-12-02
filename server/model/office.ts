@@ -101,6 +101,7 @@ export interface TranscriptSummary {
   model?: string;
   thinking?: string;
   models?: string[];
+  modelPrices?: AgentInfo['modelPrices'];
   /** omp: contexto em uso e janela do modelo (extensão). */
   context?: AgentInfo['context'];
   /** omp: sugestões da próxima mensagem (extensão); só no principal. */
@@ -750,6 +751,7 @@ export class Office {
     set('model', t.model);
     set('thinking', t.thinking);
     if (info.kind === 'main') set('models', t.models);
+    if (info.kind === 'main') set('modelPrices', t.modelPrices);
     set('context', t.context);
     if (info.kind === 'main') set('prediction', t.prediction);
     set('gitBranch', t.gitBranch);

@@ -77,6 +77,31 @@ fun modelOptionLabel(model: String): String {
     return (listOf(label) + listOfNotNull(date?.removePrefix("-")) + parts.drop(1).map(::modelWordsLabel)).joinToString(" · ")
 }
 
+/** Preço de um modelo em US$ por 1M tokens (entrada e saída), informado pelo mod do omp ou do Command Code. */
+data class ModelPrice(val input: Double, val output: Double)
+
+/** `modelPrices` do agente no snapshot: só entradas com os dois números finitos >= 0. */
+fun parseModelPrices(raw: kotlinx.serialization.json.JsonElement?): Map<String, ModelPrice> =
+    (raw as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (id, v) ->
+        val o = v as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+        val input = (o["input"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull()
+        val output = (o["output"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull()
+        if (input == null || output == null || !input.isFinite() || !output.isFinite() || input < 0 || output < 0) null else id to ModelPrice(input, output)
+    }?.toMap().orEmpty()
+
+private fun usd(value: Double): String {
+    val milli = kotlin.math.round(value * 1000).toLong()
+    val frac = (milli % 1000).toString().padStart(3, '0').trimEnd('0')
+    return "$" + (milli / 1000) + if (frac.isEmpty()) "" else ".$frac"
+}
+
+/** Sufixo da opção do seletor: ` · $0.15 / $0.6`; os dois zero = ` · <free>`; sem preço = "". */
+fun modelPriceSuffix(price: ModelPrice?, free: String): String = when {
+    price == null -> ""
+    price.input == 0.0 && price.output == 0.0 -> " · $free"
+    else -> " · ${usd(price.input)} / ${usd(price.output)}"
+}
+
 /** "Provedor · modelo" para um id `provedor/modelo`; sem provedor, só o modelo. */
 fun modelLabel(model: String) = if ('/' in model) "${providerLabel(modelGroupKey(model))} · ${modelOptionLabel(model)}" else modelOptionLabel(model)
 

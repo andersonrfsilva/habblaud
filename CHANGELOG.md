@@ -30,6 +30,10 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Seletor de modelo (web, Android, iPad e desktop):** cada modelo das sessões do omp e do Command Code mostra o
+  preço em US$ por 1M tokens (entrada / saída), ou «grátis», com uma dica acima da lista. O omp usa o `cost` do seu
+  catálogo, sem a tarifa fora de pico; o mod do Command Code lê o catálogo público de modelos do Command Code. Sem
+  preço, só o nome aparece.
 - **Zaplaud (Android, iPad e desktop):** Configurações ganhou «Retenção zero no Command Code (ZDR)». A opção fica
   gravada no servidor e vale para os agentes do Command Code que o Habblaud abrir. Vem desligada, porque modelos grátis
   não funcionam com ela; antes o auxiliar do host ligava a retenção zero sempre, e a variável de

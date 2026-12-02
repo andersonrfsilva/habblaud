@@ -152,6 +152,34 @@ pub(crate) fn objects<'a>(o: &'a Value, name: &str) -> impl Iterator<Item = &'a 
         .flatten()
         .filter(|v| v.is_object())
 }
+/// Preço de um modelo em US$ por 1M tokens (entrada e saída).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelPrice {
+    pub input: f64,
+    pub output: f64,
+}
+/// `modelPrices` do agente: só entradas com os dois números finitos >= 0.
+fn model_prices(o: &Value) -> BTreeMap<String, ModelPrice> {
+    let price = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite() && *n >= 0.0)
+    };
+    o.get("modelPrices")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, v)| {
+            Some((
+                id.clone(),
+                ModelPrice {
+                    input: price(v, "input")?,
+                    output: price(v, "output")?,
+                },
+            ))
+        })
+        .collect()
+}
 fn strings(o: &Value, name: &str) -> Vec<String> {
     o.get(name)
         .and_then(Value::as_array)
@@ -428,6 +456,8 @@ pub struct SessionItem {
     pub model: Option<String>,
     pub thinking: Option<String>,
     pub models: Vec<String>,
+    /// Preço (US$ por 1M tokens) de modelos de `models`, informado pelo mod do omp ou do Command Code.
+    pub model_prices: BTreeMap<String, ModelPrice>,
     /// Sugestões do omp para a próxima mensagem (a mais provável primeiro); só no principal ao vivo.
     pub predictions: Vec<String>,
     pub subagents: Vec<SubAgent>,
@@ -499,6 +529,7 @@ impl SessionItem {
             model: string(o, "model"),
             thinking: string(o, "thinking"),
             models: strings(o, "models"),
+            model_prices: model_prices(o),
             predictions: strings(o, "prediction"),
             role: string(o, "role"),
             task: (string(o, "kind").as_deref() == Some("sub"))
@@ -1812,7 +1843,7 @@ mod tests {
     #[test]
     fn snapshot_filters_main_sessions_and_attaches_active_subagents() {
         let raw = json!({"serverTime":10000,"rooms":[{"id":"room","path":"/work"}],"agents":[
-            {"id":"a","kind":"main","account":"default","sessionId":"s","roomId":"room","status":"offline","canMessage":true,"context":{"tokens":-1,"window":0},"models":["ok",7],"permission":{},"statusSince":9000},
+            {"id":"a","kind":"main","account":"default","sessionId":"s","roomId":"room","status":"offline","canMessage":true,"context":{"tokens":-1,"window":0},"models":["ok",7],"modelPrices":{"ok":{"input":0.15,"output":0.6},"bad":{"input":-1,"output":1},"str":{"input":"1","output":1}},"permission":{},"statusSince":9000},
             {"id":"b","kind":"sub","parentId":"a","status":"working","role":"__advisor","activity":{"description":"ignored","text":"work"}},
             {"id":"c","kind":"main","parentId":"a","account":"default","sessionId":"hidden"}]});
         let snapshot = Snapshot::parse_at("https://test", &raw.to_string(), 11500).unwrap();
@@ -1825,6 +1856,16 @@ mod tests {
             (None, None, Some(11000))
         );
         assert_eq!(item.models, ["ok"]);
+        assert_eq!(
+            item.model_prices,
+            BTreeMap::from([(
+                "ok".to_owned(),
+                ModelPrice {
+                    input: 0.15,
+                    output: 0.6
+                }
+            )])
+        );
         assert!(item.subagents[0].advisor);
     }
 

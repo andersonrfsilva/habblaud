@@ -3694,4 +3694,6 @@ export const EN: Readonly<Record<string, string>> = {
   "Para mandar mensagens ao Command Code: npm run commandcode:install (mod do Habblaud) e abra uma sessão nova": "To send messages to Command Code: npm run commandcode:install (Habblaud mod) and open a new session",
   "Para responder, use o terminal do Command Code": "To reply, use the Command Code terminal",
   "Na fila: esperando o mod do Command Code buscar a mensagem…": "Queued: waiting for the Command Code mod to fetch the message…",
+  "grátis": "free",
+  "Preço por 1M tokens: entrada / saída": "Price per 1M tokens: input / output",
 };

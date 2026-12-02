@@ -7523,6 +7523,13 @@ html.is-replay #world {
   max-width: 100%;
 }
 
+.ui-ctl-hint {
+  flex-basis: 100%;
+  text-align: right;
+  color: var(--ui-muted);
+  font: 500 11px/1.2 var(--font-ui);
+}
+
 .ui-ctl-filter {
   width: 96px;
   max-width: 100%;

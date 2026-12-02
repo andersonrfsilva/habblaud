@@ -142,6 +142,7 @@ interface Tracker {
   watcher?: FSWatcher;
   /** Modelos informados pela extensão no session_start. */
   models?: string[];
+  modelPrices?: OmpEvent['prices'];
   /** Contexto em uso e janela do modelo (extensão: batimento, agent_end ou sub_context). */
   context?: OmpEvent['context'];
   /** Sugestões da próxima mensagem (extensão); somem quando o próximo turno começa. */
@@ -702,6 +703,7 @@ export class OmpSource implements AgentSource, OmpLive {
     if (model) summary.model = model;
     if (s.thinking) summary.thinking = s.thinking;
     if (t.models) summary.models = t.models;
+    if (t.modelPrices) summary.modelPrices = t.modelPrices;
     if (t.context) summary.context = t.context;
     if (t.prediction) summary.prediction = t.prediction;
     if (s.firstAt !== undefined) summary.firstAt = s.firstAt;
@@ -777,8 +779,10 @@ export class OmpSource implements AgentSource, OmpLive {
     }
     const ctxChanged = !!ev.context && JSON.stringify(ev.context) !== JSON.stringify(t.context);
     if (ctxChanged) t.context = ev.context;
-    if ((ev.models && JSON.stringify(ev.models) !== JSON.stringify(t.models)) || ctxChanged) {
+    const pricesChanged = !!ev.models && JSON.stringify(ev.prices) !== JSON.stringify(t.modelPrices);
+    if ((ev.models && JSON.stringify(ev.models) !== JSON.stringify(t.models)) || ctxChanged || pricesChanged) {
       if (ev.models) t.models = ev.models;
+      if (ev.models) t.modelPrices = ev.prices;
       this.applySummary(t);
     }
     switch (ev.event) {

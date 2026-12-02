@@ -5,6 +5,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { create, SESSION_CHANGED, STOP_CONTEXT, toolInput, parseInbox, type CmdApi } from '../../mod/habblaud-commandcode/habblaud';
+import { COMMANDCODE_CATALOG_URL } from '../../shared/commandcode-events';
 
 const SID = '7e254e8f-d04e-2405-4252-ec5722147de3';
 const OTHER = '246c50f0-243f-7f9c-bf63-435f12a9f063';
@@ -17,8 +18,18 @@ let port = 0;
 let route: Route = () => undefined;
 const calls: Array<[string, Rec | undefined]> = [];
 
+/** Resposta do catálogo de preços do Command Code (nunca a rede de verdade); undefined = falha. */
+let catalog: unknown;
+const realFetch = globalThis.fetch.bind(globalThis);
+const fakeFetch: typeof fetch = async (url, init) => {
+  if (String(url) !== COMMANDCODE_CATALOG_URL) return realFetch(url, init);
+  if (catalog === undefined) throw new Error('offline');
+  return new Response(JSON.stringify(catalog));
+};
+
 beforeEach(async () => {
   calls.length = 0;
+  catalog = { data: [{ id: 'Recursive/Flint-v1.0:free', pricing: { inputCost: 0, outputCost: 0 } }, { id: 'claude-sonnet-5-5', pricing: { inputCost: 3, outputCost: 15 } }] };
   route = () => undefined;
   server = http.createServer((req, res) => {
     let raw = '';
@@ -43,6 +54,7 @@ function fake(env: Rec = {}) {
   const hooks: Rec = {};
   const handlers = new Map<string, Array<(p: Rec) => void>>();
   const later: Array<() => void> = [];
+  const ticks: Array<() => void> = [];
   const state = { idle: true, model: 'stealth/glyph-cluster:free', effort: 'low' };
   const sent: Array<[string, unknown]> = [];
   const compact = vi.fn(async () => {});
@@ -60,9 +72,9 @@ function fake(env: Rec = {}) {
     getContextUsage: () => ({ tokens: 1_000, contextWindow: 256_000, percent: 0 }),
     exec: vi.fn(async (_opts: { command: string; args?: string[] }) => ({ stdout: 'Available models  ·  3 models\n\nOpen Source\n\nrecursive/flint-v1.0:free    FREE\nstealth/glyph-cluster:free   free\n\nAnthropic\n\nclaude-sonnet-5-5                       best combo\n\nDocs:  https://commandcode.ai/docs\n\nDecision models (headless only)\ntypesafe/jev  typed questions in\n', stderr: '', code: 0 })),
     sessions: { compact },
-    clock: { every: () => disposable, after: (_ms, fn) => (later.push(fn), disposable) },
+    clock: { every: (_ms, fn) => (ticks.push(fn), disposable), after: (_ms, fn) => (later.push(fn), disposable) },
   };
-  create(cmd, { env: { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv, home: '/nao-existe', fetch: globalThis.fetch.bind(globalThis), now: () => 1 });
+  create(cmd, { env: { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv, home: '/nao-existe', fetch: fakeFetch, now: () => 1 });
   const fire = (event: string, p: Rec = {}) => handlers.get(event)?.forEach((fn) => fn(p));
   const hook = <T,>(name: string, ...args: unknown[]) => (hooks[name] as (...a: unknown[]) => T)(...args);
   /** Roda a próxima rodada agendada da caixa de entrada. */
@@ -71,7 +83,7 @@ function fake(env: Rec = {}) {
     fn?.();
     await vi.waitFor(() => expect(later.length).toBeGreaterThan(0));
   };
-  return { cmd, state, sent, compact, fire, hook, round, later };
+  return { cmd, state, sent, compact, fire, hook, round, later, ticks };
 }
 
 const paths = () => calls.map(([p]) => p);
@@ -93,6 +105,7 @@ describe('mod do Command Code', () => {
     await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(1));
     expect(events()[0]).toMatchObject({ event: 'session_start', sessionId: SID, cwd: '/tmp/cc-teste', cast: 'novo-1a2b3c4d', model: 'stealth/glyph-cluster:free', effort: 'low', context: { tokens: 1_000, window: 256_000 } });
     expect(events().find((e) => e.models)?.models).toEqual(['recursive/flint-v1.0:free', 'stealth/glyph-cluster:free', 'claude-sonnet-5-5']);
+    expect(events().find((e) => e.models)?.prices).toEqual({ 'recursive/flint-v1.0:free': { input: 0, output: 0 }, 'claude-sonnet-5-5': { input: 3, output: 15 } });
     // Sem depender do PATH: o mesmo Node e o mesmo script do processo.
     expect(f.cmd.exec).toHaveBeenCalledWith({ command: process.execPath, args: [process.argv[1], '--list-models'] });
     f.fire('tool_queued', { toolCallId: 'c1', toolName: 'shell_command', input: { command: 'ls' } });
@@ -107,6 +120,26 @@ describe('mod do Command Code', () => {
     expect(kinds.slice(2)).toEqual(['tool_running', 'tool_done', 'heartbeat', 'session_end']);
     expect(events().find((e) => e.event === 'tool_running')?.tool).toEqual({ id: 'c1', name: 'shell_command', input: { command: 'ls' } });
     expect(events().find((e) => e.event === 'heartbeat')).toMatchObject({ idle: true });
+  });
+
+  it('sem catálogo de preços manda só os modelos; evento perdido = o batimento reenvia o session_start com os preços', async () => {
+    catalog = undefined;
+    const f = fake();
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(1));
+    expect(events().find((e) => e.models)?.prices).toBeUndefined();
+
+    calls.length = 0;
+    catalog = { data: [{ id: 'claude-sonnet-5-5', pricing: { inputCost: 3, outputCost: 15 } }] };
+    const g = fake();
+    let down = true;
+    route = (p) => (p === 'POST /api/commandcode/events' && down ? [503, {}] : undefined);
+    g.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(1));
+    down = false;
+    g.ticks.at(-1)!();
+    await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(2));
+    expect(events().at(-1)).toMatchObject({ event: 'session_start', prices: { 'claude-sonnet-5-5': { input: 3, output: 15 } } });
   });
 
   it('entrega com o agente parado (inicia o turno) e ocupado (follow-up ou steer), e confirma', async () => {

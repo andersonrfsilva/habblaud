@@ -248,6 +248,8 @@ export interface AgentInfo {
   thinking?: string;
   /** Modelos que a sessão omp aceita (`provedor/id`), informados pela extensão; só no agente principal. */
   models?: string[];
+  /** Preço (US$ por 1M tokens) de modelos de `models`, informado pelo mod (omp ou Command Code). */
+  modelPrices?: Record<string, { input: number; output: number }>;
   /** Contexto da sessão omp, informado pela extensão. */
   context?: ContextUsage;
   /** Sugestões do omp para a próxima mensagem (a mais provável primeiro); só no agente principal, até o próximo turno. */

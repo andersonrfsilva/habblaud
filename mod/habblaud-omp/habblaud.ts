@@ -55,6 +55,7 @@ import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_SESSION_ID, type OmpCommand, type O
 import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, ASIDE_PROGRESS_MS, clipAnswer, type AsideProgress, type AsideRequest } from '../../shared/asides';
 import { ANSWER_OTHER_MAX, ASK_LABEL_MAX, ASK_MAX_OPTIONS, ASK_MAX_QUESTIONS, ASK_QUESTION_MAX } from '../../shared/ask-limits';
 import { maskSecrets } from '../../shared/activity';
+import { modelPrice, type ModelPrices } from '../../shared/model-prices';
 import type { OmpDeliverAs } from '../../shared/messages';
 import type { ContextUsage } from '../../shared/types';
 
@@ -143,7 +144,7 @@ export interface OmpContext {
     setEditorText?(text: string): void;
     getEditorText?(): string;
   };
-  models?: { list(): { provider: string; id: string }[]; resolve?(spec: string): unknown; current?(): { provider: string; id: string; api?: string } | undefined };
+  models?: { list(): { provider: string; id: string; cost?: { input?: number; output?: number } }[]; resolve?(spec: string): unknown; current?(): { provider: string; id: string; api?: string } | undefined };
   /**
    * Pergunta lateral (o /btw do omp): usa o modelo e a conversa de agora, não entra no histórico e roda com o turno
    * principal ativo. O limite de tokens de saída e o desligamento das ferramentas ficam de fora de propósito: vários
@@ -1090,6 +1091,7 @@ export function create(pi: OmpApi, deps: Deps): void {
 
   /** Modelos da sessão atual: lidos no session_start e repetidos no batimento (o Habblaud pode ter reiniciado). */
   let models: string[] | undefined;
+  let prices: ModelPrices = {};
 
   /** Arquivo e projeto da sessão: vão no session_start e em todo batimento (um Habblaud reiniciado não conhece a
    * sessão, e sem arquivo gravado, antes da 1ª mensagem, só o cwd do evento a coloca no escritório). */
@@ -1111,12 +1113,22 @@ export function create(pi: OmpApi, deps: Deps): void {
     try {
       const cur = ctx.models?.current?.();
       const curRef = cur ? `${cur.provider}/${cur.id}` : '';
-      const all = ctx.models?.list().map((m) => `${m.provider}/${m.id}`).filter((m) => m === curRef || !(/:(?:batch|free|extended)$/.test(m) || m.startsWith('openrouter/~')));
+      const list = ctx.models?.list();
+      const all = list?.map((m) => `${m.provider}/${m.id}`).filter((m) => m === curRef || !(/:(?:batch|free|extended)$/.test(m) || m.startsWith('openrouter/~')));
       models = all && allowedModels(all, env);
+      // O `cost` do catálogo (US$ por 1M tokens), sem a tarifa fora de pico que o omp aplica em alguns modelos.
+      prices = {};
+      for (const m of list ?? []) {
+        const id = `${m.provider}/${m.id}`;
+        const price = models?.includes(id) ? modelPrice(m.cost) : undefined;
+        if (price && !prices[id]) prices[id] = price;
+      }
     } catch {
+      prices = {};
       models = undefined; // sem lista de modelos: o seletor da gaveta usa só o atual
     }
     if (models?.length) out.models = models;
+    if (models?.length && Object.keys(prices).length) out.prices = prices;
     if (env.HABBLAUD_CAST && /^[a-z0-9-]{1,40}$/.test(env.HABBLAUD_CAST)) out.cast = env.HABBLAUD_CAST;
     return out;
   }

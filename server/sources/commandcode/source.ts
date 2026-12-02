@@ -2,7 +2,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { describeTool, SPECIAL, type ActivityDescription } from '../../../shared/activity';
 import { tr } from '../../../shared/i18n';
-import type { ContextUsage, SourceInfo } from '../../../shared/types';
+import type { AgentInfo, ContextUsage, SourceInfo } from '../../../shared/types';
 import { COMMANDCODE_HEARTBEAT_LOST_MS, type CommandCodeEvent } from '../../../shared/commandcode-events';
 import type { AccountEntry, AccountsService } from '../../accounts/service';
 import { errMsg, log } from '../../log';
@@ -44,6 +44,7 @@ interface ModSession {
   effort?: string;
   context?: ContextUsage;
   models?: string[];
+  modelPrices?: AgentInfo['modelPrices'];
 }
 
 /** Arquivo da sessão `sid` na conta, se o caminho informado pelo mod é dela; `{path}` sem arquivo ainda. */
@@ -168,6 +169,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     if (ev.effort) mod.effort = ev.effort;
     if (ev.context) mod.context = ev.context;
     if (ev.models) mod.models = ev.models;
+    if (ev.models) mod.modelPrices = ev.prices;
     const tool = ev.tool;
     switch (ev.event) {
       case 'heartbeat':
@@ -268,6 +270,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       model: mod?.model ?? current?.model,
       thinking: mod?.effort ?? current?.effort,
       models: mod?.models,
+      modelPrices: mod?.modelPrices,
       context: mod?.context,
       stats: current?.stats ?? this.opts.office.get(id)?.stats ?? { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 },
       tasks: [],

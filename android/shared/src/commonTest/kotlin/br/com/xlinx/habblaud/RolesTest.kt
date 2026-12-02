@@ -5,7 +5,10 @@ import br.com.xlinx.habblaud.data.latestModelVersions
 import br.com.xlinx.habblaud.data.modelBrand
 import br.com.xlinx.habblaud.data.modelControlFields
 import br.com.xlinx.habblaud.data.modelLabel
+import br.com.xlinx.habblaud.data.ModelPrice
 import br.com.xlinx.habblaud.data.modelOptionLabel
+import br.com.xlinx.habblaud.data.modelPriceSuffix
+import br.com.xlinx.habblaud.data.parseModelPrices
 import br.com.xlinx.habblaud.data.modelPickerGroups
 import br.com.xlinx.habblaud.data.providerLabel
 import br.com.xlinx.habblaud.data.roleModelGroups
@@ -252,5 +255,21 @@ class RolesTest {
                 assertEquals(expected, roleModelGroups(models).single().second)
             }
         }
+    }
+
+    @Test
+    fun modelPriceSuffixFormatsUsdPerMillion() {
+        assertEquals(" · $0.15 / $0.6", modelPriceSuffix(ModelPrice(0.15, 0.6), "grátis"))
+        assertEquals(" · $2 / $10", modelPriceSuffix(ModelPrice(2.0, 10.0), "grátis"))
+        assertEquals(" · $0.038 / $1.235", modelPriceSuffix(ModelPrice(0.0376, 1.23456), "grátis"))
+        assertEquals(" · grátis", modelPriceSuffix(ModelPrice(0.0, 0.0), "grátis"))
+        assertEquals("", modelPriceSuffix(null, "grátis"))
+    }
+
+    @Test
+    fun parseModelPricesKeepsOnlyValidEntries() {
+        val raw = kotlinx.serialization.json.Json.parseToJsonElement("""{"a/b":{"input":3,"output":15},"c":{"input":-1,"output":1},"d":{"input":"1","output":1},"e":5}""")
+        assertEquals(mapOf("a/b" to ModelPrice(3.0, 15.0)), parseModelPrices(raw))
+        assertEquals(emptyMap(), parseModelPrices(null))
     }
 }

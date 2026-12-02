@@ -6,6 +6,7 @@ import { createAvatarPlaceholder, updateAvatar } from './avatar';
 import { CharacterEditor } from './character-editor';
 import { OMP_THINKING_LEVELS } from '../../../shared/messages';
 import { COMMANDCODE_EFFORT_LEVELS } from '../../../shared/commandcode-events';
+import { modelPriceSuffix, type ModelPrices } from '../../../shared/model-prices';
 import { MessageComposer } from './composer';
 import { OFFLINE_ERROR } from './composer-model';
 import type { UiComponent, UiContext } from './context';
@@ -304,6 +305,9 @@ class AgentView {
     attrs: { placeholder: tr('Filtrar…'), 'aria-label': tr('Filtrar…'), autocomplete: 'off', spellcheck: 'false' },
   });
   private modelSel = h('select', { class: 'ui-ctl-select', attrs: { 'aria-label': tr('Modelo') } });
+  /** Só quando o mod mandou preços dos modelos. */
+  private modelHint = h('span', { class: 'ui-ctl-hint', text: tr('Preço por 1M tokens: entrada / saída'), hidden: true });
+  private modelPrices: ModelPrices = {};
   private thinkText = h('span');
   private thinkSel = h('select', { class: 'ui-ctl-select', attrs: { 'aria-label': tr('Raciocínio') } });
   private ctlStatus = h('p', { class: 'ui-msg__status', role: 'status', hidden: true, attrs: { 'aria-live': 'polite' } });
@@ -472,7 +476,7 @@ class AgentView {
       ['cost', tr('Custo estimado')],
       ['lines', tr('Linhas'), h('span', { class: 'ui-lines' }, this.linesPlus, this.linesMinus)],
       ['subs', tr('Subagentes disparados')],
-      ['model', tr('Modelo'), h('span', { class: 'ui-ctl-model' }, this.modelText, this.modelFilter, this.modelSel)],
+      ['model', tr('Modelo'), h('span', { class: 'ui-ctl-model' }, this.modelText, this.modelFilter, this.modelSel, this.modelHint)],
       ['thinking', tr('Raciocínio'), h('span', {}, this.thinkText, this.thinkSel)],
       ['branch', 'Branch'],
       ['perm', tr('Permissões')],
@@ -843,6 +847,7 @@ class AgentView {
       setHidden(text, editable);
       setHidden(sel, !editable);
     }
+    setHidden(this.modelHint, !editable || !a.modelPrices || !Object.keys(a.modelPrices).length);
     if (!editable) {
       setHidden(this.modelFilter, true);
       return;
@@ -853,10 +858,11 @@ class AgentView {
     const options = current ? models : [...(a.model ? [''] : []), ...models];
     // A lista só é recriada quando as opções mudam (raro): recriar volta a seleção para a primeira opção, e o
     // navegador pode mandá-la como `change` ao fechar uma lista aberta.
-    const key = `${options.join('\n')}|${current}|${a.model ?? ''}|${editable}`;
+    const key = `${options.join('\n')}|${current}|${a.model ?? ''}|${editable}|${JSON.stringify(a.modelPrices ?? {})}`;
     if (key !== this.modelOptions) {
       this.modelOptions = key;
       this.modelCurrent = current;
+      this.modelPrices = a.modelPrices ?? {};
       this.modelAllGroups = modelGroups(models, current);
       const total = this.modelAllGroups.reduce((n, g) => n + g.options.length, 0);
       setHidden(this.modelFilter, total <= 15);
@@ -891,7 +897,7 @@ class AgentView {
       ...(current ? [] : [h('option', { text: modelOptionLabel(fallbackModel), attrs: { value: '' } })]),
       ...filtered.map((g) => {
         const group = h('optgroup', { attrs: { label: g.label } });
-        group.append(...g.options.map((o) => h('option', { text: o.label, attrs: { value: o.value } })));
+        group.append(...g.options.map((o) => h('option', { text: o.label + modelPriceSuffix(this.modelPrices[o.value], tr('grátis')), attrs: { value: o.value } })));
         return group;
       }),
     );

@@ -1,0 +1,42 @@
+// Preço dos modelos (US$ por 1M tokens) que os mods do omp e do Command Code mandam com a lista de modelos e que os
+// seletores mostram. Sem dependências: roda também dentro dos mods.
+
+export interface ModelPrice {
+  input: number;
+  output: number;
+}
+
+export type ModelPrices = Record<string, ModelPrice>;
+
+function isPrice(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
+/** Valida `prices` de um evento: só ids de `models`, só números finitos >= 0; qualquer coisa fora = undefined. */
+export function parseModelPrices(raw: unknown, models: readonly string[]): ModelPrices | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > models.length) return undefined;
+  const out: ModelPrices = {};
+  for (const [id, p] of entries) {
+    const r = p && typeof p === 'object' ? (p as Record<string, unknown>) : undefined;
+    if (!models.includes(id) || !r || !isPrice(r.input) || !isPrice(r.output)) return undefined;
+    out[id] = { input: r.input, output: r.output };
+  }
+  return out;
+}
+
+/** `{input, output}` de um custo com números finitos >= 0; senão undefined. */
+export function modelPrice(cost: unknown): ModelPrice | undefined {
+  const r = cost && typeof cost === 'object' ? (cost as Record<string, unknown>) : undefined;
+  return r && isPrice(r.input) && isPrice(r.output) ? { input: r.input, output: r.output } : undefined;
+}
+
+const usd = (n: number): string => `$${Number(n.toFixed(3))}`;
+
+/** Sufixo do seletor: ` · $0.15 / $0.6`; os dois zero = ` · <free>`; sem preço = ''. */
+export function modelPriceSuffix(price: ModelPrice | undefined, free: string): string {
+  if (!price) return '';
+  if (price.input === 0 && price.output === 0) return ` · ${free}`;
+  return ` · ${usd(price.input)} / ${usd(price.output)}`;
+}

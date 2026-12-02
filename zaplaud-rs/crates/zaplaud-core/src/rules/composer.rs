@@ -255,6 +255,38 @@ pub fn provider_label(id: &str) -> String {
     .into()
 }
 
+fn usd(value: f64) -> String {
+    let milli = (value * 1000.0).round() as u64;
+    let frac = format!("{:03}", milli % 1000);
+    let frac = frac.trim_end_matches('0');
+    if frac.is_empty() {
+        format!("${}", milli / 1000)
+    } else {
+        format!("${}.{frac}", milli / 1000)
+    }
+}
+
+/// Sufixo da opção do seletor: ` · $0.15 / $0.6`; os dois zero = ` · <free>`; sem preço = "".
+pub fn model_price_suffix(price: Option<&crate::model::ModelPrice>, free: &str) -> String {
+    match price {
+        None => String::new(),
+        Some(p) if p.input == 0.0 && p.output == 0.0 => format!(" · {free}"),
+        Some(p) => format!(" · {} / {}", usd(p.input), usd(p.output)),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn model_price_suffix_formats_usd_per_million() {
+    use crate::model::ModelPrice;
+    let s = |input, output| model_price_suffix(Some(&ModelPrice { input, output }), "grátis");
+    assert_eq!(s(0.15, 0.6), " · $0.15 / $0.6");
+    assert_eq!(s(2.0, 10.0), " · $2 / $10");
+    assert_eq!(s(0.0376, 1.23456), " · $0.038 / $1.235");
+    assert_eq!(s(0.0, 0.0), " · grátis");
+    assert_eq!(model_price_suffix(None, "grátis"), "");
+}
+
 #[cfg(test)]
 #[test]
 fn command_code_provider_label_uses_product_name() {

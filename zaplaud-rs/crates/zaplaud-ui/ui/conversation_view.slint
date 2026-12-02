@@ -53,6 +53,8 @@ export global ConversationViewState {
     in property <string> model-detail;
     in property <string> model-filter-placeholder;
     in property <string> models-no-results;
+    // Vazio = sem preços dos modelos.
+    in property <string> model-price-hint;
     in property <string> models-less;
     // Provedor cujo "Ver mais" está aberto; um por vez.
     in-out property <string> model-more-group;
@@ -817,6 +819,12 @@ export component ConversationMenu inherits Rectangle {
                     outlined: true;
                     edited(value) => { ConversationViewState.model-query-changed(value); }
                 }
+            }
+            if ConversationViewState.model-price-hint != "": Text {
+                text: "   " + ConversationViewState.model-price-hint;
+                color: Theme.on-surface-variant;
+                font-size: 12px;
+                wrap: word-wrap;
             }
             if ConversationViewState.models.length == 0: Text {
                 text: ConversationViewState.models-no-results;
