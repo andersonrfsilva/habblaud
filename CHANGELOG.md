@@ -31,7 +31,11 @@ do meio (0.**3**.0).
 ### Adicionado
 
 - **Command Code (`cmd`):** sessões aparecem no escritório com terminal e histórico somente leitura. `HABBLAUD_COMMANDCODE=0` desliga a fonte.
-  Rode `npm run commandcode:install` para acompanhar ao vivo a abertura da sessão, as ferramentas e o fim do turno.
+- **Command Code (`cmd`):** com `npm run commandcode:install`, o mod do Habblaud no Command Code mostra a sessão ao
+  vivo, recebe mensagens da gaveta (parado, inicia o turno; ocupado, entra como próximo pedido ou depois da etapa
+  atual), troca de modelo e de raciocínio, compacta a conversa e **para depois da etapa atual**. Com
+  `HABBLAUD_COMMANDCODE_PERMISSOES=1` no ambiente do `command-code`, os pedidos de permissão são respondidos pelo
+  escritório. O instalador remove os hooks de shell das versões anteriores.
 - **Elenco:** **Novo agente** abre o Command Code no host com `npm run codex:bridge`.
 - **Zaplaud (Android, iPad e desktop):** mostra o nome Command Code e oferece «Novo Command Code» nos servidores com uma conta desse runtime.
 - **Zaplaud (Android, iPad e desktop):** até 5 atalhos de modelo no cabeçalho das conversas do omp. Configure cada

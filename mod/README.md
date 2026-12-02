@@ -123,18 +123,32 @@ mesma trava do terminal e das permissões (porta presa ao `127.0.0.1` e cabeçal
 não desligado (`0`, `false`, `off` ou `no` desligam). Qualquer processo desta máquina que fale com o Habblaud
 consegue mandar uma mensagem às sessões com o plugin: por isso a trava local.
 
-## `habblaud-commandcode` — status do Command Code ao vivo
+## `habblaud-commandcode` — o mod do Habblaud no Command Code
 
-Rode `npm run commandcode:install` no computador do Command Code, com Node 22+ no `PATH`. O instalador faz
-backup do `~/.commandcode/settings.json` antes de alterá-lo e preserva os outros hooks. O CLI confia
-automaticamente nos hooks do usuário; não é preciso aprová-los. Use `npm run commandcode:status` para conferir
-a instalação ou `npm run commandcode:uninstall` para tirar só os hooks do Habblaud.
+Rode `npm run commandcode:install` no computador do Command Code. O instalador grava
+`~/.commandcode/mods/habblaud.ts`, uma linha que reexporta `habblaud-commandcode/habblaud.ts` deste repositório
+(um `git pull` atualiza o mod sem reinstalar), grava a porta em `~/.habblaud/commandcode-mod.json` (use
+`-- --port <n>`) e tira do `~/.commandcode/settings.json`, com backup, os hooks de shell que versões anteriores
+gravavam, preservando os de terceiros. Os mods do usuário carregam em toda sessão nova, sem pergunta de confiança.
+`npm run commandcode:status` diz se o arquivo existe e aponta para este repositório;
+`npm run commandcode:uninstall` apaga só esse arquivo. Para testar sem instalar:
+`command-code --mod mod/habblaud-commandcode/habblaud.ts`.
 
-`habblaud-commandcode/hook.mjs` envia `SessionStart`, `PreToolUse`, `PostToolUse` e `Stop` por
-`POST http://127.0.0.1:<porta>/api/commandcode/events`, com um limite de 2 s. A rota só aceita Host local
-e, fora do Docker, conexão pelo loopback; nunca funciona pela porta remota. O hook não lê a conversa nem
-credenciais, não escreve no stdout e não interfere nas aprovações. A porta vem de
-`~/.habblaud/commandcode-hook.json` (use `-- --port <n>` no instalador), de `HABBLAUD_PORT` ou de 4747.
+O mod roda no Node do `cmd` (API de mods 1.93, experimental) e faz pelo Command Code o que a extensão do omp faz:
+eventos com batimento de 10 s para `POST /api/commandcode/events`, caixa de entrada (`POST /api/mod/inbox` →
+`cmd.sendUserMessage` → `POST /api/mod/inbox/ack`), troca de modelo e raciocínio, `/compact` e permissões. Tudo
+por `127.0.0.1`, com prazo de 2 s por pedido; nenhum erro chega ao `cmd`. A porta vem de `HABBLAUD_PORT` no
+ambiente do `cmd`, de `~/.habblaud/commandcode-mod.json` ou de 4747.
+
+- **Recarga automática:** o `cmd` recarrega o mod a cada arquivo gravado na pasta dele. Por isso o mod nunca grava
+  em disco (a porta fica fora da pasta de mods).
+- **Parar:** a API não tem um Esc. O STOP do escritório faz o turno acabar depois da etapa atual
+  (`shouldStopAfterTurn`) e bloqueia as ferramentas que faltam (`beforeToolCall`) até o fim do turno.
+- **Variáveis** (no ambiente do `command-code`): `HABBLAUD_PORT`; `HABBLAUD_CAST` (membro do elenco, posto pelo
+  `npm run codex:bridge`); `HABBLAUD_COMMANDCODE_PERMISSOES=1` liga as permissões pelo escritório;
+  `HABBLAUD_COMMANDCODE_PERMISSAO_MS` (padrão 120 000) é a espera pela decisão antes de devolver o pedido ao
+  terminal; `HABBLAUD_HOOK_DEBUG=1` escreve os erros no stderr.
+- **Fora:** bate-papo paralelo (aside), a ferramenta de perguntas (`ask`), conversa nova e retomar outra conversa.
 
 ## Desenvolver
 

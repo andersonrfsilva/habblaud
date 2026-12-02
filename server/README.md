@@ -32,22 +32,41 @@ A fonte lê só conversas em `projects/`; não lê credenciais. Com `HABBLAUD_CO
 de pastas separadas por vírgula (substitui `~/.commandcode`). `HABBLAUD_COMMANDCODE=0` desliga a fonte.
 As sessões aparecem com o selo `CMD`; a letra padrão do chip é `Q`.
 
-Sem hooks, o escritório considera aberta uma sessão cujo transcript mudou nos últimos 10 minutos, com uma
+Sem o mod, o escritório considera aberta uma sessão cujo transcript mudou nos últimos 10 minutos, com uma
 varredura a cada 3 segundos. A sessão só aparece após o primeiro bloco gravado.
 
-Rode `npm run commandcode:install` no computador do Command Code para acompanhar a sessão ao vivo. O CLI confia
-automaticamente nos hooks configurados pelo usuário; não é preciso aprová-los. O hook envia eventos a
-`POST /api/commandcode/events`. A rota não funciona pela porta remota: exige Host local e, fora do Docker,
-conexão pelo loopback. O hook só observa; não responde a pedidos de aprovação.
+Rode `npm run commandcode:install` no computador do Command Code para ligar o mod do Habblaud
+(`mod/habblaud-commandcode/habblaud.ts`, API de mods do Command Code, testada com a versão **1.93.6**; a API é
+marcada como experimental, então refaça a prova real do plano 175 a cada atualização grande do `cmd`). O
+instalador grava `~/.commandcode/mods/habblaud.ts`, que reexporta o mod deste repositório, e a porta em
+`~/.habblaud/commandcode-mod.json`; o Command Code carrega os mods do usuário em toda sessão nova. O mod envia
+eventos a `POST /api/commandcode/events` (ver `shared/commandcode-events.ts`) e um batimento a cada 10 s. A rota
+não funciona pela porta remota: exige Host local e, fora do Docker, conexão pelo loopback.
 
-Com hooks, uma sessão pode aparecer antes do primeiro bloco gravado. Sem novo evento nem escrita no transcript,
-ela volta a ociosa após 2 minutos de trabalho e sai após 30 minutos. A saída do CLI não fecha o agente na hora.
+Com o mod, a sessão entra no início (mesmo antes do primeiro bloco gravado), fica trabalhando de `run_start` a
+`run_end` e sai na hora com o fim da sessão (`/exit`, `/clear`); sem evento por 30 s, ela sai. O mod também:
+
+- entrega as mensagens da gaveta pela caixa de entrada (`POST /api/mod/inbox`): com o agente parado, a mensagem
+  inicia um turno; ocupado, entra como próximo pedido (`followUp`, padrão) ou depois da etapa atual (`steer`). Um
+  pedido de aprovação aberto no terminal não é tocado: a mensagem espera;
+- troca de modelo (só os da lista de `command-code --list-models`, mandada no início) e de raciocínio
+  (`off`, `low`, `medium`, `high`, `xhigh`, `max`, conforme o modelo) e roda `/compact` com o agente parado;
+- **para depois da etapa atual**: a API de mods não tem um Esc; o STOP faz o turno acabar no fim da rodada e
+  bloqueia as ferramentas que faltam;
+- com `HABBLAUD_COMMANDCODE_PERMISSOES=1` no ambiente do `command-code`, responde pelo escritório os pedidos de
+  permissão (aprovar ou recusar, sem motivo para o agente). Enquanto espera, o terminal não mostra o diálogo; sem
+  resposta em `HABBLAUD_COMMANDCODE_PERMISSAO_MS` (120 000 por padrão), Habblaud fora do ar ou "responder no
+  terminal", o pedido volta ao terminal. Pedidos de segurança do `cmd` são sempre decididos no terminal.
+
+Ficam de fora o bate-papo paralelo (aside), a ferramenta de perguntas (`ask`), abrir uma conversa nova e retomar
+outra pela gaveta: a API de mods não oferece esses caminhos (`cmd.prompt.submit('/clear')` vira texto para o
+modelo).
 
 Em caso de bifurcação, o terminal intercala os ramos na ordem em que o arquivo foi gravado; o resumo segue o
-ramo do último registro. Terminal e histórico são somente leitura, sem envio de mensagens.
+ramo do último registro. Terminal e histórico são somente leitura.
 
 Em **Elenco › Novo agente · Command Code**, abra uma sessão no host com `npm run codex:bridge` rodando. Instale
-os hooks acima para o escritório confirmar a abertura. O auxiliar usa `command-code` do `PATH` ou o executável
+o mod acima para o escritório confirmar a abertura. O auxiliar usa `command-code` do `PATH` ou o executável
 absoluto indicado por `HABBLAUD_COMMANDCODE_BIN`. A sessão abre em tmux, na pasta `HABBLAUD_CAST_FOLDER` ou na
 pasta pessoal do host. Só as sessões que o Habblaud abriu podem ser dispensadas pelo escritório.
 
