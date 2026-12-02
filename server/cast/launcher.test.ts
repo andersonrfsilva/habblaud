@@ -110,7 +110,7 @@ describe('CastLauncher', () => {
     const submitted = launcher.startNew({ runtime, session, room: '/projeto', prompt: 'Olá' });
     if (!('job' in submitted)) throw new Error('start failed');
     const { id, cast } = submitted.job;
-    expect(launcher.poll()).toEqual([{ id, op: 'start', cast, runtime, zdr: false, folder: '/projeto', resume: session, prompt: 'Olá' }]);
+    expect(launcher.poll()).toEqual([{ id, op: 'start', cast, runtime, zdr: false, trust: false, folder: '/projeto', resume: session, prompt: 'Olá' }]);
     launcher.ack({ results: [{ id, ok: true }] });
     agents.push({ ...agent, provider: runtime, cast });
     launcher.tick();
@@ -128,6 +128,16 @@ describe('CastLauncher', () => {
     const submitted = launcher.startNew({ runtime: 'commandcode' });
     if (!('job' in submitted)) throw new Error('start failed');
     expect(launcher.poll()).toEqual([expect.objectContaining({ id: submitted.job.id, runtime: 'commandcode', zdr: true })]);
+  });
+  it('Command Code só confia na pasta dentro da pasta do elenco', () => {
+    const launcher = new CastLauncher({ dataDir: '/tmp', member: () => undefined, agents: () => [], account: () => '/tmp', changed: () => {}, commandcode: true, folder: '/home/u/Dev' });
+    launcher.poll();
+    const session = '7e254e8f-d04e-2405-4252-ec5722147de3';
+    for (const [room, trust] of [[undefined, true], ['/home/u/Dev/proj', true], ['/home/u/Dev/../etc', false], ['/home/u/Devil', false], ['/srv/x', false]] as const) {
+      const submitted = launcher.startNew({ runtime: 'commandcode', ...(room ? { room, session } : {}) });
+      if (!('job' in submitted)) throw new Error('start failed');
+      expect(launcher.poll()).toEqual([expect.objectContaining({ id: submitted.job.id, trust })]);
+    }
   });
   it('papéis: valida no servidor, vai para a conta padrão, termina no ack; o que o auxiliar lê aparece em roles()', () => {
     const { launcher } = setup();

@@ -434,7 +434,7 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
       const commandcode = job.runtime === 'commandcode';
       if (job.runtime !== undefined && !commandcode) throw new Error(tr('pedido inválido'));
       if (job.op === 'start') {
-        if (commandcode && (job.agentDir !== undefined || job.model !== undefined || job.instructionsFile !== undefined || typeof job.zdr !== 'boolean')) throw new Error(tr('pedido inválido'));
+        if (commandcode && (job.agentDir !== undefined || job.model !== undefined || job.instructionsFile !== undefined || typeof job.zdr !== 'boolean' || typeof job.trust !== 'boolean')) throw new Error(tr('pedido inválido'));
         if (commandcode && (!opts.commandcode || !isAbsolute(opts.commandcode))) throw new Error(tr('Command Code não encontrado no host'));
         if (job.model !== undefined && (typeof job.model !== 'string' || job.model.startsWith('-') || !/^[^\s\x00-\x1f\x7f]{1,200}$/.test(job.model))) throw new Error(tr('pedido inválido'));
         if (job.resume !== undefined && (typeof job.resume !== 'string' || !(commandcode ? COMMANDCODE_SESSION_ID : /^[0-9a-f][0-9a-f-]{7,199}$/i).test(job.resume))) throw new Error(tr('pedido inválido'));
@@ -453,11 +453,14 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
         if (typeof folder !== 'string' || !isAbsolute(folder) || !isDir(folder)) throw new Error(tr('pedido inválido'));
         const args = ['new-session', '-d', '-s', name, '-c', folder, '-e', `HABBLAUD_CAST=${job.cast}`];
         if (commandcode) {
+          // --trust só com `trust` do servidor (pasta dentro de HABBLAUD_CAST_FOLDER): no tmux ninguém responde "Do you
+          // trust the files in this folder?" e, sem resposta, o cmd não abre a sessão.
           args.push('-e', `HABBLAUD_PORT=${opts.port}`, '-e', job.zdr === true ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', opts.commandcode!);
+          if (job.trust === true) args.push('--trust');
           if (typeof job.resume === 'string') args.push('--session', job.resume);
           if (typeof job.prompt === 'string' && job.prompt) args.push(job.prompt);
           // Com um único argumento de comando, o tmux passa pelo shell.
-          if (!job.resume && !job.prompt) args.push('--');
+          if (args[args.length - 1] === opts.commandcode) args.push('--');
           try { await run(opts.tmux, args); }
           catch { throw new Error(tr('o auxiliar não abriu a sessão')); }
         } else {

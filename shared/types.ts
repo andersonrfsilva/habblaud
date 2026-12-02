@@ -53,8 +53,9 @@ export type CastJob =
   /** `folder` ausente: o auxiliar abre na pasta pessoal do host. */
   | ({ id: string; op: 'start'; cast: string; folder?: string; resume?: string; prompt?: string } & (
     | { runtime?: never; agentDir: string; model?: string; instructionsFile?: string }
-    /** `zdr`: retenção zero (CMD_ZDR=1), conforme Configurações no momento do pedido. */
-    | { runtime: 'commandcode'; agentDir?: never; zdr: boolean }
+    /** `zdr`: retenção zero (CMD_ZDR=1), conforme Configurações no momento do pedido. `trust`: a pasta fica dentro da
+     * pasta do elenco, então o cmd abre com --trust. */
+    | { runtime: 'commandcode'; agentDir?: never; zdr: boolean; trust: boolean }
   ))
   | { id: string; op: 'stop'; cast: string; runtime?: 'commandcode' }
   | { id: string; op: 'roles'; cast: ''; agentDir: string; roles: OmpRoles };

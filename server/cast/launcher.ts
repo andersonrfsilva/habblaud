@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { CAST_IDLE_MINUTES, NEW_CAST_PREFIX, OMP_EDITABLE_ROLES, type AgentInfo, type CastJob, type CastJobInfo, type CastMember, type OmpRoles } from '../../shared/types';
 import { tr } from '../../shared/i18n';
 import { HOST_PRESENCE_MS, KEEP_MS, PROMPT_MAX, QUEUED_TIMEOUT_MS, SENT_TIMEOUT_MS } from '../spawn/spawn';
@@ -125,7 +125,9 @@ export class CastLauncher {
     const cast = `${NEW_CAST_PREFIX}${randomUUID().slice(0, 8)}`;
     const folder = room ?? this.opts.folder;
     const job = { id: randomUUID(), op: 'start' as const, cast, ...(folder ? { folder } : {}), ...(body.session ? { resume: body.session as string } : {}), ...(body.prompt ? { prompt: body.prompt as string } : {}) };
-    if (commandcode) return { job: this.enqueue({ ...job, runtime: 'commandcode', zdr: this.opts.commandcodeZdr?.() ?? false }) };
+    // `trust`: o cmd só pula a pergunta de confiança dentro da pasta do elenco (HABBLAUD_CAST_FOLDER, escolhida por quem
+    // administra o host); fora dela, a pasta precisa ter sido confiada antes, no terminal.
+    if (commandcode) return { job: this.enqueue({ ...job, runtime: 'commandcode', zdr: this.opts.commandcodeZdr?.() ?? false, trust: insideFolder(folder, this.opts.folder) }) };
     const agentDir = this.opts.account(body.account as string | undefined);
     if (!agentDir) return { status: 422, error: tr('conta não encontrada') };
     return { job: this.enqueue({ ...job, agentDir }) };
@@ -382,4 +384,12 @@ function resumeRoom(raw: unknown): string | undefined {
 /** `model` só em conversa nova no ZeroClaw (o catálogo valida o valor); omp e retomadas não escolhem modelo no pedido. */
 function validModel(body: Record<string, unknown>, zeroclaw: unknown): boolean {
   return body.model === undefined || (!!zeroclaw && typeof body.model === 'string' && body.session === undefined && body.mode !== 'resume');
+}
+
+/** `folder` é `root` ou fica dentro dele (caminhos normalizados; `..` não escapa). */
+export function insideFolder(folder: string | undefined, root: string | undefined): boolean {
+  if (!folder || !root || !isAbsolute(folder) || !isAbsolute(root)) return false;
+  const f = resolve(folder);
+  const r = resolve(root);
+  return f === r || f.startsWith(r.endsWith(sep) ? r : r + sep);
 }
