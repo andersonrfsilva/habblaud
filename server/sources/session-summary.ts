@@ -2,6 +2,8 @@ import { constants } from 'node:fs';
 import { open, type FileHandle } from 'node:fs/promises';
 import type { SessionSummary } from '../../shared/types';
 import { createCodexState, parseRolloutLine } from './codex/rollout';
+import { readCommandCodeTitle } from './commandcode/files';
+import { createCommandCodeState, parseCommandCodeHead, parseCommandCodeLine } from './commandcode/parser';
 import { createOmpState, parseOmpHead, parseOmpLine, shortModel, type OmpHead } from './omp/parser';
 import type { HistorySession } from './source';
 import { LineBuffer, warnOversizedLine } from './tail';
@@ -24,14 +26,16 @@ export async function readSessionSummary(session: HistorySession): Promise<Sessi
     cache.delete(path);
     if (hit && hit.size === size && hit.mtimeMs === mtimeMs && hit.provider === provider) {
       cache.set(path, hit);
-      return hit.result;
+      const summary = await hit.result;
+      return provider === 'commandcode' ? { ...summary, title: readCommandCodeTitle(path) ?? summary.title } : summary;
     }
 
     const entry = { size, mtimeMs, provider, result: summarize(file, path, size, provider) };
     cache.set(path, entry);
     if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
     try {
-      return await entry.result;
+      const summary = await entry.result;
+      return provider === 'commandcode' ? { ...summary, title: readCommandCodeTitle(path) ?? summary.title } : summary;
     } catch (err) {
       if (cache.get(path) === entry) cache.delete(path);
       throw err;
@@ -69,6 +73,21 @@ async function summarize(file: FileHandle, path: string, size: number, provider:
       size, title: s.title, project: head?.header?.cwd, firstAt: started ?? s.firstAt, lastAt: s.lastAt ?? started,
       model: shortModel(s.model), thinking: s.thinking, stats: s.stats, tasks: s.tasks,
       context: s.contextTokens === undefined ? undefined : { tokens: s.contextTokens },
+    };
+  }
+  if (provider === 'commandcode') {
+    const state = createCommandCodeState();
+    let isHead = true;
+    await scan(file, path, size, (line) => {
+      if (isHead) {
+        state.head = parseCommandCodeHead(line);
+        isHead = false;
+      } else if (state.head) parseCommandCodeLine(state, line, ctx);
+    });
+    const { title, model, effort, lastAt, stats, contextTokens } = state.current;
+    return {
+      size, title, project: state.head?.cwd, firstAt: state.head?.startedAt, lastAt: lastAt ?? state.head?.startedAt,
+      model, thinking: effort, stats, context: contextTokens === undefined ? undefined : { tokens: contextTokens },
     };
   }
   // O espelho do ZeroClaw também grava no formato do Claude Code.
