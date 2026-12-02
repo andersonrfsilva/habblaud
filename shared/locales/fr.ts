@@ -3514,6 +3514,8 @@ export const FR: Readonly<Record<string, string>> = {
   "O carimbo não foi deixado. Tente de novo.": "Le tampon n'a pas été laissé. Réessayez.",
   "omp.json ilegível ({0}); sala por projeto desligada.": "omp.json illisible ({0}) ; salle par projet désactivée.",
   "esperado {roomByProject: boolean}": "attendu {roomByProject: boolean}",
+  "commandcode.json ilegível ({0}); retenção zero desligada.": "commandcode.json illisible ({0}) ; rétention zéro désactivée.",
+  "esperado {zdr: boolean}": "attendu {zdr: boolean}",
   "Sala do omp segue o projeto": "La salle d'omp suit le projet",
   "Com o omp numa pasta que junta vários projetos (sem git), o personagem vai para a sala da subpasta em que está trabalhando.": "Avec omp dans un dossier qui regroupe plusieurs projets (sans git), le personnage va dans la salle du sous-dossier où il travaille.",
   "Sala do omp por projeto ligada.": "Salle d'omp par projet activée.",

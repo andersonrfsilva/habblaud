@@ -75,8 +75,8 @@ describe('rodada do elenco', () => {
     expect(calls).toContainEqual(['new-session', '-d', '-s', 'hb-ana', '-c', tmp.dir, '-e', 'HABBLAUD_CAST=ana', '-e', `PI_CODING_AGENT_DIR=${codexHome}`, '-e', 'HABBLAUD_PORT=12345', '--', '/bin/omp', '--model', 'provider/model', '--append-system-prompt', instructionsFile, '--resume', '01a18526-af3e-72e1-8a15-121c40de7583', 'olá $(literal)']);
     expect(ack).toEqual([{ results: [expect.objectContaining({ id: 'one', ok: true }), expect.objectContaining({ id: 'bad-id', ok: false }), expect.objectContaining({ id: 'bad-folder', ok: false }), expect.objectContaining({ id: 'bad-file', ok: false })] }]);
   });
-  it.each([true, false])('abre Command Code sem omp ou shell (ZDR: %s)', async (commandcodeZdr) => {
-    const base = { id: 'ok', op: 'start', runtime: 'commandcode', cast: 'novo-abcdef12', folder: tmp.dir };
+  it.each([true, false])('abre Command Code sem omp ou shell (ZDR: %s)', async (zdr) => {
+    const base = { id: 'ok', op: 'start', runtime: 'commandcode', cast: 'novo-abcdef12', folder: tmp.dir, zdr };
     const prompt = 'olá $(literal)\nsegunda linha';
     const jobs = [
       { ...base, resume: THREAD, prompt },
@@ -84,17 +84,19 @@ describe('rodada do elenco', () => {
       { ...base, id: 'bad-prompt', prompt: ' --trust' },
       { ...base, id: 'bad-resume', resume: 'aaaaaaaa-1' },
       { ...base, id: 'bad-folder', folder: join(tmp.dir, 'missing') },
+      { ...base, id: 'bad-zdr', zdr: 'true' },
+      { ...base, id: 'no-zdr', zdr: undefined },
     ];
     const post: Post = async (path) => ({ status: 200, json: path.endsWith('/poll') ? { jobs } : {} });
     const run = vi.fn(async (_file: string, args: string[]) => {
       if (args[0] === 'has-session') throw Object.assign(new Error('not found'), { code: 1 });
     });
     const commandcode = join(tmp.dir, 'command code', 'command-code');
-    const opts = { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode, commandcodeZdr };
+    const opts = { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode };
     const result = await castRound(post, run, () => {}, opts);
     expect(result).toMatchObject({ state: 'ok', results: jobs.map(({ id }, i) => ({ id, ok: i < 2 })) });
     const args = ['new-session', '-d', '-s', 'hb-novo-abcdef12', '-c', tmp.dir, '-e', 'HABBLAUD_CAST=novo-abcdef12', '-e',
-      'HABBLAUD_PORT=12345', '-e', commandcodeZdr ? 'CMD_ZDR=1' : 'CMD_ZDR=', '--', commandcode];
+      'HABBLAUD_PORT=12345', '-e', zdr ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', commandcode];
     expect(run.mock.calls.filter(([, argv]) => argv[0] === 'new-session')).toEqual([
       ['/bin/tmux', [...args, '--session', THREAD, prompt]],
       ['/bin/tmux', [...args, '--']],

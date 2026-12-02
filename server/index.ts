@@ -51,6 +51,7 @@ import { CommandCodeHistory } from './sources/commandcode/history';
 import { CodexSource } from './sources/codex/source';
 import { OmpSource } from './sources/omp/source';
 import { CommandCodeSource } from './sources/commandcode/source';
+import { CommandCodeSettings } from './sources/commandcode/settings';
 import type { OmpLive } from './sources/omp/live';
 import { ZeroClawConnector } from './sources/zeroclaw/connector';
 import { ZeroClawMirror } from './sources/zeroclaw/mirror';
@@ -108,6 +109,8 @@ roomAliases.load();
 // Opções do omp escolhidas em Configurações (sala por projeto).
 const ompSettings = new OmpSettings(join(config.dataDir, 'omp.json'));
 ompSettings.load();
+const commandcodeSettings = new CommandCodeSettings(join(config.dataDir, 'commandcode.json'));
+commandcodeSettings.load();
 
 // Office, contas e fontes de agentes se referenciam (avisos de mudança / fontes): ligação tardia.
 const late: { office?: Office; agents?: SourceSet; permissions?: PermissionRegistry; messages?: MessageRegistry; ptys?: PtyManager; ptyOff?: string; castLauncher?: CastLauncher } = {};
@@ -177,6 +180,7 @@ const castLauncher: CastLauncher | undefined = config.terminal ? new CastLaunche
   changed: () => office.markDirty(),
   idle: (agent) => office.castIdle(agent),
   commandcode: config.commandcodeDirs.length > 0,
+  commandcodeZdr: () => commandcodeSettings.zdr,
   zeroclaw: config.zeroclawCatalog ? new ZeroClawCast({
     catalog: config.zeroclawCatalog,
     home: config.castFolder ?? config.home,
@@ -514,6 +518,9 @@ const api = createApiHandler({
   pty: ptys ? createPtyRoutes(ptys) : undefined,
   spawn,
   castLauncher,
+  commandcodeZdr: config.commandcodeDirs.length
+    ? { get: () => commandcodeSettings.zdr, set: (on) => { commandcodeSettings.setZdr(on); return commandcodeSettings.zdr; } }
+    : undefined,
   castNamed: zeroclawConnector ? new NamedAgentSettings(config.dataDir, zeroclawConnector) : undefined,
   attachments,
   dictation,

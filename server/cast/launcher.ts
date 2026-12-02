@@ -26,6 +26,8 @@ interface Options {
   folder?: string;
   zeroclaw?: ZeroClawCast;
   commandcode?: boolean;
+  /** Retenção zero do Command Code (CommandCodeSettings), lida ao enfileirar cada sessão nova ou retomada. */
+  commandcodeZdr?: () => boolean;
 }
 
 export class CastLauncher {
@@ -123,7 +125,7 @@ export class CastLauncher {
     const cast = `${NEW_CAST_PREFIX}${randomUUID().slice(0, 8)}`;
     const folder = room ?? this.opts.folder;
     const job = { id: randomUUID(), op: 'start' as const, cast, ...(folder ? { folder } : {}), ...(body.session ? { resume: body.session as string } : {}), ...(body.prompt ? { prompt: body.prompt as string } : {}) };
-    if (commandcode) return { job: this.enqueue({ ...job, runtime: 'commandcode' }) };
+    if (commandcode) return { job: this.enqueue({ ...job, runtime: 'commandcode', zdr: this.opts.commandcodeZdr?.() ?? false }) };
     const agentDir = this.opts.account(body.account as string | undefined);
     if (!agentDir) return { status: 422, error: tr('conta não encontrada') };
     return { job: this.enqueue({ ...job, agentDir }) };

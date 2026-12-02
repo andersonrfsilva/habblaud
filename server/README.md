@@ -74,9 +74,10 @@ Na primeira abertura em uma pasta, o Command Code para na pergunta de confiança
 para achar a sessão `hb-novo-…` e `tmux attach -t '=hb-novo-…'` (com o nome completo) para responder. O Habblaud
 espera até 60 segundos pela confirmação; se o prazo vencer, feche a chamada e tente de novo.
 
-O auxiliar define `CMD_ZDR=1` por padrão: sem ele, o Command Code pode guardar os prompts por até 30 dias.
-Modelos grátis não aceitam retenção zero. Para usá-los, rode o auxiliar com `HABBLAUD_COMMANDCODE_ZDR=0`;
-nesse modo, a conversa pode ser usada para treino.
+A retenção zero (`CMD_ZDR=1`) fica em Configurações › "Retenção zero no Command Code (ZDR)", desligada por padrão e
+gravada em `<dataDir>/commandcode.json`. O auxiliar passa `CMD_ZDR=1` ou `CMD_ZDR=0` a cada sessão que abre. Sem
+retenção zero, o Command Code pode guardar os prompts por até 30 dias e a conversa com modelos grátis pode ser usada
+para treino. Modelos grátis não aceitam retenção zero.
 
 O Docker não monta as pastas do Command Code automaticamente; a fonte não as encontra na instalação padrão.
 

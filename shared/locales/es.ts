@@ -3498,6 +3498,8 @@ export const ES: Readonly<Record<string, string>> = {
   "O carimbo não foi deixado. Tente de novo.": "El sello no se dejó. Inténtalo de nuevo.",
   "omp.json ilegível ({0}); sala por projeto desligada.": "omp.json ilegible ({0}); sala por proyecto desactivada.",
   "esperado {roomByProject: boolean}": "se esperaba {roomByProject: boolean}",
+  "commandcode.json ilegível ({0}); retenção zero desligada.": "commandcode.json ilegible ({0}); retención cero desactivada.",
+  "esperado {zdr: boolean}": "se esperaba {zdr: boolean}",
   "Sala do omp segue o projeto": "La sala de omp sigue el proyecto",
   "Com o omp numa pasta que junta vários projetos (sem git), o personagem vai para a sala da subpasta em que está trabalhando.": "Con omp en una carpeta que reúne varios proyectos (sin git), el personaje va a la sala de la subcarpeta en la que está trabajando.",
   "Sala do omp por projeto ligada.": "Sala de omp por proyecto activada.",

@@ -97,6 +97,8 @@ export interface ApiDeps {
   /** Novo agente pelo escritório (/api/spawn e, para o auxiliar do host, /api/host/spawn/*; server/spawn/spawn.ts). */
   spawn?: SpawnService;
   castLauncher?: CastLauncher;
+  /** Configurações › Retenção zero do Command Code: GET/POST /api/cast/commandcode. Ausente = fonte desligada (404). */
+  commandcodeZdr?: { get(): boolean; set(on: boolean): boolean };
   castNamed?: NamedAgentSettings;
   /** Pastas sugeridas no "Novo agente" (GET /api/spawn/folders; spawn/folders.ts): projetos recentes. */
   spawnFolders?: () => Promise<SpawnFolder[]>;
@@ -598,6 +600,22 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
           const result = path === '/api/cast/new' ? launcher.startNew(body) : path === '/api/cast/roles' ? launcher.setRoles(body) : launcher.start(castStart![1], body);
           if ('error' in result) sendJson(res, result.status, { error: result.error });
           else sendJson(res, 202, result);
+        }).catch((err) => fail(res, err));
+      }
+      return true;
+    }
+    if (path === '/api/cast/commandcode') {
+      // Mesma trava das outras rotas do elenco: muda como o auxiliar do host abre o Command Code.
+      const zdr = deps.commandcodeZdr;
+      if (!zdr) sendJson(res, 404, { error: tr('desligado') });
+      else if (method !== 'GET' && method !== 'POST') methodNotAllowed(res, 'GET, POST');
+      else if (!deps.terminal || !trusted(req, 'terminal')) sendJson(res, 403, { error: denied(req, tr('o elenco só pode ser editado pelo próprio computador')) });
+      else if (method === 'GET') sendJson(res, 200, { zdr: zdr.get() });
+      else {
+        readJson(req).then((body) => {
+          const on = (body as { zdr?: unknown } | null)?.zdr;
+          if (typeof on !== 'boolean') sendJson(res, 400, { error: tr('esperado {zdr: boolean}') });
+          else sendJson(res, 200, { zdr: zdr.set(on) });
         }).catch((err) => fail(res, err));
       }
       return true;

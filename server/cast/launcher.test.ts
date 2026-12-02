@@ -5,11 +5,11 @@ import { CastLauncher } from './launcher';
 const member: CastMember = { id: 'ana', name: 'Ana', kind: 'main', look: 'f', seed: 1, idleMinutes: 5 };
 const agent = { id: 'agent', cast: 'ana', kind: 'main', status: 'idle', statusSince: 0 } as AgentInfo;
 
-function setup(commandcode = false) {
+function setup(commandcode = false, zdr = false) {
   let now = 0;
   let current = { ...member };
   const agents: AgentInfo[] = [];
-  const launcher = new CastLauncher({ dataDir: '/tmp', member: () => current, agents: () => agents, account: () => '/tmp', changed: () => {}, now: () => now, commandcode });
+  const launcher = new CastLauncher({ dataDir: '/tmp', member: () => current, agents: () => agents, account: () => '/tmp', changed: () => {}, now: () => now, commandcode, commandcodeZdr: () => zdr });
   return { launcher, agents, time: (value: number) => { now = value; }, member: (value: CastMember) => { current = value; } };
 }
 
@@ -110,7 +110,7 @@ describe('CastLauncher', () => {
     const submitted = launcher.startNew({ runtime, session, room: '/projeto', prompt: 'Olá' });
     if (!('job' in submitted)) throw new Error('start failed');
     const { id, cast } = submitted.job;
-    expect(launcher.poll()).toEqual([{ id, op: 'start', cast, runtime, folder: '/projeto', resume: session, prompt: 'Olá' }]);
+    expect(launcher.poll()).toEqual([{ id, op: 'start', cast, runtime, zdr: false, folder: '/projeto', resume: session, prompt: 'Olá' }]);
     launcher.ack({ results: [{ id, ok: true }] });
     agents.push({ ...agent, provider: runtime, cast });
     launcher.tick();
@@ -121,6 +121,13 @@ describe('CastLauncher', () => {
     launcher.ack({ results: [{ id: stop.job.id, ok: true }] });
     expect(launcher.jobs().find((job) => job.id === stop.job.id)?.status).toBe('done');
     expect(launcher.isOpened(cast)).toBe(false);
+  });
+  it('Command Code leva a retenção zero de Configurações no pedido', () => {
+    const { launcher } = setup(true, true);
+    launcher.poll();
+    const submitted = launcher.startNew({ runtime: 'commandcode' });
+    if (!('job' in submitted)) throw new Error('start failed');
+    expect(launcher.poll()).toEqual([expect.objectContaining({ id: submitted.job.id, runtime: 'commandcode', zdr: true })]);
   });
   it('papéis: valida no servidor, vai para a conta padrão, termina no ack; o que o auxiliar lê aparece em roles()', () => {
     const { launcher } = setup();
