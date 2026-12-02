@@ -50,6 +50,8 @@ export interface CommandCodeEvent {
   tool?: CommandCodeTool;
   /** session_start: ids de `command-code --list-models`. */
   models?: string[];
+  /** heartbeat: o agente está parado (cmd.isIdle()); corrige o estado se um run_start/run_end se perdeu. */
+  idle?: boolean;
   /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
   at: number;
 }
@@ -63,7 +65,7 @@ export const COMMANDCODE_TOOL_TEXT_MAX = 2_000;
 
 type Rec = Record<string, unknown>;
 
-const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, at: true };
+const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, idle: true, at: true };
 
 function rec(v: unknown): Rec | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
@@ -103,6 +105,10 @@ export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefine
     return true;
   };
   if (!opt('sessionFile', PATH_MAX) || !opt('cwd', PATH_MAX) || !opt('model', ID_MAX) || !opt('effort', 40)) return undefined;
+  if (r.idle !== undefined) {
+    if (r.event !== 'heartbeat' || typeof r.idle !== 'boolean') return undefined;
+    out.idle = r.idle;
+  }
   if (r.cast !== undefined) {
     if (typeof r.cast !== 'string' || !/^[a-z0-9-]{1,40}$/.test(r.cast)) return undefined;
     out.cast = r.cast;

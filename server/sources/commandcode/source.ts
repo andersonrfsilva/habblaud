@@ -170,6 +170,13 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     if (ev.models) mod.models = ev.models;
     const tool = ev.tool;
     switch (ev.event) {
+      case 'heartbeat':
+        if (ev.idle === true && mod.working) {
+          mod.working = false;
+          delete mod.waiting;
+          mod.tools.clear();
+        } else if (ev.idle === false) mod.working = true;
+        break;
       case 'run_start':
         mod.working = true;
         break;
