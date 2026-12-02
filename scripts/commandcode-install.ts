@@ -1,25 +1,89 @@
-// Gerencia apenas os hooks do Habblaud no settings.json do usuário do Command Code.
-import { mkdirSync } from 'node:fs';
+// Instala (ou remove) o mod do Habblaud no Command Code. Roda no HOST, com tsx:
+//
+//   npm run commandcode:install     # grava ~/.commandcode/mods/habblaud.ts (um loader de uma linha) e a porta
+//   npm run commandcode:uninstall   # apaga só esse arquivo
+//   npm run commandcode:status      # diz se o arquivo existe, se aponta para este repositório e se o Habblaud responde
+//   (opções: --dry-run, --port <n>)
+//
+// O arquivo gravado carrega o mod DESTE repositório (`export { default } from "file:///.../habblaud.ts"`): um
+// `git pull` atualiza o mod sem reinstalar. Ele é reconhecido pela marca na primeira linha; um habblaud.ts sem a marca
+// é de outra pessoa e nunca é sobrescrito nem apagado. A porta fica em ~/.habblaud/commandcode-mod.json, fora da pasta
+// de mods (o Command Code recarrega o mod a cada arquivo gravado nela). O install também tira de
+// ~/.commandcode/settings.json os hooks de shell que versões antigas do Habblaud gravavam (com backup), preservando
+// os de terceiros.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { tr } from '../shared/i18n';
 import { recordOf } from '../server/sources/commandcode/parser';
-import { quotePath, readSettings, writeSettings } from './statusline-install';
+import { readSettings, writeSettings } from './statusline-install';
 
-const EVENTS = ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop'];
-const HOOK_MARK = /[\\/]habblaud-commandcode[\\/]+hook\.mjs["']?\s*$/;
-const HOOK = fileURLToPath(new URL('../mod/habblaud-commandcode/hook.mjs', import.meta.url));
-const HANDLER = { type: 'command', command: `node ${quotePath(HOOK)}`, timeout: 5 };
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+export const MOD_SOURCE = join(ROOT, 'mod', 'habblaud-commandcode', 'habblaud.ts');
+/** Primeira linha do arquivo do Habblaud: é por ela que ele é reconhecido (instalar, atualizar, remover). */
+export const MARK = '// @habblaud-managed-commandcode-mod';
+/** Hooks de shell que versões antigas do Habblaud gravavam no settings.json; removidos no install. */
+const OLD_HOOK = /[\\/]habblaud-commandcode[\\/]+hook\.mjs["']?\s*$/;
 
-function ours(value: unknown): boolean {
+/** O conteúdo do loader: a marca e uma linha que reexporta o mod do repositório. */
+export function loaderContent(sourcePath: string): string {
+  return `${MARK}\n// Gerenciado pelo Habblaud (npm run commandcode:install / commandcode:uninstall): carrega o mod do repositório.\nexport { default } from ${JSON.stringify(pathToFileURL(sourcePath).href)};\n`;
+}
+
+const isOurs = (content: string) => content.split(/\r?\n/, 1)[0]?.trim() === MARK;
+
+function oldHook(value: unknown): boolean {
   const command = recordOf(value)?.command;
-  return typeof command === 'string' && HOOK_MARK.test(command);
+  return typeof command === 'string' && OLD_HOOK.test(command);
 }
 
 function validPort(port: unknown): port is number {
   return typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65_536;
+}
+
+function readFile(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** settings.json sem os grupos de hooks de shell do Habblaud; undefined = nada a tirar. */
+function withoutOldHooks(settings: Record<string, unknown>): Record<string, unknown> | undefined {
+  const hooks = recordOf(settings.hooks);
+  if (!hooks) {
+    if (settings.hooks !== undefined) throw new Error(tr('hooks fora do formato esperado; nada foi alterado'));
+    return undefined;
+  }
+  const next: Record<string, unknown> = {};
+  let changed = false;
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!Array.isArray(groups)) {
+      next[event] = groups;
+      continue;
+    }
+    const kept: unknown[] = [];
+    for (const group of groups) {
+      const item = recordOf(group);
+      const handlers = item?.hooks;
+      if (!Array.isArray(handlers) || !handlers.some(oldHook)) {
+        kept.push(group);
+        continue;
+      }
+      changed = true;
+      const remaining = handlers.filter((h) => !oldHook(h));
+      if (remaining.length) kept.push({ ...item, hooks: remaining });
+    }
+    if (kept.length) next[event] = kept;
+  }
+  if (!changed) return undefined;
+  const out = { ...settings };
+  if (Object.keys(next).length) out.hooks = next;
+  else delete out.hooks;
+  return out;
 }
 
 async function main() {
@@ -38,91 +102,76 @@ async function main() {
   if (explicitPort !== undefined && !validPort(explicitPort)) {
     throw new Error(tr('--port precisa de um número entre 1 e 65535.'));
   }
-
+  const dryRun = values['dry-run'] === true;
   const home = process.env.HOME || homedir();
-  const path = join(home, '.commandcode', 'settings.json');
-  const config = join(home, '.habblaud', 'commandcode-hook.json');
-  const current = readSettings(path);
-  if ('error' in current) throw new Error(`${path}: ${current.error}`);
-  const hooks = recordOf(current.settings.hooks);
-  if (!hooks && current.settings.hooks !== undefined) throw new Error(tr('hooks fora do formato esperado; nada foi alterado'));
-  const next = { ...hooks };
-  const changed: string[] = [];
-  for (const event of EVENTS) {
-    const groups = hooks?.[event];
-    if (groups !== undefined && !Array.isArray(groups)) throw new Error(tr('hooks fora do formato esperado; nada foi alterado'));
-    const updated: unknown[] = [];
-    let installed = false;
-    for (const group of groups ?? []) {
-      const item = recordOf(group);
-      const handlers = item?.hooks;
-      if (!Array.isArray(handlers) || !handlers.some(ours)) {
-        updated.push(group);
-        continue;
-      }
-      if (action === 'status') {
-        installed = true;
-        break;
-      }
-      const remaining = handlers.filter((handler) => !ours(handler));
-      if (remaining.length) updated.push({ ...item, hooks: remaining });
-      else if (action === 'install' && !installed && item?.matcher === undefined) {
-        updated.push({ hooks: [HANDLER] });
-        installed = true;
-      }
-    }
-    if (action === 'status') {
-      console.log(`${event}: ${installed ? tr('instalado') : tr('não instalado')}`);
-      continue;
-    }
-    if (action === 'install' && !installed) updated.push({ hooks: [HANDLER] });
-    if (JSON.stringify(updated) === JSON.stringify(groups ?? [])) continue;
-    changed.push(event);
-    if (updated.length) next[event] = updated;
-    else delete next[event];
-  }
-
+  const modFile = join(home, '.commandcode', 'mods', 'habblaud.ts');
+  const config = join(home, '.habblaud', 'commandcode-mod.json');
   const saved = readSettings(config);
   if (action === 'install' && 'error' in saved) throw new Error(`${config}: ${saved.error}`);
   const savedPort = 'settings' in saved ? saved.settings.port : undefined;
   const envPort = Number(process.env.HABBLAUD_PORT);
   const port = explicitPort ?? (validPort(savedPort) ? savedPort : validPort(envPort) ? envPort : 4747);
+  const current = readFile(modFile);
+  const content = loaderContent(MOD_SOURCE);
+
   if (action === 'status') {
-    let state = tr('fora do ar');
+    const state = current === undefined ? tr('não instalado')
+      : !isOurs(current) ? tr('existe um habblaud.ts que não é do Habblaud')
+        : current === content ? tr('instalado (aponta para este repositório)')
+          : tr('instalado, mas aponta para outro repositório (rode o install de novo)');
+    console.log(`${modFile}: ${state}`);
+    let health = tr('fora do ar');
     try {
       const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1_500), redirect: 'error' });
-      if (res.ok) state = (await res.json())?.commandcodeEvents
+      if (res.ok) health = (await res.json())?.commandcodeEvents
         ? tr('recebendo os eventos do Command Code')
         : tr('no ar, mas sem a fonte do Command Code (os eventos são ignorados)');
       else await res.body?.cancel();
     } catch { /* Sem servidor de saúde acessível. */ }
-    console.log(`http://127.0.0.1:${port}: ${state}`);
+    console.log(`http://127.0.0.1:${port}: ${health}`);
     return;
   }
 
-  if (changed.length) {
-    const settings = { ...current.settings };
-    if (Object.keys(next).length) settings.hooks = next;
-    else delete settings.hooks;
-    for (const event of changed) console.log(`${path}: ${action === 'install' ? '+ ' : '- '}${event}`);
-    if (action === 'install' && values['dry-run']) console.log(`  ${JSON.stringify(HANDLER)}`);
-    if (!values['dry-run']) {
-      mkdirSync(dirname(path), { recursive: true });
-      const backup = writeSettings(path, settings, current.raw, new Date());
+  if (action === 'uninstall') {
+    if (current === undefined) console.log(`${modFile}: ${tr('não havia nada a remover')}`);
+    else if (!isOurs(current)) console.log(`${modFile}: ${tr('o arquivo que existe não é do Habblaud; deixei como está')}`);
+    else {
+      console.log(`${modFile}: ${tr('mod removido')}`);
+      if (!dryRun) rmSync(modFile);
+    }
+    if (dryRun) console.log(tr('Simulação: nenhum arquivo foi gravado.'));
+    return;
+  }
+
+  if (current !== undefined && !isOurs(current)) throw new Error(`${modFile}: ${tr('já existe um habblaud.ts que não é do Habblaud; não vou sobrescrevê-lo')}`);
+  if (current === content) console.log(`${modFile}: ${tr('o mod já está instalado e atualizado')}`);
+  else {
+    console.log(`${modFile}: ${current === undefined ? tr('mod instalado') : tr('mod atualizado (aponta para este repositório)')}`);
+    if (!dryRun) {
+      mkdirSync(dirname(modFile), { recursive: true });
+      writeFileSync(modFile, content, { mode: 0o644 });
+    }
+  }
+  if (savedPort !== port || !existsSync(config)) {
+    console.log(`${config}: ${JSON.stringify({ port })}`);
+    if (!dryRun) {
+      mkdirSync(dirname(config), { recursive: true });
+      writeSettings(config, { ...('settings' in saved ? saved.settings : {}), port }, 'settings' in saved ? saved.raw : undefined, new Date());
+    }
+  }
+  const settingsPath = join(home, '.commandcode', 'settings.json');
+  const settings = readSettings(settingsPath);
+  if ('error' in settings) throw new Error(`${settingsPath}: ${settings.error}`);
+  const cleaned = withoutOldHooks(settings.settings);
+  if (cleaned) {
+    console.log(`${settingsPath}: ${tr('hooks de shell antigos do Habblaud removidos')}`);
+    if (!dryRun) {
+      const backup = writeSettings(settingsPath, cleaned, settings.raw, new Date());
       if (backup) console.log(tr('Backup: {0}', [backup]));
     }
   }
-  if (action === 'install' && 'settings' in saved && savedPort !== port) {
-    console.log(`${config}: ${JSON.stringify({ port })}`);
-    if (!values['dry-run']) {
-      mkdirSync(dirname(config), { recursive: true });
-      writeSettings(config, { port }, saved.raw, new Date());
-    }
-  }
-  if (values['dry-run']) console.log(tr('Simulação: nenhum arquivo foi gravado.'));
-  else if (action === 'install') {
-    console.log(tr('O Command Code confia automaticamente nos hooks do usuário; não é preciso aprová-los.'));
-  }
+  if (dryRun) console.log(tr('Simulação: nenhum arquivo foi gravado.'));
+  else console.log(tr('Abra uma sessão nova do Command Code para carregar o mod. Permissões pelo escritório (opcional): HABBLAUD_COMMANDCODE_PERMISSOES=1 no ambiente do `command-code`.'));
 }
 
 main().catch((err: Error) => {
