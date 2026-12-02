@@ -18,6 +18,8 @@
 // O omp (extensão mod/habblaud-omp, `provider: "omp"`) não tem sugestões, mas envia seu `ask` como AskUserQuestion.
 // O agente casa pelo `session_id`. Quando o diálogo do terminal vence, a extensão retira o pedido com
 // POST /api/permissions/:id/decision ({behavior: "terminal"}).
+// O Command Code (mod mod/habblaud-commandcode, `provider: "commandcode"`) segue o omp, sem perguntas: só aprova ou
+// recusa (a recusa não leva motivo ao agente), casa pela sessão e retira o pedido do mesmo jeito.
 import { randomBytes } from 'node:crypto';
 import { describeTool, maskSecrets, truncate } from '../../shared/activity';
 import { answerSummary, ASK_TOOL, checkAnswers } from '../../shared/answers';
@@ -28,6 +30,7 @@ import { toolView } from '../sources/terminal';
 import { codexToolView } from './codex';
 import { callSignature, scanToolCall } from './transcript';
 import { tr } from '../../shared/i18n';
+import { commandCodeTool } from '../sources/commandcode/parser';
 
 /** Tempo que o hook espera por padrão (ele manda o próprio em `timeout_ms`). */
 export const DEFAULT_TIMEOUT_MS = 300_000;
@@ -176,15 +179,20 @@ function isQuestion(info: { tool: string; provider?: string }): boolean {
   return info.tool === ASK_TOOL && info.provider !== 'codex';
 }
 
-/** Codex e omp: o hook só aprova ou recusa com motivo (e o omp responde perguntas), sem sugestões. */
-function isCli(provider: string | undefined): provider is 'codex' | 'omp' {
-  return provider === 'codex' || provider === 'omp';
+/** Codex, omp e Command Code: o hook só aprova ou recusa (e o omp responde perguntas), sem sugestões. */
+function isCli(provider: string | undefined): provider is 'codex' | 'omp' | 'commandcode' {
+  return provider === 'codex' || provider === 'omp' || provider === 'commandcode';
 }
 
 /** Nomes de ferramenta do omp no vocabulário que o Habblaud descreve (o nome bruto segue em `tool`). */
 const OMP_TOOLS: Record<string, string> = { bash: 'Bash', read: 'Read', edit: 'Edit', write: 'Write', grep: 'Grep', find: 'Glob', ls: 'LS' };
 
-/** Codex e omp não aceitam interromper nem "sempre permitir". */
+/** Nome da ferramenta no vocabulário que o Habblaud descreve (omp e Command Code têm nomes próprios). */
+function describedTool(provider: string | undefined, tool: string): string {
+  return provider === 'omp' ? (OMP_TOOLS[tool] ?? tool) : provider === 'commandcode' ? commandCodeTool(tool) : tool;
+}
+
+/** Codex, omp e Command Code não aceitam interromper nem "sempre permitir". */
 function unsupportedByCli(info: PermissionRequestInfo, d: PermissionDecision): boolean {
   return isCli(info.provider) && (d.interrupt === true || d.suggestion !== undefined);
 }
@@ -277,7 +285,7 @@ export function applyPermission(a: AgentInfo, p: PermissionRequestInfo | undefin
  * `agent_id` é o thread do subagente (e `session_id`, o thread raiz).
  */
 export function parseHookInput(raw: unknown): {
-  provider?: 'codex' | 'omp';
+  provider?: 'codex' | 'omp' | 'commandcode';
   account?: string;
   codexHome?: string;
   sessionId: string;
@@ -294,7 +302,7 @@ export function parseHookInput(raw: unknown): {
   const tool = shortStr(r?.tool_name, 200);
   if (!r || !sessionId || !tool) throw new InvalidRequest(tr('esperado o JSON do hook PermissionRequest (session_id e tool_name)'));
   const t = typeof r.timeout_ms === 'number' && Number.isFinite(r.timeout_ms) ? r.timeout_ms : DEFAULT_TIMEOUT_MS;
-  const provider = r.provider === 'codex' || r.provider === 'omp' ? r.provider : undefined;
+  const provider = r.provider === 'codex' || r.provider === 'omp' || r.provider === 'commandcode' ? r.provider : undefined;
   const codex = provider === 'codex';
   return {
     ...(provider ? { provider } : {}),
@@ -410,9 +418,8 @@ export class PermissionRegistry {
   register(raw: unknown): RegisterResult {
     const req = parseHookInput(raw);
     const codex = req.provider === 'codex';
-    const omp = req.provider === 'omp';
-    const cli = codex || omp;
-    const desc = codex ? codexToolView(req.tool, req.input, req.cwd) : describeTool(omp ? (OMP_TOOLS[req.tool] ?? req.tool) : req.tool, req.input);
+    const cli = isCli(req.provider);
+    const desc = codex ? codexToolView(req.tool, req.input, req.cwd) : describeTool(describedTool(req.provider, req.tool), req.input);
     const questions = 'questions' in desc ? desc.questions : undefined;
     const ask = isQuestion(req);
     // Pergunta: todas precisam aparecer no escritório (o hook só responde se cada uma tiver resposta).
@@ -420,8 +427,8 @@ export class PermissionRegistry {
     if (this.opts.viewers() <= 0) return { skip: 'no-viewers' };
     const target = codex
       ? this.resolveCodexAgent(req.sessionId, req.agentId, req.agentType, this.opts.codexAccount?.(req.account, req.codexHome) ?? req.account)
-      : omp
-        ? this.resolveOmpAgent(req.sessionId)
+      : req.provider === 'omp' || req.provider === 'commandcode'
+        ? this.resolveSessionAgent(req.provider, req.sessionId)
         : this.resolveAgent(req.sessionId, req.agentId, req.agentType);
     if (!target) return { skip: 'unknown-session' };
     if (this.size >= this.maxPending) return { skip: 'too-many' };
@@ -429,7 +436,7 @@ export class PermissionRegistry {
     const now = this.now();
     const id = `p-${now.toString(36)}-${++this.seq}-${randomBytes(9).toString('base64url')}`;
     // Codex: título, resumo e argumentos pelos nomes de ferramenta dele (permissions/codex.ts).
-    const view = 'title' in desc ? desc : toolView(omp ? (OMP_TOOLS[req.tool] ?? req.tool) : req.tool, req.input, req.cwd);
+    const view = 'title' in desc ? desc : toolView(describedTool(req.provider, req.tool), req.input, req.cwd);
     const info: PermissionRequestInfo = { id, tool: req.tool, title: view.title, text: desc.text, icon: desc.icon, createdAt: now, expiresAt: now + req.timeoutMs };
     if (req.provider) info.provider = req.provider;
     if (view.input) info.input = view.input;
@@ -617,9 +624,9 @@ export class PermissionRegistry {
     return sub ? { id: main.id, subagent: agentType ?? tr('subagente') } : { id: main.id };
   }
 
-  /** Agente do omp de um pedido: o da sessão `session_id` (a extensão fala só da sessão dela, sem subagentes). */
-  private resolveOmpAgent(sessionId: string): { id: string; subagent?: string } | undefined {
-    const main = this.opts.office.list().find((a) => a.kind === 'main' && a.provider === 'omp' && a.sessionId === sessionId && present(a));
+  /** Agente do omp ou do Command Code de um pedido: o da sessão `session_id` (a extensão/o mod fala só da sessão dela, sem subagentes). */
+  private resolveSessionAgent(provider: 'omp' | 'commandcode', sessionId: string): { id: string; subagent?: string } | undefined {
+    const main = this.opts.office.list().find((a) => a.kind === 'main' && a.provider === provider && a.sessionId === sessionId && present(a));
     return main ? { id: main.id } : undefined;
   }
 

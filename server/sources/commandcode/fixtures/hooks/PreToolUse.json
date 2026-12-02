@@ -1,0 +1,14 @@
+{
+ "session_id": "7e254e8f-d04e-2405-4252-ec5722147de3",
+ "transcript_path": "/home/user/.commandcode/projects/tmp-cc-spike/7e254e8f-d04e-2405-4252-ec5722147de3.jsonl",
+ "cwd": "/tmp/cc-spike",
+ "hook_event_name": "PreToolUse",
+ "permission_mode": "default",
+ "tool_use_id": "call_9bff1c0077c64074aa45f413244d0518",
+ "tool_name": "write_file",
+ "tool_display_name": "WRITE",
+ "tool_input": {
+  "file_path": "/tmp/cc-spike/a.txt",
+  "content": "ola"
+ }
+}

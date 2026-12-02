@@ -110,6 +110,12 @@ const CODEX_CHIP_BG = '#161b26';
 const CODEX_BADGE = isNeutralBrand() ? '' : 'CODEX';
 /** Selo do omp nas etiquetas (o mundo só conhece claude|codex: o omp é reconhecido pela conta do snapshot). */
 const OMP_BADGE = isNeutralBrand() ? '' : 'OMP';
+const CMD_BADGE = isNeutralBrand() ? '' : tr('CMD');
+
+export function providerBadge(provider?: string, accountProvider?: string): string {
+  if (provider === 'commandcode' || accountProvider === 'commandcode') return CMD_BADGE;
+  return provider === 'codex' ? CODEX_BADGE : accountProvider === 'omp' ? OMP_BADGE : '';
+}
 
 /** Octógono "em degrau" (um quadrado de cantos cortados, como um pixel arredondado). */
 function steppedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, s: number): void {
@@ -132,7 +138,7 @@ function steppedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
 function accountDot(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, acc: { color: string; provider?: string }): void {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
-  if (acc.provider === 'codex' || acc.provider === 'omp') {
+  if (acc.provider === 'codex' || acc.provider === 'omp' || acc.provider === 'commandcode') {
     ctx.fillStyle = CODEX_CHIP_BG;
     ctx.fill();
     ctx.lineWidth = Math.max(1.2, r * 0.55);
@@ -882,7 +888,7 @@ export class Overlay {
     const chipW = acc ? 13 : 0;
     const visitor = ch === this.sim.visitor;
     const badgeW = visitor ? this.measure(BADGE_FONT, visitorBadge()) + 7 : ch.info.kind === 'sub' && !l.compact ? this.measure(BADGE_FONT, 'SUB') + 7 : 0;
-    const toolBadge = ch.info.provider === 'codex' ? CODEX_BADGE : acc?.provider === 'omp' ? OMP_BADGE : '';
+    const toolBadge = providerBadge(ch.info.provider, acc?.provider);
     const codexW = toolBadge && !l.compact ? this.measure(BADGE_FONT, toolBadge) + 7 : 0;
     return { nameW, chipW, badgeW, codexW };
   }
@@ -914,8 +920,8 @@ export class Overlay {
     const ch = l.ch;
     const acc = this.sim.accounts.get(ch.info.account);
     const sub = ch.info.kind === 'sub';
-    const codex = ch.info.provider === 'codex' || acc?.provider === 'codex' || acc?.provider === 'omp';
-    const toolBadge = ch.info.provider === 'codex' ? CODEX_BADGE : acc?.provider === 'omp' ? OMP_BADGE : '';
+    const codex = ch.info.provider === 'codex' || acc?.provider === 'codex' || acc?.provider === 'omp' || acc?.provider === 'commandcode';
+    const toolBadge = providerBadge(ch.info.provider, acc?.provider);
     const { nameW, chipW, badgeW, codexW } = this.labelWidth(l);
     const { x, y, w, h } = l;
     const selected = sel.agent === ch.id;

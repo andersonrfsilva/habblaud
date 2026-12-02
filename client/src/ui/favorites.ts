@@ -75,7 +75,7 @@ export function agentSession(agent: AgentInfo, room: Pick<RoomInfo, 'path'> | un
     size: 0,
     open: false,
   };
-  if (agent.provider === 'codex' || agent.provider === 'omp' || agent.provider === 'zeroclaw') s.provider = agent.provider;
+  if (agent.provider && agent.provider !== 'claude') s.provider = agent.provider;
   if (room?.path) s.project = room.path;
   if (agent.title) s.title = agent.title;
   return s;

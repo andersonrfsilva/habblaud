@@ -4,17 +4,38 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 pub fn supports_session_control(provider: &str) -> bool {
+    matches!(provider, "omp" | "zeroclaw" | "commandcode")
+}
+/// `/new` pela API: o Command Code não abre conversa nova pela API de mods.
+pub fn supports_new_session(provider: &str) -> bool {
     matches!(provider, "omp" | "zeroclaw")
+}
+/// Controles do menu da sessão (POST /api/messages/control) que cada provedor aceita.
+pub fn control_kinds(provider: &str) -> &'static [&'static str] {
+    match provider {
+        "omp" => &["model", "thinking", "shake"],
+        "commandcode" => &["model", "thinking", "compact"],
+        _ => &[],
+    }
+}
+/// Cópia de COMMANDCODE_EFFORT_LEVELS em shared/commandcode-events.ts.
+pub const COMMANDCODE_THINKING_LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
+pub fn thinking_levels(provider: &str) -> &'static [&'static str] {
+    if provider == "commandcode" {
+        &COMMANDCODE_THINKING_LEVELS
+    } else {
+        &THINKING_LEVELS
+    }
 }
 pub fn delivery_modes(provider: &str) -> &'static [&'static str] {
     match provider {
         "omp" => &["aside", "followUp", "steer"],
-        "zeroclaw" => &["followUp", "steer"],
+        "zeroclaw" | "commandcode" => &["followUp", "steer"],
         _ => &[],
     }
 }
 pub fn reliable_context(provider: &str) -> bool {
-    matches!(provider, "omp" | "claude" | "codex")
+    matches!(provider, "omp" | "claude" | "codex" | "commandcode")
 }
 pub fn deliver_modes_available(session: &SessionItem) -> bool {
     supports_session_control(&session.key.provider) && session.agent_id.is_some() && !session.sub
@@ -22,7 +43,7 @@ pub fn deliver_modes_available(session: &SessionItem) -> bool {
 pub fn deliver_as<'a>(provider: &str, mode: &'a str) -> Option<&'a str> {
     match provider {
         "omp" => Some(mode),
-        "zeroclaw" => Some(if mode == "steer" { "steer" } else { "followUp" }),
+        "zeroclaw" | "commandcode" => Some(if mode == "steer" { "steer" } else { "followUp" }),
         _ => None,
     }
 }
@@ -210,6 +231,7 @@ pub fn provider_label(id: &str) -> String {
     }
     match id {
         "anthropic" => "Anthropic",
+        "commandcode" => "Command Code",
         "openai" => "OpenAI",
         "openai-codex" => "OpenAI Codex",
         "google" => "Google",
@@ -232,6 +254,13 @@ pub fn provider_label(id: &str) -> String {
     }
     .into()
 }
+
+#[cfg(test)]
+#[test]
+fn command_code_provider_label_uses_product_name() {
+    assert_eq!(provider_label("commandcode"), "Command Code");
+}
+
 pub fn model_group_key(model: &str) -> String {
     let Some((root, rest)) = model.split_once('/') else {
         return model.into();
@@ -456,9 +485,10 @@ pub fn latest_model_versions(models: &[String], keep: Option<&str>) -> (Vec<Stri
     let keyed: Vec<_> = models.iter().map(|model| family(model)).collect();
     let newest = |index: usize| {
         let (words, versions) = &keyed[index];
-        !keyed.iter().enumerate().any(|(other, (w, v))| {
-            w == words && (v > versions || (v == versions && other < index))
-        })
+        !keyed
+            .iter()
+            .enumerate()
+            .any(|(other, (w, v))| w == words && (v > versions || (v == versions && other < index)))
     };
     let (latest, older): (Vec<_>, Vec<_>) = models
         .iter()
@@ -1385,6 +1415,7 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
         } => {
             if let Some(key) = state.composer.key.clone()
                 && supports_session_control(&key.provider)
+                && (!new_session || supports_new_session(&key.provider))
                 && state.visible
                 && !state.composer.loading
                 && !state.composer.sending
@@ -1534,7 +1565,7 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
             eligible,
         } => {
             if let Some(key) = state.composer.key.clone()
-                && key.provider == "omp"
+                && control_kinds(&key.provider).contains(&kind.as_str())
                 && state.visible
                 && !state.composer.loading
                 && !state.composer.sending
@@ -1544,13 +1575,15 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                 let token = state.token();
                 let mut body = json!({ "agentId": agent_id, "expectedSessionId": key.session_id });
                 let field = match kind.as_str() {
-                    "shake" => "command",
+                    "shake" | "compact" => "command",
                     "model" => "model",
                     "thinking" => "thinking",
                     _ => return (state, effects),
                 };
-                body[field] = json!(if kind == "shake" { "shake" } else { &value });
-                if kind == "model" && let Some(thinking) = thinking {
+                body[field] = json!(if field == "command" { &kind } else { &value });
+                if kind == "model"
+                    && let Some(thinking) = thinking
+                {
                     body["thinking"] = json!(thinking);
                 }
                 state.composer.command_result = Some(CommandResult {

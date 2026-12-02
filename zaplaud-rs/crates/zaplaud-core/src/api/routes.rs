@@ -188,6 +188,18 @@ impl HabblaudApi {
             .await
             .map(|_| ())
     }
+    /// Retenção zero das sessões do Command Code que o Habblaud abre. `None` = a opção não existe para esta conexão
+    /// (fonte desligada, sem a trava do elenco ou servidor antigo): a tela de Configurações a esconde.
+    pub async fn commandcode_zdr(&self) -> Result<Option<bool>, Error> {
+        commandcode_zdr_value(self.json(COMMANDCODE_ZDR_PATH, None).await)
+    }
+    /// Grava a retenção zero no servidor e devolve o valor que ele confirmou.
+    pub async fn set_commandcode_zdr(&self, on: bool) -> Result<bool, Error> {
+        let value = self
+            .json(COMMANDCODE_ZDR_PATH, Some(commandcode_zdr_body(on)))
+            .await?;
+        Ok(value.get("zdr").and_then(Value::as_bool).unwrap_or(on))
+    }
     /// Sessão fixada/favorita: o servidor guarda e avisa os outros aparelhos pelo evento `marks` do stream.
     /// Só o campo mandado muda lá (`None` fica como está): marcas simultâneas de dois aparelhos não se apagam.
     pub async fn set_marks(
@@ -196,7 +208,8 @@ impl HabblaudApi {
         pinned: Option<bool>,
         favorite: Option<bool>,
     ) -> Result<(), Error> {
-        let mut body = json!({"provider":key.provider,"account":key.account,"sessionId":key.session_id});
+        let mut body =
+            json!({"provider":key.provider,"account":key.account,"sessionId":key.session_id});
         if let Some(pinned) = pinned {
             body["pinned"] = pinned.into();
         }
@@ -236,6 +249,10 @@ impl HabblaudApi {
             body["model"] = json!(model);
         }
         self.submit_cast("/api/cast/new", body).await
+    }
+    pub async fn new_commandcode_cast(&self) -> Result<CastSubmission, Error> {
+        self.submit_cast("/api/cast/new", new_commandcode_cast_body())
+            .await
     }
     pub async fn start_cast(
         &self,
@@ -533,5 +550,67 @@ impl HabblaudApi {
         let response = self.checked(self.send(request, &url, false).await?).await?;
         let bytes = self.bytes(response, MAX_EVENT_BYTES).await?;
         model::string(&serde_json::from_slice(&bytes)?, "id").ok_or(Error::InvalidResponse("id"))
+    }
+}
+
+const COMMANDCODE_ZDR_PATH: &str = "/api/cast/commandcode";
+
+fn commandcode_zdr_body(on: bool) -> Value {
+    json!({"zdr":on})
+}
+
+fn commandcode_zdr_value(result: Result<Value, Error>) -> Result<Option<bool>, Error> {
+    match result {
+        Ok(value) => Ok(value.get("zdr").and_then(Value::as_bool)),
+        Err(Error::Api { status, .. }) if status != 401 => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn new_commandcode_cast_body() -> Value {
+    json!({"runtime":"commandcode"})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_commandcode_cast_sends_only_runtime() {
+        assert_eq!(
+            new_commandcode_cast_body(),
+            json!({"runtime":"commandcode"})
+        );
+    }
+
+    #[test]
+    fn commandcode_zdr_sends_only_the_choice() {
+        assert_eq!(commandcode_zdr_body(true), json!({"zdr":true}));
+        assert_eq!(commandcode_zdr_body(false), json!({"zdr":false}));
+    }
+
+    #[test]
+    fn commandcode_zdr_is_hidden_unless_the_server_answers() {
+        let api = |status| Error::Api {
+            status,
+            retry_after: None,
+            code: None,
+            attachments_expired: false,
+            detail: "desligado".into(),
+        };
+        assert_eq!(
+            commandcode_zdr_value(Ok(json!({"zdr":true}))).ok(),
+            Some(Some(true))
+        );
+        assert_eq!(
+            commandcode_zdr_value(Ok(json!({"zdr":false}))).ok(),
+            Some(Some(false))
+        );
+        assert_eq!(commandcode_zdr_value(Err(api(404))).ok(), Some(None));
+        assert_eq!(commandcode_zdr_value(Err(api(403))).ok(), Some(None));
+        assert!(matches!(
+            commandcode_zdr_value(Err(api(401))),
+            Err(Error::Api { status: 401, .. })
+        ));
     }
 }

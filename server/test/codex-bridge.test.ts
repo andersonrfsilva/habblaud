@@ -75,6 +75,56 @@ describe('rodada do elenco', () => {
     expect(calls).toContainEqual(['new-session', '-d', '-s', 'hb-ana', '-c', tmp.dir, '-e', 'HABBLAUD_CAST=ana', '-e', `PI_CODING_AGENT_DIR=${codexHome}`, '-e', 'HABBLAUD_PORT=12345', '--', '/bin/omp', '--model', 'provider/model', '--append-system-prompt', instructionsFile, '--resume', '01a18526-af3e-72e1-8a15-121c40de7583', 'olá $(literal)']);
     expect(ack).toEqual([{ results: [expect.objectContaining({ id: 'one', ok: true }), expect.objectContaining({ id: 'bad-id', ok: false }), expect.objectContaining({ id: 'bad-folder', ok: false }), expect.objectContaining({ id: 'bad-file', ok: false })] }]);
   });
+  it.each([true, false])('abre Command Code sem omp ou shell (ZDR: %s)', async (zdr) => {
+    const base = { id: 'ok', op: 'start', runtime: 'commandcode', cast: 'novo-abcdef12', folder: tmp.dir, zdr, trust: true };
+    const prompt = 'olá $(literal)\nsegunda linha';
+    const jobs = [
+      { ...base, resume: THREAD, prompt },
+      { ...base, id: 'empty' },
+      { ...base, id: 'untrusted', trust: false },
+      { ...base, id: 'bad-prompt', prompt: ' --trust' },
+      { ...base, id: 'bad-resume', resume: 'aaaaaaaa-1' },
+      { ...base, id: 'bad-folder', folder: join(tmp.dir, 'missing') },
+      { ...base, id: 'bad-zdr', zdr: 'true' },
+      { ...base, id: 'no-zdr', zdr: undefined },
+      { ...base, id: 'bad-trust', trust: 'true' },
+      { ...base, id: 'no-trust', trust: undefined },
+    ];
+    const post: Post = async (path) => ({ status: 200, json: path.endsWith('/poll') ? { jobs } : {} });
+    const run = vi.fn(async (_file: string, args: string[]) => {
+      if (args[0] === 'has-session') throw Object.assign(new Error('not found'), { code: 1 });
+    });
+    const commandcode = join(tmp.dir, 'command code', 'command-code');
+    const opts = { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode };
+    const result = await castRound(post, run, () => {}, opts);
+    expect(result).toMatchObject({ state: 'ok', results: jobs.map(({ id }, i) => ({ id, ok: i < 3 })) });
+    const head = ['new-session', '-d', '-s', 'hb-novo-abcdef12', '-c', tmp.dir, '-e', 'HABBLAUD_CAST=novo-abcdef12', '-e',
+      'HABBLAUD_PORT=12345', '-e', zdr ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', commandcode];
+    const args = [...head, '--trust'];
+    expect(run.mock.calls.filter(([, argv]) => argv[0] === 'new-session')).toEqual([
+      ['/bin/tmux', [...args, '--session', THREAD, prompt]],
+      ['/bin/tmux', args],
+      ['/bin/tmux', [...head, '--']],
+    ]);
+    run.mockClear();
+    const missing = await castRound(post, run, () => {}, { ...opts, commandcode: undefined });
+    expect(missing).toMatchObject({ results: [{ id: 'ok', ok: false, error: 'Command Code não encontrado no host' }, ...jobs.slice(1).map(({ id }) => ({ id, ok: false }))] });
+    expect(run).not.toHaveBeenCalled();
+  });
+  it('não passa --trust quando a pasta do Command Code passa por link simbólico', async () => {
+    const link = join(tmp.dir, 'atalho');
+    symlinkSync('/', link);
+    const job = { id: 'ok', op: 'start', runtime: 'commandcode', cast: 'novo-abcdef12', folder: link, zdr: false, trust: true };
+    const post: Post = async (path) => ({ status: 200, json: path.endsWith('/poll') ? { jobs: [job] } : {} });
+    const calls: string[][] = [];
+    await castRound(post, async (_file, args) => {
+      calls.push(args);
+      if (args[0] === 'has-session') throw Object.assign(new Error('not found'), { code: 1 });
+    }, () => {}, { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode: '/bin/command-code' });
+    const args = calls.find((call) => call[0] === 'new-session')!;
+    expect(args).not.toContain('--trust');
+    expect(args.slice(-2)).toEqual(['/bin/command-code', '--']);
+  });
   it.each([undefined, 'relative/moli-chrome', '/abs/moli-chrome'])('passa apenas caminhos absolutos do navegador (%s)', async (value) => {
     vi.stubEnv('PUPPETEER_EXECUTABLE_PATH', value);
     vi.stubEnv('MOLI_BIN', '/abs/moli');

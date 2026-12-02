@@ -5,6 +5,7 @@ After=habblaud.service
 [Service]
 WorkingDirectory=%h/apps/habblaud
 Environment=HABBLAUD_OMP_BIN=%h/.local/bin/omp
+Environment=HABBLAUD_COMMANDCODE_BIN=%h/.local/bin/command-code
 # Moli usa modo headless; o wrapper recorre ao Chromium no modo com janela.
 Environment=PUPPETEER_EXECUTABLE_PATH=%h/.local/bin/moli-chrome
 ExecStart=/usr/bin/env npm run codex:bridge

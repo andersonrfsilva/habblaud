@@ -157,6 +157,42 @@ describe('rotas do auxiliar do elenco', () => {
       env.cleanup();
     }
   });
+  it('Configurações › Retenção zero do Command Code: GET/POST com a trava do elenco', async () => {
+    let zdr = false;
+    const commandcodeZdr = { get: () => zdr, set: (on: boolean) => { zdr = on; return zdr; } };
+    const off = await start({ terminal: true }, {}, false);
+    try {
+      expect((await fetch(`${off.base}/api/cast/commandcode`)).status).toBe(404);
+    } finally {
+      await off.close();
+      off.cleanup();
+    }
+    const remote = await start({ terminal: true, commandcodeZdr, remote: { is: () => true, allows: () => false } }, {}, false);
+    try {
+      expect((await fetch(`${remote.base}/api/cast/commandcode`)).status).toBe(403);
+      expect((await fetch(`${remote.base}/api/cast/commandcode`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ zdr: true }) })).status).toBe(403);
+      expect(zdr).toBe(false);
+    } finally {
+      await remote.close();
+      remote.cleanup();
+    }
+    const env = await start({ terminal: true, commandcodeZdr }, {}, false);
+    try {
+      const get = await fetch(`${env.base}/api/cast/commandcode`);
+      expect(get.status).toBe(200);
+      expect(await get.json()).toEqual({ zdr: false });
+      for (const body of [{}, { zdr: 'true' }, { zdr: 1 }, null]) {
+        expect((await fetch(`${env.base}/api/cast/commandcode`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) })).status).toBe(400);
+      }
+      const post = await fetch(`${env.base}/api/cast/commandcode`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ zdr: true }) });
+      expect(post.status).toBe(200);
+      expect(await post.json()).toEqual({ zdr: true });
+      expect(await (await fetch(`${env.base}/api/cast/commandcode`)).json()).toEqual({ zdr: true });
+    } finally {
+      await env.close();
+      env.cleanup();
+    }
+  });
   it('publica catálogo OMP vazio sem auxiliar nem sessões', async () => {
     const launcher = new CastLauncher({ dataDir: '/tmp', member: () => undefined, agents: () => [], account: () => undefined, changed: () => {} });
     const env = await start({ terminal: true, castLauncher: launcher }, {}, false);

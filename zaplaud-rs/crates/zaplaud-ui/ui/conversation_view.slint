@@ -60,6 +60,7 @@ export global ConversationViewState {
     in property <bool> has-models;
     in property <string> thinking;
     in property <[string]> thinking-labels;
+    in property <[string]> thinking-values;
     in-out property <string> menu-page;
     in property <string> back;
     in property <string> info-label;
@@ -751,17 +752,21 @@ export component ConversationMenu inherits Rectangle {
                 label: ConversationViewState.deliver-label; group: true; detail: ComposerState.mode-labels[ComposerState.mode-index];
                 clicked => { ConversationViewState.menu-page = "deliver"; }
             }
-            if ComposerState.omp-tools && ConversationViewState.has-models: MenuAction {
+            if ComposerState.model-tools && ConversationViewState.has-models: MenuAction {
                 label: ConversationViewState.model-label; detail: ConversationViewState.model-detail; group: true; enabled: ComposerState.can-shake;
                 clicked => { ConversationViewState.menu-page = "model"; }
             }
-            if ComposerState.omp-tools: MenuAction {
+            if ComposerState.model-tools: MenuAction {
                 label: ConversationViewState.thinking-label; group: true; enabled: ComposerState.can-shake;
                 clicked => { ConversationViewState.menu-page = "thinking"; }
             }
             if ComposerState.omp-tools: MenuAction {
                 label: ConversationViewState.shake-label; enabled: ComposerState.can-shake;
                 clicked => { ComposerState.command("shake", ""); ConversationViewState.menu-open = false; }
+            }
+            if ComposerState.compact-visible: MenuAction {
+                label: ComposerState.compact-label; enabled: ComposerState.can-shake;
+                clicked => { ComposerState.command("compact", ""); ConversationViewState.menu-open = false; }
             }
             if ComposerState.new-visible: MenuAction {
                 label: ComposerState.new-label; enabled: ComposerState.stop-enabled;
@@ -834,7 +839,7 @@ export component ConversationMenu inherits Rectangle {
         if ConversationViewState.menu-page == "thinking": VerticalLayout {
             vertical-stretch: 0;
             for label[index] in ConversationViewState.thinking-labels: MenuAction {
-                property <string> value: index == 0 ? "off" : index == 1 ? "minimal" : index == 2 ? "low" : index == 3 ? "medium" : index == 4 ? "high" : index == 5 ? "xhigh" : "max";
+                property <string> value: ConversationViewState.thinking-values[index];
                 label: (self.value == ConversationViewState.thinking ? "◉  " : "○  ") + label;
                 clicked => { ComposerState.command("thinking", self.value); ConversationViewState.menu-open = false; ConversationViewState.menu-page = ""; }
             }

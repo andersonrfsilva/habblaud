@@ -19,11 +19,67 @@ npm run build && npm start   # produção: serve dist/client
 | Uso ao vivo (5h e semanal) | `~/.habblaud/usage/<conta>.json`, gravado pelo mod do Habblaud (`npm run mod:install`) ou pelo `scripts/statusline-tap.mjs` (`npm run usage:install`) |
 | Atalho da conta (`c`, `d`...) | linhas `alias x='... claude ...'` de `~/.zshrc`, `~/.bashrc`, `~/.zprofile`, `~/.bash_profile` |
 | Uso do plano das contas do omp (5h e semanal) | `omp usage --json --redact` (comando, não arquivo; a rede é do omp, com as credenciais e o cache dele) |
+| Sessões e atividades do Command Code (`cmd`) | `~/.commandcode/projects/<projeto>/<id>.jsonl` e o título no `.meta.json` vizinho |
 
 **Forks** (subagentes que herdam o contexto do pai): o transcript começa com uma linha `fork-context-ref`, a
 cópia da chamada `Agent` do pai (mesmo `tool_use` id do `.meta.json`) e o resultado dela ("Fork started…") junto
 com a instrução do fork. O parser ignora essa cópia — senão o resultado herdado parece o fim do subagente e o fork
 nunca entra no escritório — e usa o texto depois de `</fork-boilerplate>` como o pedido dele.
+
+### Command Code (`cmd`)
+
+A fonte lê só conversas em `projects/`; não lê credenciais. Com `HABBLAUD_COMMANDCODE_DIRS`, informe uma lista
+de pastas separadas por vírgula (substitui `~/.commandcode`). `HABBLAUD_COMMANDCODE=0` desliga a fonte.
+As sessões aparecem com o selo `CMD`; a letra padrão do chip é `Q`.
+
+Sem o mod, o escritório considera aberta uma sessão cujo transcript mudou nos últimos 10 minutos, com uma
+varredura a cada 3 segundos. A sessão só aparece após o primeiro bloco gravado.
+
+Rode `npm run commandcode:install` no computador do Command Code para ligar o mod do Habblaud
+(`mod/habblaud-commandcode/habblaud.ts`, API de mods do Command Code, testada com a versão **1.93.6**; a API é
+marcada como experimental, então refaça a prova real do plano 175 a cada atualização grande do `cmd`). O
+instalador grava `~/.commandcode/mods/habblaud.ts`, que reexporta o mod deste repositório, e a porta em
+`~/.habblaud/commandcode-mod.json`; o Command Code carrega os mods do usuário em toda sessão nova. O mod envia
+eventos a `POST /api/commandcode/events` (ver `shared/commandcode-events.ts`) e um batimento a cada 10 s. A rota
+não funciona pela porta remota: exige Host local e, fora do Docker, conexão pelo loopback.
+
+Com o mod, a sessão entra no início (mesmo antes do primeiro bloco gravado), fica trabalhando de `run_start` a
+`run_end` e sai na hora com o fim da sessão (`/exit`, `/clear`); sem evento por 30 s, ela sai. O mod também:
+
+- entrega as mensagens da gaveta pela caixa de entrada (`POST /api/mod/inbox`): com o agente parado, a mensagem
+  inicia um turno; ocupado, entra como próximo pedido (`followUp`, padrão) ou depois da etapa atual (`steer`). Um
+  pedido de aprovação aberto no terminal não é tocado: a mensagem espera;
+- troca de modelo (só os da lista de `command-code --list-models`, mandada no início) e de raciocínio
+  (`off`, `low`, `medium`, `high`, `xhigh`, `max`, conforme o modelo) e roda `/compact` com o agente parado;
+- **para depois da etapa atual**: a API de mods não tem um Esc; o STOP faz o turno acabar no fim da rodada e
+  bloqueia as ferramentas que faltam;
+- com `HABBLAUD_COMMANDCODE_PERMISSOES=1` no ambiente do `command-code`, responde pelo escritório os pedidos de
+  permissão (aprovar ou recusar, sem motivo para o agente). Enquanto espera, o terminal não mostra o diálogo; sem
+  resposta em `HABBLAUD_COMMANDCODE_PERMISSAO_MS` (120 000 por padrão), Habblaud fora do ar ou "responder no
+  terminal", o pedido volta ao terminal. Pedidos de segurança do `cmd` são sempre decididos no terminal.
+
+Ficam de fora o bate-papo paralelo (aside), a ferramenta de perguntas (`ask`), abrir uma conversa nova e retomar
+outra pela gaveta: a API de mods não oferece esses caminhos (`cmd.prompt.submit('/clear')` vira texto para o
+modelo).
+
+Em caso de bifurcação, o terminal intercala os ramos na ordem em que o arquivo foi gravado; o resumo segue o
+ramo do último registro. Terminal e histórico são somente leitura.
+
+Em **Elenco › Novo agente · Command Code**, abra uma sessão no host com `npm run codex:bridge` rodando. Instale
+o mod acima para o escritório confirmar a abertura. O auxiliar usa `command-code` do `PATH` ou o executável
+absoluto indicado por `HABBLAUD_COMMANDCODE_BIN`. A sessão abre em tmux, na pasta `HABBLAUD_CAST_FOLDER` ou na
+pasta pessoal do host. Só as sessões que o Habblaud abriu podem ser dispensadas pelo escritório.
+
+Na primeira abertura em uma pasta, o Command Code para na pergunta de confiança. No host, use `tmux list-sessions`
+para achar a sessão `hb-novo-…` e `tmux attach -t '=hb-novo-…'` (com o nome completo) para responder. O Habblaud
+espera até 60 segundos pela confirmação; se o prazo vencer, feche a chamada e tente de novo.
+
+A retenção zero (`CMD_ZDR=1`) fica em Configurações › "Retenção zero no Command Code (ZDR)", desligada por padrão e
+gravada em `<dataDir>/commandcode.json`. O auxiliar passa `CMD_ZDR=1` ou `CMD_ZDR=0` a cada sessão que abre. Sem
+retenção zero, o Command Code pode guardar os prompts por até 30 dias e a conversa com modelos grátis pode ser usada
+para treino. Modelos grátis não aceitam retenção zero.
+
+O Docker não monta as pastas do Command Code automaticamente; a fonte não as encontra na instalação padrão.
 
 ## ZeroClaw (opt-in)
 
@@ -797,6 +853,8 @@ em `shared/world/city.ts` (fonte da verdade; o servidor do mundo guarda a cópia
 | `HABBLAUD_CODEX_BIN` | `codex` do PATH | binário do Codex para o `codex queue` (modo Node e `npm run codex:bridge`) |
 | `HABBLAUD_OMP_USAGE` | ligado (Docker: desligado) | `0` desliga o `omp usage --json` (uso do plano das contas do omp) |
 | `HABBLAUD_OMP_BIN` | `omp` do PATH, senão `~/.bun/bin/omp` | executável do omp para o uso do plano (caminho ou nome no PATH) |
+| `HABBLAUD_COMMANDCODE` | ligado | `0` desliga a fonte somente leitura do Command Code |
+| `HABBLAUD_COMMANDCODE_DIRS` | `~/.commandcode` | pastas separadas por vírgula, cada uma com `projects/`; substitui a pasta padrão |
 | `HABBLAUD_QUOTA_URL` | — | endpoint HTTP(S) completo da cota do tenant; exige arquivo de token e desliga a coleta por `omp usage` |
 | `HABBLAUD_QUOTA_TOKEN_FILE` | — | arquivo absoluto contendo somente o bearer do tenant, montado RO; exige URL |
 | `HABBLAUD_MENSAGENS` | ligado (com o terminal) | `0`, `false`, `off` ou `no` desligam só as mensagens pelo escritório |

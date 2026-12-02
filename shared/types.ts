@@ -51,13 +51,19 @@ export type OmpRoles = Partial<Record<OmpEditableRole, string | null>>;
 
 export type CastJob =
   /** `folder` ausente: o auxiliar abre na pasta pessoal do host. */
-  | { id: string; op: 'start'; cast: string; folder?: string; agentDir: string; model?: string; instructionsFile?: string; resume?: string; prompt?: string }
-  | { id: string; op: 'stop'; cast: string }
+  | ({ id: string; op: 'start'; cast: string; folder?: string; resume?: string; prompt?: string } & (
+    | { runtime?: never; agentDir: string; model?: string; instructionsFile?: string }
+    /** `zdr`: retenção zero (CMD_ZDR=1), conforme Configurações no momento do pedido. `trust`: a pasta fica dentro da
+     * pasta do elenco, então o cmd abre com --trust. */
+    | { runtime: 'commandcode'; agentDir?: never; zdr: boolean; trust: boolean }
+  ))
+  | { id: string; op: 'stop'; cast: string; runtime?: 'commandcode' }
   | { id: string; op: 'roles'; cast: ''; agentDir: string; roles: OmpRoles };
 
 export interface CastJobInfo {
   id: string;
   cast: string;
+  runtime?: 'commandcode';
   op: 'start' | 'stop' | 'roles';
   status: 'queued' | 'sent' | 'waiting' | 'done' | 'failed';
   error?: string;
@@ -79,8 +85,9 @@ export interface ReserveInfo {
  * - codex: OpenAI Codex (CLI `codex` e o app desktop, que gravam no mesmo CODEX_HOME);
  * - omp: oh-my-pi (CLI `omp`, can1357/oh-my-pi), que grava as sessões em ~/.omp/agent/sessions.
  * - zeroclaw: ZeroClaw Gluon, acompanhado pelo gateway local e espelhado em JSONL.
+ * - commandcode: Command Code, acompanhado pelos arquivos de conversa em ~/.commandcode/projects.
  */
-export type Provider = 'claude' | 'codex' | 'omp' | 'zeroclaw';
+export type Provider = 'claude' | 'codex' | 'omp' | 'zeroclaw' | 'commandcode';
 
 /**
  * Estado de alto nível de um agente — é o que dirige o comportamento do personagem.

@@ -19,10 +19,13 @@ export function barActions(agent: AgentInfo | undefined, ready: boolean, mock: b
   const live = main && agent.status !== 'offline' && agent.status !== 'done';
   const commands = live && ready && !mock && runtimeAllowsControl(agent.provider);
   const omp = commands && runtimeAllowsOmpTools(agent.provider);
+  // Command Code: só parar (depois da etapa atual) e /compact; a API de mods não abre nem retoma conversas.
+  const commandcode = commands && agent.provider === 'commandcode';
   return {
-    new: commands,
+    new: commands && !commandcode,
     stop: commands,
     canStop: commands && (agent.status === 'working' || agent.status === 'waiting'),
+    compact: commandcode,
     shake: omp,
     advisor: omp,
     resume: omp,
@@ -139,8 +142,16 @@ export class OmpBar {
         title: tr('Retoma outra conversa do omp neste agente: escolha no histórico (a atual continua lá)'),
         on: { click: () => this.agentId && this.onPickResume?.(this.agentId) },
       }),
+      h('button', {
+        class: 'ui-btn ui-btn--sm ui-term__cmd',
+        type: 'button',
+        text: '/compact',
+        title: tr('Compacta a conversa do Command Code (como o /compact dele), com o agente parado'),
+        on: { click: () => this.run('compact') },
+      }),
     );
-    this.commandButtons.set('resume', this.buttons.querySelector('button:last-child')!);
+    this.commandButtons.set('resume', this.buttons.querySelector('button:nth-last-child(2)')!);
+    this.commandButtons.set('compact', this.buttons.querySelector('button:last-child')!);
     this.statusEl = h('span', { class: 'ui-term__cmd-status', role: 'status', hidden: true });
     this.el = h('div', { class: 'ui-term__omp', hidden: true }, this.meter, this.buttons);
   }
@@ -153,7 +164,7 @@ export class OmpBar {
       this.say('');
     }
     const view = actions.context;
-    const commands = actions.new;
+    const commands = actions.stop;
     setHidden(this.el, !view && !commands);
     setHidden(this.meter, !view);
     if (view) {
@@ -164,11 +175,17 @@ export class OmpBar {
       setTitle(this.meter, tr('Contexto da sessão: {0} (atualiza a cada 10 s e no fim de cada turno)', [view.text]));
     }
     setHidden(this.buttons, !commands);
+    setHidden(this.commandButtons.get('new')!, !actions.new);
     setHidden(this.commandButtons.get('shake')!, !actions.shake);
     setHidden(this.commandButtons.get('resume')!, !actions.resume);
+    setHidden(this.commandButtons.get('compact')!, !actions.compact);
+    const commandcode = agent?.provider === 'commandcode';
     setTitle(this.commandButtons.get('new')!, agent?.provider === 'zeroclaw' ? tr('Começa uma conversa nova no ZeroClaw (a atual fica no histórico)') : BUTTONS[0][1]);
-    setTitle(this.stopBtn, agent?.provider === 'zeroclaw' ? tr('Interrompe o turno atual no ZeroClaw') : tr('Interrompe o que o agente está fazendo agora (como o Esc no omp)'));
-    setAttr(this.buttons, 'aria-label', agent?.provider === 'zeroclaw' ? tr('Comandos do ZeroClaw') : tr('Comandos do omp'));
+    setText(this.stopBtn, commandcode ? tr('Parar depois da etapa atual') : STOP);
+    setTitle(this.stopBtn, agent?.provider === 'zeroclaw' ? tr('Interrompe o turno atual no ZeroClaw') : commandcode
+      ? tr('O Command Code termina a etapa em andamento e para; as ferramentas que faltam não rodam')
+      : tr('Interrompe o que o agente está fazendo agora (como o Esc no omp)'));
+    setAttr(this.buttons, 'aria-label', agent?.provider === 'zeroclaw' ? tr('Comandos do ZeroClaw') : commandcode ? tr('Comandos do Command Code') : tr('Comandos do omp'));
     for (const b of this.buttons.querySelectorAll('button')) b.disabled = this.busy;
     setHidden(this.eyeBtn, !actions.advisor);
     this.eyeBtn.disabled = this.busy;
@@ -212,12 +229,12 @@ export class OmpBar {
     return this.ctx.store.snapshot?.agents.find((a) => a.provider === 'omp' && a.kind === 'main' && a.sessionId === sessionId && a.status !== 'offline');
   }
 
-  private run(command: OmpCommand | 'stop'): void {
+  private run(command: OmpCommand | 'stop' | 'compact'): void {
     const agent = this.agentId ? this.ctx.agent(this.agentId) : undefined;
     const actions = barActions(agent, !!agent?.canMessage, this.ctx.store.mock);
-    if (command === 'stop' ? !actions.canStop : command === 'new' ? !actions.new : !actions.shake) return;
+    if (command === 'stop' ? !actions.canStop : command === 'new' ? !actions.new : command === 'compact' ? !actions.compact : !actions.shake) return;
     if (command === 'new' && !window.confirm(agent?.provider === 'zeroclaw' ? tr('Começar uma conversa nova no ZeroClaw? A atual continua no histórico.') : tr('Começar uma conversa nova no omp? A atual continua no histórico (/resume).'))) return;
-    void this.send(command === 'stop' ? { stop: true } : { command }, command === 'stop' ? STOP : `/${command}`);
+    void this.send(command === 'stop' ? { stop: true } : { command }, command === 'stop' ? (agent?.provider === 'commandcode' ? tr('Parar depois da etapa atual') : STOP) : `/${command}`);
   }
 
   private async toggleAdvisor(): Promise<void> {
@@ -235,6 +252,8 @@ export class OmpBar {
     const previous = this.ctx.agent(agentId);
     if (!previous || !runtimeAllowsControl(previous.provider)) return false;
     if (previous.provider === 'zeroclaw' && !(change.stop === true || change.command === 'new')) return false;
+    if (previous.provider === 'commandcode' && !(change.stop === true || change.command === 'compact')) return false;
+    const commandcode = previous.provider === 'commandcode';
     const guarded = { ...change, expectedSessionId: previous.sessionId };
     const zeroclaw = previous.provider === 'zeroclaw';
     const changingSession = zeroclaw && change.command === 'new';
@@ -281,15 +300,15 @@ export class OmpBar {
           continue;
         }
         if (((!zeroclaw && !m) || m?.status === 'delivered') && !changingSession) {
-          this.say(zeroclaw ? tr('{0} enviado ao ZeroClaw.', [label]) : tr('{0} enviado ao omp.', [label]));
+          this.say(zeroclaw ? tr('{0} enviado ao ZeroClaw.', [label]) : commandcode ? tr('{0} enviado ao Command Code.', [label]) : tr('{0} enviado ao omp.', [label]));
           return true;
         }
         if (m?.status === 'failed') {
-          this.say(m.error ?? (zeroclaw ? tr('O ZeroClaw não confirmou o comando.') : tr('o omp não rodou o comando')), true);
+          this.say(m.error ?? (zeroclaw ? tr('O ZeroClaw não confirmou o comando.') : commandcode ? tr('o Command Code não rodou o comando') : tr('o omp não rodou o comando')), true);
           return false;
         }
       }
-      this.say(zeroclaw ? tr('O ZeroClaw ainda não confirmou o comando. Confira a conversa antes de tentar novamente.') : target ? tr('O omp não retomou a conversa: veja o motivo na tela do omp.') : tr('O omp ainda não confirmou o comando.'), true);
+      this.say(zeroclaw ? tr('O ZeroClaw ainda não confirmou o comando. Confira a conversa antes de tentar novamente.') : commandcode ? tr('O Command Code ainda não confirmou o comando.') : target ? tr('O omp não retomou a conversa: veja o motivo na tela do omp.') : tr('O omp ainda não confirmou o comando.'), true);
       return false;
     } catch {
       this.say(OFFLINE_ERROR, true);

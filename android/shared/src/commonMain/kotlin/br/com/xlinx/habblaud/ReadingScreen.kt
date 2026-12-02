@@ -141,12 +141,14 @@ internal fun actionsAvailable(state: ReadingState, loginRequired: Boolean, selec
 
 internal fun ompTools(provider: String?) = provider == "omp"
 internal fun reliableContext(provider: String?, tokens: Long?, window: Long?) =
-    (provider == "omp" || provider == "claude" || provider == "codex") && tokens != null && window != null
+    (provider == "omp" || provider == "claude" || provider == "codex" || provider == "commandcode") && tokens != null && window != null
 internal fun deliveryModes(provider: String?): List<String> = when (provider) {
     "omp" -> listOf("aside", "followUp", "steer")
-    "zeroclaw" -> listOf("followUp", "steer")
+    "zeroclaw", "commandcode" -> listOf("followUp", "steer")
     else -> emptyList()
 }
+internal fun thinkingLevels(provider: String?): List<String> = if (provider == "commandcode") COMMANDCODE_THINKING_LEVELS else THINKING_LEVELS
+internal fun stopLabel(provider: String?): StringResource = if (provider == "commandcode") Res.string.stop_after_step else Res.string.stop_agent
 internal fun newSessionTarget(sessions: List<SessionItem>, previous: SessionKey, agentId: String): SessionItem? =
     sessions.firstOrNull { it.agentId == agentId && it.key.origin == previous.origin &&
         it.key.provider == previous.provider && it.key.account == previous.account && it.key != previous }
@@ -323,7 +325,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
         text = { Text(stringResource(Res.string.session_new_confirm)) },
         confirmButton = { TextButton(onClick = {
             confirmNew = false
-            if (sessionControlsAvailable(selected, state) && !composer.loading && !composer.sending && !composer.controlPending) {
+            if (sessionControlsAvailable(selected, state) && supportsNewSession(selected.key.provider) && !composer.loading && !composer.sending && !composer.controlPending) {
                 newTarget = selected.key to selected.agentId
                 controller.messages.newSession(selected.agentId, confirmed = true)
             }
@@ -389,7 +391,9 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     }
     var deliveriesOpen by remember(api.origin, selected?.key) { mutableStateOf(false) }
     PlatformBackHandler(enabled = selected == null && searchOpen) { query = ""; searchOpen = false }
-    CastActions(api, selected, actionsAvailable(states.getValue(actionOrigin), actionOrigin in needsLogin, selected?.permission == true) && (selected != null || filter != null || apis.size == 1), state.sessions.filter { it.agentId != null && it.key.origin == api.origin }, { onUnauthorized(api.origin) }, { permissionSession = selected }, onStarted = { open(it) }, menu = { close, dismissItem ->
+    val actionState = states.getValue(actionOrigin)
+    val commandCodeAvailable = actionState.snapshotReady && actionState.accounts.any { it.provider == "commandcode" }
+    CastActions(api, selected, actionsAvailable(actionState, actionOrigin in needsLogin, selected?.permission == true) && (selected != null || filter != null || apis.size == 1), state.sessions.filter { it.agentId != null && it.key.origin == api.origin }, commandCodeAvailable, { onUnauthorized(api.origin) }, { permissionSession = selected }, onStarted = { open(it) }, menu = { close, dismissItem ->
         // Menu em páginas: a principal lista os grupos; tocar num grupo troca o conteúdo pela lista dele, com "‹ Voltar".
         // Só a disponibilidade das ações muda ao vivo; o alvo de toque não muda sob o dedo.
         val liveSession = selected
@@ -401,6 +405,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
         val agentId = selected?.agentId
         val omp = selected?.key?.provider == "omp" && agentId != null && !selected.sub
         val sessionControls = supportsSessionControl(selected?.key?.provider) && agentId != null && selected?.sub == false
+        val controls = if (agentId != null && selected?.sub == false) controlKinds(selected.key.provider) else emptySet()
         val canControl = liveSession?.agentId == agentId && sessionControlsAvailable(liveSession, state)
         val canChangeModel = canControl && !composer.controlPending
         @Composable fun Back() = DropdownMenuItem(text = { Text(stringResource(Res.string.back), style = MaterialTheme.typography.labelLarge) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp)) }, onClick = { modelQuery = ""; page = "" })
@@ -456,7 +461,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     }
                 }
             }
-            "thinking" -> { Back(); THINKING_LEVELS.forEach { level -> Choice(thinkingLabel(level), level == selected!!.thinking, enabled = canChangeModel) { controller.messages.setThinking(agentId!!, level); close() } } }
+            "thinking" -> { Back(); thinkingLevels(selected?.key?.provider).forEach { level -> Choice(thinkingLabel(level), level == selected!!.thinking, enabled = canChangeModel) { controller.messages.setThinking(agentId!!, level); close() } } }
             else -> {
                 if (selected != null) DropdownMenuItem(
                     text = { Text(stringResource(Res.string.find_in_conversation)) },
@@ -470,13 +475,16 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 Group(Res.string.view_menu, viewLabels.firstOrNull { it.first == menuView }?.let { stringResource(it.second) }, "view", loaded)
                 if (sessionControls) {
                     Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, menuDelivery) }?.let { stringResource(it.second) }, "deliver", loaded)
-                    DropdownMenuItem(modifier = Modifier.testTag("session-new"), text = { Text(stringResource(Res.string.session_new)) },
+                    if (supportsNewSession(selected?.key?.provider)) DropdownMenuItem(modifier = Modifier.testTag("session-new"), text = { Text(stringResource(Res.string.session_new)) },
                         enabled = canControl && !composer.loading && !composer.sending && !composer.controlPending,
                         onClick = { confirmNew = true; close() })
                 }
-                if (omp) {
+                if ("model" in controls) {
                     if (selected!!.models.isNotEmpty()) Group(Res.string.model_menu, (currentModel ?: selected.model)?.let(::modelLabel), "model", canChangeModel)
                     Group(Res.string.thinking_menu, selected.thinking?.let { thinkingLabel(it) }, "thinking", canChangeModel)
+                }
+                if ("compact" in controls) DropdownMenuItem(modifier = Modifier.testTag("session-compact"), text = { Text(stringResource(Res.string.compact)) }, enabled = canChangeModel, onClick = { controller.messages.compact(agentId!!); close() })
+                if (omp) {
                     DropdownMenuItem(text = { Text(stringResource(Res.string.shake)) }, enabled = canChangeModel, onClick = { controller.messages.shake(agentId!!); close() })
                     DropdownMenuItem(modifier = Modifier.testTag("aside-menu"), text = { Text(stringResource(Res.string.aside_menu)) }, enabled = canControl, onClick = { controller.asides.open(agentId!!); asideOpen = true; close() })
                 }
@@ -1016,7 +1024,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     if (composer.controlError == "failed") Text(stringResource(Res.string.stop_failed), color = MaterialTheme.colorScheme.error)
                     if (composer.controlError == "confirm") AlertDialog(
                         onDismissRequest = { controller.messages.dismissControlConfirmation() },
-                        title = { Text(stringResource(Res.string.stop_agent)) },
+                        title = { Text(stringResource(stopLabel(selected.key.provider))) },
                         text = { Text(stringResource(Res.string.stop_unknown)) },
                         confirmButton = { TextButton(onClick = { controller.messages.interrupt(agentId!!, confirmed = true) }) { Text(stringResource(Res.string.confirm)) } },
                         dismissButton = { TextButton(onClick = { controller.messages.dismissControlConfirmation() }) { Text(stringResource(Res.string.cancel)) } }
@@ -1038,7 +1046,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 }), Modifier.testTag("message-status-${operation.status}")) }
                 composer.commandResult?.let { result ->
                     LaunchedEffect(result) { if (result.status == "sent") { kotlinx.coroutines.delay(4000); controller.messages.dismissCommandResult() } }
-                    val what = stringResource(when (result.kind) { "model" -> Res.string.model_menu; "thinking" -> Res.string.thinking_menu; else -> Res.string.shake_short })
+                    val what = stringResource(when (result.kind) { "model" -> Res.string.model_menu; "thinking" -> Res.string.thinking_menu; "compact" -> Res.string.compact; else -> Res.string.shake_short })
                     ChatBanner(stringResource(when (result.status) { "pending" -> Res.string.command_pending; "sent" -> Res.string.command_sent; "failed" -> Res.string.command_failed; else -> Res.string.command_unknown }, what))
                 }
                 composer.error?.let { error -> if (error != "confirm") {
@@ -1120,7 +1128,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                         trailingIcon = if (reliableContext(selected.key.provider, selected.contextTokens, selected.contextWindow)) { { ContextRing(selected.contextTokens!!, selected.contextWindow!!, if (canShake) { { confirmShake = true } } else null) } } else null,
                     )
                     if (supportsSessionControl(selected.key.provider) && (selected.status in setOf("working", "busy", "shell") || selected.permission)) {
-                        val stopLabel = stringResource(Res.string.stop_agent)
+                        val stopLabel = stringResource(stopLabel(selected.key.provider))
                         FilledIconButton(
                             onClick = { controller.messages.interrupt(agentId) },
                             enabled = enabled && !composer.loading && !composer.sending && composer.control?.status !in setOf("queued", "sent"),
@@ -1938,6 +1946,8 @@ private fun InfoLine(label: StringResource, value: String, copyable: Boolean = f
 
 /** Cópia de OMP_THINKING_LEVELS em shared/messages.ts: o servidor recusa qualquer outro valor. */
 internal val THINKING_LEVELS = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
+/** Cópia de COMMANDCODE_EFFORT_LEVELS em shared/commandcode-events.ts. */
+internal val COMMANDCODE_THINKING_LEVELS = listOf("off", "low", "medium", "high", "xhigh", "max")
 
 /** Modelo sem provedor nem fornecedor: "anthropic/claude-opus-5-5" vira "opus-5-5"; "openai/gpt-5.5" vira "5.5". */
 internal fun shortModel(model: String): String =

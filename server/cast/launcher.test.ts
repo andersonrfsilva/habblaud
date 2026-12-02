@@ -5,11 +5,11 @@ import { CastLauncher } from './launcher';
 const member: CastMember = { id: 'ana', name: 'Ana', kind: 'main', look: 'f', seed: 1, idleMinutes: 5 };
 const agent = { id: 'agent', cast: 'ana', kind: 'main', status: 'idle', statusSince: 0 } as AgentInfo;
 
-function setup() {
+function setup(commandcode = false, zdr = false) {
   let now = 0;
   let current = { ...member };
   const agents: AgentInfo[] = [];
-  const launcher = new CastLauncher({ dataDir: '/tmp', member: () => current, agents: () => agents, account: () => '/tmp', changed: () => {}, now: () => now });
+  const launcher = new CastLauncher({ dataDir: '/tmp', member: () => current, agents: () => agents, account: () => '/tmp', changed: () => {}, now: () => now, commandcode, commandcodeZdr: () => zdr });
   return { launcher, agents, time: (value: number) => { now = value; }, member: (value: CastMember) => { current = value; } };
 }
 
@@ -96,6 +96,48 @@ describe('CastLauncher', () => {
     launcher.tick();
     expect(launcher.jobs().find((j) => j.id === job.id)?.status).toBe('done');
     expect(launcher.dismiss(agents[0])).toHaveProperty('job');
+  });
+  it('abre Command Code sem conta e dispensa pelo ack do tmux', () => {
+    const runtime = 'commandcode';
+    expect(setup().launcher.startNew({ runtime })).toMatchObject({ status: 422 });
+    const { launcher, agents } = setup(true);
+    expect(launcher.startNew({ runtime })).toMatchObject({ status: 503 });
+    launcher.poll();
+    for (const fields of [{ model: 'provider/model' }, { account: '.commandcode' }, { prompt: ' --trust' }, { session: 'bad-id' }]) {
+      expect(launcher.startNew({ runtime, ...fields })).toMatchObject({ status: 422 });
+    }
+    const session = '7e254e8f-d04e-2405-4252-ec5722147de3';
+    const submitted = launcher.startNew({ runtime, session, room: '/projeto', prompt: 'Olá' });
+    if (!('job' in submitted)) throw new Error('start failed');
+    const { id, cast } = submitted.job;
+    expect(launcher.poll()).toEqual([{ id, op: 'start', cast, runtime, zdr: false, trust: false, folder: '/projeto', resume: session, prompt: 'Olá' }]);
+    launcher.ack({ results: [{ id, ok: true }] });
+    agents.push({ ...agent, provider: runtime, cast });
+    launcher.tick();
+    expect(launcher.jobs().find((job) => job.id === id)).toMatchObject({ runtime, status: 'done' });
+    const stop = launcher.dismiss(agents[0]);
+    if (!('job' in stop)) throw new Error('dismiss failed');
+    expect(launcher.poll()).toEqual([{ id: stop.job.id, op: 'stop', cast, runtime }]);
+    launcher.ack({ results: [{ id: stop.job.id, ok: true }] });
+    expect(launcher.jobs().find((job) => job.id === stop.job.id)?.status).toBe('done');
+    expect(launcher.isOpened(cast)).toBe(false);
+  });
+  it('Command Code leva a retenção zero de Configurações no pedido', () => {
+    const { launcher } = setup(true, true);
+    launcher.poll();
+    const submitted = launcher.startNew({ runtime: 'commandcode' });
+    if (!('job' in submitted)) throw new Error('start failed');
+    expect(launcher.poll()).toEqual([expect.objectContaining({ id: submitted.job.id, runtime: 'commandcode', zdr: true })]);
+  });
+  it('Command Code só confia na pasta dentro da pasta do elenco', () => {
+    const launcher = new CastLauncher({ dataDir: '/tmp', member: () => undefined, agents: () => [], account: () => '/tmp', changed: () => {}, commandcode: true, folder: '/home/u/Dev' });
+    launcher.poll();
+    const session = '7e254e8f-d04e-2405-4252-ec5722147de3';
+    for (const [room, trust] of [[undefined, true], ['/home/u/Dev/proj', true], ['/home/u/Dev/../etc', false], ['/home/u/Devil', false], ['/srv/x', false]] as const) {
+      const submitted = launcher.startNew({ runtime: 'commandcode', ...(room ? { room, session } : {}) });
+      if (!('job' in submitted)) throw new Error('start failed');
+      expect(launcher.poll()).toEqual([expect.objectContaining({ id: submitted.job.id, trust })]);
+    }
   });
   it('papéis: valida no servidor, vai para a conta padrão, termina no ack; o que o auxiliar lê aparece em roles()', () => {
     const { launcher } = setup();

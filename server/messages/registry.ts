@@ -21,6 +21,7 @@ import { randomBytes } from 'node:crypto';
 import { truncate } from '../../shared/activity';
 import { describeMessage, MESSAGE_MAX, MESSAGE_ATTACHMENTS_MAX, OMP_DELIVERY_MODES, OMP_THINKING_LEVELS, type OmpDeliverAs } from '../../shared/messages';
 import { OMP_COMMANDS, OMP_SESSION_ID } from '../../shared/omp-events';
+import { COMMANDCODE_COMMANDS, COMMANDCODE_EFFORT_LEVELS } from '../../shared/commandcode-events';
 import type { AsideRequest } from '../../shared/asides';
 import type { Activity, AgentInfo, InboxMessage, OmpControl, OutboxMessage } from '../../shared/types';
 import { errMsg, log } from '../log';
@@ -59,6 +60,10 @@ export const ERR_CODEX_NOT_CONFIRMED = tr('o auxiliar do Codex não confirmou a 
 export const ERR_CODEX_HOME = tr('a pasta da conta do Codex deste agente é desconhecida');
 export const ERR_CODEX_REFUSED = tr('o codex queue não aceitou a mensagem');
 export const ERR_OMP_UNAVAILABLE = tr('a sessão não está com a extensão do Habblaud no omp (npm run omp:install)');
+export const ERR_COMMANDCODE_UNAVAILABLE = tr('a sessão do Command Code não está com o mod do Habblaud conectado (npm run commandcode:install)');
+export const ERR_COMMANDCODE_ASIDE = tr('o Command Code não tem bate-papo paralelo: mande como mensagem');
+export const ERR_COMMANDCODE_CONTROL = tr('o Command Code não retoma outra conversa nem abre uma nova pela gaveta: use o terminal');
+export const ERR_COMMANDCODE_MODEL = tr('modelo fora da lista do Command Code desta sessão');
 
 const ERROR_MAX = 300;
 const ID_MAX = 300;
@@ -186,7 +191,9 @@ function unavailableReason(a: AgentInfo, reachable: boolean): string | undefined
   if (!reachable) {
     if (a.provider === 'codex') return ERR_CODEX_UNAVAILABLE;
     if (a.provider === 'zeroclaw') return ERR_ZEROCLAW_UNAVAILABLE;
-    return a.provider === 'omp' ? ERR_OMP_UNAVAILABLE : tr('a sessão não está com o plugin habblaud-mensagens conectado (npm run mod:install)');
+    if (a.provider === 'omp') return ERR_OMP_UNAVAILABLE;
+    if (a.provider === 'commandcode') return ERR_COMMANDCODE_UNAVAILABLE;
+    return tr('a sessão não está com o plugin habblaud-mensagens conectado (npm run mod:install)');
   }
   return undefined;
 }
@@ -207,9 +214,10 @@ export function parseSend(raw: unknown): { agentId: string; text: string; attach
 
 /**
  * Corpo de POST /api/messages/control: `{agentId, model?, thinking?, command?}`, com ao menos um deles, ou sozinhos
- * `{agentId, stop: true}` (interrompe o turno em andamento) e `{agentId, resume: <id da sessão do omp>}`.
+ * `{agentId, stop: true}` (interrompe o turno em andamento) e `{agentId, resume: <id da sessão do omp>}`. No Command
+ * Code (`commandcode`), o raciocínio e os comandos são os dele (COMMANDCODE_EFFORT_LEVELS, COMMANDCODE_COMMANDS).
  */
-export function parseControl(raw: unknown): { agentId: string; expectedSessionId?: string } & OmpControl {
+export function parseControl(raw: unknown, commandcode = false): { agentId: string; expectedSessionId?: string } & OmpControl {
   const r = rec(raw);
   const agentId = shortStr(r?.agentId, ID_MAX);
   if (!r || !agentId) throw new InvalidRequest('esperado {agentId, model?, thinking?, command?}, {agentId, stop: true} ou {agentId, resume}');
@@ -230,12 +238,16 @@ export function parseControl(raw: unknown): { agentId: string; expectedSessionId
     out.model = model;
   }
   if (r.thinking !== undefined) {
-    if (typeof r.thinking !== 'string' || !(OMP_THINKING_LEVELS as readonly string[]).includes(r.thinking)) throw new InvalidRequest(tr('raciocínio inválido'));
+    const levels: readonly string[] = commandcode ? COMMANDCODE_EFFORT_LEVELS : OMP_THINKING_LEVELS;
+    if (typeof r.thinking !== 'string' || !levels.includes(r.thinking)) throw new InvalidRequest(tr('raciocínio inválido'));
     out.thinking = r.thinking;
   }
   if (r.command !== undefined) {
-    if (typeof r.command !== 'string' || !Object.hasOwn(OMP_COMMANDS, r.command)) throw new InvalidRequest(tr('comando inválido'));
-    out.command = r.command;
+    const command = r.command;
+    if (typeof command !== 'string' || !(commandcode ? (COMMANDCODE_COMMANDS as readonly string[]).includes(command) : Object.hasOwn(OMP_COMMANDS, command))) {
+      throw new InvalidRequest(tr('comando inválido'));
+    }
+    out.command = command;
   }
   if (!out.model && !out.thinking && !out.command) throw new InvalidRequest(tr('informe o modelo, o raciocínio ou o comando'));
   return out;
@@ -353,7 +365,8 @@ export class MessageRegistry {
     const agent = real ?? demo;
     if (!agent) return { error: 'not-found' };
     if (expectedSessionId !== undefined && expectedSessionId !== agent.sessionId) return { error: 'unavailable', reason: ERR_SESSION_CHANGED, code: 'session_changed' };
-    if (deliverAs !== undefined && agent.provider !== 'omp' && agent.provider !== 'zeroclaw') throw new InvalidRequest('deliverAs só é aceito para OMP');
+    if (deliverAs !== undefined && agent.provider !== 'omp' && agent.provider !== 'zeroclaw' && agent.provider !== 'commandcode') throw new InvalidRequest('deliverAs só é aceito para OMP');
+    if (agent.provider === 'commandcode' && deliverAs === 'aside') throw new InvalidRequest(ERR_COMMANDCODE_ASIDE);
     if (agent.provider === 'zeroclaw' && deliverAs === 'aside') throw new InvalidRequest(ERR_ZEROCLAW_ASIDE);
     const reason = agent.provider === 'zeroclaw' ? this.zeroClawReason(agent) : unavailableReason(agent, real ? this.canMessage(agentId) : demo!.canMessage === true);
     if (reason) return { error: 'unavailable', reason };
@@ -364,7 +377,7 @@ export class MessageRegistry {
     if ('error' in files) throw new InvalidRequest(files.error, files.attachmentsExpired);
 
     const entry = this.entry(agentId, agent.sessionId, { text, activity: describeMessage(text) });
-    if (agent.provider === 'omp' || agent.provider === 'zeroclaw') entry.msg.deliverAs = deliverAs ?? 'followUp';
+    if (agent.provider === 'omp' || agent.provider === 'zeroclaw' || agent.provider === 'commandcode') entry.msg.deliverAs = deliverAs ?? 'followUp';
     if (demo) entry.demo = true;
     else if (real?.provider === 'codex') entry.codex = true;
     else if (real?.provider === 'zeroclaw') entry.zeroclaw = true;
@@ -422,7 +435,8 @@ export class MessageRegistry {
       for (const key of fields) parseControl({ agentId: input!.agentId, [key]: input![key] });
       if (fields.length > 0 && (fields.length !== 1 || !(input!.stop === true || input!.command === 'new'))) return { error: 'unavailable', reason: ERR_ZEROCLAW_CONTROL };
     }
-    const { agentId, expectedSessionId: expectedTarget, ...change } = parseControl(raw);
+    if (target?.provider === 'commandcode' && (input!.resume !== undefined || input!.command === 'new')) return { error: 'unavailable', reason: ERR_COMMANDCODE_CONTROL };
+    const { agentId, expectedSessionId: expectedTarget, ...change } = parseControl(raw, target?.provider === 'commandcode');
     const real = this.opts.office.get(agentId);
     const demo = real ? undefined : this.opts.demoAgent?.(agentId);
     const agent = real ?? demo;
@@ -440,7 +454,9 @@ export class MessageRegistry {
       this.pumpZeroClaw();
       return { message: out };
     }
-    if (agent.provider !== 'omp') return { error: 'unavailable', reason: tr('só agentes do omp trocam de modelo e raciocínio pela gaveta') };
+    if (agent.provider === 'commandcode') {
+      if (change.model && !agent.models?.includes(change.model)) return { error: 'unavailable', reason: ERR_COMMANDCODE_MODEL };
+    } else if (agent.provider !== 'omp') return { error: 'unavailable', reason: tr('só agentes do omp trocam de modelo e raciocínio pela gaveta') };
     const reason = unavailableReason(agent, real ? this.canMessage(agentId) : false);
     if (reason) return { error: 'unavailable', reason };
     if (this.openCount(agentId) >= MAX_OPEN) return { error: 'too-many' };
@@ -507,10 +523,11 @@ export class MessageRegistry {
     const session = shortStr(r?.session, ID_MAX);
     if (!r || !session) throw new InvalidRequest('esperado {session, account?}');
     const account = shortStr(r.account, ID_MAX);
-    // O plugin do Claude Code e a extensão do omp usam esta rota (cada sessão tem o próprio id); agentes do Codex nunca recebem por aqui.
+    // O plugin do Claude Code, a extensão do omp e o mod do Command Code usam esta rota (cada sessão tem o próprio id); agentes do Codex nunca recebem por aqui.
     const agent = this.opts.office
       .list()
-      .find((a) => a.kind === 'main' && a.provider !== 'codex' && a.provider !== 'zeroclaw' && a.sessionId === session && (!account || a.account === account) && present(a));
+      .find((a) => a.kind === 'main' && (a.provider === undefined || a.provider === 'claude' || a.provider === 'omp' || a.provider === 'commandcode') &&
+        a.sessionId === session && (!account || a.account === account) && present(a));
     if (!agent) return [];
 
     const now = this.now();

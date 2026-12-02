@@ -104,6 +104,10 @@ class RolesTest {
         assertEquals(listOf("a/x", "b/y"), snapshotModels(snapshot))
     }
 
+    @Test fun commandCodeProviderLabelUsesProductName() {
+        assertEquals("Command Code", providerLabel("commandcode"))
+    }
+
     @Test fun pickerGroupsByProviderAndOpenRouterVendorNewestFirstWithoutNoisyVariantsOrDatedCopies() {
         val models = listOf(
             "openrouter/~anthropic/claude-opus-latest", "openrouter/google/gemini-2.5-flash:batch", "openrouter/google/gemini-2.5-flash:free",

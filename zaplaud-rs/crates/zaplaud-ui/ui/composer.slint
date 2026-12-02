@@ -26,6 +26,10 @@ export global ComposerState {
     in-out property <bool> modes-visible;
     in-out property <bool> omp-tools;
     in-out property <bool> new-visible;
+    // Modelo e raciocínio: omp e Command Code; shake só omp, /compact só Command Code.
+    in-out property <bool> model-tools;
+    in-out property <bool> compact-visible;
+    in-out property <string> compact-label;
     in-out property <bool> new-confirm;
     in-out property <string> new-label;
     in-out property <string> new-text;
@@ -155,7 +159,7 @@ export component ComposerPane inherits Rectangle {
                         }
                         hold := Timer { interval: 1s; running: ring-touch.pressed; triggered => { ComposerState.shake-confirm = true; } }
                         ring-touch := TouchArea {
-                            enabled: ComposerState.can-shake;
+                            enabled: ComposerState.can-shake && ComposerState.omp-tools;
                             pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.right { ComposerState.shake-confirm = true; } }
                         }
                     }

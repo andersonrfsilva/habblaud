@@ -1,0 +1,45 @@
+◼ Ran 1 session start hook
+
+❯ Crie o arquivo a.txt com o texto "ola", depois leia a.txt, rode o comando ls e responda ok.
+
+✻ Thought for 1 second [ctrl+o to expand]
+
+ WRITE  [a.txt]
+ └  Created a.txt (1 line)
+
+     1 │ ola
+
+ READ  [a.txt] 1 line
+
+ SHELL  [ls]
+ │ a-seed.txt
+ │ a.txt
+ └  ... +4 lines [ctrl+o to expand]
+
+⠶ ok
+
+❯ Crie o arquivo b.txt com o texto "x".
+
+❯ Rode o comando sleep 8 e depois responda pronto.
+
+ SHELL  [sleep 8]
+ │ Blocked: leading `sleep 8` wastes the agent loop. To wait for a long-running process, start it wi...
+ └  ... [ctrl+o to expand]
+
+ SHELL  [sleep 8]
+ │ Started shell command in the background.
+ │ Task: s0jr3efh
+ └  ... +6 lines [ctrl+o to expand]
+
+ Queued (1)  shift+↑ to edit
+› Depois disso responda apenas: recebido.
+
+ ✧ Supercalifragilisting…  esc to interrupt • 28s • ↓ 6
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Ask your question...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · taste on · 1 shell · ↓ to manage
+
+
+
+

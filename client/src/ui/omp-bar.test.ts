@@ -40,7 +40,7 @@ describe('controles por recurso', () => {
 
   it('ZeroClaw recebe STOP/new, nunca controles exclusivos do omp', () => {
     expect(barActions(agent(), true, false)).toEqual({
-      new: true, stop: true, canStop: true, shake: false, advisor: false, resume: false, context: undefined,
+      new: true, stop: true, canStop: true, compact: false, shake: false, advisor: false, resume: false, context: undefined,
     });
     expect(barActions(agent({ status: 'waiting' }), true, false).canStop).toBe(true);
     expect(barActions(agent({ status: 'idle' }), true, false).canStop).toBe(false);
@@ -60,6 +60,13 @@ describe('controles por recurso', () => {
     for (const provider of ['claude', 'codex', undefined, 'unknown'] as const) {
       expect(barActions(agent({ provider: provider as AgentInfo['provider'] }), true, false)).toMatchObject({ new: false, stop: false, shake: false, advisor: false, resume: false });
     }
+  });
+
+  it('Command Code: parar e /compact, sem new, shake, advisor nem resume; contexto pelo mod', () => {
+    const cc = barActions(agent({ provider: 'commandcode', context: { tokens: 1_000, window: 256_000 } }), true, false);
+    expect(cc).toMatchObject({ new: false, stop: true, canStop: true, compact: true, shake: false, advisor: false, resume: false });
+    expect(cc.context?.pct).toBe(0.4);
+    expect(barActions(agent({ provider: 'omp' }), true, false).compact).toBe(false);
   });
 
   it('subagente, sessão encerrada, demo e caixa sem acesso não ganham controles', () => {

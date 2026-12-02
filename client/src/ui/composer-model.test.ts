@@ -7,6 +7,7 @@ import {
   pastedAttachments,
   CODEX_BRIDGE_HINT,
   CODEX_TIMEOUT_ERROR,
+  COMMANDCODE_MOD_HINT,
   composerMode,
   composerTip,
   DELIVERED_SHOW_MS,
@@ -70,6 +71,8 @@ describe('caixa de mensagem (peças puras)', () => {
     expect(off(undefined)).toBe('Sessão encerrada');
     expect(off(agent(), { enabled: false })).toMatch(/terminal do Claude Code/);
     expect(off(agent({ canMessage: undefined }), { enabled: false })).toMatch(/terminal do Claude Code/);
+    expect(off(agent({ provider: 'commandcode' }), { enabled: false })).toBe('Para responder, use o terminal do Command Code');
+    expect(composerMode(agent({ provider: 'commandcode', canMessage: undefined }), ON)).toEqual({ kind: 'hint', text: COMMANDCODE_MOD_HINT });
     expect(off(agent(), { local: false })).toMatch(/localhost/);
     expect(off(agent(), { replaying: true })).toMatch(/timelapse/);
   });

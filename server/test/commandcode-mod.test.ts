@@ -1,0 +1,226 @@
+// Mod do Habblaud no Command Code (mod/habblaud-commandcode/habblaud.ts) com um `cmd` falso e um servidor HTTP de
+// teste: eventos, entrega parado/ocupado, conversa trocada, Habblaud fora do ar, STOP depois da etapa atual e o modo de
+// decisão das permissões.
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { create, SESSION_CHANGED, STOP_CONTEXT, toolInput, parseInbox, type CmdApi } from '../../mod/habblaud-commandcode/habblaud';
+
+const SID = '7e254e8f-d04e-2405-4252-ec5722147de3';
+const OTHER = '246c50f0-243f-7f9c-bf63-435f12a9f063';
+
+type Rec = Record<string, unknown>;
+type Route = (path: string, body: Rec | undefined) => [number, unknown] | undefined;
+
+let server: http.Server;
+let port = 0;
+let route: Route = () => undefined;
+const calls: Array<[string, Rec | undefined]> = [];
+
+beforeEach(async () => {
+  calls.length = 0;
+  route = () => undefined;
+  server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const body = raw ? (JSON.parse(raw) as Rec) : undefined;
+      calls.push([`${req.method} ${req.url}`, body]);
+      const [status, json] = route(`${req.method} ${req.url}`, body) ?? [200, { ok: true, messages: [] }];
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(json));
+    });
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  port = (server.address() as AddressInfo).port;
+});
+
+afterEach(async () => {
+  server.closeAllConnections();
+  await new Promise<void>((ok) => server.close(() => ok()));
+});
+
+function fake(env: Rec = {}) {
+  const hooks: Rec = {};
+  const handlers = new Map<string, Array<(p: Rec) => void>>();
+  const later: Array<() => void> = [];
+  const state = { idle: true, model: 'stealth/glyph-cluster:free', effort: 'low' };
+  const sent: Array<[string, unknown]> = [];
+  const compact = vi.fn(async () => {});
+  const disposable = { dispose() {} };
+  const cmd: CmdApi = {
+    cwd: '/tmp/cc-teste',
+    hooks: (h) => (Object.assign(hooks, h), disposable),
+    on: (event, fn) => (handlers.set(event, [...(handlers.get(event) ?? []), fn]), disposable),
+    sendUserMessage: (text, opts) => void sent.push([text, opts]),
+    isIdle: () => state.idle,
+    setModel: (m) => void (state.model = m),
+    setEffort: (e) => void (state.effort = e),
+    getModel: () => state.model,
+    getEffort: () => state.effort,
+    getContextUsage: () => ({ tokens: 1_000, contextWindow: 256_000, percent: 0 }),
+    exec: vi.fn(async (_opts: { command: string; args?: string[] }) => ({ stdout: 'Available models  ·  3 models\n\nOpen Source\n\nrecursive/flint-v1.0:free    FREE\nstealth/glyph-cluster:free   free\n\nAnthropic\n\nclaude-sonnet-5-5                       best combo\n\nDocs:  https://commandcode.ai/docs\n\nDecision models (headless only)\ntypesafe/jev  typed questions in\n', stderr: '', code: 0 })),
+    sessions: { compact },
+    clock: { every: () => disposable, after: (_ms, fn) => (later.push(fn), disposable) },
+  };
+  create(cmd, { env: { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv, home: '/nao-existe', fetch: globalThis.fetch.bind(globalThis), now: () => 1 });
+  const fire = (event: string, p: Rec = {}) => handlers.get(event)?.forEach((fn) => fn(p));
+  const hook = <T,>(name: string, ...args: unknown[]) => (hooks[name] as (...a: unknown[]) => T)(...args);
+  /** Roda a próxima rodada agendada da caixa de entrada. */
+  const round = async () => {
+    const fn = later.shift();
+    fn?.();
+    await vi.waitFor(() => expect(later.length).toBeGreaterThan(0));
+  };
+  return { cmd, state, sent, compact, fire, hook, round, later };
+}
+
+const paths = () => calls.map(([p]) => p);
+const events = () => calls.filter(([p]) => p === 'POST /api/commandcode/events').map(([, b]) => b!);
+
+describe('mod do Command Code: funções puras', () => {
+  it('corta a entrada das ferramentas e lê a caixa de entrada', () => {
+    expect(toolInput({ command: 'x'.repeat(3_000), n: 2, deep: { a: 1 } })).toEqual({ command: `${'x'.repeat(1_999)}…`, n: 2, deep: '{"a":1}' });
+    expect(parseInbox('{"messages":[{"id":"a","text":"oi","deliverAs":"steer"},{"text":"sem id"},{"id":"b","control":{"stop":true}}]}'))
+      .toEqual([{ id: 'a', text: 'oi', deliverAs: 'steer' }, { id: 'b', text: '', control: { stop: true } }]);
+    expect(parseInbox('lixo')).toBeUndefined();
+  });
+});
+
+describe('mod do Command Code', () => {
+  it('início manda session_start (depois com a lista de modelos), batimento com o estado e fim', async () => {
+    const f = fake({ HABBLAUD_CAST: 'novo-1a2b3c4d' });
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(1));
+    expect(events()[0]).toMatchObject({ event: 'session_start', sessionId: SID, cwd: '/tmp/cc-teste', cast: 'novo-1a2b3c4d', model: 'stealth/glyph-cluster:free', effort: 'low', context: { tokens: 1_000, window: 256_000 } });
+    expect(events().find((e) => e.models)?.models).toEqual(['recursive/flint-v1.0:free', 'stealth/glyph-cluster:free', 'claude-sonnet-5-5']);
+    // Sem depender do PATH: o mesmo Node e o mesmo script do processo.
+    expect(f.cmd.exec).toHaveBeenCalledWith({ command: process.execPath, args: [process.argv[1], '--list-models'] });
+    f.fire('tool_queued', { toolCallId: 'c1', toolName: 'shell_command', input: { command: 'ls' } });
+    f.fire('tool_running', { toolCallId: 'c1', toolName: 'shell_command' });
+    f.fire('tool_completed', { toolCallId: 'c1', toolName: 'shell_command' });
+    f.hook('onSessionStart', { source: 'reload', sessionId: SID });
+    f.hook('onSessionEnd', { reason: 'reload' });
+    f.hook('onSessionEnd', { reason: 'shutdown' });
+    await vi.waitFor(() => expect(events().at(-1)?.event).toBe('session_end'));
+    const kinds = events().map((e) => e.event);
+    expect(kinds.filter((k) => k === 'session_start')).toHaveLength(2);
+    expect(kinds.slice(2)).toEqual(['tool_running', 'tool_done', 'heartbeat', 'session_end']);
+    expect(events().find((e) => e.event === 'tool_running')?.tool).toEqual({ id: 'c1', name: 'shell_command', input: { command: 'ls' } });
+    expect(events().find((e) => e.event === 'heartbeat')).toMatchObject({ idle: true });
+  });
+
+  it('entrega com o agente parado (inicia o turno) e ocupado (follow-up ou steer), e confirma', async () => {
+    const f = fake();
+    let inbox: unknown[] = [{ id: 'm1', text: 'oi', deliverAs: 'followUp' }, { id: 'm2', text: 'dois', deliverAs: 'steer' }];
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    await vi.waitFor(() => expect(paths()).toContain('POST /api/mod/inbox/ack'));
+    expect(f.sent).toEqual([['oi', undefined], ['dois', { deliverAs: 'steer' }]]);
+    expect(calls.find(([p]) => p === 'POST /api/mod/inbox/ack')?.[1]).toEqual({ session: SID, results: [{ id: 'm1', ok: true }, { id: 'm2', ok: true }] });
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    f.state.idle = false;
+    inbox = [{ id: 'm3', text: 'tres', deliverAs: 'followUp' }];
+    await f.round();
+    expect(f.sent.at(-1)).toEqual(['tres', { deliverAs: 'follow-up' }]);
+  });
+
+  it('item de uma conversa que já trocou: falha sem entregar', async () => {
+    const f = fake();
+    route = (p) => {
+      if (p !== 'POST /api/mod/inbox') return undefined;
+      f.hook('onSessionStart', { source: 'startup', sessionId: OTHER });
+      return [200, { messages: [{ id: 'm1', text: 'oi' }] }];
+    };
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    await vi.waitFor(() => expect(paths()).toContain('POST /api/mod/inbox/ack'));
+    expect(f.sent).toEqual([]);
+    expect(calls.find(([p]) => p === 'POST /api/mod/inbox/ack')?.[1]).toEqual({ session: SID, results: [{ id: 'm1', ok: false, error: SESSION_CHANGED }] });
+  });
+
+  it('Habblaud fora do ar: nada lança e a caixa espera 30 s', async () => {
+    const f = fake();
+    await new Promise<void>((ok) => server.close(() => ok()));
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    f.fire('run_start', { sessionId: SID });
+    f.fire('tool_running', { toolCallId: 'c1', toolName: 'read_file' });
+    f.fire('run_end', {});
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    expect(await f.hook<Promise<unknown>>('onPermissionRequest', { toolName: 'shell_command', input: {}, isSafetyPrompt: false })).toBeUndefined();
+    f.hook('onSessionEnd', { reason: 'shutdown' });
+  });
+
+  it('STOP: para depois da etapa atual e bloqueia as ferramentas seguintes até o run_end; parado, recusa', async () => {
+    const f = fake();
+    let inbox: unknown[] = [{ id: 's1', text: '', control: { stop: true } }];
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    await vi.waitFor(() => expect(paths()).toContain('POST /api/mod/inbox/ack'));
+    expect(calls.find(([p]) => p === 'POST /api/mod/inbox/ack')?.[1]).toMatchObject({ results: [{ id: 's1', ok: false, error: 'o agente já está parado' }] });
+    expect(f.hook('shouldStopAfterTurn')).toBe(false);
+
+    f.state.idle = false;
+    inbox = [{ id: 's2', text: '', control: { stop: true } }, { id: 'x', text: '', control: { command: 'new' } }];
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    await f.round();
+    expect(calls.filter(([p]) => p === 'POST /api/mod/inbox/ack').at(-1)?.[1]).toMatchObject({ results: [{ id: 's2', ok: true }, { id: 'x', ok: false }] });
+    expect(f.hook('shouldStopAfterTurn')).toBe(true);
+    expect(f.hook('beforeToolCall', { toolName: 'shell_command' })).toEqual({ block: true, terminate: true, additionalContext: STOP_CONTEXT });
+    f.fire('run_end', {});
+    expect(f.hook('shouldStopAfterTurn')).toBe(false);
+    expect(f.hook('beforeToolCall', { toolName: 'shell_command' })).toBeUndefined();
+  });
+
+  it('modelo, raciocínio e compact pela caixa de entrada', async () => {
+    const f = fake();
+    let inbox: unknown[] = [{ id: 'a', text: '', control: { model: 'recursive/flint-v1.0:free', thinking: 'high' } }, { id: 'b', text: '', control: { command: 'compact' } }];
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    await vi.waitFor(() => expect(paths()).toContain('POST /api/mod/inbox/ack'));
+    expect(f.state).toMatchObject({ model: 'recursive/flint-v1.0:free', effort: 'high' });
+    expect(f.compact).toHaveBeenCalledOnce();
+    expect(calls.find(([p]) => p === 'POST /api/mod/inbox/ack')?.[1]).toMatchObject({ results: [{ id: 'a', ok: true }, { id: 'b', ok: true }] });
+  });
+
+  describe('permissões (HABBLAUD_COMMANDCODE_PERMISSOES=1)', () => {
+    const ask = (f: ReturnType<typeof fake>, isSafetyPrompt = false) => f.hook<Promise<unknown>>('onPermissionRequest', { toolName: 'shell_command', input: { command: 'rm -rf x' }, isSafetyPrompt });
+
+    function decided(result: unknown) {
+      route = (p) => {
+        if (p === 'POST /api/permissions') return [201, { id: 'p-1', expiresAt: 0 }];
+        if (p.startsWith('GET /api/permissions/p-1/wait')) return [200, result];
+        return undefined;
+      };
+    }
+
+    it('aprovada e recusada no Habblaud', async () => {
+      const f = fake({ HABBLAUD_COMMANDCODE_PERMISSOES: '1' });
+      f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+      decided({ status: 'decided', behavior: 'allow' });
+      expect(await ask(f)).toBe('allow');
+      expect(calls.find(([p]) => p === 'POST /api/permissions')?.[1]).toMatchObject({ provider: 'commandcode', session_id: SID, tool_name: 'shell_command', tool_input: { command: 'rm -rf x' }, timeout_ms: 120_000 });
+      decided({ status: 'decided', behavior: 'deny', message: 'não' });
+      expect(await ask(f)).toBe('deny');
+      expect(paths()).not.toContain('POST /api/permissions/p-1/decision');
+    });
+
+    it('sem resposta: retira o pedido e devolve a decisão ao terminal', async () => {
+      const f = fake({ HABBLAUD_COMMANDCODE_PERMISSOES: '1' });
+      f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+      decided({ status: 'released', reason: 'expired' });
+      expect(await ask(f)).toBeUndefined();
+      expect(calls.find(([p]) => p === 'POST /api/permissions/p-1/decision')?.[1]).toEqual({ behavior: 'terminal' });
+    });
+
+    it('pedido de segurança e modo desligado: o terminal decide, sem registrar', async () => {
+      const on = fake({ HABBLAUD_COMMANDCODE_PERMISSOES: '1' });
+      on.hook('onSessionStart', { source: 'startup', sessionId: SID });
+      decided({ status: 'decided', behavior: 'allow' });
+      expect(await ask(on, true)).toBeUndefined();
+      const off = fake();
+      off.hook('onSessionStart', { source: 'startup', sessionId: SID });
+      expect(await ask(off)).toBeUndefined();
+      expect(paths()).not.toContain('POST /api/permissions');
+      await vi.waitFor(() => expect(events().filter((e) => e.event === 'permission_requested')).toHaveLength(2));
+    });
+  });
+});

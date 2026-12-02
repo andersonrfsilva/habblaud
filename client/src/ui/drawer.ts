@@ -5,6 +5,7 @@ import { roomTheme } from '../art';
 import { createAvatarPlaceholder, updateAvatar } from './avatar';
 import { CharacterEditor } from './character-editor';
 import { OMP_THINKING_LEVELS } from '../../../shared/messages';
+import { COMMANDCODE_EFFORT_LEVELS } from '../../../shared/commandcode-events';
 import { MessageComposer } from './composer';
 import { OFFLINE_ERROR } from './composer-model';
 import type { UiComponent, UiContext } from './context';
@@ -317,6 +318,8 @@ class AgentView {
    */
   private modelSynced = '';
   private thinkSynced = '';
+  /** Níveis de raciocínio postos no seletor (os do omp ou os do Command Code). */
+  private thinkLevels: readonly string[] = [];
   private composerKind: 'ready' | 'hint' | 'off' = 'off';
   private social: SocialSection;
   readonly character: CharacterEditor;
@@ -478,7 +481,6 @@ class AgentView {
       ['duration', tr('Duração')],
       ['bg', tr('Execução')],
     ]);
-    for (const level of OMP_THINKING_LEVELS) this.thinkSel.append(h('option', { text: level, attrs: { value: level } }));
     this.modelFilter.addEventListener('input', () => this.rebuildModelOptions());
     this.modelFilter.addEventListener('keydown', (e) => {
       e.stopPropagation();
@@ -869,6 +871,12 @@ class AgentView {
       this.modelCurrent = current;
       this.modelSel.value = current;
     }
+    const levels = a.provider === 'commandcode' ? COMMANDCODE_EFFORT_LEVELS : OMP_THINKING_LEVELS;
+    if (levels !== this.thinkLevels) {
+      this.thinkLevels = levels;
+      this.thinkSel.replaceChildren(...levels.map((level) => h('option', { text: level, attrs: { value: level } })));
+      this.thinkSynced = '';
+    }
     const thinkState = `${a.id}|${a.thinking ?? ''}`;
     if (thinkState !== this.thinkSynced) {
       this.thinkSynced = thinkState;
@@ -910,6 +918,7 @@ class AgentView {
   private async control(change: { model?: string; thinking?: string }): Promise<void> {
     const agentId = this.id;
     if (!agentId || (change.model !== undefined && !change.model)) return;
+    const commandcode = this.ctx.agent(agentId)?.provider === 'commandcode';
     this.sayControl(tr('Enviando…'));
     try {
       const r = await this.ctx.store.controlAgent(agentId, change);
@@ -920,13 +929,13 @@ class AgentView {
       for (let i = 0; i < 20; i++) {
         await new Promise((ok) => setTimeout(ok, 500));
         const m = await this.ctx.store.messageStatus(r.message.id);
-        if (!m || m.status === 'delivered') return this.sayControl(tr('Aplicado: o omp mostra a mudança em instantes.'));
+        if (!m || m.status === 'delivered') return this.sayControl(commandcode ? tr('Aplicado: o Command Code usa a mudança a partir da próxima chamada ao modelo.') : tr('Aplicado: o omp mostra a mudança em instantes.'));
         if (m.status === 'failed') {
           this.resyncControls();
-          return this.sayControl(m.error ?? tr('o omp não aplicou a troca'), true);
+          return this.sayControl(m.error ?? (commandcode ? tr('o Command Code não aplicou a troca') : tr('o omp não aplicou a troca')), true);
         }
       }
-      this.sayControl(tr('O omp ainda não confirmou a troca.'), true);
+      this.sayControl(commandcode ? tr('O Command Code ainda não confirmou a troca.') : tr('O omp ainda não confirmou a troca.'), true);
     } catch {
       this.resyncControls();
       this.sayControl(OFFLINE_ERROR, true);
@@ -947,8 +956,8 @@ class AgentView {
     setText(this.linesPlus, `+${formatInt(s.linesAdded ?? 0)}`);
     setText(this.linesMinus, `−${formatInt(s.linesRemoved ?? 0)}`);
     st.set('subs', a.kind === 'main' ? formatInt(s.subagents) : null);
-    // omp com a caixa de mensagem pronta: modelo e raciocínio viram seletores (a extensão aplica na sessão viva).
-    const editable = provider === 'omp' && a.kind === 'main' && this.composerKind === 'ready' && !this.ctx.store.mock && !!this.ctx.agent(a.id);
+    // omp e Command Code com a caixa de mensagem pronta: modelo e raciocínio viram seletores (a extensão/o mod aplica na sessão viva).
+    const editable = (provider === 'omp' || provider === 'commandcode') && a.kind === 'main' && this.composerKind === 'ready' && !this.ctx.store.mock && !!this.ctx.agent(a.id);
     this.renderControls(a, editable);
     st.set('branch', a.gitBranch ?? null);
     // Codex: a política de aprovação (quando o servidor a manda) no lugar do modo de permissão do Claude Code. omp: sem

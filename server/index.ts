@@ -47,8 +47,11 @@ import { ClaudeWatcher } from './sources/watcher';
 import { discoverCodexDirs } from './sources/codex/accounts';
 import { CodexHistory } from './sources/codex/history';
 import { OmpHistory } from './sources/omp/history';
+import { CommandCodeHistory } from './sources/commandcode/history';
 import { CodexSource } from './sources/codex/source';
 import { OmpSource } from './sources/omp/source';
+import { CommandCodeSource } from './sources/commandcode/source';
+import { CommandCodeSettings } from './sources/commandcode/settings';
 import type { OmpLive } from './sources/omp/live';
 import { ZeroClawConnector } from './sources/zeroclaw/connector';
 import { ZeroClawMirror } from './sources/zeroclaw/mirror';
@@ -106,6 +109,8 @@ roomAliases.load();
 // Opções do omp escolhidas em Configurações (sala por projeto).
 const ompSettings = new OmpSettings(join(config.dataDir, 'omp.json'));
 ompSettings.load();
+const commandcodeSettings = new CommandCodeSettings(join(config.dataDir, 'commandcode.json'));
+commandcodeSettings.load();
 
 // Office, contas e fontes de agentes se referenciam (avisos de mudança / fontes): ligação tardia.
 const late: { office?: Office; agents?: SourceSet; permissions?: PermissionRegistry; messages?: MessageRegistry; ptys?: PtyManager; ptyOff?: string; castLauncher?: CastLauncher } = {};
@@ -174,6 +179,8 @@ const castLauncher: CastLauncher | undefined = config.terminal ? new CastLaunche
   },
   changed: () => office.markDirty(),
   idle: (agent) => office.castIdle(agent),
+  commandcode: config.commandcodeDirs.length > 0,
+  commandcodeZdr: () => commandcodeSettings.zdr,
   zeroclaw: config.zeroclawCatalog ? new ZeroClawCast({
     catalog: config.zeroclawCatalog,
     home: config.castFolder ?? config.home,
@@ -226,6 +233,8 @@ if (zeroclawConnector && zeroclawMirror) {
   zeroclaw = new ZeroClawSource({ accounts, office, connector: zeroclawConnector, mirror: zeroclawMirror });
   agents.add(zeroclaw);
 }
+const commandcode = config.commandcodeDirs.length ? new CommandCodeSource({ accounts, office, dirs: config.commandcodeDirs }) : undefined;
+if (commandcode) agents.add(commandcode);
 late.office = office;
 late.agents = agents;
 // Página que pode responder pelo escritório: Host local na porta local; na remota, só com permissions liberado.
@@ -288,6 +297,7 @@ if (history && zeroclaw && zeroclawConnector && zeroclawMirror) history.add(new 
   openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid),
   diagnostic: (message) => log.warn(message),
 }));
+if (history && commandcode) history.add(new CommandCodeHistory({ accounts: () => accounts.entriesOf('commandcode'), openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid) }));
 // Último estado do agente de cada sessão: entregas de quem já saiu do escritório (sem agentId) mantêm nome e avatar.
 // shortcut: só em memória, some ao reiniciar o servidor; persistir se isso incomodar.
 const seenAgents = new Map<string, AgentInfo>();
@@ -508,6 +518,9 @@ const api = createApiHandler({
   pty: ptys ? createPtyRoutes(ptys) : undefined,
   spawn,
   castLauncher,
+  commandcodeZdr: config.commandcodeDirs.length
+    ? { get: () => commandcodeSettings.zdr, set: (on) => { commandcodeSettings.setZdr(on); return commandcodeSettings.zdr; } }
+    : undefined,
   castNamed: zeroclawConnector ? new NamedAgentSettings(config.dataDir, zeroclawConnector) : undefined,
   attachments,
   dictation,
@@ -521,6 +534,7 @@ const api = createApiHandler({
     return recentFolders(history ? await history.list().catch(() => []) : [], rooms);
   },
   codexLive,
+  commandcodeLive: commandcode,
   ompLive,
   stats,
   updates,
@@ -657,6 +671,13 @@ server.listen(config.port, config.host, () => {
     log.info(tr('   omp: {0} conta(s), {1} sessão(ões) aberta(s); uso do plano: {2}.', [omp.accountEntries().length, open, usage]));
   } else {
     log.info(tr('   omp: {0}.', [config.omp ? tr('nenhuma pasta do omp com sessions/ encontrada (defina HABBLAUD_OMP_DIRS)') : tr('desligado (HABBLAUD_OMP=0)')]));
+  }
+  if (commandcode) {
+    const sources = commandcode.sources();
+    const open = sources.reduce((n, s) => n + s.sessions, 0);
+    log.info(tr('   Command Code: {0} conta(s), {1} sessão(ões) aberta(s).', [sources.length, open]));
+  } else {
+    log.info(tr('   Command Code: {0}.', [config.commandcode ? tr('nenhuma pasta do Command Code com projects/ encontrada (defina HABBLAUD_COMMANDCODE_DIRS)') : tr('desligado (HABBLAUD_COMMANDCODE=0)')]));
   }
   if (office.isDemo()) log.info(tr('   Modo demonstração ligado (agentes simulados misturados aos reais).'));
   if (config.terminal) log.info(tr('   Terminal: ligado (acesso só local).'));

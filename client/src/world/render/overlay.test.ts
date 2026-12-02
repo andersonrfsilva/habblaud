@@ -1,7 +1,15 @@
 // Regras puras da camada de texto do mundo (balões e enquadramento).
 import { describe, expect, it } from 'vitest';
 import { overviewFrame } from '../camera';
-import { rationBubbles, waitBubbleText } from './overlay';
+import { providerBadge, rationBubbles, waitBubbleText } from './overlay';
+
+it('usa CMD quando a sessão ou a conta pertence ao Command Code', () => {
+  expect(providerBadge('commandcode')).toBe('CMD');
+  expect(providerBadge(undefined, 'commandcode')).toBe('CMD');
+  expect(providerBadge('codex')).toBe('CODEX');
+  expect(providerBadge('omp', 'omp')).toBe('OMP');
+  expect(providerBadge()).toBe('');
+});
 
 describe('balões', () => {
   it('espera: só o motivo, sem o prefixo redundante', () => {

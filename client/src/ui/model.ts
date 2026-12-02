@@ -347,7 +347,8 @@ export interface RoomGroup {
 function accountText(account: AccountInfo | undefined): string {
   if (!account) return '';
   // A ferramenta entra na busca: "codex" acha os agentes do Codex e "omp", os do omp.
-  return [account.short, account.name, account.email ?? '', account.id, account.provider === 'zeroclaw' ? 'ZeroClaw' : account.provider === 'codex' ? 'Codex' : account.provider === 'omp' ? 'omp' : ''].join(' ');
+  const tool = account.provider === 'commandcode' ? 'Command Code cmd' : account.provider === 'zeroclaw' ? 'ZeroClaw' : account.provider === 'codex' ? 'Codex' : account.provider === 'omp' ? 'omp' : '';
+  return [account.short, account.name, account.email ?? '', account.id, tool].join(' ');
 }
 
 /** Verdadeiro se o agente bate com a busca textual (sem acentos, sem diferenciar maiúsculas). */

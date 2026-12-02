@@ -3,6 +3,7 @@ import type { AgentInfo, AskQuestion, PermissionRequestInfo } from '../../../sha
 import {
   answerFor,
   buildAnswers,
+  COMMANDCODE_PERMISSION_NOTE,
   CODEX_PERMISSION_NOTE,
   destinationLabel,
   expiryText,
@@ -66,6 +67,12 @@ describe('responder pelo escritório (peças puras)', () => {
     expect(permissionOptions({ suggestions }, { kind: 'main' })).toEqual({ always: true, interrupt: true, reasonRequired: false, seconds: false, note: '' });
     expect(permissionOptions({}, { kind: 'main' }).always).toBe(false);
     expect(permissionOptions({}, { kind: 'sub', background: true }).note).toMatch(/^Este subagente roda em segundo plano/);
+  });
+
+  it('cartão do Command Code: só aprovar ou recusar, sem motivo obrigatório, com o aviso do terminal', () => {
+    expect(permissionOptions({ provider: 'commandcode' }, { kind: 'main' })).toEqual({
+      always: false, interrupt: false, reasonRequired: false, seconds: true, note: COMMANDCODE_PERMISSION_NOTE,
+    });
   });
 
   it('destinationLabel', () => {

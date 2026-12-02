@@ -22,10 +22,18 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.add
 import br.com.xlinx.habblaud.data.AttachmentBody
 
-internal fun supportsSessionControl(provider: String?) = provider == "omp" || provider == "zeroclaw"
+internal fun supportsSessionControl(provider: String?) = provider == "omp" || provider == "zeroclaw" || provider == "commandcode"
+/** `/new` pela API: o Command Code não abre conversa nova pela API de mods. */
+internal fun supportsNewSession(provider: String?) = provider == "omp" || provider == "zeroclaw"
+/** Controles do menu da sessão (POST /api/messages/control) que cada provedor aceita. */
+internal fun controlKinds(provider: String?): Set<String> = when (provider) {
+    "omp" -> setOf("model", "thinking", "shake")
+    "commandcode" -> setOf("model", "thinking", "compact")
+    else -> emptySet()
+}
 internal fun messageDelivery(provider: String?, preference: String): String? = when (provider) {
     "omp" -> preference
-    "zeroclaw" -> if (preference == "steer") "steer" else "followUp"
+    "zeroclaw", "commandcode" -> if (preference == "steer") "steer" else "followUp"
     else -> null
 }
 
@@ -277,7 +285,7 @@ class MessageController(
     private fun sessionControl(agentId: String, newSession: Boolean, confirmed: Boolean) {
         val current = state.value
         val key = current.key ?: return
-        if (!supportsSessionControl(key.provider) || !visible || current.loading || current.sending || key in controlling || !eligible(key, agentId) || current.control?.status in setOf("queued", "sent")) return
+        if (!supportsSessionControl(key.provider) || (newSession && !supportsNewSession(key.provider)) || !visible || current.loading || current.sending || key in controlling || !eligible(key, agentId) || current.control?.status in setOf("queued", "sent")) return
         if (current.control?.status == "unknown" && !confirmed) { mutable.value = current.copy(controlError = "confirm"); return }
         controlling.add(key)
         scope.launch {
@@ -323,11 +331,13 @@ class MessageController(
         ompControl(agentId, "model") { modelControlFields(model, thinking) }
     /** Troca o nível de raciocínio da sessão omp. */
     fun setThinking(agentId: String, level: String) = ompControl(agentId, "thinking") { put("thinking", level) }
+    /** /compact do Command Code (só com o agente parado; o servidor recusa durante uma etapa). */
+    fun compact(agentId: String) = ompControl(agentId, "compact") { put("command", "compact") }
 
     /** Pedido de controle à sessão omp, acompanhado até ela confirmar ou recusar. Sem retry automático. */
     private fun ompControl(agentId: String, kind: String, fields: JsonObjectBuilder.() -> Unit) {
         val key = state.value.key ?: return
-        if (key.provider != "omp" || !visible || !eligible(key, agentId) || state.value.controlPending) return
+        if (kind !in controlKinds(key.provider) || !visible || !eligible(key, agentId) || state.value.controlPending) return
         mutable.value = state.value.copy(commandResult = CommandResult(kind, "pending"))
         scope.launch {
             val result = try {

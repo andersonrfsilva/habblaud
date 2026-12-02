@@ -1,0 +1,45 @@
+
+❯ Interrupted · What should Command Code do instead?
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Select model
+Switch between the available models. Sets the default for new sessions; other open sessions are unaffected.
+
+› Type to search models...
+
+
+Command Code
+Qwen 3.8 Max                            autonomous long-horizon coding & professional work
+Qwen 3.8 27B                            compact vision-language coding & agentic work
+Qwen 3.8 Flash                          fast low-cost agentic coding & reasoning
+Qwen 3.7 Max                            frontier coding & long-horizon agent execution
+Qwen 3.7 Plus                           agentic coding & reasoning at lower cost
+Qwen 3.7 Flash                          fast low-cost agentic coding & reasoning
+Qwen 3.6 Max Preview                    vibe coding & efficient agent execution
+Qwen 3.6 Plus                           agentic coding & reasoning
+LongCat 2.0                             trillion-parameter agentic coding with 1M context
+Step 5 (locked)                         flagship agentic coding with 1M context
+Step 3.7 Flash                          multimodal sparse-MoE reasoning
+Step 3.5 Flash                          fast sparse-MoE agentic reasoning
+Tencent Hy3                             sparse-MoE reasoning & agentic tool use
+Tencent Hy4                             long-horizon agentic coding with image understanding
+Tencent Hy4 Flash                       low-cost Hy4 for coding, reasoning & agentic work
+Tencent Hy4 Preview                     agentic coding & sustained multi-step tool use
+Nemotron 3 Ultra                        open reasoning model for long-horizon autonomous agents
+Nemotron 3.5 Super VL                   open vision-language model for coding and documents
+Inkling                                 multimodal MoE reasoning
+Inkling Small                           lightweight MoE reasoning at lower cost and latency
+Inkling 2 Mini                          compact multimodal reasoning with 1M context
+Flint (FREE)                            open-weight MoE coding model, 2.5B active
+Ling 3.1 Flash                          hybrid-reasoning MoE for coding & tool-using agents
+Ling 3.1 Flash 1019                     hybrid-reasoning MoE for coding & tool-using agents
+Mistral Large 4                         frontier open-weight multimodal model for coding & analysis
+Glyph Cluster (FREE)                    stealth reasoning model in early access ✔
+
+Showing 34–59 of 107 · ↑ more · ↓ more
+
+type to search · ↑/↓ navigate · shift+↑/↓ jump provider · enter to select · esc to cancel
+
+

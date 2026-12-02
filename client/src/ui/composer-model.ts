@@ -16,6 +16,10 @@ export const CODEX_BRIDGE_HINT = tr('Para mandar mensagens ao Codex: com o Habbl
 export const OMP_EXTENSION_HINT = isNeutralBrand()
   ? tr('Esta sessão ainda não recebe mensagens daqui: reabra a sessão')
   : tr('Para mandar mensagens ao omp: npm run omp:install (extensão do Habblaud no omp) e reabra a sessão');
+/** Dica para um agente do Command Code cuja sessão não está com o mod do Habblaud. */
+export const COMMANDCODE_MOD_HINT = isNeutralBrand()
+  ? tr('Esta sessão ainda não recebe mensagens daqui: reabra a sessão')
+  : tr('Para mandar mensagens ao Command Code: npm run commandcode:install (mod do Habblaud) e abra uma sessão nova');
 
 /**
  * - ready: dá para mandar (principal com o plugin conectado, recurso ligado, página local);
@@ -41,9 +45,10 @@ export function composerMode(agent: AgentInfo | undefined, env: ComposerEnv): Co
   const zeroclaw = agent.provider === 'zeroclaw';
   const codex = agent.provider === 'codex';
   const omp = agent.provider === 'omp';
-  if (!env.enabled) return { kind: 'off', text: zeroclaw ? tr('Para responder, use o ZeroClaw') : codex ? tr('Para responder, use o Codex') : omp ? tr('Para responder, use o omp') : tr('Para responder, use o terminal do Claude Code') };
+  const commandcode = agent.provider === 'commandcode';
+  if (!env.enabled) return { kind: 'off', text: zeroclaw ? tr('Para responder, use o ZeroClaw') : codex ? tr('Para responder, use o Codex') : omp ? tr('Para responder, use o omp') : commandcode ? tr('Para responder, use o terminal do Command Code') : tr('Para responder, use o terminal do Claude Code') };
   if (!env.local) return { kind: 'off', text: tr('Para mandar mensagens por aqui, abra o Habblaud por http://localhost (ou 127.0.0.1)') };
-  if (!agent.canMessage) return { kind: 'hint', text: zeroclaw ? tr('Esta sessão ZeroClaw está indisponível: confira a conexão no servidor') : codex ? CODEX_BRIDGE_HINT : omp ? OMP_EXTENSION_HINT : PLUGIN_HINT };
+  if (!agent.canMessage) return { kind: 'hint', text: zeroclaw ? tr('Esta sessão ZeroClaw está indisponível: confira a conexão no servidor') : codex ? CODEX_BRIDGE_HINT : omp ? OMP_EXTENSION_HINT : commandcode ? COMMANDCODE_MOD_HINT : PLUGIN_HINT };
   return { kind: 'ready' };
 }
 
@@ -101,7 +106,7 @@ export function sendStatusText(s: SendState | undefined, now: number, provider: 
     case 'sending':
       return tr('Enviando…');
     case 'queued':
-      return provider === 'zeroclaw' ? tr('Na fila: aguardando a entrega ao ZeroClaw…') : codex ? tr('Na fila: entregando ao Codex…') : provider === 'omp' ? tr('Na fila: esperando a extensão do omp buscar a mensagem…') : tr('Na fila: esperando a sessão buscar a mensagem…');
+      return provider === 'zeroclaw' ? tr('Na fila: aguardando a entrega ao ZeroClaw…') : codex ? tr('Na fila: entregando ao Codex…') : provider === 'omp' ? tr('Na fila: esperando a extensão do omp buscar a mensagem…') : provider === 'commandcode' ? tr('Na fila: esperando o mod do Command Code buscar a mensagem…') : tr('Na fila: esperando a sessão buscar a mensagem…');
     case 'sent':
       return tr('Entregando à sessão…');
     case 'delivered':

@@ -41,7 +41,8 @@ import { discoverClaudeDirs } from '../server/accounts/detect';
 import { HOST_WAIT_MS } from '../server/host-wait';
 import { readFileSync } from 'node:fs';
 import { ompBinFrom } from '../server/sources/omp/bin';
-import { findExecutable } from '../server/claude-bin';
+import { findExecutable, isExecutableFile } from '../server/claude-bin';
+import { COMMANDCODE_SESSION_ID } from '../server/sources/commandcode/parser';
 
 export const DEFAULT_PORT = 4747;
 /** Intervalo entre as rodadas. */
@@ -407,7 +408,7 @@ export function ompRoles(omp: string, now: () => number = Date.now): OmpRolesIO 
 const ROLE_VALUE = /^[A-Za-z0-9][\w.-]*\/[^\s\x00-\x1f\x7f]{1,200}$/;
 
 /** O auxiliar valida cada pedido antes de usar o servidor tmux do usuário. */
-export async function castRound(post: Post, run: CastRun, log: (line: string) => void = () => {}, opts: { port: number; dataDir: string; omp?: string; tmux?: string; list?: () => Promise<string[]>; roles?: OmpRolesIO }): Promise<RoundResult> {
+export async function castRound(post: Post, run: CastRun, log: (line: string) => void = () => {}, opts: { port: number; dataDir: string; omp?: string; commandcode?: string; tmux?: string; list?: () => Promise<string[]>; roles?: OmpRolesIO }): Promise<RoundResult> {
   // As sessões abertas vão junto: o servidor reconstrói quem pode ser dispensado depois de reiniciar. Os papéis também.
   const reported = opts.roles?.report();
   const polled = await post('/api/host/cast/poll', { ...(opts.list ? { open: await opts.list() } : {}), ...(reported ? { roles: reported } : {}) });
@@ -430,9 +431,13 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
         continue;
       }
       if (!job || typeof job.cast !== 'string' || !/^[a-z0-9-]{1,40}$/.test(job.cast) || (job.op !== 'start' && job.op !== 'stop') || !opts.tmux) throw new Error(tr('pedido inválido'));
+      const commandcode = job.runtime === 'commandcode';
+      if (job.runtime !== undefined && !commandcode) throw new Error(tr('pedido inválido'));
       if (job.op === 'start') {
+        if (commandcode && (job.agentDir !== undefined || job.model !== undefined || job.instructionsFile !== undefined || typeof job.zdr !== 'boolean' || typeof job.trust !== 'boolean')) throw new Error(tr('pedido inválido'));
+        if (commandcode && (!opts.commandcode || !isAbsolute(opts.commandcode))) throw new Error(tr('Command Code não encontrado no host'));
         if (job.model !== undefined && (typeof job.model !== 'string' || job.model.startsWith('-') || !/^[^\s\x00-\x1f\x7f]{1,200}$/.test(job.model))) throw new Error(tr('pedido inválido'));
-        if (job.resume !== undefined && (typeof job.resume !== 'string' || !/^[0-9a-f][0-9a-f-]{7,199}$/i.test(job.resume))) throw new Error(tr('pedido inválido'));
+        if (job.resume !== undefined && (typeof job.resume !== 'string' || !(commandcode ? COMMANDCODE_SESSION_ID : /^[0-9a-f][0-9a-f-]{7,199}$/i).test(job.resume))) throw new Error(tr('pedido inválido'));
         if (job.prompt !== undefined && (typeof job.prompt !== 'string' || job.prompt.length > 8000 || /^\s*-/.test(job.prompt))) throw new Error(tr('pedido inválido'));
       }
       const name = `hb-${job.cast}`;
@@ -445,24 +450,40 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
         if (exists) throw new Error(tr('personagem ocupado'));
         // Sem `folder` (sessão nova), abre na pasta pessoal do host.
         const folder = job.folder ?? homedir();
-        if (!opts.omp || typeof folder !== 'string' || !isAbsolute(folder) || !isDir(folder) || typeof job.agentDir !== 'string' || !isAbsolute(job.agentDir) || !isDir(join(job.agentDir, 'sessions'))) throw new Error(tr('pedido inválido'));
-        if (job.instructionsFile !== undefined) {
-          if (typeof job.instructionsFile !== 'string' || !isAbsolute(job.instructionsFile)) throw new Error(tr('pedido inválido'));
-          const rel = relative(realpathSync(join(opts.dataDir, 'cast')), realpathSync(job.instructionsFile));
-          if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(tr('pedido inválido'));
+        if (typeof folder !== 'string' || !isAbsolute(folder) || !isDir(folder)) throw new Error(tr('pedido inválido'));
+        const args = ['new-session', '-d', '-s', name, '-c', folder, '-e', `HABBLAUD_CAST=${job.cast}`];
+        if (commandcode) {
+          // --trust só com `trust` do servidor (pasta dentro de HABBLAUD_CAST_FOLDER): no tmux ninguém responde "Do you
+          // trust the files in this folder?" e, sem resposta, o cmd não abre a sessão.
+          args.push('-e', `HABBLAUD_PORT=${opts.port}`, '-e', job.zdr === true ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', opts.commandcode!);
+          // O servidor só confere o caminho escrito; aqui no host, um link simbólico no caminho tira o --trust.
+          if (job.trust === true && realpathSync(folder) === resolve(folder)) args.push('--trust');
+          if (typeof job.resume === 'string') args.push('--session', job.resume);
+          if (typeof job.prompt === 'string' && job.prompt) args.push(job.prompt);
+          // Com um único argumento de comando, o tmux passa pelo shell.
+          if (args[args.length - 1] === opts.commandcode) args.push('--');
+          try { await run(opts.tmux, args); }
+          catch { throw new Error(tr('o auxiliar não abriu a sessão')); }
+        } else {
+          if (!opts.omp || typeof job.agentDir !== 'string' || !isAbsolute(job.agentDir) || !isDir(join(job.agentDir, 'sessions'))) throw new Error(tr('pedido inválido'));
+          if (job.instructionsFile !== undefined) {
+            if (typeof job.instructionsFile !== 'string' || !isAbsolute(job.instructionsFile)) throw new Error(tr('pedido inválido'));
+            const rel = relative(realpathSync(join(opts.dataDir, 'cast')), realpathSync(job.instructionsFile));
+            if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(tr('pedido inválido'));
+          }
+          args.push('-e', `PI_CODING_AGENT_DIR=${job.agentDir}`, '-e', `HABBLAUD_PORT=${opts.port}`);
+          // O servidor tmux pode manter um ambiente anterior ao reinício do auxiliar.
+          for (const key of ['PUPPETEER_EXECUTABLE_PATH', 'MOLI_BIN', 'MOLI_CHROME_HEADED']) {
+            const value = process.env[key];
+            if (value && isAbsolute(value)) args.push('-e', `${key}=${value}`);
+          }
+          args.push('--', opts.omp);
+          if (typeof job.model === 'string') args.push('--model', job.model);
+          if (typeof job.instructionsFile === 'string') args.push('--append-system-prompt', job.instructionsFile);
+          if (typeof job.resume === 'string') args.push('--resume', job.resume);
+          if (typeof job.prompt === 'string' && job.prompt) args.push(job.prompt);
+          await run(opts.tmux, args);
         }
-        const args = ['new-session', '-d', '-s', name, '-c', folder, '-e', `HABBLAUD_CAST=${job.cast}`, '-e', `PI_CODING_AGENT_DIR=${job.agentDir}`, '-e', `HABBLAUD_PORT=${opts.port}`];
-        // O servidor tmux pode manter um ambiente anterior ao reinício do auxiliar.
-        for (const key of ['PUPPETEER_EXECUTABLE_PATH', 'MOLI_BIN', 'MOLI_CHROME_HEADED']) {
-          const value = process.env[key];
-          if (value && isAbsolute(value)) args.push('-e', `${key}=${value}`);
-        }
-        args.push('--', opts.omp);
-        if (typeof job.model === 'string') args.push('--model', job.model);
-        if (typeof job.instructionsFile === 'string') args.push('--append-system-prompt', job.instructionsFile);
-        if (typeof job.resume === 'string') args.push('--resume', job.resume);
-        if (typeof job.prompt === 'string' && job.prompt) args.push(job.prompt);
-        await run(opts.tmux, args);
       }
       results.push({ id, ok: true });
     } catch (err) {
@@ -581,15 +602,20 @@ async function main(): Promise<void> {
     console.log(`${USAGE}\n\n${CAST_USAGE}`);
     return;
   }
+  const tmuxBin = findExecutable('tmux', process.env, process.platform);
+  const ompBin = ompBinFrom(process.env, homedir());
+  const override = process.env.HABBLAUD_COMMANDCODE_BIN?.trim();
+  const commandcode = override
+    ? isAbsolute(override) && isExecutableFile(override) ? override : undefined
+    : findExecutable('command-code');
+  const castOpts = { port: parsed.port, dataDir: process.env.HABBLAUD_DATA_DIR || join(homedir(), '.habblaud'), omp: ompBin, commandcode,
+    tmux: tmuxBin, list: () => openCasts(tmuxBin), roles: ompBin ? ompRoles(ompBin) : undefined };
   if (parsed.onlyCast) {
     // No pod o auxiliar roda pelo próprio omp como Bun (BUN_BE_BUN=1): sem apagar, o tmux e o omp dos personagens
     // herdariam a variável e o omp viraria o CLI do Bun, saindo na hora.
     delete process.env.BUN_BE_BUN;
     process.on('SIGTERM', () => process.exit(0));
     const post = httpPost(parsed.port);
-    const tmuxBin = findExecutable('tmux', process.env, process.platform);
-    const ompBin = ompBinFrom(process.env, homedir());
-    const castOpts = { port: parsed.port, dataDir: process.env.HABBLAUD_DATA_DIR || join(homedir(), '.habblaud'), omp: ompBin, tmux: tmuxBin, list: () => openCasts(tmuxBin), roles: ompBin ? ompRoles(ompBin) : undefined };
     const log = (line: string) => console.log(`[codex-bridge] ${line}`);
     let last = '';
     for (;;) {
@@ -614,9 +640,6 @@ async function main(): Promise<void> {
   const open = createOpener();
   const claudeBin = runnableClaudeBin(process.env);
   const cli = claudeBin ? createCliRunner(claudeBin) : undefined;
-  const tmuxBin = findExecutable('tmux', process.env, process.platform);
-  const ompBin = ompBinFrom(process.env, homedir());
-  const castOpts = { port: parsed.port, dataDir: process.env.HABBLAUD_DATA_DIR || join(homedir(), '.habblaud'), omp: ompBin, tmux: tmuxBin, list: () => openCasts(tmuxBin), roles: ompBin ? ompRoles(ompBin) : undefined };
   const post = httpPost(parsed.port);
   const download = httpAttachmentDownload(parsed.port);
   const log = (line: string) => console.log(`[codex-bridge] ${line}`);

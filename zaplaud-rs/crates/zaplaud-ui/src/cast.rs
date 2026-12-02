@@ -12,6 +12,9 @@ use zaplaud_core::{
     controller::cast::{State, confirmation_target},
     model::{CastChoice, SessionItem, SessionKey},
 };
+
+const NEW_COMMAND_CODE: &str = "new:commandcode";
+
 #[derive(Clone)]
 enum Command {
     Start,
@@ -27,12 +30,17 @@ struct Dialog {
     choice: Option<CastChoice>,
     target: Option<SessionItem>,
     from_list: bool,
+    commandcode: bool,
 }
 impl Dialog {
     fn picking_model(&self, state: &State) -> bool {
         self.mode == "start" && self.choice.is_some() && state.picks_model()
     }
-    fn current_target<'a>(&self, snapshot: &'a AppSnapshot, origin: &str) -> Option<&'a SessionItem> {
+    fn current_target<'a>(
+        &self,
+        snapshot: &'a AppSnapshot,
+        origin: &str,
+    ) -> Option<&'a SessionItem> {
         let target = self.target.as_ref()?;
         let current = if self.from_list {
             list_target(snapshot, origin, &target.key)
@@ -130,7 +138,10 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     global.on_confirm(move || {
         if let Some(window) = weak.upgrade()
             && let Ok(key) = SessionKey::deserialize(
-                window.global::<ListState>().get_cast_confirmation_key().as_str(),
+                window
+                    .global::<ListState>()
+                    .get_cast_confirmation_key()
+                    .as_str(),
             )
         {
             let _ = s.send(Command::Confirm(key));
@@ -192,11 +203,20 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             } else {
                                 None
                             };
-                            let cast_loaded = match state.load(&server.api).await {
+                            // "Novo" também oferece o Command Code: com ele, o diálogo abre mesmo sem personagem livre.
+                            let (cast, accounts) = tokio::join!(state.load(&server.api), async {
+                                if target.is_none() { Some(server.api.quotas().await) } else { None }
+                            });
+                            let cast_loaded = match cast {
                                 Ok(()) => true,
                                 Err(error) => { unauthorized(&commands, &origin, &error); false }
                             };
-                            if cast_loaded && state.free(&server.reading.sessions, target).is_empty() {
+                            let commandcode = match accounts {
+                                Some(Ok(accounts)) => accounts.iter().any(|account| account.provider == "commandcode"),
+                                Some(Err(error)) => { unauthorized(&commands, &origin, &error); false }
+                                None => false,
+                            };
+                            if cast_loaded && !commandcode && state.free(&server.reading.sessions, target).is_empty() {
                                 match state.submit(&server.api, "", target, None, None).await {
                                     Ok(()) if target.is_none() => follow = state.submitted_cast.clone(),
                                     Ok(()) => {}
@@ -207,6 +227,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                                 dialog = Dialog {
                                     mode: if target.is_some() { "resume" } else { "start" }.into(),
                                     target: target.cloned(),
+                                    commandcode,
                                     ..Dialog::default()
                                 };
                             }
@@ -229,6 +250,12 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                                     global.set_visible(false);
                                     global.set_resume_sending(false);
                                 });
+                                dialog = Dialog::default(); refresh = true; loaded = false;
+                            }
+                        }
+                        Command::Choose(id) if dialog.mode == "start" && id == NEW_COMMAND_CODE => {
+                            if dialog.commandcode && dialog.choice.is_none() {
+                                match state.submit_new_commandcode(&server.api).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
                                 dialog = Dialog::default(); refresh = true; loaded = false;
                             }
                         }
@@ -335,6 +362,14 @@ fn publish(
             .collect()
     } else {
         std::iter::once((String::new(), strings::CAST_NEW.into(), None, false))
+            .chain((dialog.mode == "start" && dialog.commandcode).then(|| {
+                (
+                    NEW_COMMAND_CODE.into(),
+                    strings::NEW_COMMANDCODE.into(),
+                    None,
+                    false,
+                )
+            }))
             .chain(
                 state
                     .free(
@@ -540,7 +575,11 @@ mod tests {
             ..Dialog::default()
         };
         assert!(dialog.current_target(&snapshot, origin).is_some());
-        assert!(dialog.current_target(&snapshot, "https://other.test").is_none());
+        assert!(
+            dialog
+                .current_target(&snapshot, "https://other.test")
+                .is_none()
+        );
         snapshot.servers[0].reading.sessions[0].agent_id = Some("replacement".into());
         assert!(dialog.current_target(&snapshot, origin).is_none());
         snapshot.servers[0].reading.sessions.clear();

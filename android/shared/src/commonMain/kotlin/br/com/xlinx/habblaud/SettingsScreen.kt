@@ -243,6 +243,36 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
             } finally { submittingRole = false }
         }
     }
+    // Retenção zero do Command Code (servidor): a opção só aparece quando GET /api/cast/commandcode responde 200.
+    var commandcodeZdr by remember(api) { mutableStateOf<Boolean?>(null) }
+    var commandcodeZdrSaving by remember(api) { mutableStateOf(false) }
+    var commandcodeZdrError by remember(api) { mutableStateOf<String?>(null) }
+    LaunchedEffect(api, authenticated, lifecycleOwner) {
+        if (!authenticated) { commandcodeZdr = null; return@LaunchedEffect }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (commandcodeZdrSaving) return@repeatOnLifecycle
+            try { commandcodeZdr = loadCommandCodeZdr(api::request) }
+            catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (e is ApiException && e.status == 401) { authenticated = false; commandcodeZdr = null }
+                // Falha de transporte: mantém o que já estava na tela.
+            }
+        }
+    }
+    fun toggleCommandCodeZdr(on: Boolean) {
+        if (commandcodeZdrSaving || commandcodeZdr == null) return
+        val previous = commandcodeZdr
+        commandcodeZdr = on; commandcodeZdrError = null; commandcodeZdrSaving = true
+        scope.launch {
+            try { commandcodeZdr = saveCommandCodeZdr(api::request, on) }
+            catch (e: Exception) {
+                if (e is CancellationException) throw e
+                commandcodeZdr = previous
+                commandcodeZdrError = (e as? ApiException)?.detail.orEmpty()
+                if (e is ApiException && e.status == 401) authenticated = false
+            } finally { commandcodeZdrSaving = false }
+        }
+    }
     var shortcutError by remember { mutableStateOf(false) }
     var editingShortcut by remember { mutableStateOf<Int?>(null) }
     var savingShortcut by remember { mutableStateOf(false) }
@@ -329,6 +359,13 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                     onDismiss = { if (!submittingRole) editingRole = null },
                 ) { value -> saveRole(role, value) }
             }
+            }
+
+            commandcodeZdr?.let { on ->
+                Section(Res.string.settings_commandcode)
+                SwitchRow(stringResource(Res.string.settings_commandcode_zdr), on, enabled = !commandcodeZdrSaving) { toggleCommandCodeZdr(!on) }
+                Hint(Res.string.settings_commandcode_zdr_hint)
+                commandcodeZdrError?.let { Hint(it.ifBlank { stringResource(Res.string.settings_commandcode_zdr_error) }) }
             }
 
             Section(Res.string.settings_model_shortcuts)

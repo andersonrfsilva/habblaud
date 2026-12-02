@@ -5,9 +5,12 @@
 <h1 align="center">Habblaud</h1>
 
 <p align="center">
-  <b>Le bureau virtuel de vos agents Claude Code, Codex, OMP et ZeroClaw.</b><br />
+  <b>Le bureau virtuel de vos agents Claude Code, Codex, OMP, ZeroClaw et Command Code.</b><br />
   Chaque projet devient une salle, chaque agent un personnage en pixel art qui montre, en temps réel, ce qu'il est en train de faire.
 </p>
+
+Les sessions de Command Code (`cmd`) s’affichent dans le bureau avec un terminal et un historique en lecture seule.
+Voir la [configuration du serveur](server/README.md#command-code-cmd).
 
 <p align="center"><a href="README.md">English</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.es.md">Español</a> · <b>Français</b></p>
 

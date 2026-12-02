@@ -88,6 +88,7 @@ enum Command {
     Loaded(u64, Loaded),
     Access(u64, Result<ServerAccess, zaplaud_core::Error>),
     Saved(String, Result<(), zaplaud_core::Error>),
+    ZdrSaved(String, bool, Result<bool, zaplaud_core::Error>),
 }
 type SnapshotData = (Vec<String>, Vec<AccountQuota>);
 enum Loaded {
@@ -95,6 +96,7 @@ enum Loaded {
     Runtime(Result<Option<String>, zaplaud_core::Error>),
     Summary(Result<bool, zaplaud_core::Error>),
     Roles(Result<ModelRoles, zaplaud_core::Error>),
+    CommandCodeZdr(Result<Option<bool>, zaplaud_core::Error>),
 }
 #[derive(Default)]
 struct State {
@@ -118,6 +120,10 @@ struct State {
     generation: u64,
     snapshot_at: Option<tokio::time::Instant>,
     saving: HashSet<String>,
+    /// Retenção zero do Command Code (servidor); `None` esconde a opção.
+    commandcode_zdr: Option<bool>,
+    zdr_saving: bool,
+    zdr_error: Option<String>,
 }
 fn row(kind: &str, key: &str, text: &str) -> SettingsRow {
     SettingsRow {
@@ -178,6 +184,13 @@ fn unauthorized(error: &zaplaud_core::Error) -> bool {
             | zaplaud_core::Error::Api { status: 401, .. }
     )
 }
+/// Mostra o motivo que o servidor mandou; sem ele, um texto genérico.
+fn zdr_error(error: &zaplaud_core::Error) -> String {
+    match error {
+        zaplaud_core::Error::Api { detail, .. } if !detail.trim().is_empty() => detail.clone(),
+        _ => strings::SETTINGS_COMMANDCODE_ZDR_ERROR.into(),
+    }
+}
 impl State {
     fn reset_server(&mut self, status: &str) {
         self.generation += 1;
@@ -193,6 +206,9 @@ impl State {
         self.quota_error = false;
         self.models.clear();
         self.snapshot_at = None;
+        self.commandcode_zdr = None;
+        self.zdr_saving = false;
+        self.zdr_error = None;
     }
 
     fn apply_loaded(&mut self, loaded: Loaded) -> bool {
@@ -201,6 +217,7 @@ impl State {
             Loaded::Runtime(result) => result.as_ref().err(),
             Loaded::Summary(result) => result.as_ref().err(),
             Loaded::Roles(result) => result.as_ref().err(),
+            Loaded::CommandCodeZdr(result) => result.as_ref().err(),
         };
         if error.is_some_and(unauthorized) {
             self.reset_server("unauthorized");
@@ -226,6 +243,8 @@ impl State {
                 }
             }
             Loaded::Summary(result) => self.summary_http = result.unwrap_or(false),
+            // Falha de transporte mantém o que já está na tela; durante a gravação vale o valor escolhido.
+            Loaded::CommandCodeZdr(Ok(zdr)) if !self.zdr_saving => self.commandcode_zdr = zdr,
             Loaded::Roles(result) if self.runtime.as_deref() == Some("omp") => match result {
                 Ok(mut roles) => {
                     roles.pending |= self.saving.contains(&self.origin);
@@ -417,6 +436,23 @@ impl State {
                     }
                     rows.push(row("hint", "", strings::ROLES_HINT));
                 }
+            }
+        }
+        if let Some(on) = self.commandcode_zdr {
+            rows.push(row("section", "", strings::SETTINGS_COMMANDCODE));
+            let mut zdr = row(
+                "switch",
+                "commandcode-zdr",
+                strings::SETTINGS_COMMANDCODE_ZDR,
+            );
+            zdr.checked = on;
+            zdr.enabled = !self.zdr_saving;
+            rows.push(zdr);
+            rows.push(row("hint", "", strings::SETTINGS_COMMANDCODE_ZDR_HINT));
+            if let Some(error) = &self.zdr_error {
+                let mut r = row("hint", "", error);
+                r.severity = 2;
+                rows.push(r);
             }
         }
         rows.push(row("section", "", strings::SETTINGS_MODEL_SHORTCUTS));
@@ -767,7 +803,13 @@ fn refresh(
                 let _ = send.send(Command::Access(generation, api.server_access().await));
             }
         };
-        tokio::join!(access, snapshot, runtime, summary, roles);
+        let zdr = async {
+            let _ = send.send(Command::Loaded(
+                generation,
+                Loaded::CommandCodeZdr(api.commandcode_zdr().await),
+            ));
+        };
+        tokio::join!(access, snapshot, runtime, summary, roles, zdr);
     }))
 }
 pub fn setup(window: &AppWindow, context: &crate::feature::FeatureContext) {
@@ -940,6 +982,35 @@ pub fn setup(window: &AppWindow, context: &crate::feature::FeatureContext) {
                             state.reset_server("loading");
                             reload = true;
                         }
+                        Some(Command::Activate(key, _, on)) if key == "commandcode-zdr" => {
+                            if state.zdr_saving || state.commandcode_zdr.is_none() { continue; }
+                            if let Some((api, _)) = state.servers.iter().find(|(a, _)| a.origin() == state.origin) {
+                                let api = api.clone();
+                                let send = send.clone();
+                                let origin = state.origin.clone();
+                                let previous = state.commandcode_zdr.unwrap_or(false);
+                                state.commandcode_zdr = Some(on);
+                                state.zdr_saving = true;
+                                state.zdr_error = None;
+                                runtime.spawn(async move {
+                                    let result = api.set_commandcode_zdr(on).await;
+                                    let _ = send.send(Command::ZdrSaved(origin, previous, result));
+                                });
+                            }
+                        }
+                        Some(Command::ZdrSaved(origin, previous, result)) => {
+                            state.zdr_saving = false;
+                            match result {
+                                Ok(zdr) => if origin == state.origin && state.commandcode_zdr.is_some() { state.commandcode_zdr = Some(zdr); },
+                                Err(error) => {
+                                    if unauthorized(&error) { let _ = commands.send(crate::state::Event::Unauthorized(origin.clone())); }
+                                    if origin == state.origin && state.commandcode_zdr.is_some() {
+                                        state.commandcode_zdr = Some(previous);
+                                        state.zdr_error = Some(zdr_error(&error));
+                                    }
+                                }
+                            }
+                        }
                         Some(Command::Activate(key, value, on)) => {
                             if state.preferences.save(&store, &key, &value, on).is_err() {
                                 state.error = Some(strings::STORAGE_ERROR);
@@ -1066,6 +1137,38 @@ pub fn setup(window: &AppWindow, context: &crate::feature::FeatureContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn commandcode_zdr_shows_only_when_the_server_answers() {
+        let zdr_rows = |state: &State| {
+            state
+                .rows()
+                .into_iter()
+                .filter(|r| r.key == "commandcode-zdr")
+                .map(|r| r.checked)
+                .collect::<Vec<_>>()
+        };
+        let mut state = State::default();
+        state.apply_loaded(Loaded::CommandCodeZdr(Ok(None)));
+        assert!(zdr_rows(&state).is_empty());
+        state.apply_loaded(Loaded::CommandCodeZdr(Ok(Some(false))));
+        assert_eq!(zdr_rows(&state), [false]);
+        state.apply_loaded(Loaded::CommandCodeZdr(Ok(Some(true))));
+        assert_eq!(zdr_rows(&state), [true]);
+        state.reset_server("loading");
+        assert!(zdr_rows(&state).is_empty());
+        let error = zaplaud_core::Error::Api {
+            status: 500,
+            retry_after: None,
+            code: None,
+            attachments_expired: false,
+            detail: "Não consegui gravar".into(),
+        };
+        assert_eq!(zdr_error(&error), "Não consegui gravar");
+        assert_eq!(
+            zdr_error(&zaplaud_core::Error::LoginRefused),
+            strings::SETTINGS_COMMANDCODE_ZDR_ERROR
+        );
+    }
     #[test]
     fn settings_refresh_failures_do_not_discard_other_sections() {
         let mut state = State::default();

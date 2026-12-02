@@ -2,6 +2,7 @@
     <string name="prediction_title">Sugestões</string>
     <string name="prediction_chip">Sugestão: %1$s</string>
     <string name="cast_new">Novo</string>
+    <string name="new_commandcode">Novo Command Code</string>
     <string name="advisor_name">%1$s · advisor</string>
     <string name="settings_roles">Modelos dos papéis (global)</string>
     <string name="role_main">Default (agente principal)</string>
@@ -126,6 +127,7 @@
     <string name="permission_deny">Recusar</string>
     <string name="permission_terminal">Terminal</string>
     <string name="stop_agent">Parar agente</string>
+    <string name="stop_after_step">Parar depois da etapa atual</string>
     <string name="stop_pending">Controle na fila; aguardando confirmação.</string>
     <string name="stop_ack">Controle confirmado pela sessão. O efeito não é garantido.</string>
     <string name="stop_failed">A entrega do controle falhou.</string>
@@ -213,6 +215,7 @@
     <string name="thinking_max">Máximo</string>
     <string name="shake">Shake (liberar contexto)</string>
     <string name="shake_short">Shake</string>
+    <string name="compact">Compactar conversa (/compact)</string>
     <string name="shake_confirm">Fazer shake e liberar o contexto desta sessão?</string>
     <string name="session_new">Nova sessão</string>
     <string name="session_new_confirm">Começar uma nova sessão com este contato? A conversa e o rascunho anteriores ficam separados. Se um pedido anterior não foi confirmado, confira o estado antes de repetir.</string>
@@ -371,6 +374,10 @@
     <string name="tasks_state_in_progress">Em andamento</string>
     <string name="tasks_state_completed">Concluída</string>
     <string name="tasks_state_abandoned">Abandonada</string>
+    <string name="settings_commandcode">Command Code</string>
+    <string name="settings_commandcode_zdr">Retenção zero no Command Code (ZDR)</string>
+    <string name="settings_commandcode_zdr_hint">Pede à Command Code que não guarde as conversas dos agentes que o Habblaud abrir. Modelos grátis não funcionam com ela.</string>
+    <string name="settings_commandcode_zdr_error">Não foi possível gravar a retenção zero.</string>
     <string name="settings_model_shortcuts">Atalhos de modelo</string>
     <string name="model_shortcut_n">Atalho %1$d</string>
     <string name="model_shortcut_empty">Vazio</string>

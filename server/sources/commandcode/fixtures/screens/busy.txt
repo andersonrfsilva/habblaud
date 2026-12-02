@@ -1,0 +1,45 @@
+
+
+   ███████ ███████ ███████████ ███████████ ███████ ████████    ████
+   ███ ███ ██  ███ ███ ███ ███ ███ ███ ███ ███ ███ ███  ███ ███████
+   ███     ██  ███ ███ ███ ███ ███ ███ ███ ███████ ███  ███ ███ ███
+   ███ ███ ██  ███ ███ ███ ███ ███ ███ ███ ███████ ███  ███ ███ ███
+   ███████ ███████ ███ ███ ███ ███ ███ ███ ███ ███ ███  ███ ███████
+
+
+# Command Code v1.93.6
+# models: glyph-cluster (free) · taste-1
+# /tmp/cc-spike
+
+◼ Ran 1 session start hook
+
+❯ Crie o arquivo a.txt com o texto "ola", depois leia a.txt, rode o comando ls e responda ok.
+
+✻ Thought for 1 second [ctrl+o to expand]
+
+ WRITE  [a.txt]
+ └  Created a.txt (1 line)
+
+     1 │ ola
+
+ READ  [a.txt] 1 line
+
+ SHELL  [ls]
+ │ a-seed.txt
+ │ a.txt
+ └  ... +4 lines [ctrl+o to expand]
+
+⠶ ok
+
+❯ Crie o arquivo b.txt com o texto "x".
+
+ ○ Supercalifragilisting…  esc to interrupt • 2s • ↓ 0
+  ⎿  Tip: Drive this session from Telegram or Discord with /rc
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Ask your question...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · taste on
+
+
+
+
