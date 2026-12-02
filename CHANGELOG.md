@@ -31,7 +31,7 @@ do meio (0.**3**.0).
 ### Adicionado
 
 - **Seletor de modelo (web, Zaplaud Android, iPad e desktop):** com preços informados, dá para ordenar a lista por
-  «Provedor» (como antes) ou por «Preço» (lista única, do mais barato ao mais caro; sem preço no fim). A escolha fica
+  «Provedor» (como antes) ou por «Preço» (lista única, da menor para a maior soma entrada + saída; sem preço no fim). A escolha fica
   salva.
 - **Seletor de modelo (web, Android, iPad e desktop):** cada modelo das sessões do omp e do Command Code mostra o
   preço em US$ por 1M tokens (entrada / saída), ou «grátis», com uma dica acima da lista. O omp usa o `cost` do seu

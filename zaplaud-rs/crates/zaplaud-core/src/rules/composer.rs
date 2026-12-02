@@ -275,7 +275,7 @@ pub fn model_price_suffix(price: Option<&crate::model::ModelPrice>, free: &str) 
     }
 }
 
-/// Ordem "Preço" do seletor: entrada crescente, depois saída, depois id; sem preço vão para o fim na ordem
+/// Ordem "Preço" do seletor: entrada + saída crescente, depois entrada, depois id; sem preço vão para o fim na ordem
 /// original. `keep` (o modelo atual) entra se faltar na lista.
 pub fn models_by_price(
     models: &[String],
@@ -292,9 +292,9 @@ pub fn models_by_price(
         ids.into_iter().partition(|id| prices.contains_key(id));
     priced.sort_by(|a, b| {
         let (x, y) = (&prices[a], &prices[b]);
-        x.input
-            .total_cmp(&y.input)
-            .then(x.output.total_cmp(&y.output))
+        (x.input + x.output)
+            .total_cmp(&(y.input + y.output))
+            .then(x.input.total_cmp(&y.input))
             .then_with(|| a.cmp(b))
     });
     priced.extend(unpriced);
@@ -313,6 +313,7 @@ fn models_by_price_orders_by_input_output_id_free_first_unpriced_last_and_keeps_
         ("c/z", p(1.0, 1.0)),
         ("c/y", p(1.0, 1.0)),
         ("x/gratis", p(0.0, 0.0)),
+        ("e/saida-cara", p(0.05, 2.0)),
     ]
     .into_iter()
     .map(|(id, price)| (id.to_owned(), price))
@@ -326,6 +327,7 @@ fn models_by_price_orders_by_input_output_id_free_first_unpriced_last_and_keeps_
         "a/barato",
         "x/gratis",
         "b/barato-saida",
+        "e/saida-cara",
         "c/y",
     ]);
     assert_eq!(
@@ -336,6 +338,7 @@ fn models_by_price_orders_by_input_output_id_free_first_unpriced_last_and_keeps_
             "a/barato",
             "c/y",
             "c/z",
+            "e/saida-cara",
             "a/caro",
             "s/sem2",
             "s/sem1"

@@ -103,13 +103,13 @@ fun modelPriceSuffix(price: ModelPrice?, free: String): String = when {
 }
 
 /**
- * Ordem "Preço" do seletor: entrada crescente, depois saída, depois id; sem preço vão para o fim na ordem original.
+ * Ordem "Preço" do seletor: entrada + saída crescente, depois entrada, depois id; sem preço vão para o fim na ordem original.
  * `keep` (o modelo atual) entra se faltar na lista.
  */
 fun modelsByPrice(models: List<String>, prices: Map<String, ModelPrice>, keep: String? = null): List<String> {
     val ids = (models + listOfNotNull(keep)).distinct()
     val (priced, unpriced) = ids.partition { it in prices }
-    return priced.sortedWith(compareBy<String>({ prices.getValue(it).input }, { prices.getValue(it).output }, { it })) + unpriced
+    return priced.sortedWith(compareBy<String>({ prices.getValue(it).input + prices.getValue(it).output }, { prices.getValue(it).input }, { it })) + unpriced
 }
 
 /** "Provedor · modelo" para um id `provedor/modelo`; sem provedor, só o modelo. */

@@ -20,11 +20,13 @@ describe('sortModelsByPrice', () => {
     'c/z': { input: 1, output: 1 },
     'c/y': { input: 1, output: 1 },
     'x/gratis': { input: 0, output: 0 },
+    // Entrada mais barata que a de a/barato, mas soma 2.05: vai depois de c/y e c/z (soma 2).
+    'e/saida-cara': { input: 0.05, output: 2 },
   };
 
-  it('ordena por entrada, depois saída, depois id; grátis primeiro; sem preço no fim na ordem original', () => {
-    const models = ['s/sem2', 'a/caro', 'c/z', 's/sem1', 'a/barato', 'x/gratis', 'b/barato-saida', 'c/y'];
-    expect(sortModelsByPrice(models, prices)).toEqual(['x/gratis', 'b/barato-saida', 'a/barato', 'c/y', 'c/z', 'a/caro', 's/sem2', 's/sem1']);
+  it('ordena pela soma entrada + saída, depois entrada, depois id; grátis primeiro; sem preço no fim na ordem original', () => {
+    const models = ['s/sem2', 'a/caro', 'c/z', 's/sem1', 'a/barato', 'e/saida-cara', 'x/gratis', 'b/barato-saida', 'c/y'];
+    expect(sortModelsByPrice(models, prices)).toEqual(['x/gratis', 'b/barato-saida', 'a/barato', 'c/y', 'c/z', 'e/saida-cara', 'a/caro', 's/sem2', 's/sem1']);
   });
 
   it('mantém o modelo atual mesmo fora da lista', () => {

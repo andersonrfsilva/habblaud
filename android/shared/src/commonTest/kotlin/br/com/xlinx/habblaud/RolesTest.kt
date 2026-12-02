@@ -278,9 +278,10 @@ class RolesTest {
         val prices = mapOf(
             "a/caro" to ModelPrice(3.0, 15.0), "a/barato" to ModelPrice(0.1, 0.4), "b/barato-saida" to ModelPrice(0.1, 0.2),
             "c/z" to ModelPrice(1.0, 1.0), "c/y" to ModelPrice(1.0, 1.0), "x/gratis" to ModelPrice(0.0, 0.0),
+            "e/saida-cara" to ModelPrice(0.05, 2.0),
         )
-        val models = listOf("s/sem2", "a/caro", "c/z", "s/sem1", "a/barato", "x/gratis", "b/barato-saida", "c/y")
-        assertEquals(listOf("x/gratis", "b/barato-saida", "a/barato", "c/y", "c/z", "a/caro", "s/sem2", "s/sem1"), modelsByPrice(models, prices))
+        val models = listOf("s/sem2", "a/caro", "c/z", "s/sem1", "a/barato", "e/saida-cara", "x/gratis", "b/barato-saida", "c/y")
+        assertEquals(listOf("x/gratis", "b/barato-saida", "a/barato", "c/y", "c/z", "e/saida-cara", "a/caro", "s/sem2", "s/sem1"), modelsByPrice(models, prices))
         assertEquals(listOf("a/barato", "a/caro"), modelsByPrice(listOf("a/caro"), prices, keep = "a/barato"))
         assertEquals(listOf("a/caro", "q/atual"), modelsByPrice(listOf("a/caro"), prices, keep = "q/atual"))
         assertEquals(listOf("a/caro", "q/atual"), modelsByPrice(listOf("a/caro", "q/atual"), prices, keep = "q/atual"))
