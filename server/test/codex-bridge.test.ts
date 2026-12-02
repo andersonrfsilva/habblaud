@@ -111,6 +111,20 @@ describe('rodada do elenco', () => {
     expect(missing).toMatchObject({ results: [{ id: 'ok', ok: false, error: 'Command Code não encontrado no host' }, ...jobs.slice(1).map(({ id }) => ({ id, ok: false }))] });
     expect(run).not.toHaveBeenCalled();
   });
+  it('não passa --trust quando a pasta do Command Code passa por link simbólico', async () => {
+    const link = join(tmp.dir, 'atalho');
+    symlinkSync('/', link);
+    const job = { id: 'ok', op: 'start', runtime: 'commandcode', cast: 'novo-abcdef12', folder: link, zdr: false, trust: true };
+    const post: Post = async (path) => ({ status: 200, json: path.endsWith('/poll') ? { jobs: [job] } : {} });
+    const calls: string[][] = [];
+    await castRound(post, async (_file, args) => {
+      calls.push(args);
+      if (args[0] === 'has-session') throw Object.assign(new Error('not found'), { code: 1 });
+    }, () => {}, { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode: '/bin/command-code' });
+    const args = calls.find((call) => call[0] === 'new-session')!;
+    expect(args).not.toContain('--trust');
+    expect(args.slice(-2)).toEqual(['/bin/command-code', '--']);
+  });
   it.each([undefined, 'relative/moli-chrome', '/abs/moli-chrome'])('passa apenas caminhos absolutos do navegador (%s)', async (value) => {
     vi.stubEnv('PUPPETEER_EXECUTABLE_PATH', value);
     vi.stubEnv('MOLI_BIN', '/abs/moli');

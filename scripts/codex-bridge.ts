@@ -456,7 +456,8 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
           // --trust só com `trust` do servidor (pasta dentro de HABBLAUD_CAST_FOLDER): no tmux ninguém responde "Do you
           // trust the files in this folder?" e, sem resposta, o cmd não abre a sessão.
           args.push('-e', `HABBLAUD_PORT=${opts.port}`, '-e', job.zdr === true ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', opts.commandcode!);
-          if (job.trust === true) args.push('--trust');
+          // O servidor só confere o caminho escrito; aqui no host, um link simbólico no caminho tira o --trust.
+          if (job.trust === true && realpathSync(folder) === resolve(folder)) args.push('--trust');
           if (typeof job.resume === 'string') args.push('--session', job.resume);
           if (typeof job.prompt === 'string' && job.prompt) args.push(job.prompt);
           // Com um único argumento de comando, o tmux passa pelo shell.
