@@ -275,6 +275,86 @@ pub fn model_price_suffix(price: Option<&crate::model::ModelPrice>, free: &str) 
     }
 }
 
+/// Ordem "Preço" do seletor: entrada crescente, depois saída, depois id; sem preço vão para o fim na ordem
+/// original. `keep` (o modelo atual) entra se faltar na lista.
+pub fn models_by_price(
+    models: &[String],
+    prices: &std::collections::BTreeMap<String, crate::model::ModelPrice>,
+    keep: Option<&str>,
+) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::with_capacity(models.len() + 1);
+    for id in models.iter().map(String::as_str).chain(keep) {
+        if !ids.iter().any(|seen| seen == id) {
+            ids.push(id.to_owned());
+        }
+    }
+    let (mut priced, unpriced): (Vec<String>, Vec<String>) =
+        ids.into_iter().partition(|id| prices.contains_key(id));
+    priced.sort_by(|a, b| {
+        let (x, y) = (&prices[a], &prices[b]);
+        x.input
+            .total_cmp(&y.input)
+            .then(x.output.total_cmp(&y.output))
+            .then_with(|| a.cmp(b))
+    });
+    priced.extend(unpriced);
+    priced
+}
+
+#[cfg(test)]
+#[test]
+fn models_by_price_orders_by_input_output_id_free_first_unpriced_last_and_keeps_current() {
+    use crate::model::ModelPrice;
+    let p = |input, output| ModelPrice { input, output };
+    let prices = [
+        ("a/caro", p(3.0, 15.0)),
+        ("a/barato", p(0.1, 0.4)),
+        ("b/barato-saida", p(0.1, 0.2)),
+        ("c/z", p(1.0, 1.0)),
+        ("c/y", p(1.0, 1.0)),
+        ("x/gratis", p(0.0, 0.0)),
+    ]
+    .into_iter()
+    .map(|(id, price)| (id.to_owned(), price))
+    .collect();
+    let v = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let models = v(&[
+        "s/sem2",
+        "a/caro",
+        "c/z",
+        "s/sem1",
+        "a/barato",
+        "x/gratis",
+        "b/barato-saida",
+        "c/y",
+    ]);
+    assert_eq!(
+        models_by_price(&models, &prices, None),
+        v(&[
+            "x/gratis",
+            "b/barato-saida",
+            "a/barato",
+            "c/y",
+            "c/z",
+            "a/caro",
+            "s/sem2",
+            "s/sem1"
+        ])
+    );
+    assert_eq!(
+        models_by_price(&v(&["a/caro"]), &prices, Some("a/barato")),
+        v(&["a/barato", "a/caro"])
+    );
+    assert_eq!(
+        models_by_price(&v(&["a/caro"]), &prices, Some("q/atual")),
+        v(&["a/caro", "q/atual"])
+    );
+    assert_eq!(
+        models_by_price(&v(&["a/caro", "q/atual"]), &prices, Some("q/atual")),
+        v(&["a/caro", "q/atual"])
+    );
+}
+
 #[cfg(test)]
 #[test]
 fn model_price_suffix_formats_usd_per_million() {

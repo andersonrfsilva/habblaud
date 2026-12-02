@@ -55,6 +55,11 @@ export global ConversationViewState {
     in property <string> models-no-results;
     // Vazio = sem preços dos modelos.
     in property <string> model-price-hint;
+    // Ordem do seletor (só com preços): por provedor ou por preço; a escolha fica no LocalStateStore.
+    in-out property <bool> model-order-price;
+    in property <string> model-order-provider;
+    in property <string> model-order-price-label;
+    callback model-order-changed(bool);
     in property <string> models-less;
     // Provedor cujo "Ver mais" está aberto; um por vez.
     in-out property <string> model-more-group;
@@ -818,6 +823,17 @@ export component ConversationMenu inherits Rectangle {
                     text <=> ConversationViewState.model-query;
                     outlined: true;
                     edited(value) => { ConversationViewState.model-query-changed(value); }
+                }
+            }
+            if ConversationViewState.model-price-hint != "": HorizontalLayout {
+                padding-left: 12px; padding-right: 12px; spacing: 8px;
+                MenuAction {
+                    label: (ConversationViewState.model-order-price ? "○  " : "◉  ") + ConversationViewState.model-order-provider;
+                    clicked => { ConversationViewState.model-order-price = false; ConversationViewState.model-order-changed(false); }
+                }
+                MenuAction {
+                    label: (ConversationViewState.model-order-price ? "◉  " : "○  ") + ConversationViewState.model-order-price-label;
+                    clicked => { ConversationViewState.model-order-price = true; ConversationViewState.model-order-changed(true); }
                 }
             }
             if ConversationViewState.model-price-hint != "": Text {

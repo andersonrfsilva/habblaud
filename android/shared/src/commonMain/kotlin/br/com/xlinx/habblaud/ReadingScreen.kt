@@ -183,6 +183,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     val scope = rememberCoroutineScope()
     val modelShortcuts by store.modelShortcuts.collectAsState(initial = emptyList())
     val summarizeReplies by store.summarize.collectAsState(initial = false)
+    val modelOrderByPrice by store.modelOrderByPrice.collectAsState(initial = false)
     val controllers = linkedMapOf<String, ReadingController>()
     val states = linkedMapOf<String, ReadingState>()
     val owner = LocalLifecycleOwner.current
@@ -446,9 +447,18 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 }
                 val prices = selected.modelPrices
                 val free = stringResource(Res.string.price_free)
-                if (prices.isNotEmpty()) Text(stringResource(Res.string.price_per_million_hint), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+                if (prices.isNotEmpty()) {
+                    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(modifier = Modifier.testTag("model-order:provider"), selected = !modelOrderByPrice, onClick = { scope.launch { store.setModelOrderByPrice(false) } }, label = { Text(stringResource(Res.string.models_order_provider)) })
+                        FilterChip(modifier = Modifier.testTag("model-order:price"), selected = modelOrderByPrice, onClick = { scope.launch { store.setModelOrderByPrice(true) } }, label = { Text(stringResource(Res.string.models_order_price)) })
+                    }
+                    Text(stringResource(Res.string.price_per_million_hint), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+                }
                 if (groups.isEmpty()) Text(stringResource(Res.string.models_no_results), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
-                groups.forEach { (provider, latest, older) ->
+                // Preço: lista única sem cabeçalhos, o mesmo recorte (busca e variantes ocultas) da ordem por provedor.
+                if (modelOrderByPrice && prices.isNotEmpty()) modelsByPrice(groups.flatMap { it.latest + it.older }, prices, currentModel).forEach { model ->
+                    Choice(modelLabel(model) + modelPriceSuffix(prices[model], free), model == currentModel, enabled = canChangeModel) { chooseModel(model) }
+                } else groups.forEach { (provider, latest, older) ->
                     Text(providerLabel(provider), Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     latest.forEach { model -> Choice(modelOptionLabel(model) + modelPriceSuffix(prices[model], free), model == currentModel, enabled = canChangeModel) { chooseModel(model) } }
                     if (older.isNotEmpty()) {

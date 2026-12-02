@@ -58,6 +58,7 @@ private object StateDisk {
     val settings = NSUserDefaults.standardUserDefaults
     val theme = MutableStateFlow(settings.stringForKey("theme") ?: "system")
     val summarize = MutableStateFlow(settings.boolForKey("summarize_replies"))
+    val modelOrderByPrice = MutableStateFlow(settings.boolForKey("model_order_price"))
     val modelShortcuts = MutableStateFlow(MODEL_SHORTCUT_SLOTS.map { settings.stringForKey("model_shortcut_$it") })
     fun read(): MutableMap<String, JsonElement> = privateRead("$privateDirectory/local_state.json")?.let { wireJson.parseToJsonElement(it).jsonObject.toMutableMap() } ?: mutableMapOf()
     fun save(data: Map<String, JsonElement>) = protectedWrite("$privateDirectory/local_state.json", JsonObject(data).toString())
@@ -204,6 +205,8 @@ actual class LocalStateStore actual constructor() : MessageStore {
     actual suspend fun setTheme(theme: String) { if (theme in THEMES) { StateDisk.settings.setObject(theme, "theme"); StateDisk.theme.value = theme } }
     actual val summarize: Flow<Boolean> = StateDisk.summarize
     actual suspend fun setSummarize(on: Boolean) { StateDisk.settings.setBool(on, "summarize_replies"); StateDisk.summarize.value = on }
+    actual val modelOrderByPrice: Flow<Boolean> = StateDisk.modelOrderByPrice
+    actual suspend fun setModelOrderByPrice(on: Boolean) { StateDisk.settings.setBool(on, "model_order_price"); StateDisk.modelOrderByPrice.value = on }
     actual val notificationRules: Flow<NotificationRules> get() = iosNotificationRules
     actual suspend fun notifyEvents(): Pair<Boolean, Boolean> = iosNotificationRules.value.let { it.permission to it.done }
     actual suspend fun setNotifyEvents(permission: Boolean, done: Boolean) {

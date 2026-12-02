@@ -313,6 +313,9 @@ actual class LocalStateStore(private val context: Context) : MessageStore {
     /** Respostas do agente aparecem resumidas (papel tiny do omp, no servidor); desligado por padrão. */
     actual val summarize: Flow<Boolean> = context.appSettings.data.map { it[summarizeKey] == true }
     actual suspend fun setSummarize(on: Boolean) { context.appSettings.edit { it[summarizeKey] = on } }
+    private val modelOrderKey = booleanPreferencesKey("model_order_price")
+    actual val modelOrderByPrice: Flow<Boolean> = context.appSettings.data.map { it[modelOrderKey] == true }
+    actual suspend fun setModelOrderByPrice(on: Boolean) { context.appSettings.edit { it[modelOrderKey] = on } }
 
     private val notifyPermissionKey = booleanPreferencesKey("notify_permission")
     private val notifyDoneKey = booleanPreferencesKey("notify_done")

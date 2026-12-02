@@ -18,6 +18,8 @@
     <string name="price_free">grátis</string>
     <string name="price_per_million_hint">Preço por 1M tokens: entrada / saída</string>
     <string name="models_more">Ver mais</string>
+    <string name="models_order_provider">Provedor</string>
+    <string name="models_order_price">Preço</string>
     <string name="models_less">Ver menos</string>
     <string name="role_no_models">Nenhum agente omp aberto anunciou modelos agora.</string>
     <string name="roles_saving">Gravando no computador…</string>
