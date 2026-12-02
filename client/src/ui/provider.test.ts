@@ -11,6 +11,7 @@ import {
   isCodex,
   isOmp,
   looksLikeCodexId,
+  looksLikeCommandCodeId,
   looksLikeOmpId,
   providerOf,
   PROVIDER_NAME,
@@ -37,6 +38,20 @@ describe('ferramenta (Claude Code ou Codex)', () => {
     } finally {
       setNeutralBrand(false);
     }
+  });
+  it('identifica o Command Code fora do snapshot e não oferece ações de escrita', () => {
+    expect(PROVIDER_NAME.commandcode).toBe('Command Code');
+    expect(looksLikeCommandCodeId('demo:.commandcode~2')).toBe(true);
+    expect(looksLikeCommandCodeId('.commandcode-extra')).toBe(true);
+    expect(looksLikeCommandCodeId('mycommandcode')).toBe(false);
+    expect(accountProvider(undefined, '.commandcode')).toBe('commandcode');
+    expect(accountProvider({}, '.commandcode')).toBe('claude');
+    expect(fallbackShort('.commandcode')).toBe('Q');
+    expect(fallbackShort('.commandcode-trabalho')).toBe('T');
+    expect(showsProviderTag('commandcode', 'Conta Q')).toBe(true);
+    expect(showsProviderTag('commandcode', 'Command Code')).toBe(false);
+    expect(runtimeAllowsMessages('commandcode')).toBe(false);
+    expect(runtimeAllowsControl('commandcode')).toBe(false);
   });
   it('provider ausente = Claude Code', () => {
     expect(providerOf(undefined)).toBe('claude');

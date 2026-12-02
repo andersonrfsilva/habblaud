@@ -97,6 +97,18 @@ describe('MessageRegistry: presença', () => {
     expect(c2.snapshot.agents.find((a) => a.id === MAIN)?.canMessage).toBeUndefined();
   });
 
+  it('uma rodada do plugin não torna uma sessão Command Code alcançável', () => {
+    const { office, registry } = setup();
+    const session = '7e254e8f-d04e-2405-4252-ec5722147de3';
+    const id = `commandcode:${session}`;
+    office.addMain({ id, provider: 'commandcode', account: '.commandcode', sessionId: session, cwd: '/p/cmd',
+      role: 'Agente principal', startedAt: 0, status: 'idle' });
+    expect(registry.inbox({ session })).toEqual([]);
+    expect(registry.reachable()).not.toContain(id);
+    expect(registry.canMessage(id)).toBe(false);
+    expect(snapAgent(office, id)?.canMessage).toBeUndefined();
+  });
+
   it('sessão desconhecida, de outra conta, de quem saiu ou corpo inválido: nenhuma presença', () => {
     const { office, registry } = setup();
     expect(registry.inbox({ session: 'nao-existe' })).toEqual([]);

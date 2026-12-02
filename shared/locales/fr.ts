@@ -39,6 +39,8 @@ export const FR: Readonly<Record<string, string>> = {
   "Persona excede 20000 caracteres": "La personnalité dépasse 20000 caractères",
   "Pedido Telegram inválido": "Requête Telegram invalide",
   "Agente do ZeroClaw": "Agent ZeroClaw",
+  "Agente do Command Code": "Agent Command Code",
+  "CMD": "CMD",
   "Esta sessão não recebe mensagens daqui": "Cette session ne reçoit pas de messages depuis cette interface",
   "Para responder, use o ZeroClaw": "Pour répondre, utilisez ZeroClaw",
   "Esta sessão ZeroClaw está indisponível: confira a conexão no servidor": "Cette session ZeroClaw est indisponible : vérifiez la connexion du serveur",
@@ -1747,6 +1749,10 @@ export const FR: Readonly<Record<string, string>> = {
   "   omp: {0}.": "   omp : {0}.",
   "nenhuma pasta do omp com sessions/ encontrada (defina HABBLAUD_OMP_DIRS)": "aucun dossier d'omp avec sessions/ trouvé (définissez HABBLAUD_OMP_DIRS)",
   "desligado (HABBLAUD_OMP=0)": "désactivé (HABBLAUD_OMP=0)",
+  "   Command Code: {0} conta(s), {1} sessão(ões) aberta(s).": "   Command Code : {0} compte(s), {1} session(s) ouverte(s).",
+  "   Command Code: {0}.": "   Command Code : {0}.",
+  "nenhuma pasta do Command Code com projects/ encontrada (defina HABBLAUD_COMMANDCODE_DIRS)": "aucun dossier Command Code avec projects/ trouvé (définissez HABBLAUD_COMMANDCODE_DIRS)",
+  "desligado (HABBLAUD_COMMANDCODE=0)": "désactivé (HABBLAUD_COMMANDCODE=0)",
   "Falha no relógio do escritório: {0}": "Échec de l'horloge du bureau : {0}",
   "Falha ao montar o snapshot do escritório: {0}. Sigo com o anterior e tento de novo.": "Échec de la construction de l'instantané du bureau : {0}. Je garde le précédent et je réessaie.",
   "Falha ao enviar o ping do stream: {0}": "Échec de l'envoi du ping du flux : {0}",
@@ -1881,6 +1887,8 @@ export const FR: Readonly<Record<string, string>> = {
 
   // server/sources/omp/source.ts
   "Agente principal (omp)": "Agent principal (omp)",
+  "Agente principal (Command Code)": "Agent principal (Command Code)",
+  "Command Code: não foi possível ler a sessão {0} ({1}).": "Command Code : impossible de lire la session {0} ({1}).",
   "Subagente (omp)": "Sous-agent (omp)",
   "omp: falha no ciclo de leitura: {0}": "omp : échec du cycle de lecture : {0}",
   "omp: sessão {0}: {1}": "omp : session {0} : {1}",

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentInfo, RecentSession } from '../../../shared/types';
 import { agentSession, FAVORITES_KEY, PINS_KEY, FavoritesStore, MAX_FAVORITES, parseFavorites, pinnedFirst, sessionKey, splitFavorites, toggleFavorite, type StorageLike } from './favorites';
+import { parseRecentSessions } from './recent-sessions';
 
 function session(p: Partial<RecentSession> & Pick<RecentSession, 'sessionId' | 'lastAt'>): RecentSession {
   return { account: '.claude', projectDir: '-p', size: 1_000, open: false, ...p };
@@ -57,6 +58,12 @@ describe('favoritas', () => {
     expect(toggleFavorite(loaded, zero)).toEqual([omp]);
   });
 
+  it('mantém a identidade Command Code ao ler sessões recentes e favoritas', () => {
+    const cmd = session({ provider: 'commandcode', account: '.commandcode', sessionId: '7e254e8f-d04e-2405-4252-ec5722147de3', lastAt: 1 });
+    expect(parseRecentSessions({ sessions: [cmd] })).toEqual([cmd]);
+    expect(parseFavorites([cmd])).toEqual([cmd]);
+  });
+
   it('toggleFavorite adiciona, remove e respeita MAX_FAVORITES', () => {
     const s = session({ sessionId: 'a', lastAt: 1, open: true, agentId: 'ag' });
     const added = toggleFavorite([], s);
@@ -97,6 +104,7 @@ describe('agentSession (estrela da gaveta)', () => {
     expect(agentSession(agent({ provider: 'codex', account: '.codex' }), room, false)?.provider).toBe('codex');
     expect(agentSession(agent({ provider: 'omp' }), room, false)?.provider).toBe('omp');
     expect(agentSession(agent({ provider: 'zeroclaw' }), room, false)?.provider).toBe('zeroclaw');
+    expect(agentSession(agent({ provider: 'commandcode' }), room, false)?.provider).toBe('commandcode');
     expect(agentSession(agent({ provider: 'claude' }), room, false)?.provider).toBeUndefined();
     const bare = agentSession(agent({ title: undefined, lastEventAt: 0 }), undefined, false)!;
     expect(bare).toMatchObject({ projectDir: '', lastAt: 100 });

@@ -510,7 +510,8 @@ export class MessageRegistry {
     // O plugin do Claude Code e a extensão do omp usam esta rota (cada sessão tem o próprio id); agentes do Codex nunca recebem por aqui.
     const agent = this.opts.office
       .list()
-      .find((a) => a.kind === 'main' && a.provider !== 'codex' && a.provider !== 'zeroclaw' && a.sessionId === session && (!account || a.account === account) && present(a));
+      .find((a) => a.kind === 'main' && (a.provider === undefined || a.provider === 'claude' || a.provider === 'omp') &&
+        a.sessionId === session && (!account || a.account === account) && present(a));
     if (!agent) return [];
 
     const now = this.now();

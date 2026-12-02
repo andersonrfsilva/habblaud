@@ -39,6 +39,8 @@ export const EN: Readonly<Record<string, string>> = {
   "Persona excede 20000 caracteres": "Persona exceeds 20000 characters",
   "Pedido Telegram inválido": "Invalid Telegram request",
   "Agente do ZeroClaw": "ZeroClaw agent",
+  "Agente do Command Code": "Command Code agent",
+  "CMD": "CMD",
   "Esta sessão não recebe mensagens daqui": "This session cannot receive messages from here",
   "Para responder, use o ZeroClaw": "To reply, use ZeroClaw",
   "Esta sessão ZeroClaw está indisponível: confira a conexão no servidor": "This ZeroClaw session is unavailable: check the server connection",
@@ -1838,6 +1840,10 @@ export const EN: Readonly<Record<string, string>> = {
   "   omp: {0}.": "   omp: {0}.",
   "nenhuma pasta do omp com sessions/ encontrada (defina HABBLAUD_OMP_DIRS)": "no omp folder with sessions/ found (set HABBLAUD_OMP_DIRS)",
   "desligado (HABBLAUD_OMP=0)": "turned off (HABBLAUD_OMP=0)",
+  "   Command Code: {0} conta(s), {1} sessão(ões) aberta(s).": "   Command Code: {0} account(s), {1} open session(s).",
+  "   Command Code: {0}.": "   Command Code: {0}.",
+  "nenhuma pasta do Command Code com projects/ encontrada (defina HABBLAUD_COMMANDCODE_DIRS)": "no Command Code folder with projects/ found (set HABBLAUD_COMMANDCODE_DIRS)",
+  "desligado (HABBLAUD_COMMANDCODE=0)": "off (HABBLAUD_COMMANDCODE=0)",
   "desligado": "off",
   "desligado por HABBLAUD_PTY={0}": "off via HABBLAUD_PTY={0}",
   "desligado (ligue com HABBLAUD_PTY=1)": "off (turn it on with HABBLAUD_PTY=1)",
@@ -2029,6 +2035,8 @@ export const EN: Readonly<Record<string, string>> = {
 
   // server/sources/omp/source.ts
   "Agente principal (omp)": "Main agent (omp)",
+  "Agente principal (Command Code)": "Main agent (Command Code)",
+  "Command Code: não foi possível ler a sessão {0} ({1}).": "Command Code: could not read session {0} ({1}).",
   "Subagente (omp)": "Subagent (omp)",
   "omp: falha no ciclo de leitura: {0}": "omp: read cycle failed: {0}",
   "omp: sessão {0}: {1}": "omp: session {0}: {1}",

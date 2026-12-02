@@ -84,6 +84,14 @@ describe('modo sem marca', () => {
     expect(tr('Comandos do omp')).toBe('Comandos do omp');
   });
 
+  it('preserva Command Code no modo normal e oculta a marca no modo neutro', () => {
+    expect(unbrand('Command Code')).toBe('Command Code');
+    expect(unbrand('Agente principal (Command Code)')).toBe('Agente principal (Command Code)');
+    setNeutralBrand(true);
+    expect(unbrand('Command Code')).toBe('Agente');
+    expect(unbrand('Agente principal (Command Code)')).toBe('Agente principal');
+  });
+
   it('troca a ferramenta por "agente" sem estragar comando, caminho, id nem lacuna', () => {
     setNeutralBrand(true);
     expect(tr('Comandos do omp')).toBe('Comandos do agente');

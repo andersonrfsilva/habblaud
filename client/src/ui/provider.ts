@@ -98,10 +98,16 @@ export function looksLikeOmpId(id: string): boolean {
   return /(?:^|[:/\\])\.?omp(?:[-_.~]|$)/i.test(id);
 }
 
+/** Id da pasta padrão ou variante do Command Code para contas fora do snapshot. */
+export function looksLikeCommandCodeId(id: string): boolean {
+  return /(?:^|[:/\\])\.?commandcode(?:[-_.~]|$)/i.test(id);
+}
+
 /** Ferramenta da conta: a do snapshot; sem ela, a dica de quem chamou ou o jeito do id. */
 export function accountProvider(account: Pick<AccountInfo, 'provider'> | undefined, fallbackId = '', hint?: Provider): Provider {
   if (account) return providerOf(account);
   if (hint) return hint;
+  if (looksLikeCommandCodeId(fallbackId)) return 'commandcode';
   return looksLikeCodexId(fallbackId) ? 'codex' : looksLikeOmpId(fallbackId) ? 'omp' : 'claude';
 }
 
@@ -109,15 +115,16 @@ export function accountProvider(account: Pick<AccountInfo, 'provider'> | undefin
  * Letra do chip de uma conta que não está no snapshot: a primeira letra depois do prefixo da pasta
  * (".claude-conta2" -> "C", ".codex-trabalho" -> "T"). A pasta padrão do Codex (".codex") vira "X", a do omp (".omp"),
  * "O"; a do Claude Code, "?" (como antes). Nunca devolve "." nem vazio.
+ * A pasta padrão do Command Code usa "Q", distinta das letras reservadas do Codex e do omp.
  */
 export function fallbackShort(id: string, provider: Provider = accountProvider(undefined, id)): string {
   const rest = id
     .replace(/^.*:/, '')
     .replace(/~\d+$/, '')
-    .replace(/^\.?(?:claude|codex|omp)(?=[-_.]|$)[-_.]?/i, '');
+    .replace(/^\.?(?:claude|codex|omp|commandcode)(?=[-_.]|$)[-_.]?/i, '');
   const letter = /[\p{L}\p{N}]/u.exec(rest)?.[0];
   if (letter) return letter.toUpperCase();
-  return provider === 'codex' ? 'X' : provider === 'omp' ? 'O' : '?';
+  return provider === 'codex' ? 'X' : provider === 'omp' ? 'O' : provider === 'commandcode' ? 'Q' : '?';
 }
 
 /** O selo de texto ao lado do nome da conta ("Codex", "omp"; não repete quando o nome já o diz; nunca no modo sem marca). */

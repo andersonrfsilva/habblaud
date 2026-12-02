@@ -39,6 +39,8 @@ export const ES: Readonly<Record<string, string>> = {
   "Persona excede 20000 caracteres": "La personalidad supera los 20000 caracteres",
   "Pedido Telegram inválido": "Solicitud de Telegram no válida",
   "Agente do ZeroClaw": "Agente de ZeroClaw",
+  "Agente do Command Code": "Agente de Command Code",
+  "CMD": "CMD",
   "Esta sessão não recebe mensagens daqui": "Esta sesión no recibe mensajes desde aquí",
   "Para responder, use o ZeroClaw": "Para responder, usa ZeroClaw",
   "Esta sessão ZeroClaw está indisponível: confira a conexão no servidor": "Esta sesión ZeroClaw no está disponible: comprueba la conexión del servidor",
@@ -1838,6 +1840,10 @@ export const ES: Readonly<Record<string, string>> = {
   "   omp: {0}.": "   omp: {0}.",
   "nenhuma pasta do omp com sessions/ encontrada (defina HABBLAUD_OMP_DIRS)": "no se encontró ninguna carpeta de omp con sessions/ (define HABBLAUD_OMP_DIRS)",
   "desligado (HABBLAUD_OMP=0)": "desactivado (HABBLAUD_OMP=0)",
+  "   Command Code: {0} conta(s), {1} sessão(ões) aberta(s).": "   Command Code: {0} cuenta(s), {1} sesión(es) abierta(s).",
+  "   Command Code: {0}.": "   Command Code: {0}.",
+  "nenhuma pasta do Command Code com projects/ encontrada (defina HABBLAUD_COMMANDCODE_DIRS)": "no se encontró ninguna carpeta de Command Code con projects/ (define HABBLAUD_COMMANDCODE_DIRS)",
+  "desligado (HABBLAUD_COMMANDCODE=0)": "desactivado (HABBLAUD_COMMANDCODE=0)",
   "desligado": "desactivado",
   "desligado por HABBLAUD_PTY={0}": "desactivado por HABBLAUD_PTY={0}",
   "desligado (ligue com HABBLAUD_PTY=1)": "desactivado (se activa con HABBLAUD_PTY=1)",
@@ -2029,6 +2035,8 @@ export const ES: Readonly<Record<string, string>> = {
 
   // server/sources/omp/source.ts
   "Agente principal (omp)": "Agente principal (omp)",
+  "Agente principal (Command Code)": "Agente principal (Command Code)",
+  "Command Code: não foi possível ler a sessão {0} ({1}).": "Command Code: no se pudo leer la sesión {0} ({1}).",
   "Subagente (omp)": "Subagente (omp)",
   "omp: falha no ciclo de leitura: {0}": "omp: error en el ciclo de lectura: {0}",
   "omp: sessão {0}: {1}": "omp: sesión {0}: {1}",
