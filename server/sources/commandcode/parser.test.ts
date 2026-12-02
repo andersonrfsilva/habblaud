@@ -39,6 +39,19 @@ it('ignora linhas quebradas, desconhecidas e incompletas sem perder o ramo', () 
   expect(state.current).toBe(before);
 });
 
+it('preserva a conversa quando um registro de metadados é pai da próxima mensagem', () => {
+  const [head, prompt, reply] = fixture('main-after-clear');
+  const state = createCommandCodeState(parseCommandCodeHead(head));
+  parseCommandCodeLine(state, prompt, ctx);
+  const parentId = JSON.parse(prompt).id;
+  parseCommandCodeLine(state, JSON.stringify({ type: 'model_change', id: 'abc00001', parentId, model: 'test/model' }), ctx);
+  parseCommandCodeLine(state, JSON.stringify({ type: 'compaction', id: 'abc00002', parentId: 'abc00001' }), ctx);
+  const response = { ...JSON.parse(reply), parentId: 'abc00002', model: undefined };
+  parseCommandCodeLine(state, JSON.stringify(response), ctx);
+  expect(state.current).toMatchObject({ title: JSON.parse(prompt).message.content[0].text, model: 'test/model' });
+  expect(state.current.turnAt).toBeUndefined();
+});
+
 it('volta ao pai do último registro em vez de somar o ramo abandonado', () => {
   const [head, ...lines] = fixture('main-headless-fork');
   const state = createCommandCodeState(parseCommandCodeHead(head));

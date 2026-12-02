@@ -107,6 +107,7 @@ interface Branch {
 export interface CommandCodeState {
   head?: CommandCodeHead;
   current: Branch;
+  latestId?: string;
   branches: Map<string, Branch>;
   tools: Map<string, string>;
 }
@@ -132,20 +133,27 @@ interface LineResult {
 export function parseCommandCodeLine(state: CommandCodeState, raw: string, ctx: ParseContext): LineResult {
   const row = decode(raw);
   const result: LineResult = { activities: [], changed: false };
-  if (row?.type === 'model_change') {
-    const model = stringOf(row.model);
-    if (!model) return result;
-    const parentId = stringOf(row.parentId);
-    const branch = parentId ? state.branches.get(parentId) ?? state.current : state.current;
-    state.current = { ...branch, model, effort: stringOf(row.effort) ?? branch.effort };
+  const msg = commandCodeMessage(row);
+  if (!msg) {
+    if (!row || typeof row.type !== 'string' || row.type === 'message' || row.type === 'session') return result;
     const id = stringOf(row.id);
-    if (id && ENTRY_ID.test(id)) state.branches.set(id, state.current);
-    result.changed = true;
+    const parentId = stringOf(row.parentId);
+    const linkedId = id && ENTRY_ID.test(id) && (row.parentId === null || (parentId && ENTRY_ID.test(parentId))) ? id : undefined;
+    if (linkedId && state.branches.has(linkedId)) return result;
+    const branch = linkedId ? (parentId ? state.branches.get(parentId) ?? EMPTY : EMPTY) : state.current;
+    const model = row.type === 'model_change' ? stringOf(row.model) : undefined;
+    if (!linkedId && !model) return result;
+    const next = model ? { ...branch, model, effort: stringOf(row.effort) ?? branch.effort } : branch;
+    const key = linkedId ?? state.latestId;
+    // Metadados sem efeitos ainda podem ser o pai da próxima mensagem.
+    if (key) state.branches.set(key, next);
+    state.latestId = key;
+    result.changed = state.current !== next;
+    state.current = next;
     return result;
   }
-  const msg = commandCodeMessage(row);
-  if (!msg || state.branches.has(msg.id)) return result;
-  const branch = msg.parentId ? state.branches.get(msg.parentId) ?? EMPTY : EMPTY;
+  if (state.branches.has(msg.id)) return result;
+  const branch = msg.parentId ? state.branches.get(msg.parentId) ?? EMPTY : state.latestId ? EMPTY : state.current;
   const at = msg.at ?? branch.lastAt ?? state.head?.startedAt ?? ctx.now;
   const next = { ...branch, lastAt: Math.max(branch.lastAt ?? at, at) };
   const push = (suffix: string, desc: ActivityDescription, tool?: string, error?: boolean) => {
@@ -218,6 +226,7 @@ export function parseCommandCodeLine(state: CommandCodeState, raw: string, ctx: 
     next.turnAt = undefined;
   }
   state.branches.set(msg.id, next);
+  state.latestId = msg.id;
   state.current = next;
   result.changed = true;
   result.status = next.turnAt === undefined ? 'idle' : 'working';
