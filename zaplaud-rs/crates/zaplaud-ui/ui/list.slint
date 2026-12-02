@@ -67,7 +67,8 @@ component SessionActions inherits Rectangle {
         TextButton { text: root.session.favorite ? Labels.unfavorite-session : Labels.favorite-session; horizontal-alignment: left; clicked => { row-menu.close(); ListState.toggle-favorite(root.session.key); } }
         if ListState.can-dismiss(root.session.key, ListState.dismissible-keys): TextButton {
             text: CastState.dismiss-label; horizontal-alignment: left; enabled: CastState.enabled;
-            clicked => { row-menu.close(); ListState.dismiss(root.session.key); }
+            // Chamar antes de fechar: fechar o menu desfaz este `if` e `root.session.key` passa a ler "".
+            clicked => { ListState.dismiss(root.session.key); row-menu.close(); }
         }
     }
 }
