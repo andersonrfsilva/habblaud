@@ -1,10 +1,12 @@
 import { describeTool, SPECIAL, type ActivityDescription } from '../../../shared/activity';
 import type { Activity, AgentStats } from '../../../shared/types';
 import { oneLine } from '../terminal';
+import { COMMANDCODE_SESSION_ID } from '../../../shared/commandcode-events';
+
+export { COMMANDCODE_SESSION_ID };
 
 type RecordValue = Record<string, unknown>;
 const ENTRY_ID = /^[0-9a-f]{8}$/i;
-export const COMMANDCODE_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TITLE_MAX = 90;
 const DENIED = 'Permission denied by the user.';
 

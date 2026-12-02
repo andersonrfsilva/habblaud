@@ -1,0 +1,134 @@
+// Eventos do mod do Habblaud no Command Code (mod/habblaud-commandcode/habblaud.ts) para POST /api/commandcode/events.
+// Módulo compartilhado: o mod monta o corpo com estes tipos e o servidor (server/commandcode/http.ts) o valida com
+// parseCommandCodeEvent. Sem dependências: o mod roda no Node do `cmd`, fora do projeto.
+import type { ContextUsage } from './types';
+
+export const COMMANDCODE_EVENT_KINDS = [
+  'session_start',
+  'session_end',
+  'run_start',
+  'run_end',
+  'tool_running',
+  'tool_done',
+  'permission_requested',
+  'permission_resolved',
+  'heartbeat',
+] as const;
+
+export type CommandCodeEventKind = (typeof COMMANDCODE_EVENT_KINDS)[number];
+
+/** Intervalo do batimento do mod. */
+export const COMMANDCODE_HEARTBEAT_MS = 10_000;
+/** Sem evento do mod por este tempo, a sessão que tinha mod é dada como encerrada (o mesmo prazo do omp). */
+export const COMMANDCODE_HEARTBEAT_LOST_MS = 30_000;
+/** Id de sessão do Command Code (uuid do nome do arquivo .jsonl). */
+export const COMMANDCODE_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Níveis que `cmd.setEffort` aceita (a união dos `reasoningEfforts` do catálogo do Command Code 1.93). */
+export const COMMANDCODE_EFFORT_LEVELS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+/** Comandos que o mod roda pela API (POST /api/messages/control {command}); `/clear` não roda por cmd.prompt.submit. */
+export const COMMANDCODE_COMMANDS = ['compact'] as const;
+export type CommandCodeCommand = (typeof COMMANDCODE_COMMANDS)[number];
+
+/** Ferramenta em execução ou concluída; os valores de texto da entrada já vêm cortados. */
+export interface CommandCodeTool {
+  id: string;
+  name: string;
+  input: Record<string, string | number | boolean>;
+}
+
+export interface CommandCodeEvent {
+  event: CommandCodeEventKind;
+  sessionId: string;
+  /** Caminho do .jsonl da sessão, quando o mod o conhece. */
+  sessionFile?: string;
+  cwd?: string;
+  /** Membro do elenco pedido pela sessão (HABBLAUD_CAST). */
+  cast?: string;
+  model?: string;
+  effort?: string;
+  context?: ContextUsage;
+  tool?: CommandCodeTool;
+  /** session_start: ids de `command-code --list-models`. */
+  models?: string[];
+  /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
+  at: number;
+}
+
+const ID_MAX = 200;
+const PATH_MAX = 4_096;
+const MODELS_MAX = 1_000;
+const TOOL_FIELDS_MAX = 20;
+/** Corte dos textos da entrada de uma ferramenta (o mod corta antes; o servidor confere). */
+export const COMMANDCODE_TOOL_TEXT_MAX = 2_000;
+
+type Rec = Record<string, unknown>;
+
+const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, at: true };
+
+function rec(v: unknown): Rec | undefined {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
+}
+
+function str(v: unknown, max: number): string | undefined {
+  return typeof v === 'string' && v.trim() && v.length <= max ? v.trim() : undefined;
+}
+
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Ids de modelo da saída de `command-code --list-models` (linhas `id   descrição` sob títulos de grupo). */
+export function parseCommandCodeModels(stdout: string): string[] {
+  const out: string[] = [];
+  for (const line of stdout.split('\n')) {
+    const m = /^(\S+\/\S+)(?:\s{2,}|$)/.exec(line);
+    if (m && m[1].length <= ID_MAX && !out.includes(m[1])) out.push(m[1]);
+  }
+  return out;
+}
+
+/** Valida o corpo de POST /api/commandcode/events: qualquer campo fora do formato = undefined (400). */
+export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefined {
+  const r = rec(raw);
+  if (!r || typeof r.event !== 'string' || !(COMMANDCODE_EVENT_KINDS as readonly string[]).includes(r.event)) return undefined;
+  if (typeof r.sessionId !== 'string' || !COMMANDCODE_SESSION_ID.test(r.sessionId)) return undefined;
+  if (typeof r.at !== 'number' || !Number.isFinite(r.at)) return undefined;
+  if (Object.keys(r).some((k) => !Object.hasOwn(EVENT_FIELDS, k))) return undefined;
+  const out: CommandCodeEvent = { event: r.event as CommandCodeEventKind, sessionId: r.sessionId.toLowerCase(), at: r.at };
+  const opt = (key: 'sessionFile' | 'cwd' | 'model' | 'effort', max: number): boolean => {
+    if (r[key] === undefined) return true;
+    const v = str(r[key], max);
+    if (!v) return false;
+    out[key] = v;
+    return true;
+  };
+  if (!opt('sessionFile', PATH_MAX) || !opt('cwd', PATH_MAX) || !opt('model', ID_MAX) || !opt('effort', 40)) return undefined;
+  if (r.cast !== undefined) {
+    if (typeof r.cast !== 'string' || !/^[a-z0-9-]{1,40}$/.test(r.cast)) return undefined;
+    out.cast = r.cast;
+  }
+  if (r.context !== undefined) {
+    const c = rec(r.context);
+    if (!c || !isTokenCount(c.tokens) || !isTokenCount(c.window) || c.window <= 0) return undefined;
+    out.context = { tokens: c.tokens, window: c.window };
+  }
+  if (r.tool !== undefined) {
+    const t = rec(r.tool);
+    const id = str(t?.id, ID_MAX);
+    const name = str(t?.name, ID_MAX);
+    const input = rec(t?.input);
+    if (!t || !id || !name || !input || Object.keys(input).length > TOOL_FIELDS_MAX) return undefined;
+    for (const v of Object.values(input)) {
+      if (typeof v === 'string' ? v.length > COMMANDCODE_TOOL_TEXT_MAX : typeof v !== 'number' && typeof v !== 'boolean') return undefined;
+    }
+    out.tool = { id, name, input: input as CommandCodeTool['input'] };
+  }
+  if (r.models !== undefined) {
+    if (r.event !== 'session_start' || !Array.isArray(r.models) || r.models.length > MODELS_MAX) return undefined;
+    const models = r.models.map((m) => str(m, ID_MAX));
+    if (models.some((m) => !m)) return undefined;
+    out.models = models as string[];
+  }
+  if ((out.event === 'tool_running' || out.event === 'tool_done') && !out.tool) return undefined;
+  return out;
+}
