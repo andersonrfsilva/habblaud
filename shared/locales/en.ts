@@ -3696,6 +3696,11 @@ export const EN: Readonly<Record<string, string>> = {
   "Na fila: esperando o mod do Command Code buscar a mensagem…": "Queued: waiting for the Command Code mod to fetch the message…",
   "grátis": "free",
   "Preço por 1M tokens: entrada / saída": "Price per 1M tokens: input / output",
+  "IA: índice de inteligência do Artificial Analysis (artificialanalysis.ai).": "AI: Artificial Analysis intelligence index (artificialanalysis.ai).",
   "Preço": "Price",
   "Ordem": "Order",
+  "{0} ilegível ({1}); consultando de novo.": "{0} is unreadable ({1}); fetching again.",
+  "o Artificial Analysis respondeu {0}": "Artificial Analysis answered {0}",
+  "resposta do Artificial Analysis sem lista de modelos": "Artificial Analysis response has no model list",
+  "Consulta do índice de inteligência falhou: {0}.": "Intelligence index fetch failed: {0}.",
 };

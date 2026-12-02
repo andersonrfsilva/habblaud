@@ -180,6 +180,18 @@ fn model_prices(o: &Value) -> BTreeMap<String, ModelPrice> {
         })
         .collect()
 }
+/// `modelIntelligence` do agente: índice do Artificial Analysis, só números finitos de 0 a 100 (arredondados).
+fn model_intelligence(o: &Value) -> BTreeMap<String, u8> {
+    o.get("modelIntelligence")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, v)| {
+            let n = v.as_f64().filter(|n| (0.0..=100.0).contains(n))?;
+            Some((id.clone(), n.round() as u8))
+        })
+        .collect()
+}
 fn strings(o: &Value, name: &str) -> Vec<String> {
     o.get(name)
         .and_then(Value::as_array)
@@ -458,6 +470,8 @@ pub struct SessionItem {
     pub models: Vec<String>,
     /// Preço (US$ por 1M tokens) de modelos de `models`, informado pelo mod do omp ou do Command Code.
     pub model_prices: BTreeMap<String, ModelPrice>,
+    /// Índice de inteligência do Artificial Analysis (0–100) de modelos de `models`.
+    pub model_intelligence: BTreeMap<String, u8>,
     /// Sugestões do omp para a próxima mensagem (a mais provável primeiro); só no principal ao vivo.
     pub predictions: Vec<String>,
     pub subagents: Vec<SubAgent>,
@@ -530,6 +544,7 @@ impl SessionItem {
             thinking: string(o, "thinking"),
             models: strings(o, "models"),
             model_prices: model_prices(o),
+            model_intelligence: model_intelligence(o),
             predictions: strings(o, "prediction"),
             role: string(o, "role"),
             task: (string(o, "kind").as_deref() == Some("sub"))
@@ -1843,7 +1858,7 @@ mod tests {
     #[test]
     fn snapshot_filters_main_sessions_and_attaches_active_subagents() {
         let raw = json!({"serverTime":10000,"rooms":[{"id":"room","path":"/work"}],"agents":[
-            {"id":"a","kind":"main","account":"default","sessionId":"s","roomId":"room","status":"offline","canMessage":true,"context":{"tokens":-1,"window":0},"models":["ok",7],"modelPrices":{"ok":{"input":0.15,"output":0.6},"bad":{"input":-1,"output":1},"str":{"input":"1","output":1}},"permission":{},"statusSince":9000},
+            {"id":"a","kind":"main","account":"default","sessionId":"s","roomId":"room","status":"offline","canMessage":true,"context":{"tokens":-1,"window":0},"models":["ok",7],"modelPrices":{"ok":{"input":0.15,"output":0.6},"bad":{"input":-1,"output":1},"str":{"input":"1","output":1}},"modelIntelligence":{"ok":54.6,"hi":101,"neg":-1,"str":"5","zero":0},"permission":{},"statusSince":9000},
             {"id":"b","kind":"sub","parentId":"a","status":"working","role":"__advisor","activity":{"description":"ignored","text":"work"}},
             {"id":"c","kind":"main","parentId":"a","account":"default","sessionId":"hidden"}]});
         let snapshot = Snapshot::parse_at("https://test", &raw.to_string(), 11500).unwrap();
@@ -1865,6 +1880,10 @@ mod tests {
                     output: 0.6
                 }
             )])
+        );
+        assert_eq!(
+            item.model_intelligence,
+            BTreeMap::from([("ok".to_owned(), 55), ("zero".to_owned(), 0)])
         );
         assert!(item.subagents[0].advisor);
     }

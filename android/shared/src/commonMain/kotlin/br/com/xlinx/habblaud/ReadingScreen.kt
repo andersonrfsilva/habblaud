@@ -447,20 +447,27 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 }
                 val prices = selected.modelPrices
                 val free = stringResource(Res.string.price_free)
+                val intelligence = selected.modelIntelligence
                 if (prices.isNotEmpty()) {
                     Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(modifier = Modifier.testTag("model-order:provider"), selected = !modelOrderByPrice, onClick = { scope.launch { store.setModelOrderByPrice(false) } }, label = { Text(stringResource(Res.string.models_order_provider)) })
                         FilterChip(modifier = Modifier.testTag("model-order:price"), selected = modelOrderByPrice, onClick = { scope.launch { store.setModelOrderByPrice(true) } }, label = { Text(stringResource(Res.string.models_order_price)) })
                     }
-                    Text(stringResource(Res.string.price_per_million_hint), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+                }
+                if (prices.isNotEmpty() || intelligence.isNotEmpty()) {
+                    val hint = listOfNotNull(
+                        if (prices.isNotEmpty()) stringResource(Res.string.price_per_million_hint) else null,
+                        if (intelligence.isNotEmpty()) stringResource(Res.string.intelligence_index_hint) else null,
+                    ).joinToString("\n")
+                    Text(hint, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
                 }
                 if (groups.isEmpty()) Text(stringResource(Res.string.models_no_results), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                 // Preço: lista única sem cabeçalhos, o mesmo recorte (busca e variantes ocultas) da ordem por provedor.
                 if (modelOrderByPrice && prices.isNotEmpty()) modelsByPrice(groups.flatMap { it.latest + it.older }, prices, currentModel).forEach { model ->
-                    Choice(modelLabel(model) + modelPriceSuffix(prices[model], free), model == currentModel, enabled = canChangeModel) { chooseModel(model) }
+                    Choice(modelLabel(model) + modelPriceSuffix(prices[model], free, intelligence[model]), model == currentModel, enabled = canChangeModel) { chooseModel(model) }
                 } else groups.forEach { (provider, latest, older) ->
                     Text(providerLabel(provider), Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    latest.forEach { model -> Choice(modelOptionLabel(model) + modelPriceSuffix(prices[model], free), model == currentModel, enabled = canChangeModel) { chooseModel(model) } }
+                    latest.forEach { model -> Choice(modelOptionLabel(model) + modelPriceSuffix(prices[model], free, intelligence[model]), model == currentModel, enabled = canChangeModel) { chooseModel(model) } }
                     if (older.isNotEmpty()) {
                         val expanded = expandedProvider == provider
                         DropdownMenuItem(
@@ -469,7 +476,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                             onClick = { expandedProvider = if (expanded) null else provider },
                         )
                         if (expanded) older.forEach { model ->
-                            Choice(modelOptionLabel(model) + modelPriceSuffix(prices[model], free), model == currentModel, Modifier.padding(start = 16.dp), enabled = canChangeModel) { chooseModel(model) }
+                            Choice(modelOptionLabel(model) + modelPriceSuffix(prices[model], free, intelligence[model]), model == currentModel, Modifier.padding(start = 16.dp), enabled = canChangeModel) { chooseModel(model) }
                         }
                     }
                 }

@@ -3713,6 +3713,11 @@ export const FR: Readonly<Record<string, string>> = {
   "Na fila: esperando o mod do Command Code buscar a mensagem…": "En file : en attente que le mod Command Code récupère le message…",
   "grátis": "gratuit",
   "Preço por 1M tokens: entrada / saída": "Prix pour 1M tokens : entrée / sortie",
+  "IA: índice de inteligência do Artificial Analysis (artificialanalysis.ai).": "IA : indice d'intelligence d'Artificial Analysis (artificialanalysis.ai).",
   "Preço": "Prix",
   "Ordem": "Ordre",
+  "{0} ilegível ({1}); consultando de novo.": "{0} illisible ({1}) ; nouvelle consultation.",
+  "o Artificial Analysis respondeu {0}": "Artificial Analysis a répondu {0}",
+  "resposta do Artificial Analysis sem lista de modelos": "réponse d'Artificial Analysis sans liste de modèles",
+  "Consulta do índice de inteligência falhou: {0}.": "La consultation de l'indice d'intelligence a échoué : {0}.",
 };

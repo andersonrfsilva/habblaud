@@ -30,6 +30,10 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Seletor de modelo (web, Zaplaud Android, iPad e desktop):** com `ARTIFICIAL_ANALYSIS_API_KEY` no servidor, cada
+  modelo avaliado pelo Artificial Analysis mostra o índice de inteligência («IA 55») ao lado do preço, e a dica cita
+  a fonte. O servidor consulta a lista uma vez por dia; só casa o nome exato do modelo (o índice é o do esforço
+  máximo), então modelos não avaliados ficam sem número.
 - **Seletor de modelo (web, Zaplaud Android, iPad e desktop):** com preços informados, dá para ordenar a lista por
   «Provedor» (como antes) ou por «Preço» (lista única, da menor para a maior soma entrada + saída; sem preço no fim). A escolha fica
   salva.

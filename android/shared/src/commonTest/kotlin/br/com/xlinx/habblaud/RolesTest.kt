@@ -10,6 +10,7 @@ import br.com.xlinx.habblaud.data.modelOptionLabel
 import br.com.xlinx.habblaud.data.modelPriceSuffix
 import br.com.xlinx.habblaud.data.modelsByPrice
 import br.com.xlinx.habblaud.data.parseModelPrices
+import br.com.xlinx.habblaud.data.parseModelIntelligence
 import br.com.xlinx.habblaud.data.modelPickerGroups
 import br.com.xlinx.habblaud.data.providerLabel
 import br.com.xlinx.habblaud.data.roleModelGroups
@@ -272,6 +273,20 @@ class RolesTest {
         val raw = kotlinx.serialization.json.Json.parseToJsonElement("""{"a/b":{"input":3,"output":15},"c":{"input":-1,"output":1},"d":{"input":"1","output":1},"e":5}""")
         assertEquals(mapOf("a/b" to ModelPrice(3.0, 15.0)), parseModelPrices(raw))
         assertEquals(emptyMap(), parseModelPrices(null))
+    }
+
+    @Test
+    fun modelPriceSuffixAppendsIntelligenceIndex() {
+        assertEquals(" · $2 / $10 · IA 55", modelPriceSuffix(ModelPrice(2.0, 10.0), "grátis", 55))
+        assertEquals(" · IA 55", modelPriceSuffix(null, "grátis", 55))
+        assertEquals(" · $2 / $10", modelPriceSuffix(ModelPrice(2.0, 10.0), "grátis", null))
+    }
+
+    @Test
+    fun parseModelIntelligenceKeepsOnlyValidEntries() {
+        val raw = kotlinx.serialization.json.Json.parseToJsonElement("""{"a/b":55.4,"c":-1,"d":101,"e":"50","f":{"x":1},"g":0,"h":99.6}""")
+        assertEquals(mapOf("a/b" to 55, "g" to 0, "h" to 100), parseModelIntelligence(raw))
+        assertEquals(emptyMap(), parseModelIntelligence(null))
     }
 
     @Test fun modelsByPriceSortsByInputOutputIdFreeFirstUnpricedLastAndKeepsCurrent() {

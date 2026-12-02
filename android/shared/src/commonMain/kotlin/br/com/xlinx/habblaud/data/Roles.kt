@@ -95,12 +95,19 @@ private fun usd(value: Double): String {
     return "$" + (milli / 1000) + if (frac.isEmpty()) "" else ".$frac"
 }
 
-/** Sufixo da opção do seletor: ` · $0.15 / $0.6`; os dois zero = ` · <free>`; sem preço = "". */
-fun modelPriceSuffix(price: ModelPrice?, free: String): String = when {
+/** `modelIntelligence` do agente no snapshot (Artificial Analysis Intelligence Index): só números finitos 0–100, arredondados. */
+fun parseModelIntelligence(raw: kotlinx.serialization.json.JsonElement?): Map<String, Int> =
+    (raw as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (id, v) ->
+        val n = (v as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull()
+        if (n == null || !n.isFinite() || n < 0 || n > 100) null else id to kotlin.math.round(n).toInt()
+    }?.toMap().orEmpty()
+
+/** Sufixo da opção do seletor: ` · $0.15 / $0.6`; os dois zero = ` · <free>`; sem preço = ""; com índice, ` · IA <n>` no fim. */
+fun modelPriceSuffix(price: ModelPrice?, free: String, intelligence: Int? = null): String = when {
     price == null -> ""
     price.input == 0.0 && price.output == 0.0 -> " · $free"
     else -> " · ${usd(price.input)} / ${usd(price.output)}"
-}
+} + if (intelligence == null) "" else " · IA $intelligence"
 
 /**
  * Ordem "Preço" do seletor: entrada + saída crescente, depois entrada, depois id; sem preço vão para o fim na ordem original.

@@ -1194,7 +1194,8 @@ fn publish_info(
                         zaplaud_core::rules::composer::model_label(&value),
                         zaplaud_core::rules::composer::model_price_suffix(
                             item.model_prices.get(&value),
-                            strings::PRICE_FREE
+                            strings::PRICE_FREE,
+                            item.model_intelligence.get(&value).copied()
                         )
                     )
                     .into(),
@@ -1224,7 +1225,8 @@ fn publish_info(
                 zaplaud_core::rules::composer::model_option_label(&value),
                 zaplaud_core::rules::composer::model_price_suffix(
                     item.model_prices.get(&value),
-                    strings::PRICE_FREE
+                    strings::PRICE_FREE,
+                    item.model_intelligence.get(&value).copied()
                 )
             )
             .into(),
@@ -1245,11 +1247,15 @@ fn publish_info(
         choices.extend(older.into_iter().map(|value| option(value, true)));
     }
     state.set_has_models(has_models);
-    let price_hint = if item.model_prices.is_empty() {
-        ""
-    } else {
-        strings::PRICE_PER_MILLION_HINT
-    };
+    // A atribuição do Artificial Analysis é exigida pela licença sempre que o índice aparece.
+    let price_hint = [
+        (!item.model_prices.is_empty()).then_some(strings::PRICE_PER_MILLION_HINT),
+        (!item.model_intelligence.is_empty()).then_some(strings::INTELLIGENCE_INDEX_HINT),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n");
     state.set_model_price_hint(price_hint.into());
     state.set_models(ModelRc::new(VecModel::from(choices)));
     state.set_model(current_model.unwrap_or_default().into());

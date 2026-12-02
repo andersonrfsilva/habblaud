@@ -237,6 +237,8 @@ export class Office {
   private seq = 0;
   private readonly now: () => number;
   readonly cast: CastStore;
+  /** Índice de inteligência por modelo (server/intelligence); ausente = desligado. */
+  private intelligence: ((models: readonly string[] | undefined) => Record<string, number> | undefined) | undefined;
 
   constructor(private readonly deps: OfficeDeps) {
     this.now = deps.now ?? Date.now;
@@ -252,6 +254,21 @@ export class Office {
   markDirty(): void {
     this.dirty = true;
     this.listeners.forEach((cb) => cb());
+  }
+
+  /** Passa a anotar o índice de inteligência nos agentes principais (e recalcula os abertos). */
+  setModelIntelligence(lookup: (models: readonly string[] | undefined) => Record<string, number> | undefined): void {
+    this.intelligence = lookup;
+    let changed = false;
+    for (const { info } of this.agents.values()) {
+      if (info.kind !== 'main') continue;
+      const v = lookup(info.models);
+      if (JSON.stringify(info.modelIntelligence) === JSON.stringify(v)) continue;
+      if (v) info.modelIntelligence = v;
+      else delete info.modelIntelligence;
+      changed = true;
+    }
+    if (changed) this.markDirty();
   }
 
   // ---------------------------------------------------------------- boot
@@ -752,6 +769,7 @@ export class Office {
     set('thinking', t.thinking);
     if (info.kind === 'main') set('models', t.models);
     if (info.kind === 'main') set('modelPrices', t.modelPrices);
+    if (info.kind === 'main') set('modelIntelligence', this.intelligence?.(t.models));
     set('context', t.context);
     if (info.kind === 'main') set('prediction', t.prediction);
     set('gitBranch', t.gitBranch);

@@ -82,6 +82,8 @@ export interface ServerConfig {
   repo?: string;
   /** Consulta o GitHub atrás de versão nova (server/updates/checker.ts); HABBLAUD_UPDATE_CHECK=0 desliga. */
   updateCheck: boolean;
+  /** Chave da API do Artificial Analysis (ARTIFICIAL_ANALYSIS_API_KEY): índice de inteligência no seletor de modelos. */
+  artificialAnalysisKey?: string;
   /** Observa as sessões do Codex (sources/codex/); HABBLAUD_CODEX=0 desliga. */
   codex: boolean;
   /** Máximo de personagens do elenco abertos ao mesmo tempo (HABBLAUD_CAST_MAX, 1 a 50); ausente ou inválido = sem limite. */
@@ -341,6 +343,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] 
     version: pkg.version,
     repo: pkg.repo,
     updateCheck: !env.HABBLAUD_UPDATE_CHECK?.trim() || isTruthy(env.HABBLAUD_UPDATE_CHECK),
+    ...(env.ARTIFICIAL_ANALYSIS_API_KEY?.trim() ? { artificialAnalysisKey: env.ARTIFICIAL_ANALYSIS_API_KEY.trim() } : {}),
     codex: !env.HABBLAUD_CODEX?.trim() || isTruthy(env.HABBLAUD_CODEX),
     ...(castMax(env.HABBLAUD_CAST_MAX) ? { castMax: castMax(env.HABBLAUD_CAST_MAX) } : {}),
     ...(castFolder ? { castFolder } : {}),

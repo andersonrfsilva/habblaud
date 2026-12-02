@@ -250,6 +250,8 @@ export interface AgentInfo {
   models?: string[];
   /** Preço (US$ por 1M tokens) de modelos de `models`, informado pelo mod (omp ou Command Code). */
   modelPrices?: Record<string, { input: number; output: number }>;
+  /** Índice de inteligência (Artificial Analysis, 0 a 100) de modelos de `models`; só com ARTIFICIAL_ANALYSIS_API_KEY no servidor. */
+  modelIntelligence?: Record<string, number>;
   /** Contexto da sessão omp, informado pela extensão. */
   context?: ContextUsage;
   /** Sugestões do omp para a próxima mensagem (a mais provável primeiro); só no agente principal, até o próximo turno. */

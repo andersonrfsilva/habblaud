@@ -6,7 +6,7 @@ import { createAvatarPlaceholder, updateAvatar } from './avatar';
 import { CharacterEditor } from './character-editor';
 import { OMP_THINKING_LEVELS } from '../../../shared/messages';
 import { COMMANDCODE_EFFORT_LEVELS } from '../../../shared/commandcode-events';
-import { modelPriceSuffix, sortModelsByPrice, type ModelPrices } from '../../../shared/model-prices';
+import { modelPriceSuffix, parseModelIntelligence, sortModelsByPrice, type ModelPrices } from '../../../shared/model-prices';
 import { MessageComposer } from './composer';
 import { OFFLINE_ERROR } from './composer-model';
 import type { UiComponent, UiContext } from './context';
@@ -308,6 +308,7 @@ class AgentView {
   /** Só quando o mod mandou preços dos modelos. */
   private modelHint = h('span', { class: 'ui-ctl-hint', text: tr('Preço por 1M tokens: entrada / saída'), hidden: true });
   private modelPrices: ModelPrices = {};
+  private modelIntelligence: Record<string, number> = {};
   /** Provedor | Preço: só com preços; a escolha fica nas preferências (`modelOrder`). */
   private modelOrderBtns = (['provider', 'price'] as const).map((v) =>
     h('button', {
@@ -865,7 +866,11 @@ class AgentView {
       setHidden(sel, !editable);
     }
     const priced = !!a.modelPrices && Object.keys(a.modelPrices).length > 0;
-    setHidden(this.modelHint, !editable || !priced);
+    const intelligence = parseModelIntelligence(a.modelIntelligence);
+    const rated = Object.keys(intelligence).length > 0;
+    // A atribuição ao Artificial Analysis é exigida pela licença sempre que o índice aparece.
+    setText(this.modelHint, [priced ? tr('Preço por 1M tokens: entrada / saída') : '', rated ? tr('IA: índice de inteligência do Artificial Analysis (artificialanalysis.ai).') : ''].filter(Boolean).join(' · '));
+    setHidden(this.modelHint, !editable || (!priced && !rated));
     setHidden(this.modelOrder, !editable || !priced);
     if (!editable) {
       setHidden(this.modelFilter, true);
@@ -877,11 +882,12 @@ class AgentView {
     const options = current ? models : [...(a.model ? [''] : []), ...models];
     // A lista só é recriada quando as opções mudam (raro): recriar volta a seleção para a primeira opção, e o
     // navegador pode mandá-la como `change` ao fechar uma lista aberta.
-    const key = `${options.join('\n')}|${current}|${a.model ?? ''}|${editable}|${JSON.stringify(a.modelPrices ?? {})}`;
+    const key = `${options.join('\n')}|${current}|${a.model ?? ''}|${editable}|${JSON.stringify(a.modelPrices ?? {})}|${JSON.stringify(intelligence)}`;
     if (key !== this.modelOptions) {
       this.modelOptions = key;
       this.modelCurrent = current;
       this.modelPrices = a.modelPrices ?? {};
+      this.modelIntelligence = intelligence;
       this.modelAllGroups = modelGroups(models, current);
       const total = this.modelAllGroups.reduce((n, g) => n + g.options.length, 0);
       setHidden(this.modelFilter, total <= 15);
@@ -915,7 +921,7 @@ class AgentView {
     const byPrice = this.ctx.prefs.modelOrder === 'price' && Object.keys(this.modelPrices).length > 0;
     this.modelOrderBtns.forEach((b, i) => setAttr(b, 'aria-checked', String((i === 1) === byPrice)));
     const option = (value: string, label: string) =>
-      h('option', { text: label + modelPriceSuffix(this.modelPrices[value], tr('grátis')), attrs: { value } });
+      h('option', { text: label + modelPriceSuffix(this.modelPrices[value], tr('grátis'), this.modelIntelligence[value]), attrs: { value } });
     const labels = new Map(filtered.flatMap((g) => g.options.map((o) => [o.value, `${o.label} (${g.label})`] as const)));
     this.modelSel.replaceChildren(
       ...(current ? [] : [h('option', { text: modelOptionLabel(fallbackModel), attrs: { value: '' } })]),

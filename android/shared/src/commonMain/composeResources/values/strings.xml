@@ -17,6 +17,7 @@
     <string name="models_no_results">Nenhum modelo encontrado.</string>
     <string name="price_free">grátis</string>
     <string name="price_per_million_hint">Preço por 1M tokens: entrada / saída</string>
+    <string name="intelligence_index_hint">IA: índice de inteligência do Artificial Analysis (artificialanalysis.ai).</string>
     <string name="models_more">Ver mais</string>
     <string name="models_order_provider">Provedor</string>
     <string name="models_order_price">Preço</string>

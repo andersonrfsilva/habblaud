@@ -267,12 +267,21 @@ fn usd(value: f64) -> String {
 }
 
 /// Sufixo da opção do seletor: ` · $0.15 / $0.6`; os dois zero = ` · <free>`; sem preço = "".
-pub fn model_price_suffix(price: Option<&crate::model::ModelPrice>, free: &str) -> String {
-    match price {
+/// Com índice de inteligência, acrescenta ` · IA <n>` depois do preço.
+pub fn model_price_suffix(
+    price: Option<&crate::model::ModelPrice>,
+    free: &str,
+    intelligence: Option<u8>,
+) -> String {
+    let mut s = match price {
         None => String::new(),
         Some(p) if p.input == 0.0 && p.output == 0.0 => format!(" · {free}"),
         Some(p) => format!(" · {} / {}", usd(p.input), usd(p.output)),
+    };
+    if let Some(n) = intelligence {
+        s.push_str(&format!(" · IA {n}"));
     }
+    s
 }
 
 /// Ordem "Preço" do seletor: entrada + saída crescente, depois entrada, depois id; sem preço vão para o fim na ordem
@@ -362,12 +371,15 @@ fn models_by_price_orders_by_input_output_id_free_first_unpriced_last_and_keeps_
 #[test]
 fn model_price_suffix_formats_usd_per_million() {
     use crate::model::ModelPrice;
-    let s = |input, output| model_price_suffix(Some(&ModelPrice { input, output }), "grátis");
+    let s = |input, output| model_price_suffix(Some(&ModelPrice { input, output }), "grátis", None);
     assert_eq!(s(0.15, 0.6), " · $0.15 / $0.6");
     assert_eq!(s(2.0, 10.0), " · $2 / $10");
     assert_eq!(s(0.0376, 1.23456), " · $0.038 / $1.235");
     assert_eq!(s(0.0, 0.0), " · grátis");
-    assert_eq!(model_price_suffix(None, "grátis"), "");
+    assert_eq!(model_price_suffix(None, "grátis", None), "");
+    let p = ModelPrice { input: 2.0, output: 10.0 };
+    assert_eq!(model_price_suffix(Some(&p), "grátis", Some(55)), " · $2 / $10 · IA 55");
+    assert_eq!(model_price_suffix(None, "grátis", Some(55)), " · IA 55");
 }
 
 #[cfg(test)]

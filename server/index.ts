@@ -63,6 +63,7 @@ import { Summarizer } from './summaries/summarizer';
 import { SessionMarksStore } from './marks/store';
 import { createBuildReader, readBuildInfo } from './build';
 import { UpdateChecker } from './updates/checker';
+import { ModelIntelligence } from './intelligence/artificial-analysis';
 import { getLocale, tr } from '../shared/i18n';
 import type { WorldLocale } from '../shared/world/protocol';
 import type { AgentInfo } from '../shared/types';
@@ -123,6 +124,13 @@ const updates = new UpdateChecker({
   onChange: () => late.office?.markDirty(),
 });
 updates.load();
+// Índice de inteligência dos modelos (Artificial Analysis): só com ARTIFICIAL_ANALYSIS_API_KEY; uma consulta por dia.
+const intelligence = new ModelIntelligence({
+  apiKey: config.artificialAnalysisKey,
+  file: join(config.dataDir, 'artificial-analysis.json'),
+  onChange: () => late.office?.setModelIntelligence((models) => intelligence.lookup(models)),
+});
+intelligence.load();
 // Habblaud World (server/world/): a conta e o personagem neste computador. Ligado por padrão (server.habblaud.com, ou
 // HABBLAUD_WORLD_URL); nada sai do computador antes de a pessoa criar a conta e entrar. HABBLAUD_WORLD=0 esconde tudo
 // (rotas 404 e nada na interface); uma HABBLAUD_WORLD_URL recusada deixa o recurso desligado.
@@ -236,6 +244,7 @@ if (zeroclawConnector && zeroclawMirror) {
 const commandcode = config.commandcodeDirs.length ? new CommandCodeSource({ accounts, office, dirs: config.commandcodeDirs }) : undefined;
 if (commandcode) agents.add(commandcode);
 late.office = office;
+if (config.artificialAnalysisKey) office.setModelIntelligence((models) => intelligence.lookup(models));
 late.agents = agents;
 // Página que pode responder pelo escritório: Host local na porta local; na remota, só com permissions liberado.
 const hub = new Hub(office, {
@@ -460,6 +469,7 @@ messages?.start();
 asides?.start();
 stats.start();
 updates.start();
+intelligence.start();
 worldUplink?.start();
 const ticker = setInterval(() => {
   try {
@@ -747,6 +757,7 @@ function shutdown(signal: string): void {
     () => asides?.stop(),
     () => ptys?.stopAll(),
     () => updates.stop(),
+    () => intelligence.stop(),
     () => worldViewer?.stop(),
     () => worldUplink?.stop(),
     () => world?.stop(),

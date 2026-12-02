@@ -34,11 +34,22 @@ export function modelPrice(cost: unknown): ModelPrice | undefined {
 
 const usd = (n: number): string => `$${Number(n.toFixed(3))}`;
 
-/** Sufixo do seletor: ` · $0.15 / $0.6`; os dois zero = ` · <free>`; sem preço = ''. */
-export function modelPriceSuffix(price: ModelPrice | undefined, free: string): string {
-  if (!price) return '';
-  if (price.input === 0 && price.output === 0) return ` · ${free}`;
-  return ` · ${usd(price.input)} / ${usd(price.output)}`;
+/** Índice de inteligência (Artificial Analysis) por modelo: só números finitos 0–100, arredondados; o resto some. */
+export function parseModelIntelligence(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100) out[id] = Math.round(v);
+  }
+  return out;
+}
+
+/** Sufixo do seletor: ` · $0.15 / $0.6`; os dois zero = ` · <free>`; sem preço = ''; com índice, + ` · IA <n>`. */
+export function modelPriceSuffix(price: ModelPrice | undefined, free: string, intelligence?: number): string {
+  const ia = intelligence === undefined ? '' : ` · IA ${intelligence}`;
+  if (!price) return ia;
+  if (price.input === 0 && price.output === 0) return ` · ${free}${ia}`;
+  return ` · ${usd(price.input)} / ${usd(price.output)}${ia}`;
 }
 
 /**

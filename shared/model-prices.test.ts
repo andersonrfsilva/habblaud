@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modelPriceSuffix, sortModelsByPrice } from './model-prices';
+import { modelPriceSuffix, parseModelIntelligence, sortModelsByPrice } from './model-prices';
 
 describe('modelPriceSuffix', () => {
   it('formata US$ por 1M com até 3 casas, sem zeros à direita; os dois zero = grátis; sem preço = vazio', () => {
@@ -9,6 +9,15 @@ describe('modelPriceSuffix', () => {
     expect(modelPriceSuffix({ input: 0, output: 0.5 }, 'grátis')).toBe(' · $0 / $0.5');
     expect(modelPriceSuffix({ input: 0, output: 0 }, 'grátis')).toBe(' · grátis');
     expect(modelPriceSuffix(undefined, 'grátis')).toBe('');
+    expect(modelPriceSuffix({ input: 2, output: 10 }, 'grátis', 55)).toBe(' · $2 / $10 · IA 55');
+    expect(modelPriceSuffix({ input: 0, output: 0 }, 'grátis', 40)).toBe(' · grátis · IA 40');
+    expect(modelPriceSuffix(undefined, 'grátis', 55)).toBe(' · IA 55');
+  });
+
+  it('parseModelIntelligence mantém só números finitos 0–100, arredondados', () => {
+    expect(parseModelIntelligence({ a: 55, b: 54.6, c: 0, d: 100, e: 101, f: -1, g: '50', h: NaN, i: Infinity, j: null })).toEqual({ a: 55, b: 55, c: 0, d: 100 });
+    expect(parseModelIntelligence(undefined)).toEqual({});
+    expect(parseModelIntelligence([1, 2])).toEqual({});
   });
 });
 
