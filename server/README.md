@@ -19,11 +19,25 @@ npm run build && npm start   # produção: serve dist/client
 | Uso ao vivo (5h e semanal) | `~/.habblaud/usage/<conta>.json`, gravado pelo mod do Habblaud (`npm run mod:install`) ou pelo `scripts/statusline-tap.mjs` (`npm run usage:install`) |
 | Atalho da conta (`c`, `d`...) | linhas `alias x='... claude ...'` de `~/.zshrc`, `~/.bashrc`, `~/.zprofile`, `~/.bash_profile` |
 | Uso do plano das contas do omp (5h e semanal) | `omp usage --json --redact` (comando, não arquivo; a rede é do omp, com as credenciais e o cache dele) |
+| Sessões e atividades do Command Code (`cmd`) | `~/.commandcode/projects/<projeto>/<id>.jsonl` e o título no `.meta.json` vizinho |
 
 **Forks** (subagentes que herdam o contexto do pai): o transcript começa com uma linha `fork-context-ref`, a
 cópia da chamada `Agent` do pai (mesmo `tool_use` id do `.meta.json`) e o resultado dela ("Fork started…") junto
 com a instrução do fork. O parser ignora essa cópia — senão o resultado herdado parece o fim do subagente e o fork
 nunca entra no escritório — e usa o texto depois de `</fork-boilerplate>` como o pedido dele.
+
+### Command Code (`cmd`)
+
+A fonte lê só conversas em `projects/`; não lê credenciais nem instala hooks. Com `HABBLAUD_COMMANDCODE_DIRS`,
+informe uma lista de pastas separadas por vírgula (substitui `~/.commandcode`). `HABBLAUD_COMMANDCODE=0` desliga
+a fonte. As sessões aparecem com o selo `CMD`; a letra padrão do chip é `Q`.
+
+O escritório considera aberta uma sessão cujo transcript mudou nos últimos 10 minutos, com uma varredura a cada
+3 segundos. A sessão só aparece após o primeiro bloco gravado; a saída do CLI não fecha o agente na hora.
+Em caso de bifurcação, o terminal intercala os ramos na ordem em que o arquivo foi gravado; o resumo segue o
+ramo do último registro. Terminal e histórico são somente leitura, sem envio de mensagens.
+
+O Docker não monta as pastas do Command Code automaticamente; a fonte não as encontra na instalação padrão.
 
 ## ZeroClaw (opt-in)
 
@@ -797,6 +811,8 @@ em `shared/world/city.ts` (fonte da verdade; o servidor do mundo guarda a cópia
 | `HABBLAUD_CODEX_BIN` | `codex` do PATH | binário do Codex para o `codex queue` (modo Node e `npm run codex:bridge`) |
 | `HABBLAUD_OMP_USAGE` | ligado (Docker: desligado) | `0` desliga o `omp usage --json` (uso do plano das contas do omp) |
 | `HABBLAUD_OMP_BIN` | `omp` do PATH, senão `~/.bun/bin/omp` | executável do omp para o uso do plano (caminho ou nome no PATH) |
+| `HABBLAUD_COMMANDCODE` | ligado | `0` desliga a fonte somente leitura do Command Code |
+| `HABBLAUD_COMMANDCODE_DIRS` | `~/.commandcode` | pastas separadas por vírgula, cada uma com `projects/`; substitui a pasta padrão |
 | `HABBLAUD_QUOTA_URL` | — | endpoint HTTP(S) completo da cota do tenant; exige arquivo de token e desliga a coleta por `omp usage` |
 | `HABBLAUD_QUOTA_TOKEN_FILE` | — | arquivo absoluto contendo somente o bearer do tenant, montado RO; exige URL |
 | `HABBLAUD_MENSAGENS` | ligado (com o terminal) | `0`, `false`, `off` ou `no` desligam só as mensagens pelo escritório |
