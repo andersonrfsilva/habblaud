@@ -465,6 +465,7 @@ fn late_conflicts_do_not_close_another_conversation() {
                         agent_id: "agent".into(),
                         kind: "shake".into(),
                         value: String::new(),
+                        thinking: None,
                         eligible: true,
                     })
                     .into_iter()
@@ -615,6 +616,7 @@ fn kotlin_background_post_and_commands_cancel_without_replay() {
         agent_id: "agent".into(),
         kind: "shake".into(),
         value: String::new(),
+        thinking: None,
         eligible: true,
     });
     let token = effects
@@ -1790,6 +1792,7 @@ fn command_poll_limit_and_unauthorized_are_not_retry_posts() {
             agent_id: "agent".into(),
             kind: "model".into(),
             value: "p/model".into(),
+            thinking: None,
             eligible: true,
         })
         .into_iter()
@@ -1993,6 +1996,7 @@ fn zeroclaw_exact_delivery_bodies_and_omp_only_commands() {
                 agent_id: "agent".into(),
                 kind: kind.into(),
                 value: "high".into(),
+                thinking: None,
                 eligible: true
             })
             .is_empty()

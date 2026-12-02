@@ -23,6 +23,7 @@ internal val Context.localState by preferencesDataStore(name = "local_state")
 private val Context.rateState by preferencesDataStore(name = "login_rate")
 /** Configurações do aparelho: sobrevivem a sair da conta e a trocar de servidor (local_state é apagado nesses casos). */
 private val Context.appSettings by preferencesDataStore(name = "settings")
+private val modelShortcutKeys = MODEL_SHORTCUT_SLOTS.map { stringPreferencesKey("model_shortcut_$it") }
 
 private const val CONVERSATION_CACHE_MAX_BYTES = 64L * 1024 * 1024
 private const val CONVERSATION_CACHE_TRIM_INTERVAL = 20
@@ -295,6 +296,14 @@ actual class LocalStateStore(private val context: Context) : MessageStore {
     /** Visualização padrão das sessões que ainda não têm a sua. */
     actual suspend fun defaultView(): String = context.appSettings.data.first()[viewKey]?.takeIf { it in VIEWS } ?: "all"
     actual suspend fun setDefaultView(view: String) { if (view in VIEWS) context.appSettings.edit { it[viewKey] = view } }
+
+    internal actual val modelShortcuts: Flow<List<String?>> = context.appSettings.data.map { data ->
+        modelShortcutKeys.map { data[it] }
+    }
+    internal actual suspend fun setModelShortcut(slot: Int, value: String?) {
+        val key = modelShortcutKeys[slot]
+        context.appSettings.edit { if (value == null) it.remove(key) else it[key] = value }
+    }
 
     private val themeKey = stringPreferencesKey("theme")
     actual val theme: Flow<String> = context.appSettings.data.map { it[themeKey]?.takeIf { v -> v in THEMES } ?: "system" }

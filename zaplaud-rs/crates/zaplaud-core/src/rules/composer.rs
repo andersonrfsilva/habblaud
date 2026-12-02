@@ -704,6 +704,17 @@ impl State {
             .values()
             .any(|send| send.draft.attachments.iter().any(|item| item.uri == uri))
     }
+    pub fn command_pending(&self) -> bool {
+        self.composer
+            .command_result
+            .as_ref()
+            .is_some_and(|result| result.status == "pending")
+            || self
+                .composer
+                .control
+                .as_ref()
+                .is_some_and(|op| matches!(op.status.as_str(), "queued" | "sent"))
+    }
     fn token(&mut self) -> u64 {
         self.sequence = self.sequence.wrapping_add(1);
         self.sequence
@@ -809,6 +820,7 @@ pub enum Event {
         agent_id: String,
         kind: String,
         value: String,
+        thinking: Option<String>,
         eligible: bool,
     },
     CommandResult {
@@ -1518,6 +1530,7 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
             agent_id,
             kind,
             value,
+            thinking,
             eligible,
         } => {
             if let Some(key) = state.composer.key.clone()
@@ -1526,6 +1539,7 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                 && !state.composer.loading
                 && !state.composer.sending
                 && eligible
+                && !state.command_pending()
             {
                 let token = state.token();
                 let mut body = json!({ "agentId": agent_id, "expectedSessionId": key.session_id });
@@ -1536,6 +1550,9 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                     _ => return (state, effects),
                 };
                 body[field] = json!(if kind == "shake" { "shake" } else { &value });
+                if kind == "model" && let Some(thinking) = thinking {
+                    body["thinking"] = json!(thinking);
+                }
                 state.composer.command_result = Some(CommandResult {
                     kind: kind.clone(),
                     status: "pending".into(),

@@ -35,6 +35,7 @@ import br.com.xlinx.habblaud.data.WINDOW_SEVEN_DAY
 import br.com.xlinx.habblaud.data.WINDOW_SEVEN_DAY_OPUS
 import br.com.xlinx.habblaud.data.WINDOW_SEVEN_DAY_SONNET
 import br.com.xlinx.habblaud.data.EDITABLE_ROLES
+import br.com.xlinx.habblaud.data.MODEL_SHORTCUT_SLOTS
 import br.com.xlinx.habblaud.data.ROLE_MODEL
 import br.com.xlinx.habblaud.data.joinRole
 import br.com.xlinx.habblaud.data.parseAccounts
@@ -242,6 +243,24 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
             } finally { submittingRole = false }
         }
     }
+    var shortcutError by remember { mutableStateOf(false) }
+    var editingShortcut by remember { mutableStateOf<Int?>(null) }
+    var savingShortcut by remember { mutableStateOf(false) }
+    val shortcuts by remember(store) { store.modelShortcuts.catch { shortcutError = true } }.collectAsState(initial = null)
+    fun saveShortcut(slot: Int, value: String?) {
+        if (savingShortcut) return
+        shortcutError = false
+        savingShortcut = true
+        scope.launch {
+            try {
+                store.setModelShortcut(slot, value)
+                editingShortcut = null
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                shortcutError = true
+            } finally { savingShortcut = false }
+        }
+    }
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(stringResource(Res.string.settings)) },
@@ -291,12 +310,9 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                 else -> {
                     EDITABLE_ROLES.forEach { role ->
                         val current = roles?.get(role)
-                        val (model, level) = current?.let(::splitRole) ?: (null to null)
-                        Row(Modifier.fillMaxWidth().clickable(enabled = rolesStatus == "available" && !rolesPending && !submittingRole) { rolesError = false; editingRole = role }.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(stringResource(roleLabel(role)), style = MaterialTheme.typography.bodyLarge)
-                                Text(listOfNotNull(model?.let(::modelLabel) ?: stringResource(Res.string.role_default), level?.let { thinkingLabel(it) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                        ModelSettingRow(stringResource(roleLabel(role)), current, Res.string.role_default,
+                            enabled = rolesStatus == "available" && !rolesPending && !submittingRole) {
+                            rolesError = false; editingRole = role
                         }
                     }
                     if (rolesStatus == "unavailable") Hint(Res.string.cast_unavailable)
@@ -306,8 +322,34 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                 }
             }
             editingRole?.let { role ->
-                RoleDialog(role, roles?.get(role), models, rolesError, submittingRole, onDismiss = { if (!submittingRole) editingRole = null }) { value -> saveRole(role, value) }
+                RoleDialog(
+                    stringResource(roleLabel(role)), roles?.get(role), models,
+                    saveError = Res.string.roles_error.takeIf { rolesError },
+                    savingMessage = Res.string.roles_saving.takeIf { submittingRole },
+                    onDismiss = { if (!submittingRole) editingRole = null },
+                ) { value -> saveRole(role, value) }
             }
+            }
+
+            Section(Res.string.settings_model_shortcuts)
+            val savedShortcuts = shortcuts
+            MODEL_SHORTCUT_SLOTS.forEach { slot ->
+                ModelSettingRow(stringResource(Res.string.model_shortcut_n, slot + 1), savedShortcuts?.get(slot),
+                    Res.string.model_shortcut_empty, enabled = savedShortcuts != null && !savingShortcut) {
+                    shortcutError = false
+                    editingShortcut = slot
+                }
+            }
+            Hint(Res.string.model_shortcuts_hint)
+            if (shortcutError && editingShortcut == null) Hint(Res.string.storage_error)
+            editingShortcut?.let { slot ->
+                val current = savedShortcuts?.get(slot)
+                RoleDialog(
+                    stringResource(Res.string.model_shortcut_n, slot + 1), current, models,
+                    saveError = Res.string.storage_error.takeIf { shortcutError },
+                    onDismiss = { if (!savingShortcut) { editingShortcut = null; shortcutError = false } },
+                    onClear = if (current == null) null else { { saveShortcut(slot, null) } },
+                ) { value -> saveShortcut(slot, value) }
             }
 
             if (notificationsPlatform.available) {
@@ -456,16 +498,34 @@ private fun roleLabel(role: String) = when (role) {
     else -> Res.string.role_advisor
 }
 
-/** Escolhe o modelo (os anunciados pelos agentes, o atual ou um `provedor/modelo` digitado) e depois o raciocínio do papel. */
 @Composable
-private fun RoleDialog(role: String, current: String?, models: List<String>, saveError: Boolean, saving: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+private fun ModelSettingRow(title: String, current: String?, emptyLabel: StringResource, enabled: Boolean, onClick: () -> Unit) {
+    val (model, level) = current?.let(::splitRole) ?: (null to null)
+    val detail = if (model == null) stringResource(emptyLabel)
+        else if (level == null) modelLabel(model) else "${modelLabel(model)} · ${thinkingLabel(level)}"
+    Column(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Escolhe um modelo anunciado, atual ou digitado, e depois o raciocínio. */
+@Composable
+private fun RoleDialog(
+    title: String, current: String?, models: List<String>, saveError: StringResource?,
+    onDismiss: () -> Unit, savingMessage: StringResource? = null, onClear: (() -> Unit)? = null,
+    onSave: (String) -> Unit,
+) {
     val (currentModel, currentLevel) = current?.let(::splitRole) ?: (null to null)
     var model by remember { mutableStateOf<String?>(null) }
     var filter by remember { mutableStateOf("") }
     var expandedProvider by remember { mutableStateOf<String?>(null) }
     var typed by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(roleLabel(role))) }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            saveError?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+            savingMessage?.let { Text(stringResource(it)) }
             if (model == null) {
                 Text(stringResource(Res.string.role_pick_model), style = MaterialTheme.typography.titleSmall)
                 OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text(stringResource(Res.string.filter_models)) }, singleLine = true)
@@ -491,14 +551,14 @@ private fun RoleDialog(role: String, current: String?, models: List<String>, sav
                 OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text(stringResource(Res.string.role_type_model)) }, singleLine = true, isError = typed.isNotBlank() && !valid,
                     trailingIcon = { TextButton(onClick = { model = typed.trim() }, enabled = valid) { Text(stringResource(Res.string.role_use)) } })
             } else {
-                if (saveError) Text(stringResource(Res.string.roles_error), color = MaterialTheme.colorScheme.error)
-                if (saving) Text(stringResource(Res.string.roles_saving))
                 Text(stringResource(Res.string.role_pick_thinking), style = MaterialTheme.typography.titleSmall)
                 RadioRow(stringResource(Res.string.role_default), model == currentModel && currentLevel == null) { onSave(joinRole(model!!, null)) }
                 THINKING_LEVELS.forEach { level -> RadioRow(thinkingLabel(level), model == currentModel && level == currentLevel) { onSave(joinRole(model!!, level)) } }
             }
         }
-    }, confirmButton = {}, dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.cancel)) } })
+    }, confirmButton = {
+        if (onClear != null) TextButton(onClick = onClear) { Text(stringResource(Res.string.model_shortcut_clear)) }
+    }, dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.cancel)) } })
 }
 
 /** Uma conta do servidor: nome, plano e situação; abaixo, cada provedor (omp) ou as janelas fixas, com barra e renovação. */

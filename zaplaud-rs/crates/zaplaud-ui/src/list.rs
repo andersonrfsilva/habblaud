@@ -143,7 +143,7 @@ pub fn subtitle(item: &SessionItem, multiple: bool) -> String {
     .join(" · ")
 }
 /// "anthropic/claude-opus-5-5" vira "opus-5-5"; mesma lista de fornecedores do `shortModel` do Kotlin.
-fn short_model(model: &str) -> String {
+pub(crate) fn short_model(model: &str) -> String {
     let model = model.rsplit('/').next().unwrap_or(model);
     const VENDORS: [&str; 10] = [
         "claude", "gpt", "gemini", "grok", "glm", "kimi", "qwen", "deepseek", "mistral", "llama",

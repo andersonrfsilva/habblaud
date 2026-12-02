@@ -18,6 +18,9 @@ export global SettingsState {
     in property <string> back;
     in property <string> cancel;
     in property <string> use-label;
+    in property <string> clear-shortcut-label;
+    in property <bool> can-clear-shortcut;
+    in property <string> role-save-error;
     in property <string> model-placeholder;
     in property <string> filter-placeholder;
     in property <string> models-less;
@@ -40,8 +43,10 @@ export global SettingsState {
     in property <string> notification-no;
     callback close();
     callback preferences-changed();
+    callback model-shortcuts-changed();
     callback notification-preferences-changed();
     callback cancel-edit();
+    callback clear-shortcut();
     callback choose(string);
     callback activate(string, string, bool);
     callback edit-role(string);
@@ -82,7 +87,7 @@ export component SettingsPane inherits Rectangle {
                     Rectangle {}
                 }
                 for row in SettingsState.rows: Rectangle {
-                    height: row.kind == "quota-end" ? 22px : row.kind == "section" ? 44px : row.kind == "hint" ? max(28px, hint.preferred-height + 8px) : row.kind == "quota" ? 46px : row.kind == "role" ? 60px : row.kind == "radio" ? 44px : row.kind == "switch" ? 52px : 48px;
+                    height: row.kind == "quota-end" ? 22px : row.kind == "section" ? 44px : row.kind == "hint" ? max(28px, hint.preferred-height + 8px) : row.kind == "quota" ? 46px : (row.kind == "role" || row.kind == "shortcut") ? 60px : row.kind == "radio" ? 44px : row.kind == "switch" ? 52px : 48px;
                     if row.card && row.kind != "quota" && row.kind != "quota-end": Rectangle { x: 16px; width: parent.width - 32px; background: Theme.surface-container-high; }
                     if row.kind == "quota-end": Rectangle { x: 16px; y: 0px; width: parent.width - 32px; height: parent.height - 6px; border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; background: Theme.surface-container-high; }
                     if row.kind == "section": Section { text: row.text; }
@@ -93,7 +98,7 @@ export component SettingsPane inherits Rectangle {
                         Text { text: row.text; font-size: 14px; color: Theme.on-surface; wrap: word-wrap; }
                         Text { text: row.detail; font-size: 12px; color: Theme.on-surface-variant; wrap: word-wrap; }
                     }
-                    if row.kind == "role": TextButton { x: 8px; width: parent.width - 16px; height: parent.height; text: ""; accessible-label: row.text + ", " + row.detail; enabled: row.enabled; clicked => { SettingsState.edit-role(row.key); }
+                    if row.kind == "role" || row.kind == "shortcut": TextButton { x: 8px; width: parent.width - 16px; height: parent.height; text: ""; accessible-label: row.text + ", " + row.detail; enabled: row.enabled; clicked => { SettingsState.edit-role(row.key); }
                         VerticalLayout { padding-left: 8px; padding-right: 8px; padding-top: 10px; padding-bottom: 10px; spacing: 2px;
                             Text { text: row.text; font-size: 16px; color: Theme.on-surface; }
                             Text { text: row.detail; font-size: 12px; color: Theme.on-surface-variant; overflow: elide; }
@@ -130,6 +135,10 @@ export component SettingsPane inherits Rectangle {
         ScrollContainer { height: min(360px, role-content.preferred-height); content-width: self.width;
             role-content := VerticalLayout { width: parent.width; spacing: 2px;
                 Text { text: SettingsState.role-prompt; font-size: 14px; color: Theme.on-surface-variant; }
+                if SettingsState.role-save-error != "": Text {
+                    text: SettingsState.role-save-error; font-size: 12px; color: Theme.error; wrap: word-wrap;
+                    accessible-live-region: polite;
+                }
                 if SettingsState.choosing-model: Rectangle { height: 64px;
                     TextField {
                         y: 4px; width: parent.width; height: 56px; placeholder: SettingsState.filter-placeholder; text <=> SettingsState.filter; outlined: true;
@@ -151,6 +160,10 @@ export component SettingsPane inherits Rectangle {
                         edited(value) => { SettingsState.typed-changed(value); }
                         TextButton { x: parent.width - 76px; y: 8px; width: 68px; text: SettingsState.use-label; enabled: SettingsState.typed-valid; clicked => { SettingsState.model(SettingsState.typed); } }
                     }
+                }
+                if SettingsState.can-clear-shortcut: TextButton {
+                    text: SettingsState.clear-shortcut-label;
+                    clicked => { SettingsState.clear-shortcut(); }
                 }
             }
         }

@@ -640,6 +640,24 @@ impl LocalStateStore {
             true,
         )
     }
+    pub fn model_shortcuts(&self) -> Result<[String; 5]> {
+        self.settings(
+            |data| {
+                let slots = data.get("model_shortcuts").and_then(Value::as_array);
+                Ok(std::array::from_fn(|index| {
+                    slots
+                        .and_then(|slots| slots.get(index))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                }))
+            },
+            false,
+        )
+    }
+    pub fn set_model_shortcuts(&self, slots: &[String; 5]) -> Result<()> {
+        self.set_setting("model_shortcuts", json!(slots))
+    }
     pub fn theme(&self) -> Result<String> {
         Ok(string(&self.setting("theme", json!("system"))?).unwrap_or_else(|| "system".into()))
     }

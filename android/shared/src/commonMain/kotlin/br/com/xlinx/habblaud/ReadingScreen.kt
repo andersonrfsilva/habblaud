@@ -153,10 +153,33 @@ internal fun newSessionTarget(sessions: List<SessionItem>, previous: SessionKey,
 internal fun sessionControlsAvailable(item: SessionItem?, state: ReadingState): Boolean =
     item != null && supportsSessionControl(item.key.provider) && item.agentId != null && !item.sub &&
         item.canMessage && state.messagesAllowed && state.messageGuard && state.connection == "connected"
+
+private fun menuCurrentModel(model: String?, models: List<String>): String? = model?.let {
+    if ('/' in it) it else models.firstOrNull { option -> option.substringAfter('/') == it }
+}
+
+internal data class ModelShortcutChoice(val model: String, val thinking: String?, val selected: Boolean, val enabled: Boolean)
+
+internal fun modelShortcutChoices(
+    slots: List<String?>, canControl: Boolean, currentModel: String?, currentThinking: String?,
+    models: List<String>, pending: Boolean,
+): List<ModelShortcutChoice> {
+    if (!canControl || slots.isEmpty()) return emptyList()
+    val current = menuCurrentModel(currentModel, models)
+    return slots.mapNotNull { value ->
+        value?.let {
+            val (model, thinking) = splitRole(it)
+            ModelShortcutChoice(model, thinking, model == current && (thinking == null || thinking == currentThinking),
+                !pending && (models.isEmpty() || model in models))
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store: LocalStateStore, onUnauthorized: (String) -> Unit, onLogin: (String?) -> Unit, onLogout: (String) -> Unit) {
     val scope = rememberCoroutineScope()
+    val modelShortcuts by store.modelShortcuts.collectAsState(initial = emptyList())
     val summarizeReplies by store.summarize.collectAsState(initial = false)
     val controllers = linkedMapOf<String, ReadingController>()
     val states = linkedMapOf<String, ReadingState>()
@@ -300,7 +323,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
         text = { Text(stringResource(Res.string.session_new_confirm)) },
         confirmButton = { TextButton(onClick = {
             confirmNew = false
-            if (sessionControlsAvailable(selected, state) && !composer.loading && !composer.sending && composer.control?.status !in setOf("queued", "sent")) {
+            if (sessionControlsAvailable(selected, state) && !composer.loading && !composer.sending && !composer.controlPending) {
                 newTarget = selected.key to selected.agentId
                 controller.messages.newSession(selected.agentId, confirmed = true)
             }
@@ -366,7 +389,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     }
     var deliveriesOpen by remember(api.origin, selected?.key) { mutableStateOf(false) }
     PlatformBackHandler(enabled = selected == null && searchOpen) { query = ""; searchOpen = false }
-    CastActions(api, selected, actionsAvailable(states.getValue(actionOrigin), actionOrigin in needsLogin, selected?.permission == true) && (selected != null || filter != null || apis.size == 1), state.sessions.filter { it.agentId != null && it.key.origin == api.origin }, { onUnauthorized(api.origin) }, { permissionSession = selected }, menu = { close, dismissItem ->
+    CastActions(api, selected, actionsAvailable(states.getValue(actionOrigin), actionOrigin in needsLogin, selected?.permission == true) && (selected != null || filter != null || apis.size == 1), state.sessions.filter { it.agentId != null && it.key.origin == api.origin }, { onUnauthorized(api.origin) }, { permissionSession = selected }, onStarted = { open(it) }, menu = { close, dismissItem ->
         // Menu em páginas: a principal lista os grupos; tocar num grupo troca o conteúdo pela lista dele, com "‹ Voltar".
         var page by remember(selected?.key) { mutableStateOf("") }
         var modelQuery by remember(selected?.key) { mutableStateOf("") }
@@ -374,19 +397,18 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
         val omp = selected?.key?.provider == "omp" && agentId != null && !selected.sub
         val sessionControls = supportsSessionControl(selected?.key?.provider) && agentId != null && selected?.sub == false
         val canControl = sessionControlsAvailable(selected, state)
+        val canChangeModel = canControl && !composer.controlPending
         @Composable fun Back() = DropdownMenuItem(text = { Text(stringResource(Res.string.back), style = MaterialTheme.typography.labelLarge) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp)) }, onClick = { modelQuery = ""; page = "" })
         @Composable fun Group(label: StringResource, value: String?, target: String, enabled: Boolean = true) = DropdownMenuItem(
             text = { Column { Text(stringResource(label)); value?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) } } },
             trailingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }, enabled = enabled, onClick = { page = target })
-        @Composable fun Choice(label: String, checked: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) =
-            DropdownMenuItem(text = { Text(label) }, modifier = modifier, leadingIcon = { RadioButton(selected = checked, onClick = null) }, onClick = onClick)
+        @Composable fun Choice(label: String, checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
+            DropdownMenuItem(text = { Text(label) }, modifier = modifier, leadingIcon = { RadioButton(selected = checked, onClick = null, enabled = enabled) }, enabled = enabled, onClick = onClick)
         val viewLabels = listOf("all" to Res.string.view_all, "prompts" to Res.string.view_prompts, "no_tools" to Res.string.view_no_tools)
         val deliverLabels = listOf("aside" to Res.string.deliver_aside, "followUp" to Res.string.deliver_follow_up, "steer" to Res.string.deliver_steer)
             .filter { it.first in deliveryModes(selected?.key?.provider) }
         // O modelo da sessão pode vir sem o provedor: o da lista que bate com ele, com o provedor.
-        val currentModel = selected?.model?.let { model ->
-            if ('/' in model) model else selected?.models?.firstOrNull { it.substringAfter('/') == model }
-        }
+        val currentModel = selected?.let { menuCurrentModel(it.model, it.models) }
         when (page) {
             "view" -> { Back(); viewLabels.forEach { (value, label) -> Choice(stringResource(label), view == value) {
                 selected?.key?.let { key -> viewFor = key to value; scope.launch { store.setSessionView(key, value) } }
@@ -415,7 +437,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 if (groups.isEmpty()) Text(stringResource(Res.string.models_no_results), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                 groups.forEach { (provider, latest, older) ->
                     Text(providerLabel(provider), Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    latest.forEach { model -> Choice(modelOptionLabel(model), model == currentModel) { chooseModel(model) } }
+                    latest.forEach { model -> Choice(modelOptionLabel(model), model == currentModel, enabled = canChangeModel) { chooseModel(model) } }
                     if (older.isNotEmpty()) {
                         val expanded = expandedProvider == provider
                         DropdownMenuItem(
@@ -424,12 +446,12 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                             onClick = { expandedProvider = if (expanded) null else provider },
                         )
                         if (expanded) older.forEach { model ->
-                            Choice(modelOptionLabel(model), model == currentModel, Modifier.padding(start = 16.dp)) { chooseModel(model) }
+                            Choice(modelOptionLabel(model), model == currentModel, Modifier.padding(start = 16.dp), enabled = canChangeModel) { chooseModel(model) }
                         }
                     }
                 }
             }
-            "thinking" -> { Back(); THINKING_LEVELS.forEach { level -> Choice(thinkingLabel(level), level == selected!!.thinking) { controller.messages.setThinking(agentId!!, level); close() } } }
+            "thinking" -> { Back(); THINKING_LEVELS.forEach { level -> Choice(thinkingLabel(level), level == selected!!.thinking, enabled = canChangeModel) { controller.messages.setThinking(agentId!!, level); close() } } }
             else -> {
                 if (selected != null) DropdownMenuItem(
                     text = { Text(stringResource(Res.string.find_in_conversation)) },
@@ -444,13 +466,13 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 if (sessionControls) {
                     Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, deliverMode) }?.let { stringResource(it.second) }, "deliver", loaded)
                     DropdownMenuItem(modifier = Modifier.testTag("session-new"), text = { Text(stringResource(Res.string.session_new)) },
-                        enabled = canControl && !composer.loading && !composer.sending && composer.control?.status !in setOf("queued", "sent"),
+                        enabled = canControl && !composer.loading && !composer.sending && !composer.controlPending,
                         onClick = { confirmNew = true; close() })
                 }
                 if (omp) {
-                    if (selected!!.models.isNotEmpty()) Group(Res.string.model_menu, (currentModel ?: selected.model)?.let(::modelLabel), "model", canControl)
-                    Group(Res.string.thinking_menu, selected.thinking?.let { thinkingLabel(it) }, "thinking", canControl)
-                    DropdownMenuItem(text = { Text(stringResource(Res.string.shake)) }, enabled = canControl, onClick = { controller.messages.shake(agentId!!); close() })
+                    if (selected!!.models.isNotEmpty()) Group(Res.string.model_menu, (currentModel ?: selected.model)?.let(::modelLabel), "model", canChangeModel)
+                    Group(Res.string.thinking_menu, selected.thinking?.let { thinkingLabel(it) }, "thinking", canChangeModel)
+                    DropdownMenuItem(text = { Text(stringResource(Res.string.shake)) }, enabled = canChangeModel, onClick = { controller.messages.shake(agentId!!); close() })
                     DropdownMenuItem(modifier = Modifier.testTag("aside-menu"), text = { Text(stringResource(Res.string.aside_menu)) }, enabled = canControl, onClick = { controller.asides.open(agentId!!); asideOpen = true; close() })
                 }
                 dismissItem()
@@ -493,29 +515,54 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
         )
     }
     val conversationTopBar: @Composable (SessionItem, Boolean) -> Unit = { selected, showBack ->
-        TopAppBar(
-            title = {
-                val infoLabel = stringResource(Res.string.session_info)
-                Row(Modifier.clickable(onClickLabel = infoLabel) { showInfo = true }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CharacterAvatar(api, selected, 36.dp)
-                    Column(Modifier.weight(1f)) {
-                        Row {
-                            Text(selected.title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column {
+            TopAppBar(
+                title = {
+                    val infoLabel = stringResource(Res.string.session_info)
+                    Row(Modifier.clickable(onClickLabel = infoLabel) { showInfo = true }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CharacterAvatar(api, selected, 36.dp)
+                        Column(Modifier.weight(1f)) {
+                            Row {
+                                Text(selected.title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            val subtitle = listOfNotNull(selected.characterName?.takeIf { it != selected.title }, selected.project?.substringAfterLast('/'),
+                                selected.model?.takeIf { it.isNotBlank() }?.let(::shortModel), selected.thinking?.takeIf { it.isNotBlank() }?.let { thinkingLabel(it) }).joinToString(" · ")
+                            Text(subtitle, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        val subtitle = listOfNotNull(selected.characterName?.takeIf { it != selected.title }, selected.project?.substringAfterLast('/'),
-                            selected.model?.takeIf { it.isNotBlank() }?.let(::shortModel), selected.thinking?.takeIf { it.isNotBlank() }?.let { thinkingLabel(it) }).joinToString(" · ")
-                        Text(subtitle, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                navigationIcon = {
+                    if (showBack) {
+                        val backLabel = stringResource(Res.string.back_sessions)
+                        IconButton(onClick = controller::close, modifier = Modifier.semantics { contentDescription = backLabel }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) }
+                    }
+                },
+                actions = { castActions() }
+            )
+            val agentId = selected.agentId
+            val choices = modelShortcutChoices(modelShortcuts,
+                ompTools(selected.key.provider) && sessionControlsAvailable(selected, state),
+                selected.model, selected.thinking, selected.models, composer.controlPending)
+            if (agentId != null) {
+                if (choices.isNotEmpty()) Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    choices.forEach { choice ->
+                        val model = shortModel(choice.model)
+                        val label = if (choice.thinking == null) model else "$model · ${thinkingLabel(choice.thinking)}"
+                        val description = stringResource(Res.string.model_shortcut_use, label)
+                        FilterChip(
+                            selected = choice.selected,
+                            enabled = choice.enabled,
+                            onClick = { if (!choice.selected) controller.messages.setModel(agentId, choice.model, choice.thinking) },
+                            modifier = Modifier.semantics { contentDescription = description },
+                            label = { Text(label, Modifier.widthIn(max = 200.dp).clearAndSetSemantics {}, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        )
                     }
                 }
-            },
-            navigationIcon = {
-                if (showBack) {
-                    val backLabel = stringResource(Res.string.back_sessions)
-                    IconButton(onClick = controller::close, modifier = Modifier.semantics { contentDescription = backLabel }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) }
-                }
-            },
-            actions = { castActions() }
-        )
+            }
+        }
     }
     val accounts = states.values.map { it.accounts }
     val weeklyQuotas = remember(accounts) { weeklyQuotas(accounts.flatten()) }

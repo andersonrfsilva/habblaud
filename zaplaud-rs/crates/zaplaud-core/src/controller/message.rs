@@ -292,6 +292,7 @@ async fn execute(
     sender: &mpsc::UnboundedSender<Event>,
 ) -> Option<Event> {
     let session_control = matches!(&effect, Effect::Interrupt { .. });
+    let command = matches!(&effect, Effect::OmpControl { .. });
     Some(match effect {
         Effect::UploadAttachment {
             token, attachment, ..
@@ -313,10 +314,6 @@ async fn execute(
         | Effect::Interrupt { token, body }
         | Effect::OmpControl { token, body } => {
             let control = session_control;
-            let command = !session_control
-                && (body.get("command").is_some()
-                    || body.get("model").is_some()
-                    || body.get("thinking").is_some());
             let path = if control || command {
                 "/api/messages/control"
             } else {
@@ -566,6 +563,36 @@ mod tests {
             })
             .unwrap();
     }
+    #[tokio::test(start_paused = true)]
+    async fn model_shortcut_posts_model_and_optional_thinking_once() {
+        for thinking in [None, Some("high")] {
+            let fake = Arc::new(Fake::default());
+            let controller = ready(fake.clone()).await;
+            let change_model = Event::Command {
+                agent_id: "agent".into(),
+                kind: "model".into(),
+                value: "p/model".into(),
+                thinking: thinking.map(str::to_owned),
+                eligible: true,
+            };
+            controller.events.send(change_model.clone()).unwrap();
+            controller.events.send(change_model).unwrap();
+            settle().await;
+            let mut body = json!({
+                "agentId": "agent",
+                "expectedSessionId": "first",
+                "model": "p/model"
+            });
+            if let Some(thinking) = thinking {
+                body["thinking"] = json!(thinking);
+            }
+            assert_eq!(
+                *fake.calls.lock().unwrap(),
+                [("/api/messages/control".into(), Some(body))]
+            );
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn send_once_and_poll_only_after_delay() {
         let fake = Arc::new(Fake::default());

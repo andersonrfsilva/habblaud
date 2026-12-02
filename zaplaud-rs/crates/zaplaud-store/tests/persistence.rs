@@ -18,6 +18,26 @@ fn key(origin: &str) -> SessionKey {
 }
 
 #[test]
+fn model_shortcuts_survive_restart_and_server_removal() -> Result<(), StoreError> {
+    let root = tempfile::tempdir()?;
+    let state = store(root.path());
+    assert_eq!(state.model_shortcuts()?, <[String; 5]>::default());
+
+    let mut shortcuts = ["p/first", "", "p/third:high", "", "p/last"].map(str::to_owned);
+    state.set_model_shortcuts(&shortcuts)?;
+    state.add_server("https://one.invalid")?;
+    state.remove_server("https://one.invalid")?;
+    drop(state);
+
+    let state = store(root.path());
+    assert_eq!(state.model_shortcuts()?, shortcuts);
+    shortcuts[2].clear();
+    state.set_model_shortcuts(&shortcuts)?;
+    assert_eq!(store(root.path()).model_shortcuts()?, shortcuts);
+    Ok(())
+}
+
+#[test]
 fn reading_state_restores_after_restart_and_bounds_oldest_expansions() -> Result<(), StoreError> {
     let root = tempfile::tempdir()?;
     let s = store(root.path());

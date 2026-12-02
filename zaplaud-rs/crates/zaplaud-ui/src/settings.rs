@@ -32,6 +32,7 @@ struct Preferences {
     permission: bool,
     done: bool,
     min_turn: bool,
+    model_shortcuts: [String; 5],
 }
 impl Preferences {
     fn load(store: &LocalStateStore) -> Result<Self, zaplaud_store::StoreError> {
@@ -47,6 +48,7 @@ impl Preferences {
             permission,
             done,
             min_turn: store.notify_min_turn()?,
+            model_shortcuts: store.model_shortcuts()?,
         })
     }
     fn save(
@@ -79,6 +81,7 @@ enum Command {
     Activate(String, String, bool),
     Edit(String),
     CancelEdit,
+    ClearShortcut,
     Filter(String),
     Model(String),
     Thinking(String),
@@ -139,6 +142,21 @@ pub(crate) fn thinking_label(level: &str) -> String {
         .unwrap_or(strings::ROLE_DEFAULT)
         .into()
 }
+fn role_value_label(value: &str) -> String {
+    let (model, level) = split_role(value);
+    let mut label = model_label(model);
+    if let Some(level) = level {
+        label.push_str(" · ");
+        label.push_str(&thinking_label(level));
+    }
+    label
+}
+fn shortcut_label(index: usize) -> String {
+    crate::formatted("model_shortcut_n", &[&(index + 1).to_string()])
+}
+fn shortcut_index(key: &str) -> Option<usize> {
+    key.parse::<usize>().ok().filter(|index| *index < 5)
+}
 fn typed_model_valid(value: &str) -> bool {
     let value = value.trim();
     let Some((provider, model)) = value.split_once('/') else {
@@ -167,7 +185,9 @@ impl State {
         self.runtime = None;
         self.summary_http = false;
         self.roles = ModelRoles::default();
-        self.editing.clear();
+        if status != "unauthorized" || shortcut_index(&self.editing).is_none() {
+            self.editing.clear();
+        }
         self.access = None;
         self.quotas = None;
         self.quota_error = false;
@@ -199,7 +219,9 @@ impl State {
                 self.runtime = runtime;
                 if self.runtime.as_deref() != Some("omp") {
                     self.roles = ModelRoles::default();
-                    self.editing.clear();
+                    if shortcut_index(&self.editing).is_none() {
+                        self.editing.clear();
+                    }
                     self.status = "loading".into();
                 }
             }
@@ -382,13 +404,7 @@ impl State {
                             .roles
                             .as_ref()
                             .and_then(|m| m.get(role))
-                            .map(|v| {
-                                let (model, level) = split_role(v);
-                                let label = model_label(model);
-                                level.map_or(label.clone(), |l| {
-                                    format!("{label} · {}", thinking_label(l))
-                                })
-                            })
+                            .map(|v| role_value_label(v))
                             .unwrap_or_else(|| strings::ROLE_DEFAULT.into())
                             .into();
                         rows.push(r);
@@ -403,6 +419,17 @@ impl State {
                 }
             }
         }
+        rows.push(row("section", "", strings::SETTINGS_MODEL_SHORTCUTS));
+        for (index, value) in self.preferences.model_shortcuts.iter().enumerate() {
+            let mut r = row("shortcut", &index.to_string(), &shortcut_label(index));
+            r.detail = if value.is_empty() {
+                strings::MODEL_SHORTCUT_EMPTY.into()
+            } else {
+                role_value_label(value).into()
+            };
+            rows.push(r);
+        }
+        rows.push(row("hint", "", strings::MODEL_SHORTCUTS_HINT));
         rows.push(row("section", "", strings::NOTIFICATIONS));
         for (key, label, on, enabled) in [
             (
@@ -580,15 +607,23 @@ impl State {
             .collect::<Vec<_>>();
         let origin = self.origin.clone();
         let editing = self.editing.clone();
-        let title = role_label(&editing);
+        let shortcut = shortcut_index(&editing);
+        let title = shortcut.map_or_else(|| role_label(&editing).into(), shortcut_label);
         let choosing = self.model.is_empty();
         let mut choices = Vec::new();
-        let current = self
-            .roles
-            .roles
-            .as_ref()
-            .and_then(|m| m.get(&editing))
-            .map(String::as_str)
+        let current = match shortcut {
+            Some(index) => self.preferences.model_shortcuts[index].as_str(),
+            None => self
+                .roles
+                .roles
+                .as_ref()
+                .and_then(|roles| roles.get(&editing))
+                .map_or("", String::as_str),
+        };
+        let can_clear = shortcut.is_some() && !current.is_empty();
+        let save_error = self
+            .error
+            .filter(|error| shortcut.is_some() && *error == strings::STORAGE_ERROR)
             .unwrap_or("");
         let (current_model, current_level) = split_role(current);
         let all_groups = role_model_groups(&self.models, Some(current_model));
@@ -641,6 +676,8 @@ impl State {
             ui.set_origin(origin.into());
             ui.set_editing_role(editing.into());
             ui.set_role_title(title.into());
+            ui.set_can_clear_shortcut(can_clear);
+            ui.set_role_save_error(save_error.into());
             ui.set_role_prompt(
                 if choosing {
                     strings::ROLE_PICK_MODEL
@@ -652,6 +689,20 @@ impl State {
             ui.set_choosing_model(choosing);
             ui.set_choices(ModelRc::new(VecModel::from(choices)));
         });
+    }
+
+    fn save_shortcut(&mut self, store: &LocalStateStore, index: usize, value: String) -> bool {
+        let previous = std::mem::replace(&mut self.preferences.model_shortcuts[index], value);
+        if store.set_model_shortcuts(&self.preferences.model_shortcuts).is_err() {
+            self.preferences.model_shortcuts[index] = previous;
+            self.error = Some(strings::STORAGE_ERROR);
+            return false;
+        }
+        if self.error == Some(strings::STORAGE_ERROR) {
+            self.error = None;
+        }
+        self.editing.clear();
+        true
     }
 }
 fn refresh(
@@ -725,6 +776,7 @@ pub fn setup(window: &AppWindow, context: &crate::feature::FeatureContext) {
     ui.set_back(strings::BACK.into());
     ui.set_cancel(strings::CANCEL.into());
     ui.set_use_label(strings::ROLE_USE.into());
+    ui.set_clear_shortcut_label(strings::MODEL_SHORTCUT_CLEAR.into());
     ui.set_model_placeholder(strings::ROLE_TYPE_MODEL.into());
     ui.set_filter_placeholder(strings::FILTER_MODELS.into());
     ui.set_models_less(strings::MODELS_LESS.into());
@@ -771,6 +823,10 @@ pub fn setup(window: &AppWindow, context: &crate::feature::FeatureContext) {
     let s = send.clone();
     ui.on_cancel_edit(move || {
         let _ = s.send(Command::CancelEdit);
+    });
+    let s = send.clone();
+    ui.on_clear_shortcut(move || {
+        let _ = s.send(Command::ClearShortcut);
     });
     let s = send.clone();
     ui.on_filter_changed(move |value| {
@@ -900,7 +956,9 @@ pub fn setup(window: &AppWindow, context: &crate::feature::FeatureContext) {
                             }
                         }
                         Some(Command::Edit(role)) => {
-                            if state.runtime.as_deref() == Some("omp") && state.roles.available && !state.roles.pending && !state.saving.contains(&state.origin) && state.status == "ready" {
+                            if shortcut_index(&role).is_some()
+                                || (state.runtime.as_deref() == Some("omp") && state.roles.available && !state.roles.pending && !state.saving.contains(&state.origin) && state.status == "ready")
+                            {
                                 state.editing = role;
                                 state.model.clear();
                                 state.filter.clear();
@@ -909,12 +967,20 @@ pub fn setup(window: &AppWindow, context: &crate::feature::FeatureContext) {
                                     ui.set_typed("".into());
                                     ui.set_typed_valid(false);
                                     ui.set_filter("".into());
+                                    ui.set_more_group("".into());
                                 });
                             }
                         }
                         Some(Command::CancelEdit) => {
                             state.editing.clear();
                             state.filter.clear();
+                        }
+                        Some(Command::ClearShortcut) => {
+                            if let Some(index) = shortcut_index(&state.editing)
+                                && state.save_shortcut(&store, index, String::new())
+                            {
+                                update_ui(&weak, |w| w.global::<SettingsState>().invoke_model_shortcuts_changed());
+                            }
                         }
                         Some(Command::Filter(filter)) => {
                             state.filter = filter;
@@ -925,11 +991,17 @@ pub fn setup(window: &AppWindow, context: &crate::feature::FeatureContext) {
                             }
                         }
                         Some(Command::Thinking(level)) => {
-                            if state.runtime.as_deref() == Some("omp") && !state.model.is_empty() && (level.is_empty() || THINKING_LEVELS.contains(&level.as_str()))
+                            if state.editing.is_empty() || state.model.is_empty() || (!level.is_empty() && !THINKING_LEVELS.contains(&level.as_str())) { continue; }
+                            let value = join_role(&state.model, (!level.is_empty()).then_some(level.as_str()));
+                            if let Some(index) = shortcut_index(&state.editing) {
+                                if state.save_shortcut(&store, index, value) {
+                                    update_ui(&weak, |w| w.global::<SettingsState>().invoke_model_shortcuts_changed());
+                                }
+                            } else if state.runtime.as_deref() == Some("omp")
                                 && let Some((api, _)) = state.servers.iter().find(|(a, _)| a.origin() == state.origin)
                             {
                                 let api = api.clone();
-                                let roles = BTreeMap::from([(state.editing.clone(), join_role(&state.model, (!level.is_empty()).then_some(level.as_str())))]);
+                                let roles = BTreeMap::from([(state.editing.clone(), value)]);
                                 let send = send.clone();
                                 let origin = state.origin.clone();
                                 state.saving.insert(origin.clone());

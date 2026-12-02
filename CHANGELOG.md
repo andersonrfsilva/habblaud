@@ -16,6 +16,8 @@ do meio (0.**3**.0).
   de chamar ou retomar com ele informa «personagem ocupado» sem fechar o terminal existente.
 - **Zaplaud (Android, iPad e desktop):** «Nova conversa» no bate-papo paralelo põe o cursor direto na caixa da
   pergunta.
+- **Zaplaud (Android, iPad e desktop):** ao chamar um contato (do elenco ou «Novo»), a conversa dele abre sozinha
+  assim que ele entra no escritório.
 
 ### Removido
 
@@ -28,6 +30,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud (Android, iPad e desktop):** até 5 atalhos de modelo no cabeçalho das conversas do omp. Configure cada
+  atalho em Configurações › Atalhos de modelo, com modelo e, se quiser, o raciocínio. Tocar troca o modelo da sessão.
+  Os atalhos ficam salvos no aparelho.
 - **Zaplaud (Android, iPad e desktop):** as sugestões do omp para a próxima mensagem aparecem acima da caixa de texto
   vazia. Tocar numa sugestão a coloca no rascunho sem enviar; no desktop, Tab aceita a primeira. Requer o omp do fork
   com o evento `composer_prediction` e as sugestões ligadas no omp (`composer.predictions`).

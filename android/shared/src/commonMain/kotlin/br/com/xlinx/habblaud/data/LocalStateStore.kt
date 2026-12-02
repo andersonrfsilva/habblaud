@@ -31,6 +31,7 @@ interface MessageStore {
 val DELIVER_MODES = listOf("aside", "followUp", "steer")
 val VIEWS = listOf("all", "prompts", "no_tools")
 val THEMES = listOf("system", "light", "dark")
+internal val MODEL_SHORTCUT_SLOTS = 0 until 5
 
 
 data class ReadingPosition(val entryId: String? = null, val offset: Int = 0, val following: Boolean = true)
@@ -118,6 +119,8 @@ expect class LocalStateStore() : MessageStore {
     suspend fun setTheme(theme: String)
     val summarize: Flow<Boolean>
     suspend fun setSummarize(on: Boolean)
+    internal val modelShortcuts: Flow<List<String?>>
+    internal suspend fun setModelShortcut(slot: Int, value: String?)
     suspend fun notifyEvents(): Pair<Boolean, Boolean>
     suspend fun setNotifyEvents(permission: Boolean, done: Boolean)
     val notificationRules: Flow<NotificationRules>

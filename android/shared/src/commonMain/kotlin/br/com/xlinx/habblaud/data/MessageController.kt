@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import io.ktor.http.encodeURLPathPart
@@ -27,6 +28,14 @@ internal fun messageDelivery(provider: String?, preference: String): String? = w
     "zeroclaw" -> if (preference == "steer") "steer" else "followUp"
     else -> null
 }
+
+internal fun JsonObjectBuilder.modelControlFields(model: String, thinking: String?) {
+    put("model", model)
+    thinking?.let { put("thinking", it) }
+}
+
+internal val ComposerState.controlPending: Boolean
+    get() = commandResult?.status == "pending" || control?.status == "queued" || control?.status == "sent"
 
 /** Comando omp pelo menu (shake, modelo, raciocínio): `kind` diz qual, `status` vai de pending a sent/failed/unknown. */
 data class CommandResult(val kind: String, val status: String)
@@ -309,15 +318,16 @@ class MessageController(
 
     /** /shake do omp (elide e thinking): libera contexto trocando blocos antigos por referências. */
     fun shake(agentId: String) = ompControl(agentId, "shake") { put("command", "shake") }
-    /** Troca o modelo da sessão omp (um dos `models` que ela aceita). */
-    fun setModel(agentId: String, model: String) = ompControl(agentId, "model") { put("model", model) }
+    /** Troca o modelo da sessão omp e, se informado, o nível de raciocínio no mesmo pedido. */
+    fun setModel(agentId: String, model: String, thinking: String? = null) =
+        ompControl(agentId, "model") { modelControlFields(model, thinking) }
     /** Troca o nível de raciocínio da sessão omp. */
     fun setThinking(agentId: String, level: String) = ompControl(agentId, "thinking") { put("thinking", level) }
 
     /** Pedido de controle à sessão omp, acompanhado até ela confirmar ou recusar. Sem retry automático. */
-    private fun ompControl(agentId: String, kind: String, fields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) {
+    private fun ompControl(agentId: String, kind: String, fields: JsonObjectBuilder.() -> Unit) {
         val key = state.value.key ?: return
-        if (key.provider != "omp" || !visible || !eligible(key, agentId)) return
+        if (key.provider != "omp" || !visible || !eligible(key, agentId) || state.value.controlPending) return
         mutable.value = state.value.copy(commandResult = CommandResult(kind, "pending"))
         scope.launch {
             val result = try {

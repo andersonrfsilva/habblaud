@@ -157,6 +157,8 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let mut next_poll = tokio::time::Instant::now();
         let mut loaded = false;
         let mut avatar_keys = std::collections::HashSet::new();
+        // Contato recém-chamado: a conversa dele abre sozinha quando ele entra no escritório.
+        let mut follow: Option<String> = None;
         loop {
             let mut refresh = false;
             tokio::select! {
@@ -164,7 +166,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 value = snapshots.recv() => {
                     let value = match value { Ok(value) => value, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue, Err(_) => break };
                     let next_origin = value.selected.as_ref().map(|s| s.key.origin.as_str()).or(value.filter.as_deref()).or_else(|| (value.servers.len() == 1).then(|| value.servers[0].api.origin())).unwrap_or_default();
-                    if next_origin != origin { origin = next_origin.into(); state = State::default(); dialog = Dialog::default(); refresh = true; loaded = false; avatar_keys.clear(); }
+                    if next_origin != origin { origin = next_origin.into(); state = State::default(); dialog = Dialog::default(); refresh = true; loaded = false; avatar_keys.clear(); follow = None; }
                     if snapshot.as_ref().and_then(|s| s.selected.as_ref()).map(|s| &s.key) != value.selected.as_ref().map(|s| &s.key) { state.result.clear(); dialog = Dialog::default(); }
                     if dialog.target.is_some()
                         && (snapshot.as_ref().is_some_and(|old| old.filter != value.filter)
@@ -215,13 +217,13 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             if dialog.choice.is_none() {
                                 dialog.choice = if id.is_empty() { Some(CastChoice { id, name: strings::CAST_NEW.into(), avatar: None, model: None }) } else { state.free(&server.reading.sessions, dialog.target.as_ref()).into_iter().find(|c| c.id == id) };
                                 if !state.picks_model() && let Some(choice) = &dialog.choice {
-                                    if let Err(error) = state.submit(&server.api, &choice.id, None, None, None).await { unauthorized(&commands, &origin, &error); }
+                                    match state.submit(&server.api, &choice.id, None, None, None).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
                                     dialog = Dialog::default(); refresh = true; loaded = false;
                                 }
                             } else if dialog.picking_model(&state)
                                 && state.catalog.models.iter().any(|m| m.alias == id)
                                 && let Some(choice) = &dialog.choice {
-                                if let Err(error) = state.submit(&server.api, &choice.id, None, None, Some(&id)).await { unauthorized(&commands, &origin, &error); }
+                                match state.submit(&server.api, &choice.id, None, None, Some(&id)).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
                                 dialog = Dialog::default(); refresh = true; loaded = false;
                             }
                         }
@@ -243,6 +245,11 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     if *visibility.borrow() && !server.needs_login && server.reading.connection == "connected" && (server.reading.terminal_allowed || snap.selected.as_ref().is_some_and(|s| s.permission)) {
                         if refresh { if let Err(error) = state.refresh(&server.api, !loaded).await { unauthorized(&commands, &origin, &error); } else { loaded = true; } next_poll = tokio::time::Instant::now() + Duration::from_secs(5); }
                     } else { state.availability = "offline".into(); next_poll = tokio::time::Instant::now() + Duration::from_secs(5); }
+                    if state.result == "failed" { follow = None; }
+                    if let Some(item) = follow.as_deref().and_then(|id| server.reading.sessions.iter().find(|s| s.cast.as_deref() == Some(id) && s.agent_id.is_some() && !s.sub)) {
+                        let _ = commands.send(Event::Open(item.key.serialize().unwrap_or_default()));
+                        follow = None;
+                    }
                     if *visibility.borrow() && !dialog.mode.is_empty() {
                         for character in &state.characters {
                             if let Some(avatar) = &character.avatar {

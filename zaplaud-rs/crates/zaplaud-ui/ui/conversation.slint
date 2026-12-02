@@ -1,9 +1,11 @@
 import { Theme, Icons, PermissionColors } from "resources.slint";
 import { Labels } from "labels.slint";
-import { Avatar, Pill, IconButton } from "widgets/kit.slint";
+import { ComposerState } from "composer.slint";
+import { Avatar, Pill, IconButton, Chip, ScrollContainer } from "widgets/kit.slint";
 import { CastState } from "cast.slint";
 import { PermissionState } from "permission.slint";
 import { MaterialIcons } from "widgets/material-icons.slint";
+export struct ModelShortcut { index: int, label: string, description: string, selected: bool, enabled: bool }
 export global ConversationState {
     in property <bool> selected;
     in property <string> key;
@@ -11,6 +13,9 @@ export global ConversationState {
     in property <string> subtitle;
     in property <string> initials;
     in property <image> avatar;
+    in property <[ModelShortcut]> model-shortcuts;
+    in property <string> shortcut-key;
+    callback model-shortcut(string, int);
     callback close();
     callback info();
     callback menu();
@@ -45,6 +50,40 @@ export component ConversationPane inherits Rectangle {
                 if PermissionState.pending: VerticalLayout { width: 40px; alignment: center; IconButton { icon: PermissionState.action-label == PermissionState.answer-label ? Icons.ic-help : Icons.ic-verified-user; label: PermissionState.action-label; background: PermissionColors.attention; foreground: PermissionColors.on-attention; clicked => { PermissionState.open-selected(); } } }
                 if CastState.resume-visible: VerticalLayout { width: 40px; alignment: center; IconButton { icon: MaterialIcons.play-arrow; label: CastState.resume-label; enabled: CastState.enabled; clicked => { CastState.resume(); } } }
                 VerticalLayout { width: 40px; alignment: center; IconButton { icon: MaterialIcons.more-vert; label: Labels.menu; clicked => { ConversationState.menu(); } } }
+            }
+            if ConversationState.key == ConversationState.shortcut-key && ConversationState.model-shortcuts.length > 0: shortcut-scroll := ScrollContainer {
+                height: 48px;
+                vertical-scrollbar-policy: always-off;
+                mouse-drag-pan-enabled: true;
+                content-width: max(self.width, shortcut-row.preferred-width);
+                shortcut-row := HorizontalLayout {
+                    height: 36px; y: 3px;
+                    alignment: start;
+                    padding-left: 16px; padding-right: 16px;
+                    spacing: 6px;
+                    for shortcut in ConversationState.model-shortcuts: Chip {
+                        width: min(160px, short-label.preferred-width + 20px);
+                        selected: shortcut.selected; enabled: shortcut.enabled && ComposerState.can-shake;
+                        accessible-label: shortcut.label;
+                        accessible-description: shortcut.description;
+                        accessible-checkable: true;
+                        accessible-checked: shortcut.selected;
+                        clicked => { if !shortcut.selected { ConversationState.model-shortcut(ConversationState.shortcut-key, shortcut.index); } }
+                        changed keyboard-focused => {
+                            if self.keyboard-focused && self.x + shortcut-scroll.content-x < 0px {
+                                shortcut-scroll.content-x = -self.x;
+                            } else if self.keyboard-focused && self.x + self.width + shortcut-scroll.content-x > shortcut-scroll.visible-width {
+                                shortcut-scroll.content-x = shortcut-scroll.visible-width - self.x - self.width;
+                            }
+                        }
+                        short-label := Text {
+                            x: 10px; width: parent.width - 20px; height: parent.height;
+                            text: shortcut.label; wrap: no-wrap; max-lines: 1; overflow: elide;
+                            font-size: 12px; vertical-alignment: center; horizontal-alignment: center;
+                            color: parent.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(0.38);
+                        }
+                    }
+                }
             }
             // Próxima etapa monta transcript, avisos e compositor neste host nomeado.
             conversation-content := Rectangle { vertical-stretch: 1; @children }

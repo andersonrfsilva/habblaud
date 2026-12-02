@@ -82,7 +82,7 @@ internal fun dismissable(open: List<SessionItem>, castIds: Set<String>, jobs: Ma
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Boolean, openSessions: List<SessionItem>, onUnauthorized: () -> Unit, onPermission: () -> Unit, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit, content: @Composable (@Composable () -> Unit, @Composable () -> Unit, @Composable () -> Unit, @Composable (session: SessionItem, close: () -> Unit) -> Unit) -> Unit) {
+internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Boolean, openSessions: List<SessionItem>, onUnauthorized: () -> Unit, onPermission: () -> Unit, onStarted: (SessionItem) -> Unit = {}, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit, content: @Composable (@Composable () -> Unit, @Composable () -> Unit, @Composable () -> Unit, @Composable (session: SessionItem, close: () -> Unit) -> Unit) -> Unit) {
     val openCast = openSessions.mapNotNull { it.cast }.toSet()
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -99,6 +99,12 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     // Motivo que o servidor mandou ao recusar (por exemplo "só 1 personagem trabalha por vez: dispense o atual…").
     var resultDetail by remember { mutableStateOf<String?>(null) }
     var submittedCast by remember { mutableStateOf<String?>(null) }
+    // Contato recém-chamado: a conversa dele abre sozinha quando ele entra no escritório.
+    var follow by remember(api) { mutableStateOf<String?>(null) }
+    LaunchedEffect(follow, openSessions) {
+        val id = follow ?: return@LaunchedEffect
+        openSessions.firstOrNull { it.cast == id && !it.sub }?.let { follow = null; onStarted(it) }
+    }
     var sending by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     LaunchedEffect(selected?.key) { result = "" }
@@ -129,7 +135,7 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
                 }.toMap()
                 if (result == "pending") when (jobs[submittedCast]) {
                     "done" -> result = "done"
-                    "failed" -> result = "failed"
+                    "failed" -> { result = "failed"; follow = null }
                 }
                 if (availability == "available" && !castLoaded) { loadCast(); castLoaded = true }
             } catch (e: Exception) {
@@ -148,13 +154,14 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
             if (e is ApiException && e.status == 401) onUnauthorized()
         }
     }
-    fun submit(path: String, body: JsonObject) {
+    fun submit(path: String, body: JsonObject, followStart: Boolean = false) {
         if (sending) return
         sending = true; result = ""; resultDetail = null
         scope.launch {
             try {
                 val response = wireJson.parseToJsonElement(api.request(path, body)).jsonObject
                 submittedCast = (response["job"] as? JsonObject)?.string("cast")
+                if (followStart) follow = submittedCast
                 result = "pending"; dialog = ""; refresh++
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -171,7 +178,7 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         }
     }
     fun start(member: CastChoice?, model: String? = null) {
-        submit(if (member == null) "/api/cast/new" else "/api/cast/${member.id.encodeURLPathPart()}/start", newCastBody(catalog, member != null, model))
+        submit(if (member == null) "/api/cast/new" else "/api/cast/${member.id.encodeURLPathPart()}/start", newCastBody(catalog, member != null, model), followStart = true)
     }
     fun chooseStart(member: CastChoice?) {
         choice = member

@@ -58,6 +58,7 @@ private object StateDisk {
     val settings = NSUserDefaults.standardUserDefaults
     val theme = MutableStateFlow(settings.stringForKey("theme") ?: "system")
     val summarize = MutableStateFlow(settings.boolForKey("summarize_replies"))
+    val modelShortcuts = MutableStateFlow(MODEL_SHORTCUT_SLOTS.map { settings.stringForKey("model_shortcut_$it") })
     fun read(): MutableMap<String, JsonElement> = privateRead("$privateDirectory/local_state.json")?.let { wireJson.parseToJsonElement(it).jsonObject.toMutableMap() } ?: mutableMapOf()
     fun save(data: Map<String, JsonElement>) = protectedWrite("$privateDirectory/local_state.json", JsonObject(data).toString())
     init {
@@ -189,6 +190,16 @@ actual class LocalStateStore actual constructor() : MessageStore {
     actual suspend fun setDeliverAs(mode: String) { if (mode in DELIVER_MODES) StateDisk.settings.setObject(mode, "deliver_as") }
     actual suspend fun defaultView(): String = StateDisk.settings.stringForKey("view")?.takeIf { it in VIEWS } ?: "all"
     actual suspend fun setDefaultView(view: String) { if (view in VIEWS) StateDisk.settings.setObject(view, "view") }
+    internal actual val modelShortcuts: Flow<List<String?>> = StateDisk.modelShortcuts
+    internal actual suspend fun setModelShortcut(slot: Int, value: String?) {
+        StateDisk.lock.withLock {
+            val slots = StateDisk.modelShortcuts.value.toMutableList()
+            slots[slot] = value
+            val key = "model_shortcut_$slot"
+            if (value == null) StateDisk.settings.removeObjectForKey(key) else StateDisk.settings.setObject(value, key)
+            StateDisk.modelShortcuts.value = slots
+        }
+    }
     actual val theme: Flow<String> = StateDisk.theme
     actual suspend fun setTheme(theme: String) { if (theme in THEMES) { StateDisk.settings.setObject(theme, "theme"); StateDisk.theme.value = theme } }
     actual val summarize: Flow<Boolean> = StateDisk.summarize

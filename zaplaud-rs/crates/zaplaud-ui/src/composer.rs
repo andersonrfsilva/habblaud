@@ -1,5 +1,5 @@
 use crate::{
-    AppWindow, ComposerAttachment, ComposerPrediction, ComposerState,
+    AppWindow, ComposerAttachment, ComposerPrediction, ComposerState, ConversationState, ModelShortcut,
     feature::{AppSnapshot, FeatureContext},
     state, strings, update_ui,
 };
@@ -235,6 +235,8 @@ enum Action {
     Send(bool),
     Stop(bool),
     Command(String, String),
+    Shortcut(String, i32),
+    ShortcutsChanged,
     Remove(String),
     Attach,
     DropFiles(SessionKey, Vec<std::path::PathBuf>),
@@ -331,6 +333,18 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     }
     {
         let actions = actions.clone();
+        window.global::<ConversationState>().on_model_shortcut(move |key, index| {
+            let _ = actions.send(Action::Shortcut(key.into(), index));
+        });
+    }
+    {
+        let actions = actions.clone();
+        window.global::<crate::SettingsState>().on_model_shortcuts_changed(move || {
+            let _ = actions.send(Action::ShortcutsChanged);
+        });
+    }
+    {
+        let actions = actions.clone();
         global.on_dismiss(move || {
             let _ = actions.send(Action::Dismiss);
         });
@@ -347,6 +361,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     let context = context.clone();
     context.runtime.clone().spawn(async move {
         let store = match tokio::task::spawn_blocking(LocalStateStore::new).await { Ok(Ok(store)) => store, _ => { update_ui(&weak, |w| w.global::<ComposerState>().set_error(strings::STORAGE_ERROR.into())); return; } };
+        let mut shortcuts = store.model_shortcuts().unwrap_or_default();
         let snapshot = Arc::new(RwLock::new(None));
         let backend = Arc::new(NativeBackend { store: store.clone(), snapshot: snapshot.clone(), commands: context.commands.clone() });
         let mut controller = MessageController::start(backend.clone());
@@ -393,7 +408,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                         }
                         selected = next;
                         if let Ok(mut current) = snapshot.write() { *current = Some(value); }
-                        publish(&weak, &controller.states.borrow(), selected.as_ref(), backend.as_ref());
+                        publish(&weak, &controller.states.borrow(), selected.as_ref(), backend.as_ref(), Some(&shortcuts));
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(_) => break,
@@ -413,13 +428,20 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             command_dismiss = Some(tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_secs(4)).await; let _ = sender.send(Event::DismissCommandResult); }));
                         }
                     }
-                    publish(&weak, &state, selected.as_ref(), backend.as_ref());
+                    publish(&weak, &state, selected.as_ref(), backend.as_ref(), None);
                 }
                 action = receiver.recv() => {
                     let Some(action) = action else { break; };
                     let action = match action {
                         Action::Flush(reply) => {
                             let _ = reply.send(controller.flush_handle().flush().await);
+                            continue;
+                        }
+                        Action::ShortcutsChanged => {
+                            if let Ok(slots) = store.model_shortcuts() {
+                                shortcuts = slots;
+                                publish(&weak, &controller.states.borrow(), selected.as_ref(), backend.as_ref(), Some(&shortcuts));
+                            }
                             continue;
                         }
                         action => action,
@@ -436,7 +458,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     let eligible = backend.eligible(&item.key, &agent_id);
                     let event = match action {
                         Action::Edit(text) => Some(Event::Edit { text, attachments: state.composer.draft.attachments.clone() }),
-                        Action::Flush(_) => unreachable!(),
+                        Action::Flush(_) | Action::ShortcutsChanged => unreachable!(),
                         Action::Send(confirmed) => Some(Event::Send { agent_id, confirmed, eligible }),
                         Action::Stop(confirmed) => Some(Event::Interrupt { agent_id, confirmed, eligible }),
                         Action::Command(kind, _) if kind == "new" && eligible && composer::deliver_modes_available(item)
@@ -445,7 +467,21 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             new_target = Some((item.key.clone(), agent_id.clone()));
                             Some(Event::NewSession { agent_id, confirmed: true, eligible })
                         }
-                        Action::Command(kind,value) => Some(Event::Command { agent_id, kind, value, eligible }),
+                        Action::Command(kind, value) => Some(Event::Command { agent_id, kind, value, thinking: None, eligible }),
+                        Action::Shortcut(key, index) => {
+                            if !eligible || item.key.provider != "omp" || state.composer.key.as_ref() != Some(&item.key)
+                                || SessionKey::deserialize(&key).ok().as_ref() != Some(&item.key)
+                            {
+                                continue;
+                            }
+                            shortcuts.get(index as usize)
+                                .and_then(|slot| shortcut_for(item, current_model(item), slot))
+                                .filter(|slot| slot.available && !slot.selected)
+                                .map(|slot| Event::Command {
+                                    agent_id, kind: "model".into(), value: slot.model.into(),
+                                    thinking: slot.thinking.map(str::to_owned), eligible,
+                                })
+                        }
                         Action::Remove(uri) => state.composer.draft.attachments.iter().find(|a| a.uri == uri).cloned().map(Event::Remove),
                         Action::Mode(index) => {
                             let mode = composer::delivery_modes(&item.key.provider).get(index as usize).copied();
@@ -651,11 +687,72 @@ fn select_attachments(uris: &[String], existing: &[Attachment]) -> Result<Vec<At
     }
     Ok(selected)
 }
+pub(crate) fn current_model(item: &SessionItem) -> Option<&str> {
+    let current = item.model.as_deref()?;
+    if current.contains('/') {
+        return Some(current);
+    }
+    item.models
+        .iter()
+        .find(|model| {
+            model.as_str() == current || model.split_once('/').is_some_and(|(_, name)| name == current)
+        })
+        .map(String::as_str)
+}
+
+struct Shortcut<'a> {
+    model: &'a str,
+    thinking: Option<&'a str>,
+    selected: bool,
+    available: bool,
+}
+
+fn shortcut_for<'a>(item: &SessionItem, current: Option<&str>, slot: &'a str) -> Option<Shortcut<'a>> {
+    if slot.is_empty() {
+        return None;
+    }
+    let (model, thinking) = composer::split_role(slot);
+    Some(Shortcut {
+        model,
+        thinking,
+        selected: current == Some(model)
+            && thinking.is_none_or(|level| item.thinking.as_deref() == Some(level)),
+        available: item.models.is_empty() || item.models.iter().any(|value| value == model),
+    })
+}
+
+fn model_shortcuts(item: &SessionItem, slots: &[String; 5], can_control: bool) -> Vec<ModelShortcut> {
+    if !can_control {
+        return Vec::new();
+    }
+    let current = current_model(item);
+    slots
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| {
+            let slot = shortcut_for(item, current, value)?;
+            let mut label = crate::list::short_model(slot.model);
+            if let Some(level) = slot.thinking {
+                label.push_str(" · ");
+                label.push_str(&crate::settings::thinking_label(level));
+            }
+            Some(ModelShortcut {
+                index: index as i32,
+                description: crate::formatted("model_shortcut_use", &[&label]).into(),
+                label: label.into(),
+                selected: slot.selected,
+                enabled: slot.available,
+            })
+        })
+        .collect()
+}
+
 fn publish(
     weak: &slint::Weak<AppWindow>,
     state: &State,
     selected: Option<&SessionItem>,
     backend: &NativeBackend,
+    shortcuts: Option<&[String; 5]>,
 ) {
     let composer = state.composer.clone();
     let selected = selected.cloned();
@@ -663,6 +760,24 @@ fn publish(
         backend.eligible(&item.key, item.agent_id.as_deref().unwrap_or_default())
     });
     let provider = selected.as_ref().map_or("", |s| s.key.provider.as_str());
+    let can_control = enabled && provider == "omp";
+    let can_command = can_control
+        && state.visible
+        && !composer.loading
+        && !composer.sending
+        && !state.command_pending()
+        && selected.as_ref().is_some_and(|item| composer.key.as_ref() == Some(&item.key));
+    let shortcut_update = shortcuts.map(|slots| {
+        let rows = selected.as_ref().map_or_else(Vec::new, |item| {
+            model_shortcuts(item, slots, can_control)
+        });
+        let key = selected
+            .as_ref()
+            .filter(|_| !rows.is_empty())
+            .and_then(|item| item.key.serialize().ok())
+            .unwrap_or_default();
+        (key, rows)
+    });
     let modes = composer::delivery_modes(provider);
     let mode = modes
         .iter()
@@ -701,6 +816,15 @@ fn publish(
     update_ui(weak, move |window| {
         let global = window.global::<ComposerState>();
         global.set_visible(selected.is_some());
+        if let Some((key, rows)) = shortcut_update {
+            let conversation = window.global::<ConversationState>();
+            if conversation.get_shortcut_key().as_str() != key {
+                conversation.set_shortcut_key(key.into());
+            }
+            if !slint::Model::iter(&conversation.get_model_shortcuts()).eq(rows.iter().cloned()) {
+                conversation.set_model_shortcuts(ModelRc::new(VecModel::from(rows)));
+            }
+        }
         global.set_blocked(blocked.into());
         let key = composer
             .key
@@ -762,7 +886,7 @@ fn publish(
                     .as_ref()
                     .is_some_and(|c| matches!(c.status.as_str(), "queued" | "sent")),
         );
-        global.set_can_shake(enabled && selected.as_ref().is_some_and(|s| s.key.provider == "omp"));
+        global.set_can_shake(can_command);
         // Sugestões só para a sessão principal ao vivo em que dá para mandar mensagem.
         let predictions = selected
             .as_ref()
@@ -933,6 +1057,35 @@ fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn model_shortcut_rows_keep_order_and_match_thinking_when_set() {
+        let mut item = SessionItem {
+            model: Some("claude-opus".into()),
+            thinking: Some("high".into()),
+            models: vec!["p/claude-opus".into(), "p/other".into()],
+            ..Default::default()
+        };
+        let slots = ["", "p/claude-opus", "p/claude-opus:high", "p/claude-opus:low", "p/missing"]
+            .map(str::to_owned);
+        let rows = |item: &SessionItem, can_control| {
+            model_shortcuts(item, &slots, can_control)
+                .into_iter()
+                .map(|row| (row.index, row.selected, row.enabled))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(&item, true),
+            [(1, true, true), (2, true, true), (3, false, true), (4, false, false)]
+        );
+        assert!(rows(&item, false).is_empty());
+        item.models.clear();
+        item.model = Some("p/claude-opus".into());
+        assert_eq!(
+            rows(&item, true),
+            [(1, true, true), (2, true, true), (3, false, true), (4, false, true)]
+        );
+    }
+
     #[test]
     fn attachment_selection_deduplicates_and_rejects_sixth_and_oversize() {
         let root = tempfile::tempdir().unwrap();

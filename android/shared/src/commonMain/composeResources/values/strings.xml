@@ -371,4 +371,10 @@
     <string name="tasks_state_in_progress">Em andamento</string>
     <string name="tasks_state_completed">Concluída</string>
     <string name="tasks_state_abandoned">Abandonada</string>
+    <string name="settings_model_shortcuts">Atalhos de modelo</string>
+    <string name="model_shortcut_n">Atalho %1$d</string>
+    <string name="model_shortcut_empty">Vazio</string>
+    <string name="model_shortcut_clear">Limpar atalho</string>
+    <string name="model_shortcuts_hint">Aparecem no cabeçalho das conversas do omp. Tocar troca o modelo e o raciocínio da sessão.</string>
+    <string name="model_shortcut_use">Trocar para %1$s</string>
 </resources>

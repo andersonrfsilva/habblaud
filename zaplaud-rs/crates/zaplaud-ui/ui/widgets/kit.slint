@@ -44,6 +44,7 @@ export component Avatar inherits Rectangle {
 export component TextButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
+    out property <bool> keyboard-focused: button-keys.has-focus;
     in property <color> foreground: Theme.primary;
     in property <length> text-size: 14px;
     in property <int> text-weight: 500;

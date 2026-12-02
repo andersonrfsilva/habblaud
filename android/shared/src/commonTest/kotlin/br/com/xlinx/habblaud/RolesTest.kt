@@ -3,6 +3,7 @@ package br.com.xlinx.habblaud
 import br.com.xlinx.habblaud.data.joinRole
 import br.com.xlinx.habblaud.data.latestModelVersions
 import br.com.xlinx.habblaud.data.modelBrand
+import br.com.xlinx.habblaud.data.modelControlFields
 import br.com.xlinx.habblaud.data.modelLabel
 import br.com.xlinx.habblaud.data.modelOptionLabel
 import br.com.xlinx.habblaud.data.modelPickerGroups
@@ -10,9 +11,35 @@ import br.com.xlinx.habblaud.data.providerLabel
 import br.com.xlinx.habblaud.data.roleModelGroups
 import br.com.xlinx.habblaud.data.snapshotModels
 import br.com.xlinx.habblaud.data.splitRole
+import kotlinx.serialization.json.buildJsonObject
 import kotlin.test.*
 
 class RolesTest {
+    @Test fun modelShortcutsKeepSlotOrderAndSendOnlyExplicitThinking() {
+        val model = "anthropic/claude-sonnet"
+        val unavailable = "openai/gpt-5"
+        val slots = listOf(null, "$model:high", model, "$model:low", unavailable)
+        val models = listOf(model, "openrouter/claude-sonnet")
+        fun choices(canControl: Boolean = true, pending: Boolean = false, advertised: List<String> = models) =
+            modelShortcutChoices(slots, canControl, "claude-sonnet", "high", advertised, pending)
+
+        val visible = choices()
+        assertEquals(listOf(
+            ModelShortcutChoice(model, "high", selected = true, enabled = true),
+            ModelShortcutChoice(model, null, selected = true, enabled = true),
+            ModelShortcutChoice(model, "low", selected = false, enabled = true),
+            ModelShortcutChoice(unavailable, null, selected = false, enabled = false),
+        ), visible)
+        assertTrue(choices(canControl = false).isEmpty())
+        assertTrue(choices(pending = true).none { it.enabled })
+        assertTrue(choices(advertised = emptyList()).all { it.enabled })
+
+        fun fields(choice: ModelShortcutChoice) =
+            buildJsonObject { modelControlFields(choice.model, choice.thinking) }.toString()
+        assertEquals("""{"model":"$model","thinking":"low"}""", fields(visible[2]))
+        assertEquals("""{"model":"$model"}""", fields(visible[1]))
+    }
+
     @Test fun modelNamesAreReadableWithoutLosingVersionsDatesOrVariants() {
         val examples = listOf(
             "openrouter/anthropic/claude-opus-5.5" to "Claude Opus 5.5",

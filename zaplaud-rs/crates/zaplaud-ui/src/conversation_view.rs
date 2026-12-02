@@ -1167,15 +1167,7 @@ fn publish_info(
             publish_info_details(&state, item, &loaded, None, progress);
         }
     });
-    let current_model = item.model.as_deref().and_then(|cur| {
-        if cur.contains('/') {
-            return Some(cur);
-        }
-        item.models
-            .iter()
-            .find(|m| m.as_str() == cur || m.split_once('/').is_some_and(|(_, name)| name == cur))
-            .map(String::as_str)
-    });
+    let current_model = crate::composer::current_model(item);
     let all_groups = zaplaud_core::rules::composer::role_model_groups(&item.models, current_model);
     let has_models = !all_groups.is_empty();
     let query = state.get_model_query();
