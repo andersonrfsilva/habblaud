@@ -559,6 +559,10 @@ printf 'um exemplo fictício de linha longa para testar a rolagem horizontal no 
         await zeroclaw.flush();
         result = { ok: true };
       }
+      else if (command === 'cast-empty') {
+        for (const member of office.cast.list()) office.deleteCast(member.id);
+        result = { ok: true };
+      }
       else if (command === 'cast-consume') {
         const jobs = launcher.poll();
         launcher.ack({ results: jobs.map(job => ({ id: job.id, ok: true })) });

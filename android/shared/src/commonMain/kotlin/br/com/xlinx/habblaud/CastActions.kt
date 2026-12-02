@@ -84,6 +84,8 @@ internal fun dismissable(open: List<SessionItem>, castIds: Set<String>, jobs: Ma
 @Composable
 internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Boolean, openSessions: List<SessionItem>, onUnauthorized: () -> Unit, onPermission: () -> Unit, onStarted: (SessionItem) -> Unit = {}, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit, content: @Composable (@Composable () -> Unit, @Composable () -> Unit, @Composable () -> Unit, @Composable (session: SessionItem, close: () -> Unit) -> Unit) -> Unit) {
     val openCast = openSessions.mapNotNull { it.cast }.toSet()
+    val latestOpenCast by rememberUpdatedState(openCast)
+    val latestSelection by rememberUpdatedState(selected)
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     var availability by remember(api) { mutableStateOf("loading") }
@@ -147,13 +149,6 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         }
         }
     }
-    LaunchedEffect(dialog) {
-        if (dialog != "start" && dialog != "resume-select") return@LaunchedEffect
-        try { loadCast() } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            if (e is ApiException && e.status == 401) onUnauthorized()
-        }
-    }
     fun submit(path: String, body: JsonObject, followStart: Boolean = false) {
         if (sending) return
         sending = true; result = ""; resultDetail = null
@@ -185,8 +180,8 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         if (catalog.canChoose) dialog = "start-model" else start(member)
     }
     fun resumeWith(member: CastChoice?) {
-        val session = selected ?: return
-        if (!canResumeCast(session, runtime)) return
+        val session = latestSelection ?: return
+        if (!canResumeCast(session, catalog.runtime)) return
         val path = if (member == null) "/api/cast/new" else "/api/cast/${member.id.encodeURLPathPart()}/start"
         submit(path, resumeCastBody(session, member != null))
     }
@@ -195,26 +190,57 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     val newAgent = selected?.cast?.startsWith(NEW_CAST_PREFIX) == true
     val activeJob = selected?.cast?.takeIf { current != null || newAgent }?.let { jobs[it] in listOf("queued", "sent", "waiting") } == true
     // Só quem está livre (sem agente aberto nem pedido em andamento), como a reserva da web: o servidor recusaria os outros.
-    val free = characters.filter { it.id !in openCast && jobs[it.id] !in listOf("queued", "sent", "waiting") }
+    fun isFree(member: CastChoice, open: Set<String>) =
+        member.id !in open && jobs[member.id] !in listOf("queued", "sent", "waiting")
+    val free = characters.filter { isFree(it, openCast) }
     // Qualquer personagem livre pode continuar a conversa omp encerrada; o dono vem primeiro.
     val resumeChoices = free.sortedByDescending { it == current }
     // "Novo" também retoma: o ▶ não depende de haver personagem livre.
     val resume = canResumeCast(selected, runtime)
+    val checkingCast = dialog == "start-check" || dialog == "resume-check"
+    LaunchedEffect(api, connected, selected?.key, dialog) {
+        if (!checkingCast) return@LaunchedEffect
+        if (!connected) { dialog = ""; return@LaunchedEffect }
+        val starting = dialog == "start-check"
+        val castLoaded = try {
+            loadCast()
+            true
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (e is ApiException && e.status == 401) onUnauthorized()
+            false
+        }
+        if (availability != "available" || (!starting && !canResumeCast(latestSelection, catalog.runtime))) {
+            dialog = ""
+        } else if (castLoaded && characters.none { isFree(it, latestOpenCast) }) {
+            dialog = ""
+            if (starting) start(null) else resumeWith(null)
+        } else {
+            dialog = if (starting) "start" else "resume-select"
+        }
+    }
     val dismiss = selected?.agentId != null && selected.castOpened && (current != null || newAgent)
     val actions: @Composable () -> Unit = {
-        if (availability == "available" && resume) ActionIcon(Res.string.cast_resume, Icons.Default.PlayArrow, !sending) { choice = null; dialog = "resume-select" }
-        if (selected?.permission == true) PermissionAttentionButton(selected.permissionQuestion, onPermission)
+        var open by remember(selected?.key) { mutableStateOf(false) }
+        val canResume = availability == "available" && resume
+        val hasPermission = selected?.permission == true
+        // Uma atualização não deve mover a âncora do menu aberto.
+        val showResume = if (open) remember { canResume } else canResume
+        val showPermission = if (open) remember { hasPermission } else hasPermission
+        if (showResume) ActionIcon(Res.string.cast_resume, Icons.Default.PlayArrow, canResume && !sending && !checkingCast) { dialog = "resume-check" }
+        if (showPermission) PermissionAttentionButton(selected?.permissionQuestion == true) { if (hasPermission) onPermission() }
         if (selected != null) Box {
-            var open by remember { mutableStateOf(false) }
             val menuLabel = stringResource(Res.string.menu)
             IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = menuLabel) }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                val canDismiss = availability == "available" && dismiss
+                val showDismiss = remember(selected.key) { canDismiss }
                 // A tela decide onde o "Dispensar" entra: só na página principal do menu, não nos submenus.
                 menu({ open = false }) {
-                    if (availability == "available" && dismiss) DropdownMenuItem(
+                    if (showDismiss) DropdownMenuItem(
                         text = { Text(stringResource(Res.string.cast_dismiss)) },
                         leadingIcon = { Icon(Icons.Default.ExitToApp, contentDescription = null) },
-                        enabled = !sending && !activeJob,
+                        enabled = canDismiss && !sending && !activeJob,
                         onClick = { open = false; target = selected; dialog = "dismiss" },
                     )
                 }
@@ -225,7 +251,7 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         if (availability == "available") {
             val label = stringResource(Res.string.cast_start)
             TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
-                FloatingActionButton(onClick = { if (!sending) { choice = null; dialog = "start" } }) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = label) }
+                FloatingActionButton(onClick = { if (!sending && !checkingCast) { choice = null; dialog = "start-check" } }) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = label) }
             }
         }
     }

@@ -391,12 +391,17 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     PlatformBackHandler(enabled = selected == null && searchOpen) { query = ""; searchOpen = false }
     CastActions(api, selected, actionsAvailable(states.getValue(actionOrigin), actionOrigin in needsLogin, selected?.permission == true) && (selected != null || filter != null || apis.size == 1), state.sessions.filter { it.agentId != null && it.key.origin == api.origin }, { onUnauthorized(api.origin) }, { permissionSession = selected }, onStarted = { open(it) }, menu = { close, dismissItem ->
         // Menu em páginas: a principal lista os grupos; tocar num grupo troca o conteúdo pela lista dele, com "‹ Voltar".
+        // Só a disponibilidade das ações muda ao vivo; o alvo de toque não muda sob o dedo.
+        val liveSession = selected
+        val selected = remember(liveSession?.key) { liveSession }
+        val menuView = remember(selected?.key) { view }
+        val menuDelivery = remember(selected?.key) { deliverMode }
         var page by remember(selected?.key) { mutableStateOf("") }
         var modelQuery by remember(selected?.key) { mutableStateOf("") }
         val agentId = selected?.agentId
         val omp = selected?.key?.provider == "omp" && agentId != null && !selected.sub
         val sessionControls = supportsSessionControl(selected?.key?.provider) && agentId != null && selected?.sub == false
-        val canControl = sessionControlsAvailable(selected, state)
+        val canControl = liveSession?.agentId == agentId && sessionControlsAvailable(liveSession, state)
         val canChangeModel = canControl && !composer.controlPending
         @Composable fun Back() = DropdownMenuItem(text = { Text(stringResource(Res.string.back), style = MaterialTheme.typography.labelLarge) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp)) }, onClick = { modelQuery = ""; page = "" })
         @Composable fun Group(label: StringResource, value: String?, target: String, enabled: Boolean = true) = DropdownMenuItem(
@@ -462,9 +467,9 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 if (selected != null && !selected.sub) {
                     DropdownMenuItem(modifier = Modifier.testTag("deliveries-menu"), text = { Text(stringResource(Res.string.deliveries_menu)) }, onClick = { deliveriesOpen = true; close() })
                 }
-                Group(Res.string.view_menu, viewLabels.firstOrNull { it.first == view }?.let { stringResource(it.second) }, "view", loaded)
+                Group(Res.string.view_menu, viewLabels.firstOrNull { it.first == menuView }?.let { stringResource(it.second) }, "view", loaded)
                 if (sessionControls) {
-                    Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, deliverMode) }?.let { stringResource(it.second) }, "deliver", loaded)
+                    Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, menuDelivery) }?.let { stringResource(it.second) }, "deliver", loaded)
                     DropdownMenuItem(modifier = Modifier.testTag("session-new"), text = { Text(stringResource(Res.string.session_new)) },
                         enabled = canControl && !composer.loading && !composer.sending && !composer.controlPending,
                         onClick = { confirmNew = true; close() })

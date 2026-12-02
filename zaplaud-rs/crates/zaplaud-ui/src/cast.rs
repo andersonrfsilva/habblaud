@@ -185,11 +185,30 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     if !matches!(command, Command::Close) && (server.needs_login || server.reading.connection != "connected" || state.availability != "available") { continue; }
                     match command {
                         // No desktop a lista fica ao lado da conversa: chamar um personagem não depende de seleção.
-                        Command::Start => { dialog = Dialog { mode: "start".into(), ..Dialog::default() }; if let Err(error) = state.load(&server.api).await { unauthorized(&commands, &origin, &error); } }
-                        Command::Resume(key) => {
-                            if let Some(target) = selected.filter(|s| s.key == key && state.can_resume(s)) {
-                                dialog = Dialog { mode: "resume".into(), target: Some(target.clone()), ..Dialog::default() };
-                                if let Err(error) = state.load(&server.api).await { unauthorized(&commands, &origin, &error); }
+                        request @ (Command::Start | Command::Resume(_)) => {
+                            let target = if let Command::Resume(key) = request {
+                                let Some(target) = selected.filter(|s| s.key == key && state.can_resume(s)) else { continue };
+                                Some(target)
+                            } else {
+                                None
+                            };
+                            let cast_loaded = match state.load(&server.api).await {
+                                Ok(()) => true,
+                                Err(error) => { unauthorized(&commands, &origin, &error); false }
+                            };
+                            if cast_loaded && state.free(&server.reading.sessions, target).is_empty() {
+                                match state.submit(&server.api, "", target, None, None).await {
+                                    Ok(()) if target.is_none() => follow = state.submitted_cast.clone(),
+                                    Ok(()) => {}
+                                    Err(error) => unauthorized(&commands, &origin, &error),
+                                }
+                                dialog = Dialog::default(); refresh = true; loaded = false;
+                            } else {
+                                dialog = Dialog {
+                                    mode: if target.is_some() { "resume" } else { "start" }.into(),
+                                    target: target.cloned(),
+                                    ..Dialog::default()
+                                };
                             }
                         }
                         Command::Dismiss { key, from_list } => {
