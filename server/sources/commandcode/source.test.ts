@@ -99,6 +99,11 @@ it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe 
     expect(office.list()[0]).toMatchObject({ context: { tokens: 1_000, window: 256_000 }, thinking: 'high', models: ['a/b', 'stealth/glyph-cluster:free'] });
     expect(source.applyModEvent(ev('run_end'))).toBe(true);
     expect(office.list()[0].status).toBe('idle');
+    // Batimento corrige um run_start/run_end perdido.
+    source.applyModEvent(ev('heartbeat', { idle: false }));
+    expect(office.list()[0].status).toBe('working');
+    source.applyModEvent(ev('heartbeat', { idle: true }));
+    expect(office.list()[0].status).toBe('idle');
 
     // O arquivo aparece: o tracker junta título e estatísticas, mas o estado segue o mod (sem volta a ocioso por tempo).
     source.applyModEvent(ev('run_start'));
