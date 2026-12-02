@@ -69,6 +69,16 @@ describe('resolveLocalLinks', () => {
     expect(run('![Vistas](pasta/sub/vistas.png "Quatro vistas")')).toBe('![Vistas](/raiz/projeto/pasta/sub/vistas.png "Quatro vistas")');
   });
 
+  it('só remove o prefixo repetido se o destino original não existir e a alternativa for permitida', () => {
+    const md = '![a](projeto/arte.png)';
+    expect(run(md)).toBe('![a](/raiz/projeto/arte.png)');
+    expect(resolveLocalLinks(md, CWD, (p) => exists(p) || p === `${CWD}/projeto/arte.png`, allowed))
+      .toBe('![a](/raiz/projeto/projeto/arte.png)');
+    expect(resolveLocalLinks(md, CWD, exists, () => false)).toBe(md);
+    const outside = '![b](projeto/../outro/compartilhado.png)';
+    expect(run(outside)).toBe(outside);
+  });
+
   it('destino entre <…>, espaços codificados e acentos', () => {
     expect(run('[a](<Arte Final/ação.png>) [b](Arte%20Final/a%C3%A7%C3%A3o.png) [c](Arte%20Final/ação.png)')).toBe(
       '[a](</raiz/projeto/Arte Final/ação.png>) [b](</raiz/projeto/Arte Final/ação.png>) [c](</raiz/projeto/Arte Final/ação.png>)',
@@ -235,10 +245,10 @@ describe('links locais nas entradas assistant dos três runtimes', () => {
 
   it('converte só arquivos locais acessíveis ao montar a entrada assistant do omp', () => {
     configureLocalLinks(() => [{ path: proj, label: 'projeto' }]);
-    const kept = '<img src=".oculta/x.png">\n<img src="../fora.png">';
+    const kept = '<img src="projeto/.oculta/x.png">\n<img src="projeto/../fora.png">';
     const text = assistantText(createOmpTerminalParser(), [
       JSON.stringify({ type: 'session', id: 's', timestamp: '2026-11-20T10:00:00Z', cwd: proj }),
-      JSON.stringify({ type: 'message', id: 'm1', timestamp: '2026-11-20T10:00:01Z', message: { role: 'assistant', content: [{ type: 'text', text: `<img src="sub/a.png" alt="Ânfora">\n${kept}` }] } }),
+      JSON.stringify({ type: 'message', id: 'm1', timestamp: '2026-11-20T10:00:01Z', message: { role: 'assistant', content: [{ type: 'text', text: `<img src="projeto/sub/a.png" alt="Ânfora">\n${kept}` }] } }),
     ]);
     expect(text).toBe(`![Ânfora](${proj}/sub/a.png)\n${kept}`);
   });
