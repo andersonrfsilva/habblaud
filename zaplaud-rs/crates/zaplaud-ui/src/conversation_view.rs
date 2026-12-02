@@ -1181,6 +1181,31 @@ fn publish_info(
         )
     };
     let mut choices = Vec::new();
+    let by_price = state.get_model_order_price() && !item.model_prices.is_empty();
+    // Preço: lista única sem cabeçalhos, o mesmo recorte (busca e variantes ocultas) da ordem por provedor.
+    let groups = if by_price {
+        let all: Vec<String> = groups.into_iter().flat_map(|(_, models)| models).collect();
+        choices.extend(
+            zaplaud_core::rules::composer::models_by_price(&all, &item.model_prices, current_model)
+                .into_iter()
+                .map(|value| crate::ModelChoice {
+                    label: format!(
+                        "{}{}",
+                        zaplaud_core::rules::composer::model_label(&value),
+                        zaplaud_core::rules::composer::model_price_suffix(
+                            item.model_prices.get(&value),
+                            strings::PRICE_FREE
+                        )
+                    )
+                    .into(),
+                    value: value.into(),
+                    ..Default::default()
+                }),
+        );
+        Vec::new()
+    } else {
+        groups
+    };
     for (provider, models) in groups {
         choices.push(crate::ModelChoice {
             label: zaplaud_core::rules::composer::provider_label(&provider).into(),
@@ -1617,6 +1642,11 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     state.set_model_filter_placeholder(strings::FILTER_MODELS.into());
     state.set_models_no_results(strings::MODELS_NO_RESULTS.into());
     state.set_models_less(strings::MODELS_LESS.into());
+    state.set_model_order_provider(strings::MODELS_ORDER_PROVIDER.into());
+    state.set_model_order_price_label(strings::MODELS_ORDER_PRICE.into());
+    if let Ok(store) = LocalStateStore::new() {
+        state.set_model_order_price(store.model_order_price().unwrap_or(false));
+    }
     state.set_shake_label(strings::SHAKE.into());
     state.set_aside_label(strings::ASIDE_MENU.into());
     let commands = context.commands.clone();
@@ -1672,6 +1702,13 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     });
     let send = sender.clone();
     state.on_model_query_changed(move |_| {
+        let _ = send.send(Command::ModelQuery);
+    });
+    let send = sender.clone();
+    state.on_model_order_changed(move |price| {
+        if let Ok(store) = LocalStateStore::new() {
+            let _ = store.set_model_order_price(price);
+        }
         let _ = send.send(Command::ModelQuery);
     });
     let send = sender.clone();

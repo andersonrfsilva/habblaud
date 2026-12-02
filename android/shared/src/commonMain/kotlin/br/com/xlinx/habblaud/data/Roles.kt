@@ -102,6 +102,16 @@ fun modelPriceSuffix(price: ModelPrice?, free: String): String = when {
     else -> " · ${usd(price.input)} / ${usd(price.output)}"
 }
 
+/**
+ * Ordem "Preço" do seletor: entrada crescente, depois saída, depois id; sem preço vão para o fim na ordem original.
+ * `keep` (o modelo atual) entra se faltar na lista.
+ */
+fun modelsByPrice(models: List<String>, prices: Map<String, ModelPrice>, keep: String? = null): List<String> {
+    val ids = (models + listOfNotNull(keep)).distinct()
+    val (priced, unpriced) = ids.partition { it in prices }
+    return priced.sortedWith(compareBy<String>({ prices.getValue(it).input }, { prices.getValue(it).output }, { it })) + unpriced
+}
+
 /** "Provedor · modelo" para um id `provedor/modelo`; sem provedor, só o modelo. */
 fun modelLabel(model: String) = if ('/' in model) "${providerLabel(modelGroupKey(model))} · ${modelOptionLabel(model)}" else modelOptionLabel(model)
 

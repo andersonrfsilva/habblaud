@@ -119,6 +119,9 @@ expect class LocalStateStore() : MessageStore {
     suspend fun setTheme(theme: String)
     val summarize: Flow<Boolean>
     suspend fun setSummarize(on: Boolean)
+    /** Seletor de modelos em ordem de preço (senão, por provedor). */
+    val modelOrderByPrice: Flow<Boolean>
+    suspend fun setModelOrderByPrice(on: Boolean)
     internal val modelShortcuts: Flow<List<String?>>
     internal suspend fun setModelShortcut(slot: Int, value: String?)
     suspend fun notifyEvents(): Pair<Boolean, Boolean>

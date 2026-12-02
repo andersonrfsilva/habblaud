@@ -674,6 +674,13 @@ impl LocalStateStore {
     pub fn set_summarize(&self, on: bool) -> Result<()> {
         self.set_setting("summarize_replies", json!(on))
     }
+    /// Seletor de modelos em ordem de preço (senão, por provedor).
+    pub fn model_order_price(&self) -> Result<bool> {
+        Ok(boolean(&self.setting("model_order_price", json!(false))?).unwrap_or(false))
+    }
+    pub fn set_model_order_price(&self, on: bool) -> Result<()> {
+        self.set_setting("model_order_price", json!(on))
+    }
     pub fn notifications_enabled(&self) -> Result<bool> {
         Ok(boolean(&self.setting("notifications", json!(false))?).unwrap_or(false))
     }

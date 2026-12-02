@@ -8,6 +8,7 @@ import br.com.xlinx.habblaud.data.modelLabel
 import br.com.xlinx.habblaud.data.ModelPrice
 import br.com.xlinx.habblaud.data.modelOptionLabel
 import br.com.xlinx.habblaud.data.modelPriceSuffix
+import br.com.xlinx.habblaud.data.modelsByPrice
 import br.com.xlinx.habblaud.data.parseModelPrices
 import br.com.xlinx.habblaud.data.modelPickerGroups
 import br.com.xlinx.habblaud.data.providerLabel
@@ -271,5 +272,17 @@ class RolesTest {
         val raw = kotlinx.serialization.json.Json.parseToJsonElement("""{"a/b":{"input":3,"output":15},"c":{"input":-1,"output":1},"d":{"input":"1","output":1},"e":5}""")
         assertEquals(mapOf("a/b" to ModelPrice(3.0, 15.0)), parseModelPrices(raw))
         assertEquals(emptyMap(), parseModelPrices(null))
+    }
+
+    @Test fun modelsByPriceSortsByInputOutputIdFreeFirstUnpricedLastAndKeepsCurrent() {
+        val prices = mapOf(
+            "a/caro" to ModelPrice(3.0, 15.0), "a/barato" to ModelPrice(0.1, 0.4), "b/barato-saida" to ModelPrice(0.1, 0.2),
+            "c/z" to ModelPrice(1.0, 1.0), "c/y" to ModelPrice(1.0, 1.0), "x/gratis" to ModelPrice(0.0, 0.0),
+        )
+        val models = listOf("s/sem2", "a/caro", "c/z", "s/sem1", "a/barato", "x/gratis", "b/barato-saida", "c/y")
+        assertEquals(listOf("x/gratis", "b/barato-saida", "a/barato", "c/y", "c/z", "a/caro", "s/sem2", "s/sem1"), modelsByPrice(models, prices))
+        assertEquals(listOf("a/barato", "a/caro"), modelsByPrice(listOf("a/caro"), prices, keep = "a/barato"))
+        assertEquals(listOf("a/caro", "q/atual"), modelsByPrice(listOf("a/caro"), prices, keep = "q/atual"))
+        assertEquals(listOf("a/caro", "q/atual"), modelsByPrice(listOf("a/caro", "q/atual"), prices, keep = "q/atual"))
     }
 }
