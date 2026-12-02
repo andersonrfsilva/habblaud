@@ -47,6 +47,7 @@ import { ClaudeWatcher } from './sources/watcher';
 import { discoverCodexDirs } from './sources/codex/accounts';
 import { CodexHistory } from './sources/codex/history';
 import { OmpHistory } from './sources/omp/history';
+import { CommandCodeHistory } from './sources/commandcode/history';
 import { CodexSource } from './sources/codex/source';
 import { OmpSource } from './sources/omp/source';
 import { CommandCodeSource } from './sources/commandcode/source';
@@ -291,6 +292,7 @@ if (history && zeroclaw && zeroclawConnector && zeroclawMirror) history.add(new 
   openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid),
   diagnostic: (message) => log.warn(message),
 }));
+if (history && commandcode) history.add(new CommandCodeHistory({ accounts: () => accounts.entriesOf('commandcode'), openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid) }));
 // Último estado do agente de cada sessão: entregas de quem já saiu do escritório (sem agentId) mantêm nome e avatar.
 // shortcut: só em memória, some ao reiniciar o servidor; persistir se isso incomodar.
 const seenAgents = new Map<string, AgentInfo>();
