@@ -1,6 +1,6 @@
 # Zaplaud Kotlin: HTTP, sessão, snapshots e streams
 
-Base auditada: `/home/anderson/Desenvolvimento/habblaud`. Repositório somente leitura. Referências abaixo são relativas à raiz.
+Base auditada: `/home/anderson/Desenvolvimento/agentes/habblaud`. Repositório somente leitura. Referências abaixo são relativas à raiz.
 
 ## Convenção de referências e tipos
 

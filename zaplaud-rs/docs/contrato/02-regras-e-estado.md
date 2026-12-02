@@ -2,7 +2,7 @@
 
 ## Convenção de referências e escopo
 
-Raiz das referências: `/home/anderson/Desenvolvimento/habblaud`. Para evitar repetir caminhos longos, as referências ao código e aos testes atuais usam estes prefixos:
+Raiz das referências: `/home/anderson/Desenvolvimento/agentes/habblaud`. Para evitar repetir caminhos longos, as referências ao código e aos testes atuais usam estes prefixos:
 
 - `C/` = `android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/`.
 - `A/` = `android/shared/src/androidMain/kotlin/br/com/xlinx/habblaud/`.

@@ -268,5 +268,5 @@ Horários relativos, IDs e portas da fixture variam entre execuções; não são
 - Logs: `/tmp/zaplaud-rs-certify-final-*.log`; resumo dos smokes:
   `/tmp/zaplaud-rs-certify-final-checks.json`; inventário dos pares:
   `/tmp/zaplaud-rs-certify.json`.
-- Binário: `/home/anderson/dados/zaplaud-rs-target/fin-certify/release/zaplaud`.
+- Binário: `/home/anderson/Desenvolvimento/agentes/habblaud/zaplaud-rs/target/fin-certify/release/zaplaud`.
 - Não houve execução remota do workflow, certificação macOS/Wayland ou nova medição de memória/CPU.

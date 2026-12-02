@@ -36,3 +36,4 @@ zaplaud-rs/scripts/__pycache__/
 /host-target/
 /toolchain-target/
 /*.apk
+/dados/

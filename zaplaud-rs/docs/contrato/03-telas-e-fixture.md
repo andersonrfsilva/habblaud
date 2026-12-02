@@ -2,7 +2,7 @@
 
 ## Convenções de referência
 
-Repositório consultado, somente leitura: `/home/anderson/Desenvolvimento/habblaud`.
+Repositório consultado, somente leitura: `/home/anderson/Desenvolvimento/agentes/habblaud`.
 
 Neste documento, referências `ReadingScreen.kt:123` e os demais arquivos de UI resolvem para `android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/`. Referências `data/X.kt:123` resolvem para o subdiretório `data/` desse mesmo diretório. `strings.xml` resolve para `android/shared/src/commonMain/composeResources/values/strings.xml`; `drawable/` resolve para `android/shared/src/commonMain/composeResources/drawable/`. Referências `server/`, `scripts/` e `android/app/` são relativas à raiz do repositório. Comportamentos exclusivos do desktop Compose são históricos: ele foi removido em 2026-11-18 (ver histórico do git).
 

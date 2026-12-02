@@ -557,7 +557,7 @@ símbolos controlados pela interface, sem reescrever mensagens dos agentes.
 
 O pacote de usuário contém `zaplaud`, `install-linux.sh`, `packaging/zaplaud.desktop`, `packaging/README.md` e `packaging/icons/hicolor/<tamanho>/apps/zaplaud.png` (16 a 1024 px). Extraia e execute `bash install-linux.sh`, sem sudo. O instalador usa `~/.local/bin` e respeita `XDG_DATA_HOME`. Consulte [distribuição desktop](packaging/README.md) para gerar ícones, DEB, RPM e bundle macOS.
 
-O release local da rodada `fin-cast` fica em `$HOME/dados/zaplaud-rs-dist/fin-cast/zaplaud-linux-x86_64.tar.gz`; a árvore extraída fica ao lado. Esse build usa a glibc da máquina de desenvolvimento, não constitui um binário universal Linux. O CI compila em Ubuntu 24.04; construa numa base tão antiga quanto a distribuição que pretende atender.
+O release local da rodada `fin-cast` fica em `$HOME/Desenvolvimento/agentes/habblaud/dados/zaplaud-rs-dist/fin-cast/zaplaud-linux-x86_64.tar.gz`; a árvore extraída fica ao lado. Esse build usa a glibc da máquina de desenvolvimento, não constitui um binário universal Linux. O CI compila em Ubuntu 24.04; construa numa base tão antiga quanto a distribuição que pretende atender.
 
 Na rodada `fin-cast`, o `ldd` do release local confirmou vínculos diretos com `libfontconfig.so.1`, `libgcc_s.so.1`, `libm.so.6`, `libc.so.6` e o loader ELF. FreeType, Expat, zlib, bzip2, libpng e Brotli aparecem transitivamente. `readelf --version-info` exige símbolos até `GLIBC_2.43`; não distribua esse build local para sistemas mais antigos. `strings` confirmou `libwayland-client.so.0`, `xdg_wm_base`, `set_app_id`, `WAYLAND_DISPLAY` e `WAYLAND_SOCKET`. Essas observações pertencem àquele artefato, não substituem os gates do build integrado.
 

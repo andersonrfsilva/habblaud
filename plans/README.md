@@ -42,6 +42,29 @@ código pelo autor do plano; os demais trechos foram relidos na escrita. Nada ro
 aparelho; `assembleRelease` e os instrumentados não foram executados; o iOS não foi compilado. Por ordem do dono,
 todos os achados viraram plano, inclusive os P3 e cinco spikes de direção (110–114).
 
+156–168: 2026-11-26, auditoria `deep` para **lançamento comercial** (oferta hospedada e instalação própria; canais
+APK direto, desktop e página), no commit `c8fd8c83`, junto com o `omp-tenant` em `1a77ab0` (planos 055–060 lá).
+Baseline medida uma vez: `npm run typecheck` ok, `npm run i18n:check -- --strict` 3336/3336, `npm test` 206
+arquivos / 2972 testes ok, 7 pulados; `npm audit --omit=dev` 0. Oito subagentes de leitura (segurança do servidor,
+confiabilidade do servidor, página, Zaplaud Kotlin, Zaplaud Rust, hospedagem, licenças e termos, release e direção).
+Os planos foram escritos por subagentes a partir da leitura deles do código; o autor do índice conferiu no código os
+achados de origem e, por amostra, as linhas citadas nos planos. Nenhum plano foi executado; Gradle e cargo não
+rodaram. O dono escolheu quais achados viram plano; os demais estão em "Achados anotados para depois". Os
+repositórios mudaram para `~/Desenvolvimento/agentes/habblaud` e `~/Desenvolvimento/agentes/omp-tenant` em
+2026-11-26: caminhos antigos neste índice (`~/Desenvolvimento/habblaud`) valem com `agentes/` no meio.
+
+170–174: 2026-12-02 (variante `plan`, esforço `deep`), no commit `56d36e53` (`producao`, com a árvore de trabalho
+do dono suja: nenhum arquivo dele foi lido como estado esperado). Pedido do dono: **integrar o CLI do Command Code
+(`cmd`, plano Go) ao Habblaud e ao Zaplaud**. Antes, conferido que o upstream (`marmottajr/habblaud`) não tem PR,
+issue nem branch de Command Code; os PRs abertos mais próximos são #256 (Pi), #240 (agentes externos) e #165 (omp).
+O formato do `cmd` veio só da leitura do pacote `command-code@1.93.6` do npm (código minificado, em `/tmp`, apagado
+depois): sessões JSONL no desenho do Pi v3 em `~/.commandcode/projects/<slug>/<id>.jsonl`, mensagens com `usage` fora
+de `message`, hooks `SessionStart`/`PreToolUse`/`PostToolUse`/`Stop` no estilo do Claude Code, sem marca de fim nem
+trava. **Nenhuma sessão real foi vista**: por isso o 170 é um spike que roda o `cmd` com a conta do dono (só com
+autorização dele) e grava amostras e a decisão do canal de mensagens; 171–174 dependem dele. Três subagentes de
+leitura mapearam servidor, clientes e o pacote; os trechos citados nos planos foram relidos pelo autor. Nenhum teste
+rodou nesta sessão; a baseline mais recente do índice é a de 2026-11-26.
+
 ## Execution order & status
 
 | Plan | Title | Priority | Effort | Depends on | Status |
@@ -203,6 +226,45 @@ todos os achados viraram plano, inclusive os P3 e cinco spikes de direção (110
 | 153 | [Zaplaud Rust: selecionar e copiar parte do texto de uma mensagem sem precisar do menu escondido](153-zaplaud-rs-selecionar-texto-da-mensagem.md) | P2 | S/M | — | DONE (2026-11-21, revisado e aprovado; HEAD do executor `2a38d57`, mesclado em `producao` (`2a90b75`)). Modo de seleção com um campo único por fragmento (atravessa parágrafos, listas e código), montado sob demanda a partir dos blocos exibidos; diagramas viram rótulo e o texto respeita o orçamento de altura (SVG de 200 kB testado). Entrada: botão "Selecionar" em toda mensagem, menu de contexto, e duplo clique em blocos de texto sem link (limite do `StyledText` do Slint 1.18.1, que captura todo clique). Funciona no bate-papo paralelo. Esc restaura a mesma posição. 292 testes; Xvfb 10 verificações de seleção por tema; roteiro de conversa com 20 trocas e 5 trocas rolando por tema. macOS não verificado) |
 | 154 | [Zaplaud Rust: Slint 1.19 — texto das mensagens selecionável arrastando, sem modo de seleção](154-zaplaud-rs-slint-1-19-texto-selecionavel-direto.md) | P1 | M | 153 | DONE (2026-11-21, revisado e aprovado; `95be704`, `88caf09`, `aa23608`, `2e4445e`, `587aaec`, mesclado em `producao` (`508c717`)). Slint 1.18.1 → 1.19.0 (Fontique/Parley 0.12 alinhados; o lock perdeu dependências). `StyledText { selectable }`: arrastar, duplo e triplo clique nativos; links abrem. Ctrl+C/⌘C com seleção: cópia nativa do Slint; Super+C/Ctrl+Shift+C: `copy()` do app; sem seleção: Markdown da mensagem. Saíram botão "Selecionar" e duplo clique do 153; ficou "Selecionar a mensagem toda" no menu; no modo, o menu da mensagem fica desligado (1.19 entrega o clique direito ao pai), saída por Esc ou clique fora. Matriz 2 fontes × 2 temas: conversa e acessibilidade passaram, teclado com a mesma falha de anexos da `producao`; uma medição de PSS concorrente estourou e passou em série. Não verificados no macOS: ⌘C físico e o texto sobreposto ao trocar de conversa) |
 | 155 | [Zaplaud Rust: rolagem estranha depois do Slint 1.19 (salta, volta, velocidade diferente)](155-zaplaud-rs-rolagem-no-slint-1-19.md) | P1 | M | 154 | DONE (2026-11-21, revisado e aprovado; `dc6ec7b`, `0ec1518`, mesclado em `producao` (`f205d21`)). Causa: a 1.18.1 emitia dois `flicked` por passo animado (o segundo armava a proteção depois de `following`); a 1.19.0 emite um só (`items/flickable.rs:791–793,1515–1518`), a proteção não armava e o app reescrevia `content-y` para o fim. Agora a suspensão dura enquanto houver eventos ou movimento (o temporizador reinicia enquanto `content-y` muda), e mensagens novas não puxam durante o gesto; fim com tolerância de 0,25 px. Teste de 500 ms com gesto fracionário falhava antes (`-10678,6` voltava a `-10680`). 293 testes; conversa e acessibilidade 4/4; teclado com a falha de anexos de sempre. Velocidade/inércia são do Slint, sem ajuste exposto. Mac não verificado) |
+| 156 | [ZeroClaw: uma falha passageira do gateway não tira os agentes do escritório](156-zeroclaw-falha-passageira-nao-encerra-agentes.md) | P1 | S | — | DONE (2026-11-26, revisado; branch `advisor/156-zeroclaw-falha-passageira`, `10671738`, worktree `/tmp/habblaud-156`; **não mesclado**). Duas emendas do revisor no plano (Passo 2, itens 7 e 8): o snapshot é marcado como alterado na queda e na volta, e a carência sobrevive à troca do tracker que o `prepare()` faz a cada reconexão. `npm test` 2975 ok no branch |
+| 157 | [Servidor: todo erro 500 deixa rastro no log, e o `/api/health` diz o que está degradado](157-servidor-erros-500-no-log-e-saude-real.md) | P2 | S | — | DONE (2026-11-26, revisado; branch `advisor/157-erros-500-no-log-e-saude-real`, `736e9181`, **empilhado sobre o 163 em `dc9190fd`** (antes da emenda `a960850c` do 163), worktree `/tmp/habblaud-157`; **não mesclado**; `npm test` 2996 ok). A chave do `warnOnce` leva método, caminho e motivo: caminhos com id criam uma chave por id, só em memória |
+| 158 | [ZeroClaw: arquivo de estado corrompido não derruba o servidor nem trava conversas](158-zeroclaw-estado-corrompido-nao-derruba-o-servidor.md) | P1 | S | — | DONE (2026-11-26, revisado; branch `advisor/158-zeroclaw-estado-corrompido`, `393e9859`, worktree `/tmp/habblaud-158`; **não mesclado**) |
+| 159 | [ZeroClaw: o índice do espelho só vai ao disco quando muda, e no máximo uma vez por segundo](159-zeroclaw-indice-do-espelho-sem-regravar-tudo.md) | P2 | M | 158 | DONE (2026-11-26, revisado; branch `advisor/159-zeroclaw-indice-do-espelho`, `889fe93c` + `d3e9a6ca`, **empilhado sobre o branch do 158**, worktree `/tmp/habblaud-159`; **não mesclado**). Emenda do revisor no Passo 3: o encerramento espera o `flush()` antes do `process.exit` (com o servidor ocioso a gravação era cortada); `shutdown` não tem teste próprio. `npm test` 2981 ok antes da emenda; depois dela só typecheck e a suíte ZeroClaw (84 ok) |
+| 160 | [Servidor: mensagem em aberto num reinício ou numa queda recebe resposta definitiva, não 404](160-servidor-reinicio-encerra-mensagens-na-fila-com-estado-final.md) | P2 | M | — | DONE (2026-11-26, revisado; branch `advisor/160-mensagens-na-fila-com-estado-final`, `1806a01b`, **empilhado sobre o branch do 157**, worktree `/tmp/habblaud-160`; **não mesclado**; `npm test` 3006 ok). Só o servidor mudou; nenhum cliente foi alterado. Cobertura parcial declarada no plano: sem reentrega; app em segundo plano por mais de 10 min segue "não confirmado". O 164 roda empilhado sobre este |
+| 161 | [Login remoto: o teto global de senhas erradas não tranca quem já entrou por aquele endereço](161-login-remoto-freio-global-nao-trava-todos.md) | P1 | S | — | DONE (2026-11-26, revisado; branch `advisor/161-login-remoto-freio-global`, `2744dfc2`, worktree `/tmp/habblaud-161`; **não mesclado**; cobertura parcial: origem nova e IP trocado seguem travados durante um ataque; correção completa exige os dois Zaplaud). Integração de teste 156+158+161 em `/tmp/habblaud-integ-158-161` (descartável): typecheck ok, 206 arquivos / 2986 testes ok; único conflito é o `CHANGELOG.md` (os três acrescentam no mesmo ponto de "Corrigido": manter as três entradas). O 161 mexe em `server/index.ts` e `shared/locales`, que têm mudanças não commitadas do dono na árvore de `producao` |
+| 162 | [Servidor: trilha de auditoria do acesso remoto (login, saída e cada ação pela porta remota)](162-servidor-trilha-de-auditoria.md) | P2 | S | 161 | DONE (2026-11-26, revisado; branch `advisor/162-servidor-trilha-de-auditoria`, `5055b18b`, **empilhado sobre o branch do 161**, worktree `/tmp/habblaud-162`; **não mesclado**; `npm test` 2984 ok) |
+| 163 | [Login remoto: trocar a senha e "Sair de todos os aparelhos" pela página](163-login-remoto-trocar-senha-e-sair-de-todos-os-aparelhos.md) | P1 | M | 161, 162 | DONE (2026-11-26, revisado; branch `advisor/163-trocar-senha-e-sair-de-todos`, `dc9190fd` + `a960850c`, **empilhado sobre o branch do 162**, worktree `/tmp/habblaud-163`; **não mesclado**; `npm test` 2995 ok). Emenda do revisor no Passo 4: login e troca conferem se a senha mudou enquanto o scrypt rodava (login 401, troca 409), com dois testes determinísticos. Só pela página; trocar pelo Zaplaud é pendência na paridade. Os campos novos de Configurações não foram vistos num navegador. O 157 partiu de `dc9190fd`, antes da emenda |
+| 164 | [A página aberta de fora do computador não dá instruções de operador ao cliente](164-interface-remota-sem-instrucoes-de-operador.md) | P1 | M | — | DONE (2026-11-26, revisado; branch `advisor/164-interface-remota-sem-instrucoes-de-operador`, quatro commits até `634de665`, **empilhado sobre o branch do 160** (topo da pilha 161 → 162 → 163 → 157 → 160 → 164), worktree `/tmp/habblaud-164`; **não mesclado**; `npm test` 3015 ok). Os textos novos não foram vistos num navegador. **Integração de teste de tudo o que é Node** (156, 158, 159, 161, 162, 163 com a emenda, 157, 160, 164, 169, 166, 167, 168) sobre `producao` `f95fdf76`, no clone descartável `/tmp/habblaud-integ2`: typecheck ok, traduções 3375/3375, 206 arquivos / 3045 testes ok. Conflito de código só em `server/http/app.ts` (o commit `f95fdf76` e o 157 acrescentam um `import` na mesma linha: manter os dois); o resto são linhas acrescentadas no mesmo ponto de `CHANGELOG.md`, `strings.xml`, `shared/locales`, READMEs e `docs/zaplaud-paridade.md`. Cargo e Gradle não rodaram nessa integração |
+| 165 | [Zaplaud: quando o app fecha por erro interno, fica um registro local que o cliente copia para o suporte](165-zaplaud-registro-local-de-falhas.md) | P2 | M | — | DONE (2026-11-26, revisado; branch `advisor/165-zaplaud-registro-local-de-falhas`, `2b8f378a` + `ac4b1dd6`, **empilhado sobre o branch do 166**, worktree `/tmp/habblaud-165`; **não mesclado**; `npm test` 2974 ok, cargo core/store/ui e Gradle ok no relato do executor; depois da emenda só cargo store e ui). Android e desktop; **o iPad não foi tocado** e fica como pendência na paridade. Emenda do revisor: a mensagem do pânico saiu do registro do desktop (o corte por separador não garantia ausência de dados); ficam versão, hora, thread, local e pilha. No Android entram só nomes de classe e quadros da pilha |
+| 166 | [Zaplaud: dados locais danificados não fecham nem travam o app; ele recomeça e avisa](166-zaplaud-estado-local-corrompido-nao-trava-o-app.md) | P1 | M | — | DONE (2026-11-26, revisado; branch `advisor/166-zaplaud-estado-local-corrompido-nao-trava-o-app`, `b5d9cd4b`, sobre `producao` `f95fdf76`, worktree `/tmp/habblaud-166`; **não mesclado**). iPad: escrito, não compilado. Testes de Rust (store, ui) e Gradle (host, unit, lint) ok no relato do executor. `npm test` falhou duas vezes só por estouro de 5 s em `cast.test.ts`, `permission.test.ts` e `simulator.test.ts`, com cargo e Gradle rodando junto. O 165 roda empilhado sobre este |
+| 167 | [Zaplaud Rust: «Sair» apaga o cookie do chaveiro mesmo depois de uma falha, ou avisa que ele ficou](167-zaplaud-rs-sair-apaga-o-cookie-do-chaveiro.md) | P1 | M | — | DONE (2026-11-26, revisado; branch `advisor/167-zaplaud-rs-sair-apaga-o-cookie-do-chaveiro`, `79f4297f`, sobre `producao` `f95fdf76`, worktree `/tmp/habblaud-167`; **não mesclado**; `npm test` 2974 ok, cargo core/store/ui e Gradle ok no relato do executor). **Estado do `producao` `f95fdf76`, anterior a estes planos**: `cargo fmt --check` falha (104 trechos, conferido no checkout) e `cargo clippy --workspace --all-targets -- -D warnings` falha em `conversation_view.rs:398` (`too_many_arguments`) e `feature.rs:10` (`large_enum_variant`), conferido pelo executor do 167 na base sem as mudanças dele |
+| 168 | [O Zaplaud não dá instruções de operador ao cliente](168-zaplaud-sem-instrucoes-de-operador.md) | P2 | S | — | DONE (2026-11-26, revisado; branch `advisor/168-zaplaud-sem-instrucoes-de-operador`, `a83f446d`, sobre `producao` `f95fdf76`, worktree `/tmp/habblaud-168`; **não mesclado**). O executor parou no critério "fmt e clippy saem com 0", que falha no `producao` atual em arquivos fora do plano (ver linha do 167); o único Rust alterado é o teste novo, sem achado. Todo o resto do plano foi cumprido: 4 textos, teste de guarda, Gradle e i18n ok. Desvio aceito: linha 54 do `NotificationPrivacyInstrumentedTest.kt` acompanha o texto novo (o teste só compila, não roda) |
+| 169 | [Resumo e cota por HTTP só aceitam `http://` para destino local; externo exige `https://`](169-resumo-e-cota-http-sem-tls-so-para-destino-local.md) | P2 | S | — | DONE (2026-11-26, revisado; branch `advisor/169-http-local`, `d8917d82`, **sobre `producao` `f95fdf76`**, worktree `/tmp/habblaud-169`; **não mesclado**; `npm test` 2988 ok). Além do loopback, só `169.254.1.3` continua aceito, o endereço dos tenants; o resto da faixa link-local é recusado. `README.es.md` e `README.fr.md` não mudaram: não têm linha para essas variáveis |
+| 170 | [Command Code: formato das sessões e dos hooks registrado com amostras reais; canal de mensagens decidido](170-commandcode-spike-formato-e-canal-de-mensagens.md) | P1 | S | — (precisa do dono: instalar o `cmd`, login, pasta descartável) | DONE (2026-12-02, `advisor/170-commandcode-spike` `4df3224f`, sobre `deed2c87`; `cmd` 1.93.6, modelo grátis. **Decisão: sem canal de mensagens** — o tmux falhou na prova 3: um pedido de aprovação abriu entre a conferência e o `send-keys`, e o `Enter` aprovou um comando de shell. Alternativa a planejar: `command-code acp`) |
+| 171 | [Command Code: sessões abertas no escritório, com terminal e histórico, só por leitura dos arquivos](171-commandcode-fonte-de-sessoes-somente-leitura.md) | P1 | L | 170 | DONE (2026-12-02, revisado; `advisor/171-commandcode-fonte` `515d1114`, sobre o 170, worktree `/tmp/habblaud-171`; **não mesclado**; `npm test` 3011 ok). Título vem do `<id>.meta.json`. Exceções aprovadas: `shared/i18n.ts` (`unbrand` reconhece "Command Code") e `server/messages/registry.ts` (o inbox de plugin ignora `commandcode`). Limite registrado: ramos de uma bifurcação aparecem intercalados no terminal. Achado não corrigido (vale para todos os provedores): terminal já aberto segue um link simbólico posto depois no lugar do arquivo (`server/http/terminal.ts:137-145`, `server/sources/tail.ts:212`) |
+| 172 | [Command Code: hooks mandam início, ferramentas e fim de turno na hora](172-commandcode-hooks-ao-vivo.md) | P2 | M | 171 | DONE (2026-12-02, revisado; `advisor/172-commandcode-hooks` `dfe2b64c`, sobre o 171, worktree `/tmp/habblaud-172`; **não mesclado**; `npm test` 3017 ok). Sem `async` e sem passo de aprovação: o `cmd` confia sozinho nos hooks do usuário. Depois de `PreToolUse`/`PostToolUse` sem novo hook nem escrita por 2 min, o agente volta a ocioso, porque a recusa e a interrupção com Esc não disparam `Stop`. `npm run commandcode:install` ainda não rodou no `~/.commandcode` real |
+| 173 | [Command Code: o escritório abre um `cmd` no host e, se o 170 provar entrega segura, manda mensagens a ele (tmux)](173-commandcode-novo-agente-e-mensagens.md) | P2 | L | 170 (decisão B com as provas 1–4; sem elas, só "Novo agente"), 171, 172 | DONE parcial, como o plano manda sem prova (2026-12-02, revisado; `advisor/173-commandcode-novo-agente` `efef78fb`, sobre o 172, worktree `/tmp/habblaud-173`; **não mesclado**; `npm test` 3020 ok). Entra o "Novo agente · Command Code" (tmux `hb-<cast>`, `CMD_ZDR=1` por padrão, sem `--yolo`). **Mensagens: não, sem prova de entrega segura.** Os passos 3 e 4 não foram feitos |
+| 174 | [Command Code no Zaplaud: rótulo, mensagens (se o 173 entregou) e "Novo Command Code" no Kotlin e no Rust](174-commandcode-no-zaplaud.md) | P2 | M | 171, 173 | DONE (2026-12-02, revisado; `advisor/174-commandcode-zaplaud` `ba12db79`, sobre o 173, worktree `/tmp/habblaud-174`; **não mesclado**). Gradle de host e lint ok; `cargo test -p zaplaud-core` com 183 testes ok; `zaplaud-ui` compila. Sem mensagens; o passo 2 foi pulado. Exceção aprovada: `zaplaud-core/src/controller/cast.rs`. Atenção ao mesclar: a árvore do dono tem mudanças não commitadas em `CastActions.kt` e `ReadingScreen.kt`, os mesmos arquivos. iOS não compilado |
+| 175 | [Command Code: mod do Habblaud entrega mensagens, aplica controles e responde permissões, como a extensão do omp](175-commandcode-mod-mensagens-e-controles.md) | P1 | L | 170–174 | DONE (2026-12-02, revisado; `advisor/175-commandcode-mod` `33c8f71c`, sobre o 174, worktree `/tmp/habblaud-175`; **não mesclado**; `npm test` 3038 ok). Prova real com o `cmd` 1.93.6 e modelos grátis: mensagem parado, mensagem com diálogo aberto (o diálogo ficou intacto), modelo e raciocínio, parar depois da etapa atual, permissão aprovada pela API. Entregue: `followUp`/`steer`, `stop`, `model` (lista do mod), `thinking` (`off`…`max`), `compact`. Fora: `/new` (`prompt.submit('/clear')` vai ao modelo como texto), `resume`, aside, `ask`. Os hooks de shell do 172 foram substituídos pelo mod. Arquivos da página fora da lista aprovados: `omp-bar.ts`, `drawer.ts`, `composer-model.ts`, `permission.ts`. O mod ainda não foi instalado no `~/.commandcode/mods` real |
+| 176 | [Command Code no Zaplaud: mensagens e controles no Kotlin e no Rust](176-commandcode-mensagens-e-controles-no-zaplaud.md) | P1 | M | 175 | DONE (2026-12-02, revisado; `advisor/176-commandcode-zaplaud-mensagens` `ba119e70`, sobre o 175, worktree `/tmp/habblaud-176`; **não mesclado**). Gradle de host e lint ok; `cargo test -p zaplaud-core` ok; `zaplaud-ui` compila. Kotlin e Rust têm envio `followUp`/`steer`, parar depois da etapa atual, modelo, raciocínio (`off`…`max`), `/compact` e anel de contexto. Fora: nova sessão, retomar, shake e aside. Também mudaram `conversation_view.rs` e os `.slint` do compositor e da conversa. `SessionRepository.kt:12` e `model.rs:801/1602` ficaram sem `commandcode`, porque não há retomada. Testes da `zaplaud-ui` não rodaram; iOS não compilado |
+| 177 | Command Code: interruptor de retenção zero (ZDR) nas Configurações do Zaplaud, desligado por padrão (pedido direto do dono, sem arquivo de plano) | P2 | S | 176 | DONE (2026-12-02, revisado; `advisor/177-commandcode-zdr` `8f7d92db`, sobre o 176, worktree `/tmp/habblaud-177`; **não mesclado**; `npm test` 3042 ok; Gradle e cargo ok). Configuração em `<dataDir>/commandcode.json` e rota `GET/POST /api/cast/commandcode`, com a trava do elenco. O auxiliar passa `CMD_ZDR=1` ou `CMD_ZDR=0`; `HABBLAUD_COMMANDCODE_ZDR` saiu. A página web não ganhou o interruptor |
+
+**Command Code, 170–177, mesclados e em produção (2026-12-02):** `~/apps/habblaud` (`producao`) avançou sem merge
+commit de `deed2c87` para `d7273efa`. Esse commit acrescenta ao 177 a montagem só leitura de `~/.commandcode/projects`
+no quadlet e `HABBLAUD_COMMANDCODE_BIN` no auxiliar. O branch foi enviado a `origin` (`andersonrfsilva/habblaud`) como
+`producao`, branch novo lá. Imagem `localhost/habblaud:producao` reconstruída, com o rollback em
+`localhost/habblaud:rollback-deed2c87`. Serviços `habblaud` e `habblaud-bridge` reiniciados.
+`~/.commandcode/mods/habblaud.ts` foi instalado. Prova em produção: sessão nova com modelo grátis apareceu com
+`canMessage: true`, e a mensagem pela API recebeu a resposta. A árvore `~/Desenvolvimento/agentes/habblaud` continua em
+`deed2c87`, porque tem mudanças não commitadas do dono em `CastActions.kt` e `ReadingScreen.kt`, arquivos que esses
+branches também mudam.
+
+**Integração de teste dos planos 156–169 (2026-11-26), complemento da linha do 164:** com o 165 (e a emenda do 163)
+juntos no mesmo clone `/tmp/habblaud-integ2`, sobre `producao` `f95fdf76`, o Rust também foi compilado e testado:
+`cargo test --locked -p zaplaud-core -p zaplaud-store` e `-p zaplaud-ui --lib --bin zaplaud --test resource_generation`
+com 0 falhas. Gradle não rodou na integração (cada plano do Zaplaud passou isolado, no relato do executor). Ordem de
+merge: `advisor/164-…` (leva 161, 162, 157, 160, 164 e o 163 sem a emenda), `advisor/163-…` (a emenda), `advisor/159-…`
+(leva 158), `advisor/165-…` (leva 166), e os soltos 156, 167, 168 e 169. Nada foi mesclado.
 
 **CI do GitHub desativado por decisão do dono (2026-11-20):** os quatro workflows do fork `andersonrfsilva/habblaud`
 (`CI`, `Android`, `iPadOS`, `Zaplaud Rust`) estão em `disabled_manually`; os arquivos em `.github/workflows/`
@@ -292,6 +354,28 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 
 ## Dependency notes
 
+- Command Code (`56d36e53`), planos 170–174, **em série**: 170 → 171 → 172 → 173 → 174. O 170 produz as amostras
+  (`server/sources/commandcode/fixtures/`) e `docs/commandcode-formato.md` que os outros leem antes de começar. O 173
+  só vale se o 170 decidir o canal **B (tmux)**; com A (mod do `cmd`) ou C (`cmd -p --session`), o advisor reescreve
+  o 173 e o 174. O 172 dá ao 173 o `cast` (o hook lê `HABBLAUD_CAST`, que o `tmux` do elenco põe no ambiente). Cada
+  um empilha a worktree sobre o branch do anterior enquanto não houver merge.
+- Auditoria para lançamento comercial (`c8fd8c83`), planos 156–168:
+  - **161 → 162 → 163**, nessa ordem: os três editam `server/http/remote.ts`, e a verificação de desvio de cada um
+    declara as mudanças dos anteriores como esperadas.
+  - **158 antes do 159**: os dois editam `server/sources/zeroclaw/mirror.ts`. O 159 também espera do 160 só a opção
+    `receiptsFile` em `server/index.ts`.
+  - 157 e 160 tocam `server/index.ts` em regiões diferentes; 165 e 166 tocam `zaplaud-rs/crates/zaplaud-ui/src/main.rs`
+    em trechos diferentes. 165, 166, 167 e 168 acrescentam textos ao mesmo `strings.xml` e linhas a
+    `docs/zaplaud-paridade.md`: mescle um antes de começar o outro.
+  - 164 (página) e 168 (Zaplaud) são independentes entre si.
+  - Baratos e sem dependência, bons para começar: 156, 158, 157, 168.
+  - Publicar nos tenants (`omp-tenant release` + `sync`) é do operador. O 160 só vale a partir do segundo reinício
+    depois de publicado. O 057 do `omp-tenant` reinicia todos os sandboxes na Parte B.
+  - O par no `omp-tenant`: 055 (produção fora da pasta sincronizada, cota isolada) → 059 (auxiliar root) → 060
+    (usuário dedicado); 056 (cota), 057 (firewall) e 058 (`add`) são independentes.
+  - 169 é independente: só `server/config.ts`, testes e docs. O par dele no `omp-tenant` é o 061 (broker sem
+    root), também independente; o 061 pulou 059 e 060, que este índice reserva para o auxiliar root e o usuário
+    dedicado e que ainda não têm arquivo.
 - Auditoria do Zaplaud Kotlin (`7236378`), planos 090–114:
   - **090 primeiro**: sem ele nenhum push em `producao` roda teste móvel, e os demais planos ficam sem gate.
   - **091** só começa com `MarkdownImages.kt` commitado; **092** protege o leitor SVG que o 091 também usa.
@@ -419,8 +503,134 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - 013 é investigação: o produto é `plans/013-resultado.md`; se recomendar uma variante, vira o próximo plano livre.
 - Planos 010–013 partem de `fork/main` (o `producao` local está 5 commits atrás).
 
+## Achados anotados para depois (sem plano)
+
+Integração do Command Code (`56d36e53`, 2026-12-02), deixados de fora dos planos 170–174:
+
+- **Cota do plano Go no Habblaud** (janelas de 5 h, semana e mês). O CLI consulta `/alpha/usage/summary` e
+  `/alpha/billing/credits` com a credencial da conta; o Habblaud teria de ler essa credencial do `~/.commandcode`. Só
+  planejar depois de o 170 mostrar se existe saída de uso sem credencial (ex.: um subcomando com JSON).
+- **Aprovar ou recusar ferramentas do `cmd` pelo escritório**: o `cmd` só tem `PreToolUse` (bloquear ali muda a
+  sessão sem a pessoa ver no terminal); esperar um evento de pedido de aprovação próprio.
+- **Docker**: a fonte do 171 não acha `~/.commandcode` no container; montar `projects/` só leitura como o omp faz em
+  `scripts/docker-up.ts:210-250`.
+- **Habblaud World**: `shared/world/projection.ts` manda todo provedor que não é Codex como `claude`; o Command Code
+  segue assim. Mudar exige ler `shared/world/README.md` e os termos do World antes.
+
+Auditoria `deep` para lançamento comercial, 2026-11-26, commit `c8fd8c83` (e `omp-tenant` `1a77ab0`). O dono mandou
+anotar estes achados sem plano; nenhum deles bloqueia o lançamento por decisão dele. Antes de planejar qualquer um,
+releia a evidência: é de `c8fd8c83`.
+
+- **Inferência dos clientes pelas assinaturas do dono (OAuth Anthropic e Codex no broker)**: decisão do dono em
+  2026-11-26: não afeta o lançamento. Evidência: `omp-tenant/plans/032-cota-de-consumo-dos-usuarios-omp.md:32`,
+  `omp-tenant/plans/README.md` (parágrafo "Antigravity removido"). Os termos públicos citados pelo auditor (política
+  do Claude Code sobre credenciais Free/Pro/Max em nome de usuários; termos de uso da OpenAI; OpenRouter §§ 5.1 e
+  7.4) não foram conferidos pelo autor deste índice. Trocar OAuth por chave de API não equivale a autorização de
+  revenda: confirmar com advogado.
+- **Backup**: nenhum backup de `/habblaud`, `consumo.db`, `clients.json` nem do `agent.db` do broker
+  (`omp-tenant/plans/README.md`, parágrafo "Planos 047–048"). Vem antes de qualquer plano de exclusão de dados.
+- **Slint sem atribuição**: `zaplaud-rs/Cargo.toml:20` fixa `slint =1.19.0`; a licença gratuita exige o widget
+  `AboutSlint` numa tela "Sobre" ou o selo "Made with Slint" na página de download; a busca por `AboutSlint` em
+  `zaplaud-rs/` não acha nada. Sem isso sobra a GPL-3.0. Esforço S.
+- **Avisos de licença de terceiros nos pacotes**: desktop (`zaplaud-rs/crates/zaplaud-ui/Cargo.toml:97-98,117-118,148`
+  só levam `OFL-NotoEmoji.txt` e `LICENSE-DejaVu.txt`; faltam `OFL-NotoSans.txt`, a licença dos ícones Material e o
+  inventário das crates), contêiner (`Dockerfile:40-41` não copia a `LICENSE`), página (Pixelify Sans OFL e xterm MIT
+  sem aviso no bundle; `elkjs` EPL-2.0 embutido pelo `beautiful-mermaid`) e APK (sem tela de licenças). Esforço M.
+- **Privacidade e LGPD**: sem política de privacidade nem termos da oferta hospedada (`docs/world/privacidade.md`
+  cobre só o World); `omp-tenant remove` mantém todos os dados (`omp-tenant/bin/omp-tenant:1595-1609`); sem
+  exportação nem exclusão definitiva; espelho ZeroClaw e anexos sem prazo. Depende do backup. Esforço L.
+- **Verificação automática no commit que vai para produção**: os quatro workflows estão desligados por decisão do
+  dono (parágrafo "CI do GitHub desativado" acima) e `.github/workflows/ci.yml:3-6` só dispara em `main`.
+- **Versão mínima de cliente e canal de atualização**: nenhuma rota informa versão mínima ou última do cliente
+  (`plans/110-resultado.md:13`); APK direto e desktop não têm atualização automática. Com clientes fora de loja, um
+  contrato alterado no servidor quebra o app antigo sem mensagem.
+- **Capacidade e pontos únicos de falha**: um host residencial, broker no `4xlinx` pela tailnet, cerca de 14
+  tenants no teto de memória (1088 MiB cada em 16 GB), sem alertas (`omp-tenant/README.md`).
+- **macOS sem Developer ID nem notarização; Windows não compila**: `zaplaud-rs/packaging/bundle-macos.sh:58-60`
+  assina ad hoc; `zaplaud-ui/src/instance.rs` e `main.rs:129` usam APIs Unix.
+- **Subdomínio do tenant**: o cliente é root no sandbox e o processo dele atende a porta publicada em
+  `<nome>.homex.xlinx.com.br` com TLS válido (`omp-tenant/bin/omp-tenant:298-306`); pode servir qualquer conteúdo
+  sob o domínio da empresa. Saída: domínio registrável separado para tenants.
+- Menores, do mesmo levantamento: APK release com R8 nunca roda em teste e `proguard-rules.pro` vazio; versão do
+  app incrementada à mão em três lugares; id `br.com.xlinx.habblaud` num app chamado Zaplaud; bateria do serviço de
+  avisos não medida (`plans/113-resultado.md:44-48`); `MainActivity` exportada aceita extras de aviso de qualquer
+  app (`MainActivity.kt:105-108`); notificação do desktop mostra trecho da resposta, ao contrário de
+  `zaplaud-rs/packaging/README.md:41`; `xdg-open`/`open` sem `wait` (`conversation_view.rs:1504-1510`); SVG de até
+  10 MiB interpretado na thread da interface (`markdown/images.rs:84-85`); arquivos estáticos sem compressão
+  (`server/http/static.ts:86-110`, 1,07 MB contra ~320 KB com gzip); `client/src/main.ts:30` sem `catch` no
+  carregamento do app; `/api/mermaid` síncrono e sem os cabeçalhos de `viewHeaders`; página de login sem CSP;
+  teto global de 8 terminais (`server/http/terminal.ts:25`); `HABBLAUD_REMOTE_TRUST_PROXY` só aceita IP exato;
+  filhos do servidor herdam `HABBLAUD_REMOTE_PASSWORD_HASH` (`server/pty/manager.ts:415`,
+  `server/summaries/summarizer.ts:88`); `/api/summaries` sem teto por sessão; a liberação `terminal` também inicia
+  agentes e edita personas (sem papel de observador); retenção de anexos promovidos e do espelho ZeroClaw; mapas
+  por sessão sem poda (`server/index.ts:289-292`); `/api/deliveries` relê transcripts de forma síncrona; `ws@8.18.3`
+  e Node 24.11.1 na imagem dos tenants; busca formal de marca para "Habblaud" e "Zaplaud" não feita.
+- **Investigação comercial paralela (2026-11-26, mesmo commit; oito subagentes de leitura mais mercado e jurídico
+  por busca web)**: achados que só ela trouxe, anotados sem plano por ordem do dono. Os dois que viraram plano são
+  o 169 daqui e o 061 do `omp-tenant`.
+  - **O agente dos tenants esconde modelo e empresa**: `omp-tenant/extensoes/APPEND_SYSTEM.md:3-8` manda nunca dizer
+    qual modelo, empresa ou programa está por trás (`IDENTIDADE_NOMEADO.md` mantém a regra); a interface continua
+    mostrando os modelos. É assunto diferente dos planos 164 e 168 (instruções de operador na tela). Pesa em venda
+    para empresas e na divulgação de IA de terceiros. Conferido no arquivo. Esforço M.
+  - **Zaplaud aceita servidor em `http://`**: `android/app/src/main/AndroidManifest.xml:9`
+    (`usesCleartextTraffic`), `ios/Zaplaud/Info.plist:34` (`NSAllowsArbitraryLoads`) e
+    `android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/data/UrlPolicy.kt:6` (HTTP ou HTTPS em qualquer
+    endereço); o app pede confirmação a cada login HTTP, mas senha e cookie seguem em claro. Vale para o APK
+    direto. Conferido. Exigir HTTPS quebra quem usa HTTP na rede local ou na tailnet. Esforço M.
+  - **Logos de provedores nos avatares**: `ic_model_claude.xml`, `ic_model_openai.xml` e `ic_model_gemini.xml`
+    (Simple Icons, CC0 do desenho; a marca não é licenciada por isso), usados em `CharacterAvatar.kt:29-43` e
+    convertidos pelo Rust. Arquivos conferidos; uso não relido. Esforço S.
+  - **Marca, além da busca formal**: nome e logo "Habblaud" são do upstream, que usa a mesma marca no World, sem
+    autorização escrita para uso comercial (`README.pt-BR.md:28-35`); a MIT não licencia marca. Do auditor
+    jurídico, por busca web e não conferido: a diretriz de marca do WhatsApp veda derivados e equivalentes
+    fonéticos ("Zap"); existe o produto de IA "Plaud"; a Sulake já tomou domínios com "habbo" (OMPI D2005-0807);
+    `zaplaud.com`, `zaplaud.com.br` e `habblaud.com.br` sem registro no RDAP em 2026-11-26, o que não é liberação
+    de marca. Renomear depois de publicar quebra atualização (id do pacote). Esforço M; L se renomear.
+    Dono, em 2026-11-26: "Habblaud" já existia (é do upstream); "Zaplaud" foi criado por ele. A autorização do
+    upstream só interessa ao nome Habblaud; a busca de anterioridade de "Zaplaud" segue sem fazer.
+  - Decisões do dono em 2026-11-26: a primeira oferta é o workspace hospedado; backup continua anotado, sem plano;
+    execução começa pelos baratos e independentes (058 e 057 Parte A no `omp-tenant`; 161, 156 e 158 aqui), por
+    subagentes em worktrees em `/tmp`, com revisão e sem merge automático; a Parte B do 057 espera a Parte A revisada.
+  - **Origem da arte e das contribuições**: personagens desenhados por código (`client/src/art/character/render.ts`),
+    imagens geradas por modelo com registro em `scripts/assets/` (`README.md:3-59`, `specs.json`,
+    `generation-log.json`), sem documento de direitos; `CONTRIBUTING.md:47-58` não tem CLA nem DCO para os autores
+    do upstream. Não conferido pelo autor desta nota. Só pesa se a oferta exigir exclusividade. Esforço M.
+  - **O fork não tem linha de versão própria**: `package.json` segue em `1.0.3` com `repository` no upstream;
+    `scripts/release.ts:88-111` publica notas sem binários; mais de 570 linhas em "Não lançado" no `CHANGELOG.md`.
+    Reabre, no contexto comercial, o que as auditorias antigas descartaram ("Avisar sobre o repositório de
+    atualização do fork", "Trocar `package.json.repository`"). Soma-se a "Versão mínima de cliente e canal de
+    atualização" acima. Esforço M.
+  - Fora do código, só registrado: sem preço, cobrança, canal de suporte nem página de venda; obrigações
+    brasileiras levantadas pelo auditor jurídico e não conferidas (arrependimento em 7 dias, NFS-e, guarda de
+    registros de acesso por 6 meses, aviso de incidente à ANPD, envio de dados aos EUA); concorrentes gratuitos
+    de controle remoto e de escritório em pixel art; consumo dos sete tenants fora o dono em 30 dias, pelo
+    `consumo.db`: cerca de 7,3 milhões de tokens de entrada, 0,28 milhão de saída e 49 milhões de leitura de cache
+    (o valor em dólar registrado é piso, não custo).
+
 ## Findings considered and rejected
 
+- Integração do Command Code (`56d36e53`, 2026-12-02), considerados e descartados:
+  - "Usar o Command Code Go pela API, como provedor do omp": a cota do Go não paga a API pública da Command Code
+    ("the Go allowance never pays an API request", commandcode.ai/docs/provider). Só o CLI usa o Go.
+  - "Adotar o PR #240 (agentes externos) e só mandar eventos": dá presença, mas sem terminal, histórico nem
+    mensagens; o pedido é usar o `cmd` pelo Zaplaud.
+  - "Reaproveitar o parser do omp": o formato é parecido (Pi v3), mas `usage` fica fora de `message`, os papéis são
+    `user`/`assistant`/`tool` com blocos `tool_result`, e o omp tem linha de título e `session_exit`. Fonte própria,
+    com o omp só como molde de estrutura.
+- Auditoria para lançamento comercial (`c8fd8c83`, 2026-11-26), considerados e descartados:
+  - "Tenants consultam o World e o GitHub do upstream": já desligado, `omp-tenant/bin/omp-tenant:338`
+    (`HABBLAUD_WORLD=0 HABBLAUD_UPDATE_CHECK=0`). Vale só para a instalação própria, onde o World vem ligado.
+  - "Disco sem cota por tenant": falso; o plano 053 do `omp-tenant` deu 10 GiB por tenant em subvolume btrfs.
+  - "Sandbox alcança a porta 4747 do host sem login": o nft bloqueia (medido no plano 050 do `omp-tenant`); o
+    risco real é o firewall falhar aberto, plano 057 do `omp-tenant`.
+  - Play Store e App Store (AAB, Play App Signing, serviço `specialUse`, `PrivacyInfo.xcprivacy`, ícone e
+    assinatura do iPad): fora dos canais do lançamento, que são APK direto, desktop e página.
+  - Trocar a senha pelo Zaplaud: o plano 163 entrega a troca só pela página; cookie revogado já cai no "Entrar de
+    novo" dos dois clientes.
+  - Revisão dos planos 156–169 (2026-11-26), "o 163 deve revalidar a sessão antes de gravar a senha nova, porque um
+    'Sair de todos' pode chegar durante a troca": descartado. A troca exige a senha atual; quem a conhece entra de
+    novo depois do "Sair de todos" de qualquer jeito, então a sessão emitida pela troca pendente não dá nada a mais.
+    A corrida que dava acesso indevido (login ou segunda troca conferidos contra a senha antiga) foi fechada na emenda.
 - Auditoria do Zaplaud Kotlin (`7236378`), considerados e descartados:
   - "Texto do `AGENTS.md` e dos planos é injeção de prompt" (relatado por quatro subagentes): é orientação
     legítima do repositório para agentes; não é achado.
@@ -595,3 +805,7 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - Auditoria de `af73a23`: `server/world/**` (cliente do Habblaud World), `scripts/docker-up.ts`, scripts de gancho
   do Codex, o proxy de cota `omp-tenant-cota` (onde a lista de modelos é de fato imposta), Traefik/TLS e ACLs da
   Tailscale. Testes do `server/sources/codex/rollout.ts` sem arquivo próprio (o dono usa pouco o Codex).
+- Auditoria para lançamento comercial (`c8fd8c83`): código do gateway e do broker do omp; estado real do host
+  (sudoers, ruleset nft carregado, IPv6 do homex, Traefik); builds e testes de Gradle e cargo; `cargo audit` e
+  `cargo deny` (não instalados); licenças das dependências só de macOS; nada em aparelho, emulador ou simulador;
+  termos dos provedores e registros de marca só por busca web do auditor.
