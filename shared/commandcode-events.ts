@@ -79,11 +79,18 @@ function isTokenCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** Ids de modelo da saída de `command-code --list-models` (linhas `id   descrição` sob títulos de grupo). */
+/**
+ * Ids de modelo da saída de `command-code --list-models`: linhas `id   descrição` sob títulos de grupo. Os modelos
+ * abertos vêm como `fornecedor/id` e os da Anthropic, OpenAI e Google sem barra (`claude-sonnet-5-5`); os títulos
+ * ("Open Source") e a primeira linha ("Available models  ·  107 models") não têm dois espaços logo depois da 1ª palavra.
+ */
 export function parseCommandCodeModels(stdout: string): string[] {
   const out: string[] = [];
   for (const line of stdout.split('\n')) {
-    const m = /^(\S+\/\S+)(?:\s{2,}|$)/.exec(line);
+    // Depois deste título só vêm modelos que rodam sem tela (`-p`), fora do seletor.
+    if (line.startsWith('Decision models')) break;
+    // O id não termina em ":" ("Docs:  https://…" no rodapé).
+    const m = /^([A-Za-z0-9][\w.:/-]*[\w.-])\s{2,}\S/.exec(line);
     if (m && m[1].length <= ID_MAX && !out.includes(m[1])) out.push(m[1]);
   }
   return out;
