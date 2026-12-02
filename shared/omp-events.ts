@@ -62,6 +62,9 @@ export interface OmpEvent {
 const ID_MAX = 200;
 const PATH_MAX = 4_096;
 const MODELS_MAX = 1_000;
+/** Limites da lista de modelos aceita pelo servidor: a extensão corta antes para os preços baterem com ela. */
+export const OMP_MODEL_ID_MAX = ID_MAX;
+export const OMP_MODELS_MAX = MODELS_MAX;
 /** O omp oferece até 4 sugestões, de uma linha e no máximo 500 caracteres cada. */
 const PREDICTIONS_MAX = 4;
 const PREDICTION_MAX = 500;

@@ -51,7 +51,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_SESSION_ID, type OmpCommand, type OmpEvent, type OmpEventKind } from '../../shared/omp-events';
+import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_MODEL_ID_MAX, OMP_MODELS_MAX, OMP_SESSION_ID, type OmpCommand, type OmpEvent, type OmpEventKind } from '../../shared/omp-events';
 import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, ASIDE_PROGRESS_MS, clipAnswer, type AsideProgress, type AsideRequest } from '../../shared/asides';
 import { ANSWER_OTHER_MAX, ASK_LABEL_MAX, ASK_MAX_OPTIONS, ASK_MAX_QUESTIONS, ASK_QUESTION_MAX } from '../../shared/ask-limits';
 import { maskSecrets } from '../../shared/activity';
@@ -1115,7 +1115,8 @@ export function create(pi: OmpApi, deps: Deps): void {
       const curRef = cur ? `${cur.provider}/${cur.id}` : '';
       const list = ctx.models?.list();
       const all = list?.map((m) => `${m.provider}/${m.id}`).filter((m) => m === curRef || !(/:(?:batch|free|extended)$/.test(m) || m.startsWith('openrouter/~')));
-      models = all && allowedModels(all, env);
+      // Mesmo corte do servidor (parseOmpEvent): um preço de id que ele descarta recusaria o evento inteiro.
+      models = all && allowedModels(all, env).filter((m) => m.length <= OMP_MODEL_ID_MAX).slice(0, OMP_MODELS_MAX);
       // O `cost` do catálogo (US$ por 1M tokens), sem a tarifa fora de pico que o omp aplica em alguns modelos.
       prices = {};
       for (const m of list ?? []) {

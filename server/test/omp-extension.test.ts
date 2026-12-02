@@ -28,6 +28,7 @@ import {
   type ToolContext,
   type ToolDefinition,
 } from '../../mod/habblaud-omp/habblaud';
+import { parseOmpEvent } from '../../shared/omp-events';
 import { checkAnswers } from '../../shared/answers';
 import { ANSWER_OTHER_MAX, ASK_QUESTION_MAX } from '../../shared/ask-limits';
 import { describeTool } from '../../shared/activity';
@@ -325,6 +326,19 @@ describe('omp extension: mensagens', () => {
     expect(t.habblaud.of('/api/omp/events')[0].body?.models).toEqual(['anthropic/a', 'openai/b', 'openrouter/anthropic/claude-opus-5.5']);
     // Só o `cost` válido dos ids da lista.
     expect(t.habblaud.of('/api/omp/events')[0].body?.prices).toEqual({ 'anthropic/a': { input: 3, output: 15 } });
+  });
+
+  it('corta a lista de modelos como o servidor, para os preços não recusarem o evento', async () => {
+    const t = setup({ home: tmp.dir });
+    const many = Array.from({ length: 1_005 }, (_, i) => ({ provider: 'p', id: `m${i}`, cost: { input: 1, output: 2 } }));
+    const ctx = makeCtx({ models: [{ provider: 'p', id: 'x'.repeat(300), cost: { input: 1, output: 2 } }, ...many] });
+    t.fire('session_start', ctx);
+    await vi.waitFor(() => expect(t.habblaud.of('/api/omp/events')).toHaveLength(1));
+    await t.fire('session_shutdown', ctx);
+    const body = t.habblaud.of('/api/omp/events')[0].body!;
+    expect(body.models).toHaveLength(1_000);
+    expect(Object.keys(body.prices as object)).toHaveLength(1_000);
+    expect(parseOmpEvent(body)).toBeDefined();
   });
 
   it('control: troca o modelo (resolve → setModel) e o raciocínio; desconhecido ou recusado vira falha com motivo', async () => {
