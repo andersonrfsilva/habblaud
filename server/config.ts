@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverClaudeDirs } from './accounts/detect';
 import { discoverOmpDirs } from './sources/omp/accounts';
+import { discoverCommandCodeDirs } from './sources/commandcode/accounts';
 import { parseZeroClawCatalog, type ZeroClawCatalog } from './cast/zeroclaw';
 import { parseAllowedHosts } from './http/guard';
 import { parseRemoteConfig, type RemoteConfig } from './http/remote';
@@ -97,6 +98,10 @@ export interface ServerConfig {
   ompDirs: string[];
   /** Roda `omp usage --json` para o uso do plano das contas do omp; HABBLAUD_OMP_USAGE=0 desliga; sempre desligado no Docker (sem omp nem credenciais no container). */
   ompUsage: boolean;
+  /** Observa as sessões do Command Code; HABBLAUD_COMMANDCODE=0 desliga. */
+  commandcode: boolean;
+  /** Pastas com projects/ (HABBLAUD_COMMANDCODE_DIRS ou ~/.commandcode); vazio com a fonte desligada. */
+  commandcodeDirs: string[];
   /** Cota global do tenant consultada por HTTP, sem processo OMP. */
   quota?: { url: string; tokenFile: string };
   /** Segunda porta, com login, para o celular na rede local (http/remote.ts); ausente = desligada. */
@@ -296,6 +301,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] 
   const pkg = readPackage(rootDir);
   const remote = parseRemoteConfig(env, inDocker);
   const omp = !env.HABBLAUD_OMP?.trim() || isTruthy(env.HABBLAUD_OMP);
+  const commandcode = !env.HABBLAUD_COMMANDCODE?.trim() || isTruthy(env.HABBLAUD_COMMANDCODE);
   const zeroclawUrl = parseZeroClawUrl(env.HABBLAUD_ZEROCLAW_URL);
   if (!zeroclawUrl && (env.HABBLAUD_ZEROCLAW_AGENTS !== undefined || env.HABBLAUD_ZEROCLAW_DEFAULT_AGENT !== undefined || env.HABBLAUD_ZEROCLAW_NAMED !== undefined)) {
     throw new Error('HABBLAUD_ZEROCLAW_URL obrigatória com catálogo ZeroClaw');
@@ -343,6 +349,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] 
     zeroclawCatalog,
     ompDirs: omp ? discoverOmpDirs(env, home) : [],
     ompUsage: !quota && omp && !inDocker && (!env.HABBLAUD_OMP_USAGE?.trim() || isTruthy(env.HABBLAUD_OMP_USAGE)),
+    commandcode,
+    commandcodeDirs: commandcode ? discoverCommandCodeDirs(env, home) : [],
     quota,
     remote: remote.config,
     remoteWarning: remote.warning,
