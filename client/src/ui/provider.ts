@@ -70,7 +70,7 @@ export function castDefaultModel(catalog: CastModelCatalog | undefined): string 
 }
 
 /** Nome de cada ferramenta como aparece nos textos ("Agente" nas três, no modo sem marca). */
-export const PROVIDER_NAME: Record<Provider, string> = { claude: unbrand('Claude Code'), codex: unbrand('Codex'), omp: unbrand('omp'), zeroclaw: unbrand('ZeroClaw') };
+export const PROVIDER_NAME: Record<Provider, string> = { claude: unbrand('Claude Code'), codex: unbrand('Codex'), omp: unbrand('omp'), zeroclaw: unbrand('ZeroClaw'), commandcode: unbrand('Command Code') };
 
 /** Ferramenta de um agente, conta, sessão ou pedido (ausente = Claude Code). */
 export function providerOf(x: { provider?: Provider } | null | undefined): Provider {
