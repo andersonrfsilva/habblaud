@@ -40,3 +40,14 @@ export function modelPriceSuffix(price: ModelPrice | undefined, free: string): s
   if (price.input === 0 && price.output === 0) return ` · ${free}`;
   return ` · ${usd(price.input)} / ${usd(price.output)}`;
 }
+
+/**
+ * Ordem "Preço" dos seletores: entrada crescente, depois saída, depois id; sem preço vão para o fim na ordem
+ * original. `keep` (o modelo atual) entra se faltar na lista.
+ */
+export function sortModelsByPrice(models: readonly string[], prices: ModelPrices, keep?: string): string[] {
+  const ids = [...new Set(keep ? [...models, keep] : models)];
+  const priced = ids.filter((id) => prices[id]);
+  priced.sort((a, b) => prices[a].input - prices[b].input || prices[a].output - prices[b].output || (a < b ? -1 : a > b ? 1 : 0));
+  return [...priced, ...ids.filter((id) => !prices[id])];
+}

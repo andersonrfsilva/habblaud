@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modelPriceSuffix } from './model-prices';
+import { modelPriceSuffix, sortModelsByPrice } from './model-prices';
 
 describe('modelPriceSuffix', () => {
   it('formata US$ por 1M com até 3 casas, sem zeros à direita; os dois zero = grátis; sem preço = vazio', () => {
@@ -9,5 +9,27 @@ describe('modelPriceSuffix', () => {
     expect(modelPriceSuffix({ input: 0, output: 0.5 }, 'grátis')).toBe(' · $0 / $0.5');
     expect(modelPriceSuffix({ input: 0, output: 0 }, 'grátis')).toBe(' · grátis');
     expect(modelPriceSuffix(undefined, 'grátis')).toBe('');
+  });
+});
+
+describe('sortModelsByPrice', () => {
+  const prices = {
+    'a/caro': { input: 3, output: 15 },
+    'a/barato': { input: 0.1, output: 0.4 },
+    'b/barato-saida': { input: 0.1, output: 0.2 },
+    'c/z': { input: 1, output: 1 },
+    'c/y': { input: 1, output: 1 },
+    'x/gratis': { input: 0, output: 0 },
+  };
+
+  it('ordena por entrada, depois saída, depois id; grátis primeiro; sem preço no fim na ordem original', () => {
+    const models = ['s/sem2', 'a/caro', 'c/z', 's/sem1', 'a/barato', 'x/gratis', 'b/barato-saida', 'c/y'];
+    expect(sortModelsByPrice(models, prices)).toEqual(['x/gratis', 'b/barato-saida', 'a/barato', 'c/y', 'c/z', 'a/caro', 's/sem2', 's/sem1']);
+  });
+
+  it('mantém o modelo atual mesmo fora da lista', () => {
+    expect(sortModelsByPrice(['a/caro'], prices, 'a/barato')).toEqual(['a/barato', 'a/caro']);
+    expect(sortModelsByPrice(['a/caro'], prices, 'q/atual')).toEqual(['a/caro', 'q/atual']);
+    expect(sortModelsByPrice(['a/caro', 'q/atual'], prices, 'q/atual')).toEqual(['a/caro', 'q/atual']);
   });
 });

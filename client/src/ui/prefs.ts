@@ -34,6 +34,8 @@ export interface UiPrefs {
   worldVisitNotify: boolean;
   /** Como a mensagem ao omp ocupado entra no trabalho (vale para todos os agentes do omp). */
   ompDeliverAs: OmpDeliverAs;
+  /** Ordem do seletor de modelos: por provedor ou por preço (só aparece com preços). */
+  modelOrder: 'provider' | 'price';
 }
 
 export const DEFAULT_PREFS: UiPrefs = {
@@ -53,6 +55,7 @@ export const DEFAULT_PREFS: UiPrefs = {
   hiddenAccounts: [],
   worldVisitNotify: true,
   ompDeliverAs: 'aside',
+  modelOrder: 'provider',
 };
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
@@ -83,6 +86,7 @@ export function sanitizePrefs(raw: unknown, defaults: UiPrefs = DEFAULT_PREFS): 
     hiddenAccounts: Array.isArray(o.hiddenAccounts) ? o.hiddenAccounts.filter((x): x is string => typeof x === 'string').slice(0, 20) : [],
     worldVisitNotify: bool(o.worldVisitNotify, d.worldVisitNotify),
     ompDeliverAs: oneOf(o.ompDeliverAs, OMP_DELIVERY_MODES, d.ompDeliverAs),
+    modelOrder: oneOf(o.modelOrder, ['provider', 'price'] as const, d.modelOrder),
   };
 }
 

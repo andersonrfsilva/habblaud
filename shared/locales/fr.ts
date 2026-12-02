@@ -3713,4 +3713,6 @@ export const FR: Readonly<Record<string, string>> = {
   "Na fila: esperando o mod do Command Code buscar a mensagem…": "En file : en attente que le mod Command Code récupère le message…",
   "grátis": "gratuit",
   "Preço por 1M tokens: entrada / saída": "Prix pour 1M tokens : entrée / sortie",
+  "Preço": "Prix",
+  "Ordem": "Ordre",
 };
