@@ -3653,7 +3653,6 @@ export const ES: Readonly<Record<string, string>> = {
   "personagem sem conversa anterior": "el personaje no tiene conversación anterior",
   "Sem sessão anterior": "Sin sesión anterior",
   "eventos do Command Code só são aceitos pelo próprio computador (http://localhost ou http://127.0.0.1)": "los eventos de Command Code solo se aceptan desde el propio equipo (http://localhost o http://127.0.0.1)",
-  "esperado um evento de hook do Command Code com hook_event_name": "se esperaba un evento de hook de Command Code con hook_event_name",
   "Eventos do Command Code: falha ao aplicar um evento ({0}).": "Eventos de Command Code: error al aplicar un evento ({0}).",
   "Uso: npm run commandcode:<install|uninstall|status> [-- --dry-run --port <n>]": "Uso: npm run commandcode:<install|uninstall|status> [-- --dry-run --port <n>]",
   "diga o que fazer: install, uninstall ou status.": "indica qué hacer: install, uninstall o status.",
@@ -3665,4 +3664,5 @@ export const ES: Readonly<Record<string, string>> = {
   "Backup: {0}": "Copia de seguridad: {0}",
   "Simulação: nenhum arquivo foi gravado.": "Simulación: no se escribió ningún archivo.",
   "O Command Code confia automaticamente nos hooks do usuário; não é preciso aprová-los.": "Command Code confía automáticamente en los hooks del usuario; no hace falta aprobarlos.",
+  "esperado um evento do mod do Command Code ({event, sessionId, at, ...})": "se esperaba un evento del mod de Command Code ({event, sessionId, at, ...})",
 };

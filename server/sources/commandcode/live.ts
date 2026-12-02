@@ -1,3 +1,5 @@
+import type { CommandCodeEvent } from '../../../shared/commandcode-events';
+
 export interface CommandCodeLive {
-  applyHookEvent(input: Record<string, unknown>): boolean;
+  applyModEvent(event: CommandCodeEvent): boolean;
 }

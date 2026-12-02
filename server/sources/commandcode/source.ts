@@ -2,7 +2,8 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { describeTool, SPECIAL, type ActivityDescription } from '../../../shared/activity';
 import { tr } from '../../../shared/i18n';
-import type { SourceInfo } from '../../../shared/types';
+import type { ContextUsage, SourceInfo } from '../../../shared/types';
+import { COMMANDCODE_HEARTBEAT_LOST_MS, type CommandCodeEvent } from '../../../shared/commandcode-events';
 import type { AccountEntry, AccountsService } from '../../accounts/service';
 import { errMsg, log } from '../../log';
 import type { Office } from '../../model/office';
@@ -11,13 +12,11 @@ import { FileTail } from '../tail';
 import { COMMANDCODE_PROJECTS, detectCommandCodeAccounts } from './accounts';
 import { isCommandCodeFile, PRESENT_MS, readCommandCodeHead, readCommandCodeTitle, scanCommandCodeFiles, type CommandCodeFile } from './files';
 import type { CommandCodeLive } from './live';
-import { COMMANDCODE_SESSION_ID, commandCodeTool, createCommandCodeState, parseCommandCodeLine, stringOf, type CommandCodeState } from './parser';
+import { commandCodeTool, createCommandCodeState, parseCommandCodeLine, type CommandCodeState } from './parser';
 import { createCommandCodeTerminalParser } from './terminal';
 
 export const SCAN_MS = 3_000;
 const READ_ROUNDS = 8;
-const HOOK_PRESENT_MS = 30 * 60_000;
-const HOOK_WORKING_MS = 2 * 60_000;
 
 interface Options {
   accounts: AccountsService;
@@ -34,15 +33,21 @@ interface Tracker {
   more: boolean;
 }
 
-interface HookSession {
+/** Sessão com o mod do Habblaud conectado: presença, estado e atividade vêm dos eventos dele, não do arquivo. */
+interface ModSession {
   account: AccountEntry;
-  path: string;
   at: number;
   working: boolean;
+  waiting?: string;
   tools: Map<string, ActivityDescription & { tool: string }>;
+  model?: string;
+  effort?: string;
+  context?: ContextUsage;
+  models?: string[];
 }
 
-function hookTranscript(account: AccountEntry, path: string, sid: string): { path: string; file?: CommandCodeFile } | undefined {
+/** Arquivo da sessão `sid` na conta, se o caminho informado pelo mod é dela; `{path}` sem arquivo ainda. */
+function modTranscript(account: AccountEntry, path: string, sid: string): { path: string; file?: CommandCodeFile } | undefined {
   if (!isAbsolute(path) || basename(path) !== `${sid}.jsonl` || resolve(path) !== path) return;
   try {
     const root = realpathSync(account.dir);
@@ -66,11 +71,13 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
   readonly provider = 'commandcode' as const;
   private readonly entries: readonly AccountEntry[];
   private readonly trackers = new Map<string, Tracker>();
-  private readonly hooks = new Map<string, HookSession>();
+  private readonly mods = new Map<string, ModSession>();
+  /** Sessões que o mod encerrou (session_end ou batimento perdido): o arquivo só as reabre com escrita nova. */
+  private readonly ended = new Map<string, number>();
   private readonly errors = new Map<string, string>();
   private readonly now: () => number;
   private timer?: NodeJS.Timeout;
-  private hookActivity = 0;
+  private modActivity = 0;
 
   constructor(private readonly opts: Options) {
     this.now = opts.now ?? Date.now;
@@ -95,7 +102,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
   sources(): SourceInfo[] {
     const counts = new Map<string, number>();
     for (const { account } of this.trackers.values()) counts.set(account.id, (counts.get(account.id) ?? 0) + 1);
-    for (const [id, { account }] of this.hooks) {
+    for (const [id, { account }] of this.mods) {
       if (!this.trackers.has(id)) counts.set(account.id, (counts.get(account.id) ?? 0) + 1);
     }
     return this.entries.map((account) => {
@@ -113,81 +120,119 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     return this.trackers.has(id) ? createCommandCodeTerminalParser() : undefined;
   }
 
-  applyHookEvent(input: Record<string, unknown>): boolean {
-    const event = input.hook_event_name;
-    if (event !== 'SessionStart' && event !== 'PreToolUse' && event !== 'PostToolUse' && event !== 'Stop') return false;
-    const sid = stringOf(input.session_id);
-    const transcript = stringOf(input.transcript_path);
-    if (!sid || !COMMANDCODE_SESSION_ID.test(sid) || !transcript) return false;
+  applyModEvent(ev: CommandCodeEvent): boolean {
+    const sid = ev.sessionId;
     const id = `commandcode:${sid}`;
+    const office = this.opts.office;
+    const now = this.now();
+    let mod = this.mods.get(id);
     const tracked = this.trackers.get(id);
-    let hook = this.hooks.get(id);
-    const candidates = hook ? [hook.account] : tracked ? [tracked.account] : this.entries;
-    for (const account of candidates) {
-      const match = hookTranscript(account, transcript, sid);
-      if (!match || (hook && hook.path !== match.path) || (tracked && tracked.file.path !== match.path)) continue;
-      const { path, file } = match;
-      const now = this.now();
-      const rawCast = stringOf(input.cast);
-      const cast = rawCast && /^[a-z0-9-]{1,40}$/.test(rawCast) ? rawCast : undefined;
-      if (!hook) {
-        if (!tracked && file) {
-          if (!this.update(id, account, file, now)) return false;
-        } else if (!tracked) {
-          const cwd = stringOf(input.cwd);
-          if (event !== 'SessionStart' || !cwd || !isAbsolute(cwd)) return false;
-          this.opts.office.addMain({ id, provider: this.provider, account: account.id, sessionId: sid, cwd,
-            role: tr('Agente principal (Command Code)'), startedAt: now, status: 'idle', cast });
-        }
-        hook = { account, path, at: now, working: false, tools: new Map() };
-        this.hooks.set(id, hook);
-      }
-      const office = this.opts.office;
-      hook.at = now;
-      const agent = cast ? office.get(id) : undefined;
-      if (agent && agent.cast !== cast) {
-        office.addMain({ ...agent, cwd: office.roomPath(agent.roomId) ?? agent.roomId, cast });
-      }
-      const call = stringOf(input.tool_use_id);
-      if (event === 'PreToolUse') {
-        hook.working = true;
-        const tool = stringOf(input.tool_name);
-        if (call && tool) {
-          const activity = { ...describeTool(commandCodeTool(tool), input.tool_input), tool };
-          hook.tools.set(call, activity);
-          office.addActivity(id, { ...activity, id: `${id}:hook:${++this.hookActivity}`, at: now }, true, { filler: true });
-        }
-      } else if (event === 'PostToolUse') {
-        hook.working = true;
-        if (call && hook.tools.delete(call)) {
-          let next: ActivityDescription = SPECIAL.think();
-          for (const remaining of hook.tools.values()) next = remaining;
-          office.addActivity(id, { ...next, id: `${id}:hook:${++this.hookActivity}`, at: now }, true, { filler: true });
-        }
-      } else {
-        hook.working = false;
-        hook.tools.clear();
-      }
-      office.setStatus(id, hook.working ? 'working' : 'idle');
+    if (ev.event === 'session_end') {
+      if (!mod && !tracked) return false;
+      this.end(id, now);
       return true;
     }
-    return false;
+    if (this.ended.has(id) && ev.event !== 'session_start') return true; // evento atrasado de quem já saiu
+    if (!mod) {
+      let account = tracked?.account;
+      let file: CommandCodeFile | undefined;
+      if (ev.sessionFile) {
+        let found: AccountEntry | undefined;
+        for (const candidate of account ? [account] : this.entries) {
+          const match = modTranscript(candidate, ev.sessionFile, sid);
+          if (!match || (tracked && tracked.file.path !== match.path)) continue;
+          found = candidate;
+          file = match.file;
+          break;
+        }
+        if (!found) return false;
+        account = found;
+      }
+      account ??= this.entries[0];
+      if (!account) return false;
+      if (!tracked && file) {
+        if (!this.update(id, account, file, now)) return false;
+      } else if (!tracked) {
+        if (!ev.cwd || !isAbsolute(ev.cwd)) return false;
+        office.addMain({ id, provider: this.provider, account: account.id, sessionId: sid, cwd: ev.cwd,
+          role: tr('Agente principal (Command Code)'), startedAt: now, status: 'idle', cast: ev.cast });
+      }
+      mod = { account, at: now, working: false, tools: new Map() };
+      this.mods.set(id, mod);
+    }
+    this.ended.delete(id);
+    mod.at = now;
+    const agent = ev.cast ? office.get(id) : undefined;
+    if (agent && ev.cast && agent.cast !== ev.cast) office.requestCast(id, ev.cast);
+    if (ev.model) mod.model = ev.model;
+    if (ev.effort) mod.effort = ev.effort;
+    if (ev.context) mod.context = ev.context;
+    if (ev.models) mod.models = ev.models;
+    const tool = ev.tool;
+    switch (ev.event) {
+      case 'run_start':
+        mod.working = true;
+        break;
+      case 'run_end':
+        mod.working = false;
+        delete mod.waiting;
+        mod.tools.clear();
+        break;
+      case 'tool_running':
+        if (tool) {
+          mod.working = true;
+          const activity = { ...describeTool(commandCodeTool(tool.name), tool.input), tool: tool.name };
+          mod.tools.set(tool.id, activity);
+          office.addActivity(id, { ...activity, id: `${id}:mod:${++this.modActivity}`, at: now }, true, { filler: true });
+        }
+        break;
+      case 'tool_done':
+        if (tool && mod.tools.delete(tool.id)) {
+          let next: ActivityDescription = SPECIAL.think();
+          for (const remaining of mod.tools.values()) next = remaining;
+          office.addActivity(id, { ...next, id: `${id}:mod:${++this.modActivity}`, at: now }, true, { filler: true });
+        }
+        break;
+      case 'permission_requested':
+        mod.working = true;
+        mod.waiting = tr('aprovar no terminal: {0}', [tool?.name ?? 'Command Code']);
+        break;
+      case 'permission_resolved':
+        delete mod.waiting;
+        break;
+    }
+    office.setStatus(id, mod.waiting ? 'waiting' : mod.working ? 'working' : 'idle', mod.waiting);
+    this.applySummary(id);
+    return true;
+  }
+
+  /** O mod disse que a sessão acabou (ou sumiu): o agente sai na hora e o arquivo só o traz de volta com escrita nova. */
+  private end(id: string, now: number): void {
+    this.mods.delete(id);
+    this.trackers.delete(id);
+    this.ended.set(id, now);
+    this.opts.office.closeMain(id);
   }
 
   poll(): void {
     const now = this.now();
     const seen = new Set<string>();
+    for (const [id, at] of this.ended) if (now - at > PRESENT_MS) this.ended.delete(id);
     for (const account of this.entries) {
       this.errors.delete(account.id);
       try {
         for (const file of scanCommandCodeFiles(account.dir)) {
           const id = `commandcode:${file.id}`;
-          const hook = this.hooks.get(id);
-          if (hook && hook.path !== file.path) continue;
-          const last = Math.max(file.mtimeMs, hook?.at ?? 0);
-          if (now - last > (hook ? HOOK_PRESENT_MS : PRESENT_MS) || seen.has(id)) continue;
+          const mod = this.mods.get(id);
+          if (mod && mod.account !== account) continue;
+          const endedAt = this.ended.get(id);
+          if (endedAt !== undefined && file.mtimeMs <= endedAt) continue;
+          if ((!mod && now - file.mtimeMs > PRESENT_MS) || seen.has(id)) continue;
           try {
-            if (this.update(id, account, file, now)) seen.add(id);
+            if (this.update(id, account, file, now)) {
+              seen.add(id);
+              this.ended.delete(id);
+            }
           } catch (err) {
             log.warnOnce(`commandcode:${id}:${errMsg(err)}`, tr('Command Code: não foi possível ler a sessão {0} ({1}).', [file.id, errMsg(err)]));
           }
@@ -199,37 +244,42 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     for (const id of this.trackers.keys()) {
       if (seen.has(id)) continue;
       this.trackers.delete(id);
-      if (!this.hooks.has(id)) this.opts.office.closeMain(id);
+      if (!this.mods.has(id)) this.opts.office.closeMain(id);
     }
-    for (const [id, hook] of this.hooks) {
-      if (!seen.has(id) && now - hook.at > HOOK_PRESENT_MS) {
-        this.hooks.delete(id);
-        this.opts.office.closeMain(id);
-      } else this.refreshHookStatus(id, hook, now);
+    for (const [id, mod] of this.mods) {
+      if (now - mod.at > COMMANDCODE_HEARTBEAT_LOST_MS) this.end(id, now);
     }
   }
 
-  private refreshHookStatus(id: string, hook: HookSession, now: number): void {
-    const mtime = this.trackers.get(id)?.file.mtimeMs ?? 0;
-    if (hook.working && now - Math.max(hook.at, mtime) >= HOOK_WORKING_MS) {
-      hook.working = false;
-      hook.tools.clear();
-    }
-    this.opts.office.setStatus(id, hook.working ? 'working' : 'idle');
+  /** Título, estatísticas e tempos vêm do arquivo; modelo, raciocínio, contexto e lista de modelos, do mod (se houver). */
+  private applySummary(id: string): void {
+    const t = this.trackers.get(id);
+    const mod = this.mods.get(id);
+    const current = t?.state.current;
+    this.opts.office.applyTranscript(id, {
+      title: (t && readCommandCodeTitle(t.file.path)) ?? current?.title,
+      model: mod?.model ?? current?.model,
+      thinking: mod?.effort ?? current?.effort,
+      models: mod?.models,
+      context: mod?.context,
+      stats: current?.stats ?? this.opts.office.get(id)?.stats ?? { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 },
+      tasks: [],
+      lastAt: current?.lastAt,
+    });
   }
 
   private update(id: string, account: AccountEntry, file: CommandCodeFile, now: number): boolean {
     const office = this.opts.office;
     let t = this.trackers.get(id);
-    const hook = this.hooks.get(id);
+    const mod = this.mods.get(id);
     const existing = t && t.file.path === file.path && t.file.ino === file.ino;
     if (!existing || !t) {
       const head = readCommandCodeHead(file);
       if (!head) return false;
-      if (t || hook) office.moveMain(id, head.cwd);
+      if (t || mod) office.moveMain(id, head.cwd);
       t = { account, file, tail: new FileTail(file.path), state: createCommandCodeState(head), more: true };
       this.trackers.set(id, t);
-      if (!hook) office.addMain({ id, provider: this.provider, account: account.id, sessionId: file.id, cwd: head.cwd,
+      if (!mod) office.addMain({ id, provider: this.provider, account: account.id, sessionId: file.id, cwd: head.cwd,
         role: tr('Agente principal (Command Code)'), startedAt: head.startedAt ?? file.mtimeMs, status: 'idle' });
     }
     if (t.more || t.file.size !== file.size || t.file.mtimeMs !== file.mtimeMs) {
@@ -246,9 +296,9 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
         }
         for (const line of read.lines) {
           const result = parseCommandCodeLine(t.state, line, { idPrefix: id, now });
-          if (feed && !hook && result.status) office.setStatus(id, result.status, undefined, t.state.current.lastAt);
+          if (feed && !mod && result.status) office.setStatus(id, result.status, undefined, t.state.current.lastAt);
           for (const activity of result.activities) {
-            office.addActivity(id, activity, !hook || (feed && !hook.working && activity.finalReply === true), { feed });
+            office.addActivity(id, activity, !mod || (feed && !mod.working && activity.finalReply === true), { feed });
           }
         }
         t.more = read.more;
@@ -256,9 +306,9 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       }
       t.file = file;
     }
-    const { title, effort, model, stats, lastAt, turnAt } = t.state.current;
-    if (!hook) office.setStatus(id, turnAt === undefined ? 'idle' : 'working', undefined, lastAt);
-    office.applyTranscript(id, { title: readCommandCodeTitle(file.path) ?? title, model, thinking: effort, stats, tasks: [], lastAt });
+    const { lastAt, turnAt } = t.state.current;
+    if (!mod) office.setStatus(id, turnAt === undefined ? 'idle' : 'working', undefined, lastAt);
+    this.applySummary(id);
     return true;
   }
 }

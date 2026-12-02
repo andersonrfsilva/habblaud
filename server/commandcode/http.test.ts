@@ -15,11 +15,11 @@ it('aceita só POST local com um evento válido e o repassa à fonte', async () 
   const office = new Office({ names: new NameStore(null), version: 't', startedAt: 0, accounts: () => [], sources: () => [], accountName: () => undefined });
   const hub = new Hub(office, { throttleMs: 10 });
   const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, onChange: () => {} });
-  const event = { hook_event_name: 'SessionStart', session_id: '7e254e8f-d04e-2405-4252-ec5722147de3' };
-  const applyHookEvent = vi.fn(() => true);
+  const event = { event: 'session_start', sessionId: '7e254e8f-d04e-2405-4252-ec5722147de3', cwd: '/tmp/x', at: 1 };
+  const applyModEvent = vi.fn(() => true);
   const remote = http.createServer();
   const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false,
-    commandcodeLive: { applyHookEvent }, remote: { is: (req) => req.socket.localPort === (remote.address() as AddressInfo).port, allows: () => true } });
+    commandcodeLive: { applyModEvent }, remote: { is: (req) => req.socket.localPort === (remote.address() as AddressInfo).port, allows: () => true } });
   const guard = createRequestGuard({ allowedHosts: new Set(['habblaud.lan']) });
   const handle: http.RequestListener = (req, res) => {
     if (guard(req, res)) return;
@@ -32,15 +32,16 @@ it('aceita só POST local com um evento válido e o repassa à fonte', async () 
     const base = `http://127.0.0.1:${(local.address() as AddressInfo).port}`;
     const remoteBase = `http://127.0.0.1:${(remote.address() as AddressInfo).port}`;
     const path = '/api/commandcode/events';
-    const post = { method: 'POST', body: { event } };
+    const post = { method: 'POST', body: event };
     expect((await request(remoteBase, path, post)).status).toBe(403);
     expect((await request(base, path, { ...post, headers: { Host: 'habblaud.lan' } })).status).toBe(403);
     expect((await request(base, path)).status).toBe(405);
-    for (const body of [{}, { event: { hook_event_name: 1 } }, { event: [] }]) {
+    for (const body of [{}, { event }, { ...event, event: 'Stop' }, { ...event, sessionId: 'x' }, { ...event, extra: 1 }, { ...event, event: 'tool_running' },
+      { ...event, tool: { id: 'c', name: 'shell_command', input: { command: 'x'.repeat(2_001) } } }, { ...event, event: 'heartbeat', models: ['a/b'] }]) {
       expect((await request(base, path, { method: 'POST', body })).status).toBe(400);
     }
     expect(await request(base, path, post)).toMatchObject({ status: 200, json: { ok: true } });
-    expect(applyHookEvent.mock.calls).toEqual([[event]]);
+    expect(applyModEvent.mock.calls).toEqual([[event]]);
     expect(await request(base, '/api/health')).toMatchObject({ json: { commandcodeEvents: true } });
   } finally {
     hub.stop();

@@ -8,6 +8,7 @@ import { normalizeCwd } from '../../model/rooms';
 import { tempDir } from '../../test/fixtures';
 import { PRESENT_MS } from './files';
 import { CommandCodeSource } from './source';
+import type { CommandCodeEvent } from '../../../shared/commandcode-events';
 
 const SID = '7e254e8f-d04e-2405-4252-ec5722147de3';
 const OTHER = '246c50f0-243f-7f9c-bf63-435f12a9f063';
@@ -54,66 +55,107 @@ it('reconstrói a sessão no cwd, lê acréscimos, encontra outra sessão e expi
   }
 });
 
-it('acompanha hooks antes de existir o transcript e volta a ocioso sem Stop', () => {
+function setup() {
   const tmp = tempDir();
   const dir = join(tmp.dir, '.commandcode');
   const projects = join(dir, 'projects');
   const project = join(projects, 'tmp-cc-spike');
   const path = join(project, `${SID}.jsonl`);
   mkdirSync(dir);
-  let clock = Date.now();
-  const now = () => clock;
+  const clock = { now: Date.now() };
+  const now = () => clock.now;
   const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, now, onChange: () => {} });
-  const office = new Office({ names: new NameStore(null), version: 'teste', startedAt: clock, now,
+  const office = new Office({ names: new NameStore(null), version: 'teste', startedAt: clock.now, now,
     accounts: (s) => accounts.list(s), sources: () => [], accountName: (id) => accounts.find(id)?.detected.name });
   const source = new CommandCodeSource({ accounts, office, dirs: [dir], now });
-  const fixture = (name: string) => ({
-    ...JSON.parse(readFileSync(new URL(`./fixtures/hooks/${name}.json`, import.meta.url), 'utf8')),
-    transcript_path: path,
-  });
-  const start = fixture('SessionStart-startup');
-  const pre = fixture('PreToolUse');
-  const post = fixture('PostToolUse');
+  const ev = (event: CommandCodeEvent['event'], extra: Partial<CommandCodeEvent> = {}): CommandCodeEvent => ({ event, sessionId: SID, at: clock.now, ...extra });
+  return { tmp, projects, project, path, clock, office, source, ev };
+}
+
+it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe chegam ao agente', () => {
+  const { tmp, projects, project, path, clock, office, source, ev } = setup();
   try {
-    expect(source.applyHookEvent(pre)).toBe(false);
-    expect(source.applyHookEvent({ ...start, transcript_path: join(tmp.dir, `${SID}.jsonl`) })).toBe(false);
-    expect(source.applyHookEvent({ ...start, hook_event_name: 'Unknown' })).toBe(false);
+    expect(source.applyModEvent(ev('heartbeat'))).toBe(false);
+    expect(source.applyModEvent(ev('session_start', { sessionFile: join(tmp.dir, `${SID}.jsonl`), cwd: '/tmp/cc-spike' }))).toBe(false);
     mkdirSync(projects);
     symlinkSync(tmp.dir, join(projects, 'outside'), 'dir');
-    expect(source.applyHookEvent({ ...start, transcript_path: join(projects, 'outside', `${SID}.jsonl`) })).toBe(false);
+    expect(source.applyModEvent(ev('session_start', { sessionFile: join(projects, 'outside', `${SID}.jsonl`) }))).toBe(false);
 
-    expect(source.applyHookEvent({ ...start, cast: 'bad/id' })).toBe(true);
-    source.poll();
-    expect(office.list()).toMatchObject([{ status: 'idle', roomId: normalizeCwd(start.cwd) }]);
-    expect(office.list()[0].cast).toBeUndefined();
-    expect(source.transcriptPathOf(`commandcode:${SID}`)).toBeUndefined();
-    expect(source.applyHookEvent({ ...pre, cast: 'novo-1a2b3c4d' })).toBe(true);
-    source.poll();
-    expect(office.list()[0]).toMatchObject({ cast: 'novo-1a2b3c4d', status: 'working', activity: { kind: 'write', tool: 'write_file' } });
-    expect(source.applyHookEvent(post)).toBe(true);
-    expect(office.list()[0]).toMatchObject({ status: 'working', activity: { kind: 'think' } });
-    expect(source.applyHookEvent(fixture('Stop'))).toBe(true);
+    expect(source.applyModEvent(ev('session_start', { cwd: '/tmp/cc-spike', cast: 'novo-1a2b3c4d', models: ['a/b', 'stealth/glyph-cluster:free'],
+      model: 'stealth/glyph-cluster:free', effort: 'low' }))).toBe(true);
+    expect(office.list()).toMatchObject([{ status: 'idle', roomId: normalizeCwd('/tmp/cc-spike'), cast: 'novo-1a2b3c4d',
+      model: 'stealth/glyph-cluster:free', thinking: 'low', models: ['a/b', 'stealth/glyph-cluster:free'] }]);
+    expect(source.applyModEvent(ev('run_start'))).toBe(true);
+    expect(office.list()[0].status).toBe('working');
+    source.applyModEvent(ev('tool_running', { tool: { id: 'c1', name: 'write_file', input: { file_path: 'a.txt' } } }));
+    expect(office.list()[0]).toMatchObject({ status: 'working', activity: { kind: 'write', tool: 'write_file' } });
+    source.applyModEvent(ev('tool_done', { tool: { id: 'c1', name: 'write_file', input: {} } }));
+    expect(office.list()[0].activity).toMatchObject({ kind: 'think' });
+    source.applyModEvent(ev('permission_requested', { tool: { id: 'c2', name: 'shell_command', input: { command: 'ls' } } }));
+    expect(office.list()[0]).toMatchObject({ status: 'waiting' });
+    source.applyModEvent(ev('permission_resolved', { tool: { id: 'c2', name: 'shell_command', input: {} } }));
+    expect(office.list()[0].status).toBe('working');
+    source.applyModEvent(ev('heartbeat', { context: { tokens: 1_000, window: 256_000 }, effort: 'high' }));
+    expect(office.list()[0]).toMatchObject({ context: { tokens: 1_000, window: 256_000 }, thinking: 'high', models: ['a/b', 'stealth/glyph-cluster:free'] });
+    expect(source.applyModEvent(ev('run_end'))).toBe(true);
     expect(office.list()[0].status).toBe('idle');
 
-    source.applyHookEvent(pre);
-    clock += 60_000;
+    // O arquivo aparece: o tracker junta título e estatísticas, mas o estado segue o mod (sem volta a ocioso por tempo).
+    source.applyModEvent(ev('run_start'));
     mkdirSync(project);
     copyFileSync(new URL('./fixtures/main-tools.jsonl', import.meta.url), path);
-    utimesSync(path, new Date(clock), new Date(clock));
-    clock += 60_000;
+    utimesSync(path, new Date(clock.now), new Date(clock.now));
+    clock.now += 20_000;
+    source.applyModEvent(ev('heartbeat'));
+    clock.now += 20_000;
     source.poll();
-    expect(office.list()[0]).toMatchObject({ cast: 'novo-1a2b3c4d', status: 'working', stats: { tokensOut: 971 } });
+    expect(office.list()[0]).toMatchObject({ status: 'working', stats: { tokensOut: 971 }, model: 'stealth/glyph-cluster:free' });
     expect(source.transcriptPathOf(`commandcode:${SID}`)).toBe(path);
+  } finally {
+    tmp.cleanup();
+  }
+});
 
-    clock += 60_000;
+it('sem evento do mod por 30 s a sessão sai, e session_end a tira na hora', () => {
+  const { tmp, project, path, clock, office, source, ev } = setup();
+  try {
+    mkdirSync(project, { recursive: true });
+    copyFileSync(new URL('./fixtures/main-tools.jsonl', import.meta.url), path);
+    utimesSync(path, new Date(clock.now), new Date(clock.now));
+    source.applyModEvent(ev('session_start', { sessionFile: path }));
+    expect(office.list()[0].status).toBe('idle');
+    clock.now += 30_000;
     source.poll();
     expect(office.list()[0].status).toBe('idle');
-    clock += 28 * 60_000;
-    source.poll();
-    expect(office.list()[0].status).toBe('idle');
-    clock++;
+    clock.now += 1;
     source.poll();
     expect(office.list()[0].status).toBe('offline');
+    // Batimento atrasado não traz de volta; arquivo sem escrita nova também não.
+    expect(source.applyModEvent(ev('heartbeat'))).toBe(true);
+    source.poll();
+    expect(office.list()[0].status).toBe('offline');
+
+    clock.now += 1_000;
+    source.applyModEvent(ev('session_start', { sessionFile: path }));
+    expect(office.list()[0].status).toBe('idle');
+    expect(source.applyModEvent(ev('session_end'))).toBe(true);
+    expect(office.list()[0].status).toBe('offline');
+    source.poll();
+    expect(office.list()[0].status).toBe('offline');
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+it('/clear (fim + início com id novo) troca a sessão do agente sem duplicar', () => {
+  const { tmp, office, source, ev } = setup();
+  try {
+    source.applyModEvent(ev('session_start', { cwd: '/tmp/cc-spike', cast: 'novo-1a2b3c4d' }));
+    source.applyModEvent(ev('session_end'));
+    source.applyModEvent(ev('session_start', { sessionId: OTHER, cwd: '/tmp/cc-spike', cast: 'novo-1a2b3c4d' }));
+    source.poll();
+    const present = office.list().filter((a) => a.status !== 'offline');
+    expect(present).toMatchObject([{ id: `commandcode:${OTHER}`, sessionId: OTHER, status: 'idle', cast: 'novo-1a2b3c4d' }]);
   } finally {
     tmp.cleanup();
   }
