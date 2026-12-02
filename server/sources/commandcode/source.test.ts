@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { AccountsService } from '../../accounts/service';
@@ -90,6 +90,13 @@ it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe 
     expect(pending).toBe(join(projects, '.habblaud-sem-arquivo', `${SID}.jsonl`));
     expect(existsSync(pending!)).toBe(false);
     expect(source.terminalParser(`commandcode:${SID}`)).toBeDefined();
+    // Algo no lugar do caminho de espera (pasta ou link): sem conversa, nunca lê o que estiver lá.
+    mkdirSync(join(projects, '.habblaud-sem-arquivo'));
+    expect(source.transcriptPathOf(`commandcode:${SID}`)).toBeUndefined();
+    rmSync(join(projects, '.habblaud-sem-arquivo'), { recursive: true });
+    symlinkSync(join(tmp.dir, 'nao-existe'), join(projects, '.habblaud-sem-arquivo'));
+    expect(source.transcriptPathOf(`commandcode:${SID}`)).toBeUndefined();
+    rmSync(join(projects, '.habblaud-sem-arquivo'));
     expect(source.applyModEvent(ev('run_start'))).toBe(true);
     expect(office.list()[0].status).toBe('working');
     source.applyModEvent(ev('tool_running', { tool: { id: 'c1', name: 'write_file', input: { file_path: 'a.txt' } } }));

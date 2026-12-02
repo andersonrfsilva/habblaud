@@ -117,10 +117,14 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
   transcriptPathOf(id: string): string | undefined {
     const t = this.trackers.get(id);
     if (t && isCommandCodeFile(t.account.dir, t.file.path)) return t.file.path;
-    // O cmd só grava o .jsonl no primeiro passo do primeiro turno. Até lá, um caminho que ainda não existe deixa a
-    // conversa aberta e vazia (o terminal tolera arquivo ausente); quando o arquivo aparece, o tracker assume.
+    // O cmd só grava o .jsonl no primeiro passo do primeiro turno. Até lá, um caminho que não existe deixa a conversa
+    // aberta e vazia (o terminal tolera arquivo ausente); quando o arquivo aparece, o tracker assume. Se algo existir
+    // nesse lugar (pasta, link), não há conversa: o caminho de espera nunca aponta para conteúdo.
     const mod = this.mods.get(id);
-    if (mod && !t && !this.ended.has(id)) return join(mod.account.dir, COMMANDCODE_PROJECTS, PENDING_DIR, `${id.slice('commandcode:'.length)}.jsonl`);
+    if (!mod || t || this.ended.has(id)) return undefined;
+    const pending = join(mod.account.dir, COMMANDCODE_PROJECTS, PENDING_DIR);
+    try { lstatSync(pending); return undefined; } catch { /* não existe: é o esperado */ }
+    return join(pending, `${id.slice('commandcode:'.length)}.jsonl`);
   }
 
   terminalParser(id: string) {
