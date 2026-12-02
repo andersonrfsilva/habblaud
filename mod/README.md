@@ -123,6 +123,19 @@ mesma trava do terminal e das permissões (porta presa ao `127.0.0.1` e cabeçal
 não desligado (`0`, `false`, `off` ou `no` desligam). Qualquer processo desta máquina que fale com o Habblaud
 consegue mandar uma mensagem às sessões com o plugin: por isso a trava local.
 
+## `habblaud-commandcode` — status do Command Code ao vivo
+
+Rode `npm run commandcode:install` no computador do Command Code, com Node 22+ no `PATH`. O instalador faz
+backup do `~/.commandcode/settings.json` antes de alterá-lo e preserva os outros hooks. O CLI confia
+automaticamente nos hooks do usuário; não é preciso aprová-los. Use `npm run commandcode:status` para conferir
+a instalação ou `npm run commandcode:uninstall` para tirar só os hooks do Habblaud.
+
+`habblaud-commandcode/hook.mjs` envia `SessionStart`, `PreToolUse`, `PostToolUse` e `Stop` por
+`POST http://127.0.0.1:<porta>/api/commandcode/events`, com um limite de 2 s. A rota só aceita Host local
+e, fora do Docker, conexão pelo loopback; nunca funciona pela porta remota. O hook não lê a conversa nem
+credenciais, não escreve no stdout e não interfere nas aprovações. A porta vem de
+`~/.habblaud/commandcode-hook.json` (use `-- --port <n>` no instalador), de `HABBLAUD_PORT` ou de 4747.
+
 ## Desenvolver
 
 ```bash

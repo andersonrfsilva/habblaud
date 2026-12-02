@@ -8,10 +8,12 @@ import { NamedAgentSettings, PERSONA_MAX_CHARS, parseTelegramRequest } from '../
 import type { AccessInfo, AgentInfo, ModSummary, OfficeSnapshot, SourceInfo, UpdateStatus } from '../../shared/types';
 import type { AccountsService } from '../accounts/service';
 import { handleCodexEvent } from '../codex/http';
+import { handleCommandCodeEvent } from '../commandcode/http';
 import { handleOmpEvent } from '../omp/http';
 import type { DayStatsService } from '../history/daystats';
 import type { Office } from '../model/office';
 import type { CodexLive } from '../sources/codex/live';
+import type { CommandCodeLive } from '../sources/commandcode/live';
 import type { OmpLive } from '../sources/omp/live';
 import type { SessionLookup } from '../sources/source';
 import { isJsonContentType, isLoopbackHost } from './guard';
@@ -83,6 +85,7 @@ export interface ApiDeps {
    * não dependem da trava do terminal).
    */
   codexLive?: CodexLive;
+  commandcodeLive?: CommandCodeLive;
   /**
    * Fonte do omp ao vivo: recebe os eventos da extensão do Habblaud no omp (POST /api/omp/events, server/omp/http.ts).
    * Sem ela a rota responde {ok: false}. A mesma trava de /api/codex/events: Host local e, fora do Docker, conexão pelo
@@ -163,6 +166,7 @@ function isLocalOnlyPath(path: string): boolean {
     path === '/api/mod/inbox' ||
     path === '/api/mod/inbox/ack' ||
     path.startsWith('/api/codex/') ||
+    path.startsWith('/api/commandcode/') ||
     path.startsWith('/api/omp/') ||
     path.startsWith('/api/host/')
   );
@@ -476,6 +480,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
           messages: !!deps.messages && (!remote || trusted(req, 'messages')),
           summaryHttp: !!deps.summaries?.httpConfigured && trusted(req, 'messages'),
           codexEvents: !!deps.codexLive,
+          commandcodeEvents: !!deps.commandcodeLive,
           ompEvents: !!deps.ompLive,
           // Modo sem marca (HABBLAUD_SEM_MARCA=1): o main.ts do navegador lê antes de montar a interface.
           semMarca: isNeutralBrand(),
@@ -649,6 +654,13 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       else if (!trusted(req) || (!deps.inDocker && !isLoopbackAddress(req.socket.remoteAddress))) {
         sendJson(res, 403, { error: denied(req, tr('eventos do Codex só são aceitos pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
       } else handleCodexEvent(req, res, { live: deps.codexLive, entries: () => accounts.entriesOf('codex') }).catch((err) => fail(res, err));
+      return true;
+    }
+    if (path === '/api/commandcode/events') {
+      if (method !== 'POST') methodNotAllowed(res, 'POST');
+      else if (!trusted(req) || (!deps.inDocker && !isLoopbackAddress(req.socket.remoteAddress))) {
+        sendJson(res, 403, { error: denied(req, tr('eventos do Command Code só são aceitos pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
+      } else handleCommandCodeEvent(req, res, deps.commandcodeLive).catch((err) => fail(res, err));
       return true;
     }
     if (path === '/api/omp/events') {

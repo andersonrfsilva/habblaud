@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, utimesSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, symlinkSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { AccountsService } from '../../accounts/service';
@@ -50,6 +50,70 @@ it('reconstrói a sessão no cwd, lê acréscimos, encontra outra sessão e expi
     expect(source.sources()[0].sessions).toBe(1);
   } finally {
     source.stop();
+    tmp.cleanup();
+  }
+});
+
+it('acompanha hooks antes de existir o transcript e volta a ocioso sem Stop', () => {
+  const tmp = tempDir();
+  const dir = join(tmp.dir, '.commandcode');
+  const projects = join(dir, 'projects');
+  const project = join(projects, 'tmp-cc-spike');
+  const path = join(project, `${SID}.jsonl`);
+  mkdirSync(dir);
+  let clock = Date.now();
+  const now = () => clock;
+  const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, now, onChange: () => {} });
+  const office = new Office({ names: new NameStore(null), version: 'teste', startedAt: clock, now,
+    accounts: (s) => accounts.list(s), sources: () => [], accountName: (id) => accounts.find(id)?.detected.name });
+  const source = new CommandCodeSource({ accounts, office, dirs: [dir], now });
+  const fixture = (name: string) => ({
+    ...JSON.parse(readFileSync(new URL(`./fixtures/hooks/${name}.json`, import.meta.url), 'utf8')),
+    transcript_path: path,
+  });
+  const start = fixture('SessionStart-startup');
+  const pre = fixture('PreToolUse');
+  const post = fixture('PostToolUse');
+  try {
+    expect(source.applyHookEvent(pre)).toBe(false);
+    expect(source.applyHookEvent({ ...start, transcript_path: join(tmp.dir, `${SID}.jsonl`) })).toBe(false);
+    expect(source.applyHookEvent({ ...start, hook_event_name: 'Unknown' })).toBe(false);
+    mkdirSync(projects);
+    symlinkSync(tmp.dir, join(projects, 'outside'), 'dir');
+    expect(source.applyHookEvent({ ...start, transcript_path: join(projects, 'outside', `${SID}.jsonl`) })).toBe(false);
+
+    expect(source.applyHookEvent(start)).toBe(true);
+    source.poll();
+    expect(office.list()).toMatchObject([{ status: 'idle', roomId: normalizeCwd(start.cwd) }]);
+    expect(source.transcriptPathOf(`commandcode:${SID}`)).toBeUndefined();
+    expect(source.applyHookEvent(pre)).toBe(true);
+    source.poll();
+    expect(office.list()[0]).toMatchObject({ status: 'working', activity: { kind: 'write', tool: 'write_file' } });
+    expect(source.applyHookEvent(post)).toBe(true);
+    expect(office.list()[0]).toMatchObject({ status: 'working', activity: { kind: 'think' } });
+    expect(source.applyHookEvent(fixture('Stop'))).toBe(true);
+    expect(office.list()[0].status).toBe('idle');
+
+    source.applyHookEvent(pre);
+    clock += 60_000;
+    mkdirSync(project);
+    copyFileSync(new URL('./fixtures/main-tools.jsonl', import.meta.url), path);
+    utimesSync(path, new Date(clock), new Date(clock));
+    clock += 60_000;
+    source.poll();
+    expect(office.list()[0]).toMatchObject({ status: 'working', stats: { tokensOut: 971 } });
+    expect(source.transcriptPathOf(`commandcode:${SID}`)).toBe(path);
+
+    clock += 60_000;
+    source.poll();
+    expect(office.list()[0].status).toBe('idle');
+    clock += 28 * 60_000;
+    source.poll();
+    expect(office.list()[0].status).toBe('idle');
+    clock++;
+    source.poll();
+    expect(office.list()[0].status).toBe('offline');
+  } finally {
     tmp.cleanup();
   }
 });

@@ -28,12 +28,21 @@ nunca entra no escritório — e usa o texto depois de `</fork-boilerplate>` com
 
 ### Command Code (`cmd`)
 
-A fonte lê só conversas em `projects/`; não lê credenciais nem instala hooks. Com `HABBLAUD_COMMANDCODE_DIRS`,
-informe uma lista de pastas separadas por vírgula (substitui `~/.commandcode`). `HABBLAUD_COMMANDCODE=0` desliga
-a fonte. As sessões aparecem com o selo `CMD`; a letra padrão do chip é `Q`.
+A fonte lê só conversas em `projects/`; não lê credenciais. Com `HABBLAUD_COMMANDCODE_DIRS`, informe uma lista
+de pastas separadas por vírgula (substitui `~/.commandcode`). `HABBLAUD_COMMANDCODE=0` desliga a fonte.
+As sessões aparecem com o selo `CMD`; a letra padrão do chip é `Q`.
 
-O escritório considera aberta uma sessão cujo transcript mudou nos últimos 10 minutos, com uma varredura a cada
-3 segundos. A sessão só aparece após o primeiro bloco gravado; a saída do CLI não fecha o agente na hora.
+Sem hooks, o escritório considera aberta uma sessão cujo transcript mudou nos últimos 10 minutos, com uma
+varredura a cada 3 segundos. A sessão só aparece após o primeiro bloco gravado.
+
+Rode `npm run commandcode:install` no computador do Command Code para acompanhar a sessão ao vivo. O CLI confia
+automaticamente nos hooks configurados pelo usuário; não é preciso aprová-los. O hook envia eventos a
+`POST /api/commandcode/events`. A rota não funciona pela porta remota: exige Host local e, fora do Docker,
+conexão pelo loopback. O hook só observa; não responde a pedidos de aprovação.
+
+Com hooks, uma sessão pode aparecer antes do primeiro bloco gravado. Sem novo evento nem escrita no transcript,
+ela volta a ociosa após 2 minutos de trabalho e sai após 30 minutos. A saída do CLI não fecha o agente na hora.
+
 Em caso de bifurcação, o terminal intercala os ramos na ordem em que o arquivo foi gravado; o resumo segue o
 ramo do último registro. Terminal e histórico são somente leitura, sem envio de mensagens.
 

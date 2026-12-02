@@ -526,6 +526,7 @@ const api = createApiHandler({
     return recentFolders(history ? await history.list().catch(() => []) : [], rooms);
   },
   codexLive,
+  commandcodeLive: commandcode,
   ompLive,
   stats,
   updates,
