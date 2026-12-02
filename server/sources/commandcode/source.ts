@@ -17,6 +17,8 @@ import { createCommandCodeTerminalParser } from './terminal';
 
 export const SCAN_MS = 3_000;
 const READ_ROUNDS = 8;
+/** Pasta que nunca existe: caminho do transcript de uma sessão do mod antes do primeiro .jsonl. */
+const PENDING_DIR = '.habblaud-sem-arquivo';
 
 interface Options {
   accounts: AccountsService;
@@ -115,10 +117,14 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
   transcriptPathOf(id: string): string | undefined {
     const t = this.trackers.get(id);
     if (t && isCommandCodeFile(t.account.dir, t.file.path)) return t.file.path;
+    // O cmd só grava o .jsonl no primeiro passo do primeiro turno. Até lá, um caminho que ainda não existe deixa a
+    // conversa aberta e vazia (o terminal tolera arquivo ausente); quando o arquivo aparece, o tracker assume.
+    const mod = this.mods.get(id);
+    if (mod && !t && !this.ended.has(id)) return join(mod.account.dir, COMMANDCODE_PROJECTS, PENDING_DIR, `${id.slice('commandcode:'.length)}.jsonl`);
   }
 
   terminalParser(id: string) {
-    return this.trackers.has(id) ? createCommandCodeTerminalParser() : undefined;
+    return this.trackers.has(id) || this.mods.has(id) ? createCommandCodeTerminalParser() : undefined;
   }
 
   applyModEvent(ev: CommandCodeEvent): boolean {

@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, symlinkSync, utimesSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { AccountsService } from '../../accounts/service';
@@ -85,6 +85,11 @@ it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe 
       prices: { 'a/b': { input: 0.15, output: 0.6 } }, model: 'stealth/glyph-cluster:free', effort: 'low' }))).toBe(true);
     expect(office.list()).toMatchObject([{ status: 'idle', roomId: normalizeCwd('/tmp/cc-spike'), cast: 'novo-1a2b3c4d',
       model: 'stealth/glyph-cluster:free', thinking: 'low', models: ['a/b', 'stealth/glyph-cluster:free'] }]);
+    // Sem .jsonl ainda: a conversa abre num caminho que não existe, com o parser do Command Code.
+    const pending = source.transcriptPathOf(`commandcode:${SID}`);
+    expect(pending).toBe(join(projects, '.habblaud-sem-arquivo', `${SID}.jsonl`));
+    expect(existsSync(pending!)).toBe(false);
+    expect(source.terminalParser(`commandcode:${SID}`)).toBeDefined();
     expect(source.applyModEvent(ev('run_start'))).toBe(true);
     expect(office.list()[0].status).toBe('working');
     source.applyModEvent(ev('tool_running', { tool: { id: 'c1', name: 'write_file', input: { file_path: 'a.txt' } } }));
