@@ -70,6 +70,7 @@ describe('caixa de mensagem (peças puras)', () => {
     expect(off(undefined)).toBe('Sessão encerrada');
     expect(off(agent(), { enabled: false })).toMatch(/terminal do Claude Code/);
     expect(off(agent({ canMessage: undefined }), { enabled: false })).toMatch(/terminal do Claude Code/);
+    expect(off(agent({ provider: 'commandcode' }), { enabled: false })).toBe('Esta sessão não recebe mensagens daqui');
     expect(off(agent(), { local: false })).toMatch(/localhost/);
     expect(off(agent(), { replaying: true })).toMatch(/timelapse/);
   });

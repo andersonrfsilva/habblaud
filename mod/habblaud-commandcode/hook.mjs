@@ -44,9 +44,10 @@ try {
   const input = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'));
   if (EVENTS.has(input?.hook_event_name)) {
     const { tool_input, tool_response, ...fields } = input;
+    const cast = /^[a-z0-9-]{1,40}$/.test(process.env.HABBLAUD_CAST ?? '') ? process.env.HABBLAUD_CAST : undefined;
     let body;
     for (const max of [8_000, 1_000, 200, 0]) {
-      const event = { ...fields, tool_input: max ? trim(tool_input, max) : undefined, tool_response: max ? trim(tool_response, max) : undefined };
+      const event = { ...fields, cast, tool_input: max ? trim(tool_input, max) : undefined, tool_response: max ? trim(tool_response, max) : undefined };
       body = JSON.stringify({ event });
       if (Buffer.byteLength(body) <= 200_000) break;
       body = undefined;

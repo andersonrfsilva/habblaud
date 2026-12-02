@@ -46,6 +46,19 @@ ela volta a ociosa após 2 minutos de trabalho e sai após 30 minutos. A saída 
 Em caso de bifurcação, o terminal intercala os ramos na ordem em que o arquivo foi gravado; o resumo segue o
 ramo do último registro. Terminal e histórico são somente leitura, sem envio de mensagens.
 
+Em **Elenco › Novo agente · Command Code**, abra uma sessão no host com `npm run codex:bridge` rodando. Instale
+os hooks acima para o escritório confirmar a abertura. O auxiliar usa `command-code` do `PATH` ou o executável
+absoluto indicado por `HABBLAUD_COMMANDCODE_BIN`. A sessão abre em tmux, na pasta `HABBLAUD_CAST_FOLDER` ou na
+pasta pessoal do host. Só as sessões que o Habblaud abriu podem ser dispensadas pelo escritório.
+
+Na primeira abertura em uma pasta, o Command Code para na pergunta de confiança. No host, use `tmux list-sessions`
+para achar a sessão `hb-novo-…` e `tmux attach -t '=hb-novo-…'` (com o nome completo) para responder. O Habblaud
+espera até 60 segundos pela confirmação; se o prazo vencer, feche a chamada e tente de novo.
+
+O auxiliar define `CMD_ZDR=1` por padrão: sem ele, o Command Code pode guardar os prompts por até 30 dias.
+Modelos grátis não aceitam retenção zero. Para usá-los, rode o auxiliar com `HABBLAUD_COMMANDCODE_ZDR=0`;
+nesse modo, a conversa pode ser usada para treino.
+
 O Docker não monta as pastas do Command Code automaticamente; a fonte não as encontra na instalação padrão.
 
 ## ZeroClaw (opt-in)

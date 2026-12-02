@@ -3618,6 +3618,8 @@ export const EN: Readonly<Record<string, string>> = {
   "Apagar {0} do elenco?": "Delete {0} from the cast?",
   "O que ele deve fazer ao chegar (opcional)": "What they should do on arrival (optional)",
   "Abrindo o omp no host…": "Opening omp on the host…",
+  "Abrindo o Command Code no host…": "Opening Command Code on the host…",
+  "Command Code não encontrado no host": "Command Code not found on the host",
   "Chamar {0}": "Call {0}",
   "Feminino": "Female",
   "Masculino": "Male",

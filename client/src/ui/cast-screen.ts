@@ -10,7 +10,7 @@ import { ICONS } from './icons';
 import { createAvatar } from './avatar';
 import { shortPath } from './spawn';
 import { filterModelGroups, modelGroups } from './format';
-import { castDefaultModel, castModelOptions, parseCastModelCatalog, validCastModel, type CastModelCatalog } from './provider';
+import { castDefaultModel, castModelOptions, parseCastModelCatalog, PROVIDER_NAME, validCastModel, type CastModelCatalog } from './provider';
 import { NamedCastSettings } from './cast-named';
 
 const HOST_OFF = (): string => tr('auxiliar do host desligado (npm run codex:bridge)');
@@ -63,6 +63,9 @@ export class CastScreen {
 
   private showList(): void {
     const add = h('button', { class: 'ui-btn ui-btn--primary', type: 'button', text: tr('Criar personagem'), on: { click: () => this.edit() } });
+    const newAgent = this.ctx.store.snapshot?.accounts.some((item) => item.provider === 'commandcode')
+      ? h('button', { class: 'ui-btn', type: 'button', text: `${tr('Novo agente')} · ${PROVIDER_NAME.commandcode}`, on: { click: () => this.newCommandCode() } })
+      : null;
     const list = h('div', { class: 'ui-cast__list' });
     const calls: Array<{ member: CastMember; button: HTMLButtonElement | null; status: HTMLElement }> = [];
     const reason = h('p', { class: 'ui-rename__hint', role: 'status' });
@@ -89,7 +92,7 @@ export class CastScreen {
         h('div', { class: 'ui-cast__who' }, h('strong', { text: member.name }), member.kind === 'sub' && member.match?.length ? h('small', { text: member.match.join(', ') }) : null, status),
         h('div', { class: 'ui-cast__row-actions' }, call, edit, del)));
     }
-    this.content.replaceChildren(add, reason, list);
+    this.content.replaceChildren(h('div', { class: 'ui-cast__actions' }, add, newAgent), reason, list);
     const watch = async () => {
       if (!this.el.open || !this.content.contains(list)) return;
       const jobs = await this.ctx.store.castJobs();
@@ -112,6 +115,48 @@ export class CastScreen {
       setTimeout(() => void watch(), 2000);
     };
     void watch();
+  }
+
+  private newCommandCode(): void {
+    const prompt = h('textarea', { class: 'ui-rename__input ui-spawn__prompt', attrs: { id: 'ui-cast-new-prompt', maxlength: '8000', 'aria-describedby': 'ui-cast-new-status', placeholder: tr('O que ele deve fazer ao chegar (opcional)') } });
+    const status = h('p', { class: 'ui-rename__hint', role: 'status', attrs: { id: 'ui-cast-new-status' } });
+    const start = h('button', { class: 'ui-btn ui-btn--primary', type: 'button', text: tr('Chamar'), on: { click: () => void submit() } });
+    const back = h('button', { class: 'ui-btn', type: 'button', text: tr('Voltar'), on: { click: () => this.showList() } });
+    const visible = () => this.el.open && this.content.contains(start);
+    const watch = async (id: string) => {
+      if (!visible()) return;
+      const { jobs } = await this.ctx.store.castJobs();
+      if (!visible()) return;
+      const job = jobs.find((entry) => entry.id === id);
+      if (job?.status === 'done') { this.el.close(); return; }
+      if (!job || job.status === 'failed') {
+        status.textContent = job?.error ?? tr('Não foi possível falar com o servidor.');
+        start.disabled = false;
+        return;
+      }
+      setTimeout(() => void watch(id), 2000);
+    };
+    const submit = async () => {
+      start.disabled = true;
+      status.textContent = tr('Abrindo o Command Code no host…');
+      try {
+        const response = await fetch('/api/cast/new', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ runtime: 'commandcode', ...(prompt.value ? { prompt: prompt.value } : {}) }),
+        });
+        const data = await response.json().catch(() => ({})) as { job?: CastJobInfo; error?: unknown };
+        if (response.ok && data.job) { void watch(data.job.id); return; }
+        status.textContent = typeof data.error === 'string' ? data.error : tr('Não foi possível falar com o servidor.');
+      } catch {
+        status.textContent = tr('Não foi possível falar com o servidor.');
+      }
+      start.disabled = false;
+    };
+    this.content.replaceChildren(h('div', { class: 'ui-cast__call' },
+      h('h3', { class: 'ui-cast__title', text: `${tr('Novo agente')} · ${PROVIDER_NAME.commandcode}` }),
+      h('label', { class: 'ui-set__label', attrs: { for: 'ui-cast-new-prompt' }, text: tr('Pedido') }), prompt,
+      status, h('div', { class: 'ui-cast__actions' }, back, start)));
+    prompt.focus();
   }
 
   async call(id: string): Promise<void> {

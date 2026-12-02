@@ -176,6 +176,7 @@ const castLauncher: CastLauncher | undefined = config.terminal ? new CastLaunche
   },
   changed: () => office.markDirty(),
   idle: (agent) => office.castIdle(agent),
+  commandcode: config.commandcodeDirs.length > 0,
   zeroclaw: config.zeroclawCatalog ? new ZeroClawCast({
     catalog: config.zeroclawCatalog,
     home: config.castFolder ?? config.home,

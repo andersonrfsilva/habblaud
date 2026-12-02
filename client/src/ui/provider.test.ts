@@ -52,6 +52,9 @@ describe('ferramenta (Claude Code ou Codex)', () => {
     expect(showsProviderTag('commandcode', 'Command Code')).toBe(false);
     expect(runtimeAllowsMessages('commandcode')).toBe(false);
     expect(runtimeAllowsControl('commandcode')).toBe(false);
+    expect(runtimeAllowsDeliveryModes('commandcode')).toBe(false);
+    expect(runtimeAllowsOmpTools('commandcode')).toBe(false);
+    expect(runtimeAllowsContext('commandcode')).toBe(false);
   });
   it('provider ausente = Claude Code', () => {
     expect(providerOf(undefined)).toBe('claude');

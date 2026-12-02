@@ -51,13 +51,17 @@ export type OmpRoles = Partial<Record<OmpEditableRole, string | null>>;
 
 export type CastJob =
   /** `folder` ausente: o auxiliar abre na pasta pessoal do host. */
-  | { id: string; op: 'start'; cast: string; folder?: string; agentDir: string; model?: string; instructionsFile?: string; resume?: string; prompt?: string }
-  | { id: string; op: 'stop'; cast: string }
+  | ({ id: string; op: 'start'; cast: string; folder?: string; resume?: string; prompt?: string } & (
+    | { runtime?: never; agentDir: string; model?: string; instructionsFile?: string }
+    | { runtime: 'commandcode'; agentDir?: never }
+  ))
+  | { id: string; op: 'stop'; cast: string; runtime?: 'commandcode' }
   | { id: string; op: 'roles'; cast: ''; agentDir: string; roles: OmpRoles };
 
 export interface CastJobInfo {
   id: string;
   cast: string;
+  runtime?: 'commandcode';
   op: 'start' | 'stop' | 'roles';
   status: 'queued' | 'sent' | 'waiting' | 'done' | 'failed';
   error?: string;

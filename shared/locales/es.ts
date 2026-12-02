@@ -3619,6 +3619,8 @@ export const ES: Readonly<Record<string, string>> = {
   "Apagar {0} do elenco?": "¿Eliminar a {0} del elenco?",
   "O que ele deve fazer ao chegar (opcional)": "Qué debe hacer al llegar (opcional)",
   "Abrindo o omp no host…": "Abriendo omp en el host…",
+  "Abrindo o Command Code no host…": "Abriendo Command Code en el host…",
+  "Command Code não encontrado no host": "No se encontró Command Code en el host",
   "Chamar {0}": "Llamar a {0}",
   "Feminino": "Femenino",
   "Masculino": "Masculino",

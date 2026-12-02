@@ -128,6 +128,8 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       if (!match || (hook && hook.path !== match.path) || (tracked && tracked.file.path !== match.path)) continue;
       const { path, file } = match;
       const now = this.now();
+      const rawCast = stringOf(input.cast);
+      const cast = rawCast && /^[a-z0-9-]{1,40}$/.test(rawCast) ? rawCast : undefined;
       if (!hook) {
         if (!tracked && file) {
           if (!this.update(id, account, file, now)) return false;
@@ -135,13 +137,17 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
           const cwd = stringOf(input.cwd);
           if (event !== 'SessionStart' || !cwd || !isAbsolute(cwd)) return false;
           this.opts.office.addMain({ id, provider: this.provider, account: account.id, sessionId: sid, cwd,
-            role: tr('Agente principal (Command Code)'), startedAt: now, status: 'idle' });
+            role: tr('Agente principal (Command Code)'), startedAt: now, status: 'idle', cast });
         }
         hook = { account, path, at: now, working: false, tools: new Map() };
         this.hooks.set(id, hook);
       }
       const office = this.opts.office;
       hook.at = now;
+      const agent = cast ? office.get(id) : undefined;
+      if (agent && agent.cast !== cast) {
+        office.addMain({ ...agent, cwd: office.roomPath(agent.roomId) ?? agent.roomId, cast });
+      }
       const call = stringOf(input.tool_use_id);
       if (event === 'PreToolUse') {
         hook.working = true;

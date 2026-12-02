@@ -82,13 +82,14 @@ it('acompanha hooks antes de existir o transcript e volta a ocioso sem Stop', ()
     symlinkSync(tmp.dir, join(projects, 'outside'), 'dir');
     expect(source.applyHookEvent({ ...start, transcript_path: join(projects, 'outside', `${SID}.jsonl`) })).toBe(false);
 
-    expect(source.applyHookEvent(start)).toBe(true);
+    expect(source.applyHookEvent({ ...start, cast: 'bad/id' })).toBe(true);
     source.poll();
     expect(office.list()).toMatchObject([{ status: 'idle', roomId: normalizeCwd(start.cwd) }]);
+    expect(office.list()[0].cast).toBeUndefined();
     expect(source.transcriptPathOf(`commandcode:${SID}`)).toBeUndefined();
-    expect(source.applyHookEvent(pre)).toBe(true);
+    expect(source.applyHookEvent({ ...pre, cast: 'novo-1a2b3c4d' })).toBe(true);
     source.poll();
-    expect(office.list()[0]).toMatchObject({ status: 'working', activity: { kind: 'write', tool: 'write_file' } });
+    expect(office.list()[0]).toMatchObject({ cast: 'novo-1a2b3c4d', status: 'working', activity: { kind: 'write', tool: 'write_file' } });
     expect(source.applyHookEvent(post)).toBe(true);
     expect(office.list()[0]).toMatchObject({ status: 'working', activity: { kind: 'think' } });
     expect(source.applyHookEvent(fixture('Stop'))).toBe(true);
@@ -101,7 +102,7 @@ it('acompanha hooks antes de existir o transcript e volta a ocioso sem Stop', ()
     utimesSync(path, new Date(clock), new Date(clock));
     clock += 60_000;
     source.poll();
-    expect(office.list()[0]).toMatchObject({ status: 'working', stats: { tokensOut: 971 } });
+    expect(office.list()[0]).toMatchObject({ cast: 'novo-1a2b3c4d', status: 'working', stats: { tokensOut: 971 } });
     expect(source.transcriptPathOf(`commandcode:${SID}`)).toBe(path);
 
     clock += 60_000;

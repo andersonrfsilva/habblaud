@@ -9,6 +9,7 @@ import { shortcutHint } from './model';
 import { isNeutralBrand, tr, unbrand } from '../../../shared/i18n';
 import type { OmpDeliverAs } from '../../../shared/messages';
 
+// O Command Code (commandcode) abre pelo elenco, mas não tem canal de mensagens.
 export function runtimeAllowsMessages(provider: unknown): boolean {
   return provider === undefined || provider === 'claude' || provider === 'codex' || provider === 'omp' || provider === 'zeroclaw';
 }

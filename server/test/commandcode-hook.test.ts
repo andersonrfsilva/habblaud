@@ -10,10 +10,10 @@ import { tempDir } from './fixtures';
 const HOOK = fileURLToPath(new URL('../../mod/habblaud-commandcode/hook.mjs', import.meta.url));
 const EVENT = JSON.parse(readFileSync(new URL('../sources/commandcode/fixtures/hooks/PostToolUse.json', import.meta.url), 'utf8'));
 
-function runHook(home: string, port: number, stdin: string) {
+function runHook(home: string, port: number, stdin: string, cast?: string) {
   return new Promise<{ code: number | null; stdout: string; stderr: string; ms: number }>((ok, fail) => {
     const start = performance.now();
-    const child = spawn(process.execPath, [HOOK], { env: { HOME: home, HABBLAUD_PORT: String(port) } });
+    const child = spawn(process.execPath, [HOOK], { env: { HOME: home, HABBLAUD_PORT: String(port), HABBLAUD_CAST: cast } });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (s) => { stdout += s; });
@@ -44,11 +44,16 @@ it('envia o evento com textos cortados, sem stdout nem stderr', async () => {
     const { port } = server.address() as AddressInfo;
     mkdirSync(join(tmp.dir, '.habblaud'));
     writeFileSync(join(tmp.dir, '.habblaud', 'commandcode-hook.json'), JSON.stringify({ port }));
-    const input = { ...EVENT, tool_input: { command: 'a'.repeat(20_000) }, tool_response: 'é'.repeat(600_000) };
-    expect(await runHook(tmp.dir, port === 1 ? 2 : 1, JSON.stringify(input))).toMatchObject({ code: 0, stdout: '', stderr: '' });
-    expect(received).toEqual([['POST', '/api/commandcode/events', {
-      event: { ...input, tool_input: { command: input.tool_input.command.slice(0, 8_000) }, tool_response: input.tool_response.slice(0, 8_000) },
-    }]]);
+    const input = { ...EVENT, cast: 'forged', tool_input: { command: 'a'.repeat(20_000) }, tool_response: 'é'.repeat(600_000) };
+    const fallbackPort = port === 1 ? 2 : 1;
+    const body = JSON.stringify(input);
+    expect(await runHook(tmp.dir, fallbackPort, body, 'novo-1a2b3c4d')).toMatchObject({ code: 0, stdout: '', stderr: '' });
+    expect(await runHook(tmp.dir, fallbackPort, body, 'bad/id')).toMatchObject({ code: 0, stdout: '', stderr: '' });
+    const { cast: _, ...trimmed } = { ...input, tool_input: { command: input.tool_input.command.slice(0, 8_000) }, tool_response: input.tool_response.slice(0, 8_000) };
+    expect(received).toEqual([
+      ['POST', '/api/commandcode/events', { event: { ...trimmed, cast: 'novo-1a2b3c4d' } }],
+      ['POST', '/api/commandcode/events', { event: trimmed }],
+    ]);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((ok) => server.close(() => ok()));
