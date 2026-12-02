@@ -30,6 +30,10 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud (Android, iPad e desktop):** Configurações ganhou «Retenção zero no Command Code (ZDR)». A opção fica
+  gravada no servidor e vale para os agentes do Command Code que o Habblaud abrir. Vem desligada, porque modelos grátis
+  não funcionam com ela; antes o auxiliar do host ligava a retenção zero sempre, e a variável de
+  ambiente que a desligava no auxiliar deixou de existir.
 - **Command Code (`cmd`):** sessões aparecem no escritório com terminal e histórico somente leitura. `HABBLAUD_COMMANDCODE=0` desliga a fonte.
 - **Command Code (`cmd`):** com `npm run commandcode:install`, o mod do Habblaud no Command Code mostra a sessão ao
   vivo, recebe mensagens da gaveta (parado, inicia o turno; ocupado, entra como próximo pedido ou depois da etapa

@@ -374,6 +374,10 @@
     <string name="tasks_state_in_progress">Em andamento</string>
     <string name="tasks_state_completed">Concluída</string>
     <string name="tasks_state_abandoned">Abandonada</string>
+    <string name="settings_commandcode">Command Code</string>
+    <string name="settings_commandcode_zdr">Retenção zero no Command Code (ZDR)</string>
+    <string name="settings_commandcode_zdr_hint">Pede à Command Code que não guarde as conversas dos agentes que o Habblaud abrir. Modelos grátis não funcionam com ela.</string>
+    <string name="settings_commandcode_zdr_error">Não foi possível gravar a retenção zero.</string>
     <string name="settings_model_shortcuts">Atalhos de modelo</string>
     <string name="model_shortcut_n">Atalho %1$d</string>
     <string name="model_shortcut_empty">Vazio</string>
