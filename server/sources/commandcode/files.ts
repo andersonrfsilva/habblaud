@@ -1,5 +1,7 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
-import { commandCodeTitle, decode } from './parser';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { COMMANDCODE_PROJECTS } from './accounts';
+import { COMMANDCODE_SESSION_ID, commandCodeTitle, decode, parseCommandCodeHead, type CommandCodeHead } from './parser';
 
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
@@ -24,4 +26,58 @@ function readPrefix(path: string, max: number, firstLine = false): string | unde
 export function readCommandCodeTitle(path: string): string | undefined {
   const raw = readPrefix(path.replace(/\.jsonl$/, '.meta.json'), 64 * 1024);
   return raw ? commandCodeTitle(decode(raw)?.title) : undefined;
+}
+
+export const PRESENT_MS = 10 * 60_000;
+
+export interface CommandCodeFile {
+  id: string;
+  path: string;
+  mtimeMs: number;
+  size: number;
+  ino: number;
+}
+
+function projectsDir(dir: string): string {
+  const projects = join(realpathSync(dir), COMMANDCODE_PROJECTS);
+  if (!lstatSync(projects).isDirectory()) throw new Error('projects is not a regular directory');
+  return projects;
+}
+
+/** A raiz configurada pode ser um link; projects/, cada slug e o transcript não podem. */
+export function isCommandCodeFile(dir: string, path: string): boolean {
+  try {
+    const project = dirname(path);
+    return projectsDir(dir) === dirname(project) && lstatSync(project).isDirectory() &&
+      lstatSync(path).isFile() && realpathSync(path) === path;
+  } catch { return false; }
+}
+
+/** Índice de uma conta. O UUID seguido de .jsonl já exclui os arquivos auxiliares. */
+export function* scanCommandCodeFiles(dir: string, onlyId?: string): Generator<CommandCodeFile> {
+  const projects = projectsDir(dir);
+  for (const entry of readdirSync(projects, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const project = join(projects, entry.name);
+    try {
+      if (!lstatSync(project).isDirectory()) continue;
+      const names = onlyId ? [`${onlyId}.jsonl`] : readdirSync(project);
+      for (const name of names) {
+        if (!name.endsWith('.jsonl')) continue;
+        const id = name.slice(0, -6);
+        if (!COMMANDCODE_SESSION_ID.test(id)) continue;
+        const path = join(project, name);
+        try {
+          const st = lstatSync(path);
+          if (st.isFile()) yield { id, path, mtimeMs: st.mtimeMs, size: st.size, ino: st.ino };
+        } catch { /* Sumiu durante a varredura. */ }
+      }
+    } catch { /* Projeto removido ou sem leitura. */ }
+  }
+}
+
+export function readCommandCodeHead(file: CommandCodeFile): CommandCodeHead | undefined {
+  const raw = readPrefix(file.path, 64 * 1024, true);
+  const head = raw && parseCommandCodeHead(raw);
+  return head && head.id === file.id ? head : undefined;
 }

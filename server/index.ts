@@ -49,6 +49,7 @@ import { CodexHistory } from './sources/codex/history';
 import { OmpHistory } from './sources/omp/history';
 import { CodexSource } from './sources/codex/source';
 import { OmpSource } from './sources/omp/source';
+import { CommandCodeSource } from './sources/commandcode/source';
 import type { OmpLive } from './sources/omp/live';
 import { ZeroClawConnector } from './sources/zeroclaw/connector';
 import { ZeroClawMirror } from './sources/zeroclaw/mirror';
@@ -226,6 +227,8 @@ if (zeroclawConnector && zeroclawMirror) {
   zeroclaw = new ZeroClawSource({ accounts, office, connector: zeroclawConnector, mirror: zeroclawMirror });
   agents.add(zeroclaw);
 }
+const commandcode = config.commandcodeDirs.length ? new CommandCodeSource({ accounts, office, dirs: config.commandcodeDirs }) : undefined;
+if (commandcode) agents.add(commandcode);
 late.office = office;
 late.agents = agents;
 // Página que pode responder pelo escritório: Host local na porta local; na remota, só com permissions liberado.
@@ -657,6 +660,13 @@ server.listen(config.port, config.host, () => {
     log.info(tr('   omp: {0} conta(s), {1} sessão(ões) aberta(s); uso do plano: {2}.', [omp.accountEntries().length, open, usage]));
   } else {
     log.info(tr('   omp: {0}.', [config.omp ? tr('nenhuma pasta do omp com sessions/ encontrada (defina HABBLAUD_OMP_DIRS)') : tr('desligado (HABBLAUD_OMP=0)')]));
+  }
+  if (commandcode) {
+    const sources = commandcode.sources();
+    const open = sources.reduce((n, s) => n + s.sessions, 0);
+    log.info(tr('   Command Code: {0} conta(s), {1} sessão(ões) aberta(s).', [sources.length, open]));
+  } else {
+    log.info(tr('   Command Code: {0}.', [config.commandcode ? tr('nenhuma pasta do Command Code com projects/ encontrada (defina HABBLAUD_COMMANDCODE_DIRS)') : tr('desligado (HABBLAUD_COMMANDCODE=0)')]));
   }
   if (office.isDemo()) log.info(tr('   Modo demonstração ligado (agentes simulados misturados aos reais).'));
   if (config.terminal) log.info(tr('   Terminal: ligado (acesso só local).'));
