@@ -3681,4 +3681,8 @@ export const FR: Readonly<Record<string, string>> = {
   "Simulação: nenhum arquivo foi gravado.": "Simulation : aucun fichier n'a été écrit.",
   "O Command Code confia automaticamente nos hooks do usuário; não é preciso aprová-los.": "Command Code fait automatiquement confiance aux hooks utilisateur ; aucune approbation n'est nécessaire.",
   "esperado um evento do mod do Command Code ({event, sessionId, at, ...})": "événement du mod Command Code attendu ({event, sessionId, at, ...})",
+  "a sessão do Command Code não está com o mod do Habblaud conectado (npm run commandcode:install)": "la session Command Code n’a pas le mod Habblaud connecté (npm run commandcode:install)",
+  "o Command Code não tem bate-papo paralelo: mande como mensagem": "Command Code n’a pas de discussion parallèle : envoyez-le comme message",
+  "o Command Code não retoma outra conversa nem abre uma nova pela gaveta: use o terminal": "Command Code ne reprend pas une autre conversation et n’en ouvre pas de nouvelle depuis le panneau : utilisez le terminal",
+  "modelo fora da lista do Command Code desta sessão": "modèle absent de la liste Command Code de cette session",
 };

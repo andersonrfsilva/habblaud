@@ -7,6 +7,10 @@ import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
 import { Office } from '../model/office';
 import {
+  ERR_COMMANDCODE_ASIDE,
+  ERR_COMMANDCODE_CONTROL,
+  ERR_COMMANDCODE_MODEL,
+  ERR_COMMANDCODE_UNAVAILABLE,
   ERR_GONE,
   ERR_NOT_CONFIRMED,
   ERR_NOT_FETCHED,
@@ -95,18 +99,6 @@ describe('MessageRegistry: presença', () => {
     const c2 = office.commit();
     expect(c2.changed).toBe(true);
     expect(c2.snapshot.agents.find((a) => a.id === MAIN)?.canMessage).toBeUndefined();
-  });
-
-  it('uma rodada do plugin não torna uma sessão Command Code alcançável', () => {
-    const { office, registry } = setup();
-    const session = '7e254e8f-d04e-2405-4252-ec5722147de3';
-    const id = `commandcode:${session}`;
-    office.addMain({ id, provider: 'commandcode', account: '.commandcode', sessionId: session, cwd: '/p/cmd',
-      role: 'Agente principal', startedAt: 0, status: 'idle' });
-    expect(registry.inbox({ session })).toEqual([]);
-    expect(registry.reachable()).not.toContain(id);
-    expect(registry.canMessage(id)).toBe(false);
-    expect(snapAgent(office, id)?.canMessage).toBeUndefined();
   });
 
   it('sessão desconhecida, de outra conta, de quem saiu ou corpo inválido: nenhuma presença', () => {
@@ -601,6 +593,67 @@ describe('MessageRegistry: agentes do omp', () => {
     expect(registry.inbox({ session: OMP_SESSION })).toEqual([]);
     sent(registry.send({ agentId: OMP_A, text: 'para o omp' }));
     expect(registry.inbox({ session: SESSION }).map((m) => m.text)).toEqual(['para o claude']);
+  });
+});
+
+describe('MessageRegistry: agentes do Command Code', () => {
+  const CC_SESSION = '7e254e8f-d04e-2405-4252-ec5722147de3';
+  const CC = `commandcode:${CC_SESSION}`;
+
+  function setupCc(models?: string[]) {
+    const ctx = setup();
+    ctx.office.addMain({ id: CC, provider: 'commandcode', account: '.commandcode', sessionId: CC_SESSION, cwd: '/p/cmd', role: 'Agente principal', startedAt: 0, status: 'idle' });
+    if (models) ctx.office.applyTranscript(CC, { tasks: [], stats: { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 }, models });
+    return ctx;
+  }
+
+  it('sem o mod: não recebe, com o motivo do commandcode:install; a rodada do mod marca a presença e entrega', () => {
+    const { office, registry } = setupCc();
+    expect(registry.canMessage(CC)).toBe(false);
+    expect(registry.send({ agentId: CC, text: 'oi' })).toEqual({ error: 'unavailable', reason: ERR_COMMANDCODE_UNAVAILABLE });
+    expect(registry.inbox({ session: CC_SESSION })).toEqual([]);
+    expect(registry.canMessage(CC)).toBe(true);
+    expect(snapAgent(office, CC)?.canMessage).toBe(true);
+    const a = sent(registry.send({ agentId: CC, text: 'primeira' }));
+    const b = sent(registry.send({ agentId: CC, text: 'segunda', deliverAs: 'steer' }));
+    expect(registry.inbox({ session: CC_SESSION })).toEqual([{ id: a, text: 'primeira', deliverAs: 'followUp' }, { id: b, text: 'segunda', deliverAs: 'steer' }]);
+    registry.ack({ session: CC_SESSION, results: [{ id: a, ok: true }, { id: b, ok: true }] });
+    expect(registry.get(a)?.status).toBe('delivered');
+  });
+
+  it('aside para o Command Code: 400 com texto claro', () => {
+    const { registry } = setupCc();
+    registry.inbox({ session: CC_SESSION });
+    expect(() => registry.send({ agentId: CC, text: 'oi', deliverAs: 'aside' })).toThrow(ERR_COMMANDCODE_ASIDE);
+  });
+
+  it('controles aceitos: stop, model da lista, thinking do Command Code e compact', () => {
+    const { registry } = setupCc(['stealth/glyph-cluster:free', 'recursive/flint-v1.0:free']);
+    registry.inbox({ session: CC_SESSION });
+    const stop = sent(registry.control({ agentId: CC, stop: true }));
+    const model = sent(registry.control({ agentId: CC, model: 'recursive/flint-v1.0:free' }));
+    const thinking = sent(registry.control({ agentId: CC, thinking: 'max' }));
+    const compact = sent(registry.control({ agentId: CC, command: 'compact' }));
+    expect(registry.inbox({ session: CC_SESSION })).toEqual([
+      { id: stop, text: '', control: { stop: true } },
+      { id: model, text: '', control: { model: 'recursive/flint-v1.0:free' } },
+      { id: thinking, text: '', control: { thinking: 'max' } },
+      { id: compact, text: '', control: { command: 'compact' } },
+    ]);
+  });
+
+  it('controles recusados: modelo fora da lista ou sem lista, raciocínio do omp, shake, new e resume', () => {
+    const bare = setupCc();
+    bare.registry.inbox({ session: CC_SESSION });
+    expect(bare.registry.control({ agentId: CC, model: 'stealth/glyph-cluster:free' })).toEqual({ error: 'unavailable', reason: ERR_COMMANDCODE_MODEL });
+    const { registry } = setupCc(['stealth/glyph-cluster:free']);
+    registry.inbox({ session: CC_SESSION });
+    expect(registry.control({ agentId: CC, model: 'anthropic/a' })).toEqual({ error: 'unavailable', reason: ERR_COMMANDCODE_MODEL });
+    expect(() => registry.control({ agentId: CC, thinking: 'minimal' })).toThrow();
+    expect(() => registry.control({ agentId: CC, command: 'shake' })).toThrow();
+    expect(registry.control({ agentId: CC, command: 'new' })).toEqual({ error: 'unavailable', reason: ERR_COMMANDCODE_CONTROL });
+    expect(registry.control({ agentId: CC, resume: CC_SESSION })).toEqual({ error: 'unavailable', reason: ERR_COMMANDCODE_CONTROL });
+    expect(registry.inbox({ session: CC_SESSION })).toEqual([]);
   });
 });
 
