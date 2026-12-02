@@ -389,7 +389,9 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     }
     var deliveriesOpen by remember(api.origin, selected?.key) { mutableStateOf(false) }
     PlatformBackHandler(enabled = selected == null && searchOpen) { query = ""; searchOpen = false }
-    CastActions(api, selected, actionsAvailable(states.getValue(actionOrigin), actionOrigin in needsLogin, selected?.permission == true) && (selected != null || filter != null || apis.size == 1), state.sessions.filter { it.agentId != null && it.key.origin == api.origin }, { onUnauthorized(api.origin) }, { permissionSession = selected }, onStarted = { open(it) }, menu = { close, dismissItem ->
+    val actionState = states.getValue(actionOrigin)
+    val commandCodeAvailable = actionState.snapshotReady && actionState.accounts.any { it.provider == "commandcode" }
+    CastActions(api, selected, actionsAvailable(actionState, actionOrigin in needsLogin, selected?.permission == true) && (selected != null || filter != null || apis.size == 1), state.sessions.filter { it.agentId != null && it.key.origin == api.origin }, commandCodeAvailable, { onUnauthorized(api.origin) }, { permissionSession = selected }, onStarted = { open(it) }, menu = { close, dismissItem ->
         // Menu em páginas: a principal lista os grupos; tocar num grupo troca o conteúdo pela lista dele, com "‹ Voltar".
         var page by remember(selected?.key) { mutableStateOf("") }
         var modelQuery by remember(selected?.key) { mutableStateOf("") }

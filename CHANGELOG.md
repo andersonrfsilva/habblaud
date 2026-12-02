@@ -33,6 +33,7 @@ do meio (0.**3**.0).
 - **Command Code (`cmd`):** sessões aparecem no escritório com terminal e histórico somente leitura. `HABBLAUD_COMMANDCODE=0` desliga a fonte.
   Rode `npm run commandcode:install` para acompanhar ao vivo a abertura da sessão, as ferramentas e o fim do turno.
 - **Elenco:** **Novo agente** abre o Command Code no host com `npm run codex:bridge`.
+- **Zaplaud (Android, iPad e desktop):** mostra o nome Command Code e oferece «Novo Command Code» nos servidores com uma conta desse runtime.
 - **Zaplaud (Android, iPad e desktop):** até 5 atalhos de modelo no cabeçalho das conversas do omp. Configure cada
   atalho em Configurações › Atalhos de modelo, com modelo e, se quiser, o raciocínio. Tocar troca o modelo da sessão.
   Os atalhos ficam salvos no aparelho.

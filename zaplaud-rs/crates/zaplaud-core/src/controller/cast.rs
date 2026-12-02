@@ -1,7 +1,7 @@
 //! Estado transitório das ações do elenco; nenhum POST é repetido automaticamente.
 use crate::{
     Error,
-    api::{HabblaudApi, ResumeSession},
+    api::{CastSubmission, HabblaudApi, ResumeSession},
     model::{CastCatalog, CastChoice, CastJobs, SessionItem},
 };
 use std::collections::HashSet;
@@ -144,12 +144,6 @@ impl State {
         if resume.is_some_and(|session| !self.can_resume(session)) {
             return Err(Error::InvalidResponse("runtime da sessão"));
         }
-        if self.sending {
-            return Ok(());
-        }
-        self.sending = true;
-        self.result.clear();
-        self.result_detail.clear();
         let resume = resume.map(|s| ResumeSession {
             room: s.project.as_deref().unwrap_or_default(),
             session: &s.key.session_id,
@@ -160,13 +154,33 @@ impl State {
                 && self.picks_model()
                 && self.catalog.models.iter().any(|m| m.alias == *alias)
         });
-        let result = if let Some(agent) = dismiss {
-            api.dismiss_agent(agent).await
-        } else if choice.is_empty() {
-            api.new_cast(resume, model).await
-        } else {
-            api.start_cast(choice, resume, model).await
-        };
+        self.submit_request(async {
+            if let Some(agent) = dismiss {
+                api.dismiss_agent(agent).await
+            } else if choice.is_empty() {
+                api.new_cast(resume, model).await
+            } else {
+                api.start_cast(choice, resume, model).await
+            }
+        })
+        .await
+    }
+
+    pub async fn submit_new_commandcode(&mut self, api: &HabblaudApi) -> Result<(), Error> {
+        self.submit_request(api.new_commandcode_cast()).await
+    }
+
+    async fn submit_request(
+        &mut self,
+        request: impl Future<Output = Result<CastSubmission, Error>>,
+    ) -> Result<(), Error> {
+        if self.sending {
+            return Ok(());
+        }
+        self.sending = true;
+        self.result.clear();
+        self.result_detail.clear();
+        let result = request.await;
         self.sending = false;
         match result {
             Ok(submission) => {

@@ -196,7 +196,8 @@ impl HabblaudApi {
         pinned: Option<bool>,
         favorite: Option<bool>,
     ) -> Result<(), Error> {
-        let mut body = json!({"provider":key.provider,"account":key.account,"sessionId":key.session_id});
+        let mut body =
+            json!({"provider":key.provider,"account":key.account,"sessionId":key.session_id});
         if let Some(pinned) = pinned {
             body["pinned"] = pinned.into();
         }
@@ -236,6 +237,10 @@ impl HabblaudApi {
             body["model"] = json!(model);
         }
         self.submit_cast("/api/cast/new", body).await
+    }
+    pub async fn new_commandcode_cast(&self) -> Result<CastSubmission, Error> {
+        self.submit_cast("/api/cast/new", new_commandcode_cast_body())
+            .await
     }
     pub async fn start_cast(
         &self,
@@ -533,5 +538,22 @@ impl HabblaudApi {
         let response = self.checked(self.send(request, &url, false).await?).await?;
         let bytes = self.bytes(response, MAX_EVENT_BYTES).await?;
         model::string(&serde_json::from_slice(&bytes)?, "id").ok_or(Error::InvalidResponse("id"))
+    }
+}
+
+fn new_commandcode_cast_body() -> Value {
+    json!({"runtime":"commandcode"})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_commandcode_cast_sends_only_runtime() {
+        assert_eq!(
+            new_commandcode_cast_body(),
+            json!({"runtime":"commandcode"})
+        );
     }
 }

@@ -60,6 +60,8 @@ internal fun newCastBody(catalog: CastModelCatalog, character: Boolean, model: S
     if (catalog.canChoose && model != null && catalog.models.any { it.alias == model }) put("model", model)
 }
 
+internal fun newCommandCodeCastBody(): JsonObject = buildJsonObject { put("runtime", "commandcode") }
+
 internal fun resumeCastBody(session: SessionItem, character: Boolean): JsonObject = buildJsonObject {
     if (character) put("mode", "resume")
     put("room", session.project)
@@ -82,7 +84,7 @@ internal fun dismissable(open: List<SessionItem>, castIds: Set<String>, jobs: Ma
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Boolean, openSessions: List<SessionItem>, onUnauthorized: () -> Unit, onPermission: () -> Unit, onStarted: (SessionItem) -> Unit = {}, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit, content: @Composable (@Composable () -> Unit, @Composable () -> Unit, @Composable () -> Unit, @Composable (session: SessionItem, close: () -> Unit) -> Unit) -> Unit) {
+internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Boolean, openSessions: List<SessionItem>, commandCodeAvailable: Boolean, onUnauthorized: () -> Unit, onPermission: () -> Unit, onStarted: (SessionItem) -> Unit = {}, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit, content: @Composable (@Composable () -> Unit, @Composable () -> Unit, @Composable () -> Unit, @Composable (session: SessionItem, close: () -> Unit) -> Unit) -> Unit) {
     val openCast = openSessions.mapNotNull { it.cast }.toSet()
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -262,6 +264,14 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
             Row(Modifier.fillMaxWidth().clickable(enabled = !sending) { chooseStart(null) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = null) }
                 Text(newLabel)
+            }
+            if (commandCodeAvailable) {
+                Row(Modifier.fillMaxWidth().clickable(enabled = !sending && availability == "available", role = Role.Button) {
+                    submit("/api/cast/new", newCommandCodeCastBody(), followStart = true)
+                }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = null) }
+                    Text(stringResource(Res.string.new_commandcode))
+                }
             }
             free.forEach { member ->
                 Row(Modifier.fillMaxWidth().clickable(enabled = !sending) {

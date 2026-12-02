@@ -28,6 +28,7 @@ fun snapshotModels(snapshot: String): List<String> =
 
 private val PROVIDER_LABELS = mapOf(
     "anthropic" to "Anthropic",
+    "commandcode" to "Command Code",
     "xlinx" to "XLinx",
     "openai" to "OpenAI",
     "openai-codex" to "OpenAI Codex",

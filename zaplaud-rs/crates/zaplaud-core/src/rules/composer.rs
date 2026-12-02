@@ -210,6 +210,7 @@ pub fn provider_label(id: &str) -> String {
     }
     match id {
         "anthropic" => "Anthropic",
+        "commandcode" => "Command Code",
         "openai" => "OpenAI",
         "openai-codex" => "OpenAI Codex",
         "google" => "Google",
@@ -232,6 +233,13 @@ pub fn provider_label(id: &str) -> String {
     }
     .into()
 }
+
+#[cfg(test)]
+#[test]
+fn command_code_provider_label_uses_product_name() {
+    assert_eq!(provider_label("commandcode"), "Command Code");
+}
+
 pub fn model_group_key(model: &str) -> String {
     let Some((root, rest)) = model.split_once('/') else {
         return model.into();
@@ -456,9 +464,10 @@ pub fn latest_model_versions(models: &[String], keep: Option<&str>) -> (Vec<Stri
     let keyed: Vec<_> = models.iter().map(|model| family(model)).collect();
     let newest = |index: usize| {
         let (words, versions) = &keyed[index];
-        !keyed.iter().enumerate().any(|(other, (w, v))| {
-            w == words && (v > versions || (v == versions && other < index))
-        })
+        !keyed
+            .iter()
+            .enumerate()
+            .any(|(other, (w, v))| w == words && (v > versions || (v == versions && other < index)))
     };
     let (latest, older): (Vec<_>, Vec<_>) = models
         .iter()
@@ -1550,7 +1559,9 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                     _ => return (state, effects),
                 };
                 body[field] = json!(if kind == "shake" { "shake" } else { &value });
-                if kind == "model" && let Some(thinking) = thinking {
+                if kind == "model"
+                    && let Some(thinking) = thinking
+                {
                     body["thinking"] = json!(thinking);
                 }
                 state.composer.command_result = Some(CommandResult {
