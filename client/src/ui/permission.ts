@@ -55,6 +55,9 @@ export const CODEX_PERMISSION_NOTE = tr('No Codex, a aprovação só aparece no 
 /** Aviso do cartão de um pedido do omp (só existe no modo de decisão; sem ele a decisão é só no terminal). */
 export const OMP_PERMISSION_NOTE = tr('No omp, o diálogo do terminal fica aberto junto: vale o que for respondido primeiro. Sem HABBLAUD_OMP_PERMISSOES=1 no omp, a decisão é só no terminal.');
 
+/** Aviso do cartão de um pedido do Command Code: o mod segura o diálogo do terminal até a resposta ou o prazo. */
+export const COMMANDCODE_PERMISSION_NOTE = tr('No Command Code, o diálogo do terminal só aparece se você escolher responder lá ou o prazo acabar. A recusa não leva motivo ao agente.');
+
 /** O que o cartão oferece para um pedido (muda com a ferramenta). */
 export interface PermissionOptions {
   /** "Aprovar e não perguntar de novo" (as sugestões do Claude Code). */
@@ -77,6 +80,7 @@ export function permissionOptions(
   // Pergunta do omp: como a do Claude Code, só sem interromper (a extensão não interrompe o agente).
   if (p.provider === 'omp' && p.tool === ASK_TOOL && !!p.questions?.length) return { always: false, interrupt: false, reasonRequired: false, seconds: false, note: '' };
   if (p.provider === 'omp') return { always: false, interrupt: false, reasonRequired: true, seconds: true, note: OMP_PERMISSION_NOTE };
+  if (p.provider === 'commandcode') return { always: false, interrupt: false, reasonRequired: false, seconds: true, note: COMMANDCODE_PERMISSION_NOTE };
   // Subagente em segundo plano: o Claude Code só mostra o diálogo depois que o hook responde.
   const blocking = agent.kind === 'sub' && !!agent.background;
   return {

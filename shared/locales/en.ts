@@ -3668,4 +3668,5 @@ export const EN: Readonly<Record<string, string>> = {
   "o Command Code não tem bate-papo paralelo: mande como mensagem": "Command Code has no side chat: send it as a message",
   "o Command Code não retoma outra conversa nem abre uma nova pela gaveta: use o terminal": "Command Code cannot resume another conversation or start a new one from the drawer: use the terminal",
   "modelo fora da lista do Command Code desta sessão": "model not in this session's Command Code list",
+  "No Command Code, o diálogo do terminal só aparece se você escolher responder lá ou o prazo acabar. A recusa não leva motivo ao agente.": "In Command Code, the terminal dialog only appears if you choose to answer there or the time runs out. A denial does not send a reason to the agent.",
 };
