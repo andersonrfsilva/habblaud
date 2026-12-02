@@ -517,6 +517,19 @@ printf 'um exemplo fictício de linha longa para testar a rolagem horizontal no 
         if (agentId !== 'normal' && agentId !== 'neutral') throw new Error('Expected brand normal|neutral');
         setNeutralBrand(agentId === 'neutral');
         result = { ok: true };
+      } else if (command === 'omp-model-prices') {
+        // Catálogo com preços fora da ordem alfabética: ordenar por preço muda a lista.
+        const agent = office.get('fixture:omp');
+        if (!agent || agentId) throw new Error('Expected omp-model-prices');
+        const modelPrices = { 'anthropic/claude-caro': { input: 15, output: 75 }, 'google/gemini-barato': { input: 0.1, output: 0.4 }, 'openai/gpt-medio': { input: 2, output: 8 } };
+        office.applyTranscript(agent.id, { ...agent, models: Object.keys(modelPrices), modelPrices } as Parameters<typeof office.applyTranscript>[1]);
+        result = { ok: true, models: Object.keys(modelPrices) };
+      } else if (command === 'end-stream') {
+        // Sem transcrição, a reconexão do terminal recebe 404 e o cliente encerra o fluxo da conversa.
+        if (!office.get(agentId) || kind) throw new Error('Expected end-stream <agentId>');
+        paths.delete(agentId);
+        terminals.stop();
+        result = { ok: true };
       } else if (command === 'zc-context') {
         const agent = office.get('fixture:zeroclaw');
         if (!agent || !['none', '0', '120000'].includes(agentId)) throw new Error('Expected zc-context none|0|120000');

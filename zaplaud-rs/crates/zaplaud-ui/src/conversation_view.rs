@@ -1778,11 +1778,14 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let mut reading_generation = 0i32;
         let mut task:Option<tokio::task::JoinHandle<()>> = None;
         let mut current:Option<mpsc::UnboundedSender<Command>> = None;
+        // Item mostrado: sem tarefa da sessão (fluxo encerrado ou terminal bloqueado), o seletor de modelos é republicado daqui.
+        let mut shown: Option<SessionItem> = None;
         loop {
             tokio::select! {
                 snapshot = snapshots.recv() => {
                     let snapshot = match snapshot { Ok(snapshot) => snapshot,Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,Err(_) => break };
                     let item = snapshot.selected.as_ref();
+                    shown = snapshot.selected.clone();
                     let server = item.and_then(|item| snapshot.servers.iter().find(|server| server.api.origin() == item.key.origin));
                     let key = item.map(|item| {
                         (item.key.clone(), server.is_some_and(|s| s.reading.terminal_allowed), server.is_some_and(|s| s.needs_login))
@@ -1792,8 +1795,9 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     was_live = live;
                     if selected == key && !resumed {
                         if let Some(item) = &snapshot.selected {
-                            if let Some(sender) = &current { let _ = sender.send(Command::Metadata(Box::new(item.clone()))); }
-                            else { let item = item.clone(); update_ui(&weak, move |w| publish_info(&w, &item, &[], true)); }
+                            // A tarefa termina quando o fluxo acaba (404, sessão encerrada); o canal fechado não pode engolir metadados.
+                            if current.as_ref().is_some_and(|sender| sender.send(Command::Metadata(Box::new(item.clone()))).is_err()) { current = None; }
+                            if current.is_none() { let item = item.clone(); update_ui(&weak, move |w| publish_info(&w, &item, &[], true)); }
                         }
                         continue;
                     }
@@ -1829,8 +1833,14 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 }
                 command = receiver.recv() => {
                     let Some(command) = command else { break };
-                    if let Some(sender) = &current && command.matches_reading_generation(reading_generation) {
-                        let _ = sender.send(command);
+                    if !command.matches_reading_generation(reading_generation) { continue; }
+                    let command = match &current {
+                        Some(sender) => match sender.send(command) { Ok(()) => continue, Err(error) => { current = None; error.0 } },
+                        None => command,
+                    };
+                    // Ordem ou filtro do seletor de modelos sem tarefa viva: republica com o último item.
+                    if matches!(command, Command::ModelQuery) && let Some(item) = shown.clone() {
+                        update_ui(&weak, move |w| publish_info(&w, &item, &[], true));
                     }
                 }
             }
