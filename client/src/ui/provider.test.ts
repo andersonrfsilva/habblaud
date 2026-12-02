@@ -39,7 +39,7 @@ describe('ferramenta (Claude Code ou Codex)', () => {
       setNeutralBrand(false);
     }
   });
-  it('identifica o Command Code fora do snapshot e não oferece ações de escrita', () => {
+  it('identifica o Command Code fora do snapshot e libera mensagens, controles e contexto pelo mod', () => {
     expect(PROVIDER_NAME.commandcode).toBe('Command Code');
     expect(looksLikeCommandCodeId('demo:.commandcode~2')).toBe(true);
     expect(looksLikeCommandCodeId('.commandcode-extra')).toBe(true);
@@ -50,11 +50,13 @@ describe('ferramenta (Claude Code ou Codex)', () => {
     expect(fallbackShort('.commandcode-trabalho')).toBe('T');
     expect(showsProviderTag('commandcode', 'Conta Q')).toBe(true);
     expect(showsProviderTag('commandcode', 'Command Code')).toBe(false);
-    expect(runtimeAllowsMessages('commandcode')).toBe(false);
-    expect(runtimeAllowsControl('commandcode')).toBe(false);
-    expect(runtimeAllowsDeliveryModes('commandcode')).toBe(false);
+    expect(runtimeAllowsMessages('commandcode')).toBe(true);
+    expect(runtimeAllowsControl('commandcode')).toBe(true);
+    expect(runtimeAllowsDeliveryModes('commandcode')).toBe(true);
     expect(runtimeAllowsOmpTools('commandcode')).toBe(false);
-    expect(runtimeAllowsContext('commandcode')).toBe(false);
+    expect(runtimeAllowsContext('commandcode')).toBe(true);
+    expect(normalizeDeliverAs('commandcode', 'aside')).toBe('followUp');
+    expect(normalizeDeliverAs('commandcode', 'steer')).toBe('steer');
   });
   it('provider ausente = Claude Code', () => {
     expect(providerOf(undefined)).toBe('claude');

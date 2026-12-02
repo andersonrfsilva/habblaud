@@ -9,17 +9,17 @@ import { shortcutHint } from './model';
 import { isNeutralBrand, tr, unbrand } from '../../../shared/i18n';
 import type { OmpDeliverAs } from '../../../shared/messages';
 
-// O Command Code (commandcode) abre pelo elenco, mas não tem canal de mensagens.
+// O Command Code (commandcode) recebe mensagens, controles (sem aside) e mostra o contexto pelo mod do Habblaud.
 export function runtimeAllowsMessages(provider: unknown): boolean {
-  return provider === undefined || provider === 'claude' || provider === 'codex' || provider === 'omp' || provider === 'zeroclaw';
+  return provider === undefined || provider === 'claude' || provider === 'codex' || provider === 'omp' || provider === 'zeroclaw' || provider === 'commandcode';
 }
 
 export function runtimeAllowsControl(provider: unknown): boolean {
-  return provider === 'omp' || provider === 'zeroclaw';
+  return provider === 'omp' || provider === 'zeroclaw' || provider === 'commandcode';
 }
 
 export function runtimeAllowsDeliveryModes(provider: unknown): boolean {
-  return provider === 'omp' || provider === 'zeroclaw';
+  return provider === 'omp' || provider === 'zeroclaw' || provider === 'commandcode';
 }
 
 export function runtimeAllowsOmpTools(provider: unknown): boolean {
@@ -27,7 +27,7 @@ export function runtimeAllowsOmpTools(provider: unknown): boolean {
 }
 
 export function runtimeAllowsContext(provider: unknown): boolean {
-  return provider === 'omp';
+  return provider === 'omp' || provider === 'commandcode';
 }
 
 export function normalizeDeliverAs(provider: unknown, value: unknown): OmpDeliverAs | undefined {
