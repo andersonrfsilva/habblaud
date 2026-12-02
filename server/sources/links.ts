@@ -3,7 +3,7 @@
 // (/api/files/raw). Só quando o arquivo existe e /api/files o serviria (locate: raízes, ocultos, links que saem da raiz).
 // Qualquer dúvida (código, consulta, fragmento, escape estranho) deixa o destino como veio. O transcript não muda.
 import { statSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import type { FileRoot } from '../../shared/types';
 import { locate, resolveRoots } from '../files/browse';
 
@@ -138,7 +138,15 @@ export function resolveLocalLinks(markdown: string, cwd: string | undefined, exi
     if (!cwd || !isAbsolute(cwd)) return undefined;
     const rel = relativeTarget(dest);
     if (rel === undefined) return undefined;
-    return absolute(resolve(cwd, rel));
+    const path = resolve(cwd, rel);
+    const direct = absolute(path);
+    if (direct !== undefined) return direct;
+    // O agente às vezes inclui o nome da própria pasta no começo do caminho relativo.
+    const folder = basename(cwd);
+    if (!folder || !rel.startsWith(`${folder}/`) || exists(path)) return undefined;
+    const base = resolve(cwd);
+    const withoutPrefix = resolve(base, '..', rel);
+    return withoutPrefix.startsWith(`${base}/`) ? absolute(withoutPrefix) : undefined;
   };
   const lines = markdown.split('\n');
   let fence: string | undefined;
