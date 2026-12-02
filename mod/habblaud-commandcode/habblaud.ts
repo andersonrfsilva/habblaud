@@ -311,7 +311,11 @@ export function create(cmd: CmdApi, deps: Deps): void {
 
   async function loadModels(): Promise<void> {
     if (models) return;
-    const r = await cmd.exec({ command: 'command-code', args: ['--list-models'] });
+    // O mesmo Node e o mesmo script deste cmd: aberto pelo Habblaud, o PATH do serviço não tem ~/.local/bin.
+    const script = process.argv[1];
+    const r = script
+      ? await cmd.exec({ command: process.execPath, args: [script, '--list-models'] })
+      : await cmd.exec({ command: 'command-code', args: ['--list-models'] });
     const list = r.code === 0 ? parseCommandCodeModels(r.stdout) : [];
     if (!list.length) return;
     models = list;

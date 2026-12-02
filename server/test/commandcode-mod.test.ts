@@ -58,7 +58,7 @@ function fake(env: Rec = {}) {
     getModel: () => state.model,
     getEffort: () => state.effort,
     getContextUsage: () => ({ tokens: 1_000, contextWindow: 256_000, percent: 0 }),
-    exec: async () => ({ stdout: 'Available models  ·  2 models\n\nOpen Source\n\nrecursive/flint-v1.0:free    FREE\nstealth/glyph-cluster:free   free\n', stderr: '', code: 0 }),
+    exec: vi.fn(async (_opts: { command: string; args?: string[] }) => ({ stdout: 'Available models  ·  2 models\n\nOpen Source\n\nrecursive/flint-v1.0:free    FREE\nstealth/glyph-cluster:free   free\n', stderr: '', code: 0 })),
     sessions: { compact },
     clock: { every: () => disposable, after: (_ms, fn) => (later.push(fn), disposable) },
   };
@@ -93,6 +93,8 @@ describe('mod do Command Code', () => {
     await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(1));
     expect(events()[0]).toMatchObject({ event: 'session_start', sessionId: SID, cwd: '/tmp/cc-teste', cast: 'novo-1a2b3c4d', model: 'stealth/glyph-cluster:free', effort: 'low', context: { tokens: 1_000, window: 256_000 } });
     expect(events().find((e) => e.models)?.models).toEqual(['recursive/flint-v1.0:free', 'stealth/glyph-cluster:free']);
+    // Sem depender do PATH: o mesmo Node e o mesmo script do processo.
+    expect(f.cmd.exec).toHaveBeenCalledWith({ command: process.execPath, args: [process.argv[1], '--list-models'] });
     f.fire('tool_queued', { toolCallId: 'c1', toolName: 'shell_command', input: { command: 'ls' } });
     f.fire('tool_running', { toolCallId: 'c1', toolName: 'shell_command' });
     f.fire('tool_completed', { toolCallId: 'c1', toolName: 'shell_command' });
