@@ -30,6 +30,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud (Android, iPad e desktop):** com o Command Code disponível no servidor, a lista de contatos ganha um
+  segundo botão de novo contato, com «$», que abre um agente Command Code direto. O botão de sempre volta a ser só do
+  omp e do elenco: o diálogo não lista mais «Novo Command Code».
 - **Seletor de modelo (web, Zaplaud Android, iPad e desktop):** com `ARTIFICIAL_ANALYSIS_API_KEY` no servidor, cada
   modelo avaliado pelo Artificial Analysis mostra o índice de inteligência («IA 55») ao lado do preço, e a dica cita
   a fonte. O servidor consulta a lista uma vez por dia; só casa o nome exato do modelo (o índice é o do esforço

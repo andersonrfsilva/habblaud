@@ -214,8 +214,8 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         }
         if (availability != "available" || (!starting && !canResumeCast(latestSelection, catalog.runtime))) {
             dialog = ""
-        } else if (castLoaded && characters.none { isFree(it, latestOpenCast) } && !(starting && commandCodeAvailable)) {
-            // Sem personagem livre começa direto; com o Command Code disponível, "Novo" abre o diálogo para oferecê-lo.
+        } else if (castLoaded && characters.none { isFree(it, latestOpenCast) }) {
+            // Sem personagem livre começa direto.
             dialog = ""
             if (starting) start(null) else resumeWith(null)
         } else {
@@ -252,9 +252,23 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     }
     val fab: @Composable () -> Unit = {
         if (availability == "available") {
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Command Code tem botão próprio acima do "Iniciar": começa direto, sem diálogo.
+            if (commandCodeAvailable) {
+                val ccLabel = stringResource(Res.string.new_commandcode)
+                TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(ccLabel) } }, state = rememberTooltipState()) {
+                    FloatingActionButton(onClick = { if (!sending && !checkingCast) submit("/api/cast/new", newCommandCodeCastBody(), followStart = true) }) {
+                        Box {
+                            Icon(painterResource(Res.drawable.ic_person_add), contentDescription = ccLabel)
+                            Text("$", Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 6.dp), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
             val label = stringResource(Res.string.cast_start)
             TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
                 FloatingActionButton(onClick = { if (!sending && !checkingCast) { choice = null; dialog = "start-check" } }) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = label) }
+            }
             }
         }
     }
@@ -291,14 +305,6 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
             Row(Modifier.fillMaxWidth().clickable(enabled = !sending) { chooseStart(null) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = null) }
                 Text(newLabel)
-            }
-            if (commandCodeAvailable) {
-                Row(Modifier.fillMaxWidth().clickable(enabled = !sending && availability == "available", role = Role.Button) {
-                    submit("/api/cast/new", newCommandCodeCastBody(), followStart = true)
-                }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = null) }
-                    Text(stringResource(Res.string.new_commandcode))
-                }
             }
             free.forEach { member ->
                 Row(Modifier.fillMaxWidth().clickable(enabled = !sending) {

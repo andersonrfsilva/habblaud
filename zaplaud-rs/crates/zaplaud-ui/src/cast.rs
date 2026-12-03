@@ -13,11 +13,10 @@ use zaplaud_core::{
     model::{CastChoice, SessionItem, SessionKey},
 };
 
-const NEW_COMMAND_CODE: &str = "new:commandcode";
-
 #[derive(Clone)]
 enum Command {
     Start,
+    NewCommandCode,
     Resume(SessionKey),
     Dismiss { key: SessionKey, from_list: bool },
     Choose(String),
@@ -30,7 +29,6 @@ struct Dialog {
     choice: Option<CastChoice>,
     target: Option<SessionItem>,
     from_list: bool,
-    commandcode: bool,
 }
 impl Dialog {
     fn picking_model(&self, state: &State) -> bool {
@@ -99,6 +97,13 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     window.global::<ListState>().on_cast(move || {
         let _ = s.send(Command::Start);
     });
+    window
+        .global::<ListState>()
+        .set_commandcode_label(strings::NEW_COMMANDCODE.into());
+    let s = send.clone();
+    window.global::<ListState>().on_new_commandcode(move || {
+        let _ = s.send(Command::NewCommandCode);
+    });
     let s = send.clone();
     global.on_start(move || {
         let _ = s.send(Command::Start);
@@ -165,6 +170,8 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     let commands = context.commands.clone();
     context.runtime.spawn(async move {
         let mut snapshot: Option<Arc<AppSnapshot>> = None; let mut state = State::default(); let mut dialog = Dialog::default(); let mut origin = String::new();
+        // Conta Command Code no servidor: decide se o segundo FAB aparece.
+        let mut commandcode = false;
         let mut next_poll = tokio::time::Instant::now();
         let mut loaded = false;
         let mut avatar_keys = std::collections::HashSet::new();
@@ -177,7 +184,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 value = snapshots.recv() => {
                     let value = match value { Ok(value) => value, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue, Err(_) => break };
                     let next_origin = value.selected.as_ref().map(|s| s.key.origin.as_str()).or(value.filter.as_deref()).or_else(|| (value.servers.len() == 1).then(|| value.servers[0].api.origin())).unwrap_or_default();
-                    if next_origin != origin { origin = next_origin.into(); state = State::default(); dialog = Dialog::default(); refresh = true; loaded = false; avatar_keys.clear(); follow = None; }
+                    if next_origin != origin { origin = next_origin.into(); state = State::default(); dialog = Dialog::default(); refresh = true; loaded = false; avatar_keys.clear(); follow = None; commandcode = false; }
                     if snapshot.as_ref().and_then(|s| s.selected.as_ref()).map(|s| &s.key) != value.selected.as_ref().map(|s| &s.key) { state.result.clear(); dialog = Dialog::default(); }
                     if dialog.target.is_some()
                         && (snapshot.as_ref().is_some_and(|old| old.filter != value.filter)
@@ -203,20 +210,11 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             } else {
                                 None
                             };
-                            // "Novo" também oferece o Command Code: com ele, o diálogo abre mesmo sem personagem livre.
-                            let (cast, accounts) = tokio::join!(state.load(&server.api), async {
-                                if target.is_none() { Some(server.api.quotas().await) } else { None }
-                            });
-                            let cast_loaded = match cast {
+                            let cast_loaded = match state.load(&server.api).await {
                                 Ok(()) => true,
                                 Err(error) => { unauthorized(&commands, &origin, &error); false }
                             };
-                            let commandcode = match accounts {
-                                Some(Ok(accounts)) => accounts.iter().any(|account| account.provider == "commandcode"),
-                                Some(Err(error)) => { unauthorized(&commands, &origin, &error); false }
-                                None => false,
-                            };
-                            if cast_loaded && !commandcode && state.free(&server.reading.sessions, target).is_empty() {
+                            if cast_loaded && state.free(&server.reading.sessions, target).is_empty() {
                                 match state.submit(&server.api, "", target, None, None).await {
                                     Ok(()) if target.is_none() => follow = state.submitted_cast.clone(),
                                     Ok(()) => {}
@@ -227,7 +225,6 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                                 dialog = Dialog {
                                     mode: if target.is_some() { "resume" } else { "start" }.into(),
                                     target: target.cloned(),
-                                    commandcode,
                                     ..Dialog::default()
                                 };
                             }
@@ -253,8 +250,8 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                                 dialog = Dialog::default(); refresh = true; loaded = false;
                             }
                         }
-                        Command::Choose(id) if dialog.mode == "start" && id == NEW_COMMAND_CODE => {
-                            if dialog.commandcode && dialog.choice.is_none() {
+                        Command::NewCommandCode => {
+                            if commandcode && !state.sending {
                                 match state.submit_new_commandcode(&server.api).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
                                 dialog = Dialog::default(); refresh = true; loaded = false;
                             }
@@ -289,7 +286,14 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
             if let Some(snap) = &snapshot {
                 if let Some(server) = snap.servers.iter().find(|s| s.api.origin() == origin) {
                     if *visibility.borrow() && !server.needs_login && server.reading.connection == "connected" && (server.reading.terminal_allowed || snap.selected.as_ref().is_some_and(|s| s.permission)) {
-                        if refresh { if let Err(error) = state.refresh(&server.api, !loaded).await { unauthorized(&commands, &origin, &error); } else { loaded = true; } next_poll = tokio::time::Instant::now() + Duration::from_secs(5); }
+                        if refresh { if !loaded {
+                            // Contas só na carga completa do ciclo existente, sem consulta extra a cada 5 s.
+                            match server.api.quotas().await {
+                                Ok(accounts) => commandcode = accounts.iter().any(|account| account.provider == "commandcode"),
+                                Err(error) => unauthorized(&commands, &origin, &error),
+                            }
+                        }
+                        if let Err(error) = state.refresh(&server.api, !loaded).await { unauthorized(&commands, &origin, &error); } else { loaded = true; } next_poll = tokio::time::Instant::now() + Duration::from_secs(5); }
                     } else { state.availability = "offline".into(); next_poll = tokio::time::Instant::now() + Duration::from_secs(5); }
                     if state.result == "failed" { follow = None; }
                     if let Some(item) = follow.as_deref().and_then(|id| server.reading.sessions.iter().find(|s| s.cast.as_deref() == Some(id) && s.agent_id.is_some() && !s.sub)) {
@@ -306,8 +310,8 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             }
                         }
                     }
-                    publish(&weak, snap.clone(), state.clone(), &dialog, &origin);
-                } else { update_ui(&weak, |window| { let list = window.global::<ListState>(); list.set_cast_visible(false); list.set_dismissible_keys(ModelRc::default()); list.set_cast_confirmation_key("".into()); let global = window.global::<CastState>(); global.set_resume_visible(false); global.set_dismiss_visible(false); global.set_visible(false); global.set_confirming(false); global.set_status("".into()); }); }
+                    publish(&weak, snap.clone(), state.clone(), &dialog, &origin, commandcode);
+                } else { update_ui(&weak, |window| { let list = window.global::<ListState>(); list.set_cast_visible(false); list.set_commandcode_visible(false); list.set_dismissible_keys(ModelRc::default()); list.set_cast_confirmation_key("".into()); let global = window.global::<CastState>(); global.set_resume_visible(false); global.set_dismiss_visible(false); global.set_visible(false); global.set_confirming(false); global.set_status("".into()); }); }
             }
         }
     });
@@ -338,6 +342,7 @@ fn publish(
     state: State,
     dialog: &Dialog,
     origin: &str,
+    commandcode: bool,
 ) {
     let selected = snapshot.selected.as_ref();
     let server = snapshot.servers.iter().find(|s| s.api.origin() == origin);
@@ -362,14 +367,6 @@ fn publish(
             .collect()
     } else {
         std::iter::once((String::new(), strings::CAST_NEW.into(), None, false))
-            .chain((dialog.mode == "start" && dialog.commandcode).then(|| {
-                (
-                    NEW_COMMAND_CODE.into(),
-                    strings::NEW_COMMANDCODE.into(),
-                    None,
-                    false,
-                )
-            }))
             .chain(
                 state
                     .free(
@@ -448,6 +445,7 @@ fn publish(
         let available = state.availability == "available";
         let list = window.global::<ListState>();
         list.set_cast_visible(available);
+        list.set_commandcode_visible(available && commandcode);
         list.set_dismissible_keys(ModelRc::new(VecModel::from(dismissible_keys)));
         list.set_cast_confirmation_key(confirmation_key.into());
         global.set_resume_visible(

@@ -40,6 +40,8 @@ export global ListState {
     in property <string> terminal-blocked-label;
     in property <bool> cast-visible;
     in property <image> cast-icon;
+    in property <bool> commandcode-visible;
+    in property <string> commandcode-label;
     in property <[string]> dismissible-keys;
     in property <string> cast-confirmation-key;
     pure callback can-dismiss(string, [string]) -> bool;
@@ -55,6 +57,7 @@ export global ListState {
     callback relogin(string);
     callback permission(string);
     callback cast();
+    callback new-commandcode();
 }
 
 // Ações da sessão: clique direito ou menu do teclado na linha, sem coluna de botão.
@@ -177,7 +180,7 @@ export component ListPane inherits Rectangle {
                 height: self.body-height + self.group-spacing;
                 footer-content := VerticalLayout {
                     visible: row-box.footer; width: parent.width; height: row-box.body-height;
-                    padding-top: 8px; padding-bottom: ListState.cast-visible ? 72px : 8px;
+                    padding-top: 8px; padding-bottom: ListState.cast-visible ? (ListState.commandcode-visible ? 136px : 72px) : 8px;
                     padding-left: 12px; padding-right: 12px; spacing: 4px;
                     if row-box.footer && ListState.recent-window != "": Text {
                         text: ListState.recent-window; color: Theme.on-surface-variant; wrap: word-wrap; horizontal-alignment: center;
@@ -242,7 +245,7 @@ export component ListPane inherits Rectangle {
         if ListState.quotas.length > 0: VerticalLayout {
             vertical-stretch: 0; alignment: start;
             // O FAB de elenco ocupa o canto inferior direito.
-            padding-top: 2px; padding-bottom: ListState.cast-visible ? 80px : 8px; spacing: 4px;
+            padding-top: 2px; padding-bottom: ListState.cast-visible ? (ListState.commandcode-visible ? 144px : 80px) : 8px; spacing: 4px;
             Rectangle { height: 1px; background: Theme.outline-variant; }
             Text { text: ListState.quota-title; color: Theme.on-surface-variant; font-size: 11px; }
             // Uma linha por provedor: nome, renovação, barra curta e percentual.
@@ -263,6 +266,11 @@ export component ListPane inherits Rectangle {
     // Ponto de montagem do FAB: o recurso de elenco fornece ícone e callback.
     if ListState.cast-visible: Fab { x: parent.width - 72px; y: parent.height - 72px; icon: ListState.cast-icon; label: Labels.cast-start;
         clicked => { ListState.cast(); }
+    }
+    // Segundo FAB, acima do primeiro: chama direto um agente Command Code.
+    if ListState.cast-visible && ListState.commandcode-visible: Fab { x: parent.width - 72px; y: parent.height - 136px; icon: ListState.cast-icon; label: ListState.commandcode-label;
+        clicked => { ListState.new-commandcode(); }
+        Text { x: parent.width - self.width - 10px; y: parent.height - self.height - 8px; text: "$"; font-size: 13px; font-weight: 700; color: Theme.on-primary-container; }
     }
     menu := Menu { x: root.width - 52px; y: 56px; width: 150px;
         TextButton { min-height: 48px; preferred-height: 48px; text: Labels.settings; text-weight: 400; foreground: Theme.on-surface; horizontal-alignment: left; border-radius: 0px; clicked => { menu.close(); ListState.menu-open = false; ListState.settings(); } }
