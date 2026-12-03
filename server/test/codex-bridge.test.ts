@@ -99,12 +99,12 @@ describe('rodada do elenco', () => {
     const result = await castRound(post, run, () => {}, opts);
     expect(result).toMatchObject({ state: 'ok', results: jobs.map(({ id }, i) => ({ id, ok: i < 3 })) });
     const head = ['new-session', '-d', '-s', 'hb-novo-abcdef12', '-c', tmp.dir, '-e', 'HABBLAUD_CAST=novo-abcdef12', '-e',
-      'HABBLAUD_PORT=12345', '-e', zdr ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', commandcode];
+      'HABBLAUD_PORT=12345', '-e', zdr ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', commandcode, '--yolo'];
     const args = [...head, '--trust'];
     expect(run.mock.calls.filter(([, argv]) => argv[0] === 'new-session')).toEqual([
       ['/bin/tmux', [...args, '--session', THREAD, prompt]],
       ['/bin/tmux', args],
-      ['/bin/tmux', [...head, '--']],
+      ['/bin/tmux', head],
     ]);
     run.mockClear();
     const missing = await castRound(post, run, () => {}, { ...opts, commandcode: undefined });
@@ -123,7 +123,7 @@ describe('rodada do elenco', () => {
     }, () => {}, { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode: '/bin/command-code' });
     const args = calls.find((call) => call[0] === 'new-session')!;
     expect(args).not.toContain('--trust');
-    expect(args.slice(-2)).toEqual(['/bin/command-code', '--']);
+    expect(args.slice(-2)).toEqual(['/bin/command-code', '--yolo']);
   });
   it.each([undefined, 'relative/moli-chrome', '/abs/moli-chrome'])('passa apenas caminhos absolutos do navegador (%s)', async (value) => {
     vi.stubEnv('PUPPETEER_EXECUTABLE_PATH', value);

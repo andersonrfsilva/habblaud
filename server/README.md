@@ -68,7 +68,8 @@ ramo do último registro. Terminal e histórico são somente leitura.
 Em **Elenco › Novo agente · Command Code**, abra uma sessão no host com `npm run codex:bridge` rodando. Instale
 o mod acima para o escritório confirmar a abertura. O auxiliar usa `command-code` do `PATH` ou o executável
 absoluto indicado por `HABBLAUD_COMMANDCODE_BIN`. A sessão abre em tmux, na pasta `HABBLAUD_CAST_FOLDER` ou na
-pasta pessoal do host. Só as sessões que o Habblaud abriu podem ser dispensadas pelo escritório.
+pasta pessoal do host, com `--yolo`: ninguém responde no tmux os pedidos de permissão. Só as sessões que o Habblaud
+abriu podem ser dispensadas pelo escritório.
 
 Na primeira abertura em uma pasta, o Command Code para na pergunta de confiança. No host, use `tmux list-sessions`
 para achar a sessão `hb-novo-…` e `tmux attach -t '=hb-novo-…'` (com o nome completo) para responder. O Habblaud
