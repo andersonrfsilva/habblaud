@@ -252,8 +252,8 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     }
     val fab: @Composable () -> Unit = {
         if (availability == "available") {
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Command Code tem botão próprio acima do "Iniciar": começa direto, sem diálogo.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Command Code tem botão próprio à esquerda do "Iniciar": começa direto, sem diálogo.
             if (commandCodeAvailable) {
                 val ccLabel = stringResource(Res.string.new_commandcode)
                 TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(ccLabel) } }, state = rememberTooltipState()) {
