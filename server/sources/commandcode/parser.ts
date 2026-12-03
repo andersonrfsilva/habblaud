@@ -22,7 +22,7 @@ export function decode(raw: string): RecordValue | undefined {
   try { return recordOf(JSON.parse(raw)); } catch { return undefined; }
 }
 
-function timeOf(value: unknown): number | undefined {
+export function timeOf(value: unknown): number | undefined {
   const at = typeof value === 'string' ? Date.parse(value) : value;
   return typeof at === 'number' && Number.isFinite(at) && at >= 0 ? at : undefined;
 }

@@ -34,3 +34,25 @@ it('mascara segredos e corta resultados longos antes de enviar ao terminal', () 
   expect(entry).toMatchObject({ kind: 'result', truncated: true });
   expect(JSON.stringify(entry)).not.toContain(secret);
 });
+
+it('mostra o prompt do .checkpoints.jsonl antes de o .jsonl gravá-lo, sem repetir quando ele chega', () => {
+  const parser = createCommandCodeTerminalParser();
+  const checkpoint = (id: string, createdAt: string, prompt: string) => JSON.stringify({ id, createdAt, prompt, files: [] });
+  const message = (id: string, role: string, createdAt: number, text: string) => JSON.stringify({
+    type: 'message', id, parentId: null, timestamp: '2026-12-03T15:52:37.827Z',
+    message: { role, meta: { source: role === 'user' ? 'user' : 'model', createdAt }, content: [{ type: 'text', text }] },
+  });
+  const side = parser.companion!;
+  expect(side.path('/p/s.jsonl')).toBe('/p/s.checkpoints.jsonl');
+  // Init: o .jsonl já tem o 1º turno; o checkpoint dele não volta, o do turno ainda não gravado sai.
+  expect(parser.push(message('aaaa0001', 'user', Date.parse('2026-12-03T15:46:07.838Z'), 'primeiro'))).toHaveLength(1);
+  expect(side.push(checkpoint('c1', '2026-12-03T15:46:07.838Z', 'primeiro'))).toEqual([]);
+  expect(side.push(checkpoint('c2', '2026-12-03T15:51:16.176Z', 'segundo'))).toEqual([
+    expect.objectContaining({ kind: 'user', id: 'checkpoint:c2', at: Date.parse('2026-12-03T15:51:16.176Z'), text: 'segundo' }),
+  ]);
+  expect(side.push(checkpoint('c2', '2026-12-03T15:51:16.176Z', 'segundo'))).toEqual([]);
+  // O .jsonl grava prompt e resposta juntos: só a resposta sai.
+  const later = [message('aaaa0002', 'user', Date.parse('2026-12-03T15:51:16.176Z'), 'segundo'),
+    message('aaaa0003', 'assistant', Date.parse('2026-12-03T15:52:37.827Z'), 'resposta')].flatMap((l) => parser.push(l));
+  expect(later).toEqual([expect.objectContaining({ kind: 'assistant', text: 'resposta' })]);
+});

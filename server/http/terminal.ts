@@ -10,6 +10,7 @@
 // novo. Agentes do demo não têm transcript: a conversa fictícia sai de demoTerminalEntries a cada ~500 ms.
 // Sessões do histórico (GET /api/sessions/:conta/:sessionId/terminal, http/sessions.ts) usam o mesmo
 // leitor sobre o transcript já validado pela rota, com polling mais espaçado (~2 s).
+import { lstatSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { demoTerminalEntries } from '../../shared/demo/terminal';
 import type { Activity, AgentInfo, TerminalEntry, TerminalInit } from '../../shared/types';
@@ -99,6 +100,8 @@ class TranscriptSource implements ConversationSource {
   private tail: FileTail;
   /** Criado em load(), que sempre roda antes do primeiro poll(). */
   private parser!: TerminalParser;
+  /** Arquivo companheiro do parser (TerminalParser.companion), lido do início a cada load(). */
+  private side?: FileTail;
 
   constructor(
     private readonly agentId: string,
@@ -125,6 +128,8 @@ class TranscriptSource implements ConversationSource {
       }
       if (!r.more) break;
     }
+    this.side = this.parser.companion && new FileTail(this.parser.companion.path(this.tail.path));
+    this.readSide(entries);
     if (entries.length > keep) {
       entries = entries.slice(-keep);
       dropped = true;
@@ -140,6 +145,7 @@ class TranscriptSource implements ConversationSource {
       return { init: this.load() };
     }
     const fresh: TerminalEntry[] = [];
+    this.readSide(fresh);
     for (let i = 0; i < READS_PER_POLL; i++) {
       // Arquivo sumido: `missing`, sem linhas; continua tentando nos próximos ciclos.
       const r = this.tail.read();
@@ -148,6 +154,18 @@ class TranscriptSource implements ConversationSource {
       if (!r.more) break;
     }
     return { append: fresh };
+  }
+
+  private readSide(out: TerminalEntry[]): void {
+    const companion = this.parser.companion;
+    if (!companion || !this.side) return;
+    // O caminho é derivado do transcript, não validado como ele: só arquivo regular, sem seguir link.
+    if (!lstatSync(this.side.path, { throwIfNoEntry: false })?.isFile()) return;
+    for (let i = 0; i < READS_PER_POLL; i++) {
+      const r = this.side.read();
+      parseInto(companion, r.lines, out);
+      if (!r.more) break;
+    }
   }
 }
 

@@ -21,6 +21,11 @@ import { localLinks } from './links';
 export interface TerminalParser {
   /** Interpreta uma linha do JSONL. Linhas inválidas ou irrelevantes devolvem []. */
   push(line: string): TerminalEntry[];
+  /**
+   * Arquivo ao lado do transcript, lido antes dele a cada ciclo, com linhas que chegam antes de o transcript as
+   * gravar (Command Code: o prompt do turno, em `<id>.checkpoints.jsonl`). Compartilha o estado do parser.
+   */
+  companion?: TerminalParser & { path(transcript: string): string };
 }
 
 // ------------------------------------------------------------------ limites (caracteres)
