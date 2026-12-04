@@ -3,15 +3,16 @@
 // archived_sessions/ modificados nos últimos 7 dias. De cada arquivo lê só o começo (session_meta: projeto; e a
 // primeira instrução: o título) e o fim (última atividade), com cache enquanto o mtime e o tamanho não mudam.
 // Subagentes e threads internos (guardian, revisão...) ficam de fora, como os subagentes do Claude Code.
-import { readdirSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { open, readdir, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
+import { maskedCut } from '../../../shared/activity';
 import type { RecentSession } from '../../../shared/types';
 import { errMsg, log } from '../../log';
 import { HISTORY_CACHE_MAX_AGE_MS, HISTORY_LIMIT, HISTORY_MAX_AGE_MS } from '../history';
 import type { HistoryProvider, HistoryResolveResult, HistoryWindow } from '../source';
 import { encodeCwd } from '../watcher';
-import { parseRolloutName, rolloutDirs } from './files';
+import { compareRollouts, parseRolloutName, readRolloutHead, rolloutDirs } from './files';
 import { createCodexState, isThreadId, metaFromLine, parseRolloutLine, type RolloutMeta } from './rollout';
 import { createCodexTerminalParser } from './terminal';
 import { tr } from '../../../shared/i18n';
@@ -77,38 +78,41 @@ export class CodexHistory implements HistoryProvider {
     const now = this.now();
     const maxAgeMs = window?.maxAgeMs ?? this.maxAgeMs;
     const all: Candidate[] = [];
-    for (const acc of this.opts.accounts()) all.push(...(await this.candidates(acc, now, maxAgeMs)));
-    all.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    const picked = all.slice(0, window?.limit ?? this.limit);
-    const summaries = await mapLimit(picked, READ_CONCURRENCY, (c) => this.summaryOf(c));
+    const accounts = this.opts.accounts();
+    for (const acc of accounts) all.push(...(await this.candidates(acc)));
+    const summaries = await mapLimit(all, READ_CONCURRENCY, (c) => this.summaryOf(c));
+    const names = new Map(await Promise.all(accounts.map(async (a) => [a.id, await readThreadNames(join(a.dir, 'session_index.jsonl'))] as const)));
     // Esquece só o que nenhum degrau lista mais, para os degraus de «Carregar mais» não se apagarem entre si.
     const keepAge = Math.max(this.maxAgeMs, HISTORY_CACHE_MAX_AGE_MS);
     for (const [path, hit] of this.cache) if (now - hit.mtimeMs > keepAge) this.cache.delete(path);
 
-    const out: RecentSession[] = [];
-    picked.forEach((c, i) => {
+    const byThread = new Map<string, RecentSession>();
+    all.forEach((c, i) => {
       const s = summaries[i];
-      // Subagentes e threads internos não são conversas suas.
       if (s.meta?.internal || s.meta?.parentThreadId) return;
       const agentId = this.opts.openAgentOf(c.account, c.threadId);
-      if (!agentId && s.firstAt === undefined && s.lastAt === undefined) return;
+      const lastAt = s.lastAt ?? s.firstAt;
+      if (lastAt === undefined || (!agentId && lastAt < now - maxAgeMs)) return;
       const cwd = s.meta?.cwd;
       const r: RecentSession = {
         account: c.account,
         provider: 'codex',
         sessionId: c.threadId,
         projectDir: cwd ? encodeCwd(cwd) : relative(c.dir, join(c.path, '..')) || 'sessions',
-        lastAt: s.lastAt ?? c.mtimeMs,
+        lastAt,
         size: c.size,
         open: !!agentId,
       };
       if (cwd) r.project = cwd;
-      if (s.title) r.title = s.title;
+      const title = names.get(c.account)?.get(c.threadId) ?? s.title;
+      if (title) r.title = title;
       if (s.firstAt !== undefined) r.firstAt = s.firstAt;
       if (agentId) r.agentId = agentId;
-      out.push(r);
+      const key = `${c.account}:${c.threadId}`;
+      const previous = byThread.get(key);
+      if (!previous || r.lastAt > previous.lastAt) byThread.set(key, r);
     });
-    return out.sort((a, b) => b.lastAt - a.lastAt);
+    return [...byThread.values()].sort((a, b) => b.lastAt - a.lastAt).slice(0, window?.limit ?? this.limit);
   }
 
   /**
@@ -148,19 +152,24 @@ export class CodexHistory implements HistoryProvider {
           if (!real.startsWith(root + sep)) continue;
           const st = statSync(real);
           if (!st.isFile()) continue;
-          if (!best || st.mtimeMs > best.mtimeMs) best = { path: real, mtimeMs: st.mtimeMs };
+          // Thread revertido (mais de um rollout): vale o de última linha mais recente; o mtime só desempata.
+          const found = { path: real, mtimeMs: st.mtimeMs };
+          if (!best || compareRollouts(found, best) > 0) best = found;
         } catch {
           // sumiu entre a listagem e a leitura
         }
       }
     }
-    if (best) return { path: best.path, provider: this.provider, createParser: createCodexTerminalParser };
+    if (best) {
+      const meta = readRolloutHead(best.path).meta;
+      return { path: best.path, provider: this.provider, createParser: () => createCodexTerminalParser({ meta }) };
+    }
     return { status: 404, error: compressed ? tr('sessão compactada pelo Codex (.zst): ainda não dá para ler') : tr('sessão não encontrada') };
   }
 
   /** Rollouts (um por thread: o mais recente) modificados dentro da janela. */
-  private async candidates(acc: CodexHistoryAccount, now: number, maxAgeMs: number): Promise<Candidate[]> {
-    const byThread = new Map<string, Candidate>();
+  private async candidates(acc: CodexHistoryAccount): Promise<Candidate[]> {
+    const candidates: Candidate[] = [];
     for (const dir of rolloutDirs(acc.dir)) {
       let names: string[];
       try {
@@ -174,15 +183,14 @@ export class CodexHistory implements HistoryProvider {
         const path = join(dir, name);
         try {
           const st = await stat(path);
-          if (!st.isFile() || now - st.mtimeMs > maxAgeMs) continue;
-          const prev = byThread.get(r.threadId);
-          if (!prev || st.mtimeMs > prev.mtimeMs) byThread.set(r.threadId, { account: acc.id, threadId: r.threadId, path, dir: acc.dir, mtimeMs: st.mtimeMs, size: st.size });
+          if (!st.isFile()) continue;
+          candidates.push({ account: acc.id, threadId: r.threadId, path, dir: acc.dir, mtimeMs: st.mtimeMs, size: st.size });
         } catch {
           // apagado no meio da listagem
         }
       }
     }
-    return [...byThread.values()];
+    return candidates;
   }
 
   private async summaryOf(c: Candidate): Promise<RolloutSummary> {
@@ -193,10 +201,86 @@ export class CodexHistory implements HistoryProvider {
       summary = await readRolloutSummary(c.path, c.size);
     } catch (err) {
       log.warnOnce(`codex-history:${errMsg(err)}`, tr('Histórico do Codex: rollout ilegível ({0}).', [errMsg(err)]));
-      summary = {};
+      return {};
     }
     this.cache.set(c.path, { mtimeMs: c.mtimeMs, size: c.size, summary });
     return summary;
+  }
+}
+
+const INDEX_TAIL_BYTES = 8 * 1024 * 1024;
+const INDEX_RECHECK_MS = 2_000;
+
+/** Nomes do índice (última entrada vence, mascarada); `partial` = o texto começa no meio de uma linha. */
+function parseThreadNames(text: string, partial: boolean): Map<string, string> {
+  const names = new Map<string, string>();
+  const lines = text.split('\n');
+  if (partial) lines.shift();
+  for (const line of lines) {
+    try {
+      const entry = JSON.parse(line);
+      if (!isThreadId(entry?.id) || typeof entry.thread_name !== 'string') continue;
+      const id = entry.id.toLowerCase();
+      const name = maskedCut(entry.thread_name, 120);
+      if (name) names.set(id, name);
+      else names.delete(id);
+    } catch { /* linha incompleta ou inválida */ }
+  }
+  return names;
+}
+
+/** Último título de cada thread no índice do Codex. */
+export async function readThreadNames(path: string): Promise<ReadonlyMap<string, string>> {
+  try {
+    const fh = await open(path, 'r');
+    try {
+      const size = (await fh.stat()).size;
+      const start = Math.max(0, size - INDEX_TAIL_BYTES);
+      const buf = Buffer.alloc(size - start);
+      const { bytesRead } = await fh.read(buf, 0, buf.length, start);
+      return parseThreadNames(buf.subarray(0, bytesRead).toString('utf8'), start > 0);
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    return new Map(); // índice ausente ou ilegível
+  }
+}
+
+/** Nomes das threads por pasta do Codex, para a fonte ao vivo: relidos quando o índice muda (conferido a cada 2 s). */
+export class ThreadNameIndex {
+  private cache = new Map<string, { checkedAt: number; mtimeMs: number; size: number; names: ReadonlyMap<string, string> }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  nameOf(dir: string, threadId: string): string | undefined {
+    const path = join(dir, 'session_index.jsonl');
+    const now = this.now();
+    let c = this.cache.get(path);
+    if (!c || now - c.checkedAt >= INDEX_RECHECK_MS) {
+      c = this.reload(path, now, c);
+      this.cache.set(path, c);
+    }
+    return c.names.get(threadId.toLowerCase());
+  }
+
+  private reload(path: string, now: number, prev: { mtimeMs: number; size: number; names: ReadonlyMap<string, string> } | undefined) {
+    try {
+      const st = statSync(path);
+      if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size) return { ...prev, checkedAt: now };
+      const start = Math.max(0, st.size - INDEX_TAIL_BYTES);
+      const buf = Buffer.alloc(st.size - start);
+      const fd = openSync(path, 'r');
+      let read: number;
+      try {
+        read = readSync(fd, buf, 0, buf.length, start);
+      } finally {
+        closeSync(fd);
+      }
+      return { checkedAt: now, mtimeMs: st.mtimeMs, size: st.size, names: parseThreadNames(buf.subarray(0, read).toString('utf8'), start > 0) };
+    } catch {
+      return { checkedAt: now, mtimeMs: 0, size: 0, names: new Map<string, string>() };
+    }
   }
 }
 

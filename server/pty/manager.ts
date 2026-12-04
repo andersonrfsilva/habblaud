@@ -88,6 +88,8 @@ export interface PtyManagerOptions {
   procInfo?: (pid: number) => Promise<ProcInfo | undefined>;
   /** Lê `<conta>/sessions/<pid>.json` (testes). */
   readSession?: (accountDir: string, pid: number) => unknown;
+  /** A sessão já tem conversa gravada para retomar? */
+  hasConversation?: (accountDir: string, sessionId: string) => boolean;
   /** PIDs com registro em `<conta>/sessions/` (testes). */
   sessionPids?: (accountDir: string) => number[];
   /** Pai de cada processo vivo (padrão: pty/procinfo.ts). */
@@ -201,6 +203,7 @@ export class PtyManager {
   private readonly forceKill: (pid: number) => void;
   private readonly procInfo: (pid: number) => Promise<ProcInfo | undefined>;
   private readonly readSession: (accountDir: string, pid: number) => unknown;
+  private readonly hasConversation: (accountDir: string, sessionId: string) => boolean;
   private readonly sessionPids: (accountDir: string) => number[];
   private readonly parents: () => Promise<Map<number, ProcParent>>;
   private readonly createScreen: ScreenFactory;
@@ -217,6 +220,7 @@ export class PtyManager {
         : (pid) => void process.kill(pid, 'SIGTERM'));
     this.forceKill = opts.forceKill ?? ((pid) => void process.kill(pid, 'SIGKILL'));
     this.readSession = opts.readSession ?? ((dir, pid) => JSON.parse(readFileSync(join(dir, 'sessions', `${pid}.json`), 'utf8')));
+    this.hasConversation = opts.hasConversation ?? conversationExists;
     this.sessionPids = opts.sessionPids ?? sessionPidsIn;
     this.parents = opts.parents ?? (() => readParents());
     this.createScreen = opts.createScreen ?? (() => rawScreen());
@@ -306,7 +310,10 @@ export class PtyManager {
     }
     let info: PtyInfo;
     try {
-      info = this.spawn(plan, { resume: agent.sessionId, from: agentId });
+      // Sessão que ainda não recebeu nenhuma mensagem: não há o que retomar (nada se perde abrindo uma nova).
+      const resume = this.hasConversation(plan.account.dir, agent.sessionId) ? agent.sessionId : undefined;
+      if (!resume) log.info(tr('Agente {0} ainda não tinha conversa: abrindo uma sessão nova na mesma pasta.', [agentId]));
+      info = this.spawn(plan, { resume, from: agentId });
     } catch (err) {
       // A sessão de lá já foi encerrada: dizer como continuar a conversa.
       throw new PtyError(500, tr('a sessão foi encerrada no outro terminal, mas não abriu aqui ({0}); para continuar: claude --resume {1}', [errMsg(err), agent.sessionId]));
@@ -571,6 +578,24 @@ export class PtyManager {
 function clampInt(v: unknown, min: number, max: number, fallback: number): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : fallback;
   return Math.min(max, Math.max(min, n));
+}
+
+/** Alguma pasta de projeto da conta tem a conversa `<sessão>.jsonl`? (Não depende de como o Claude Code nomeia a pasta.) */
+export function conversationExists(accountDir: string, sessionId: string): boolean {
+  const projects = join(accountDir, 'projects');
+  let dirs: string[];
+  try {
+    dirs = readdirSync(projects);
+  } catch {
+    return false;
+  }
+  return dirs.some((d) => {
+    try {
+      return statSync(join(projects, d, `${sessionId}.jsonl`)).size > 0;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**

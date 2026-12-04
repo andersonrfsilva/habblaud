@@ -42,6 +42,7 @@ import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AccountInfo, SourceInfo } from '../shared/types';
 import { codexDirsRefused, detectAccounts, discoverClaudeDirs, type DetectedAccount } from '../server/accounts/detect';
+import { HOOK_KEY_FILE, loadHookKey } from '../server/codex/key';
 import { detectCodexAccounts, discoverCodexDirs } from '../server/sources/codex/accounts';
 import { detectOmpAccounts, discoverOmpDirs } from '../server/sources/omp/accounts';
 import { describeStateMigration, LEGACY_NAME, legacyEnvWarning, migrateLegacyStateDir } from '../server/legacy';
@@ -63,6 +64,8 @@ const USAGE_DIR = process.env.HABBLAUD_USAGE_DIR?.trim() ? resolve(process.env.H
 const CONTAINER_USAGE_DIR = '/usage';
 /** Onde o container lê o certificado do acesso remoto (server/http/remote.ts). */
 const CONTAINER_REMOTE_TLS_DIR = '/remote-tls';
+const CONTAINER_CODEX_KEY = `/${HOOK_KEY_FILE}`;
+const CONTAINER_NODE_UID = 1_000;
 const SERVICE = 'habblaud';
 /** Raiz das montagens dentro do container: /claude/<conta>/{projects,sessions}. */
 const CONTAINER_ROOT = '/claude';
@@ -75,6 +78,7 @@ const CODEX_CONTAINER_ROOT = '/codex';
  * auth.json, config.toml, shell_snapshots/, history.jsonl, logs e os SQLite ficam no host.
  */
 export const CODEX_MOUNTED_SUBDIRS = ['sessions', 'archived_sessions', 'thread-writer-locks'] as const;
+export const CODEX_MOUNTED_FILES = ['session_index.jsonl'] as const;
 /** Raiz das montagens do omp dentro do container: /omp/<conta>/sessions. */
 const OMP_CONTAINER_ROOT = '/omp';
 /** Somente `sessions/` de cada agent dir do omp entra no container: agent.db, config.yml e models.yml têm credenciais. */
@@ -197,6 +201,16 @@ function realDir(p: string): string | undefined {
   }
 }
 
+function realCodexPath(p: string, kind: 'dir' | 'file'): string | undefined {
+  if (kind === 'dir') return realDir(p);
+  try {
+    const real = realpathSync(p);
+    return statSync(real).isFile() ? real : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Monta só projects/ e sessions/ de cada conta (as que existirem). `accounts` vem de
  * detectAccounts(dirs) e está na mesma ordem de `dirs`; o id (basename desambiguado) vira o
@@ -222,17 +236,21 @@ export function planMounts(dirs: string[], accounts: DetectedAccount[], resolveD
  * /codex/<id>. `accounts` vem de detectCodexAccounts(dirs), na mesma ordem de `dirs`; o id vira o nome da pasta no
  * container, então o servidor lá dentro deriva o mesmo id.
  */
-export function planCodexMounts(dirs: string[], accounts: DetectedAccount[], resolveDir: (p: string) => string | undefined = realDir): AccountMount[] {
+export function planCodexMounts(dirs: string[], accounts: DetectedAccount[], resolvePath: (p: string, kind: 'dir' | 'file') => string | undefined = realCodexPath): AccountMount[] {
   const out: AccountMount[] = [];
   dirs.forEach((hostDir, i) => {
     const account = accounts[i];
     const mountDir = posix.join(CODEX_CONTAINER_ROOT, account.id);
     const binds: BindMount[] = [];
     for (const sub of CODEX_MOUNTED_SUBDIRS) {
-      const source = resolveDir(join(hostDir, sub));
+      const source = resolvePath(join(hostDir, sub), 'dir');
       if (source) binds.push({ source, target: posix.join(mountDir, sub) });
     }
-    if (binds.length) out.push({ account, hostDir, mountDir, binds });
+    for (const file of CODEX_MOUNTED_FILES) {
+      const source = resolvePath(join(hostDir, file), 'file');
+      if (source) binds.push({ source, target: posix.join(mountDir, file) });
+    }
+    if (binds.some((b) => b.target === posix.join(mountDir, 'sessions'))) out.push({ account, hostDir, mountDir, binds });
   });
   return out;
 }
@@ -277,8 +295,15 @@ export function ompDisabled(env: NodeJS.ProcessEnv): boolean {
 }
 
 /** HABBLAUD_CODEX desligado (0, false, off, no) no ambiente de quem roda o docker:up. */
-export function codexDisabled(env: NodeJS.ProcessEnv): boolean {
-  const v = env.HABBLAUD_CODEX?.trim();
+export function codexDisabled(env: NodeJS.ProcessEnv, envFile = ''): boolean {
+  let fileValue: string | undefined;
+  for (const line of envFile.split(/\r?\n/)) {
+    const match = /^\s*(?:export\s+)?HABBLAUD_CODEX\s*[=:]\s*(.*?)\s*$/.exec(line);
+    if (!match) continue;
+    const quoted = /^(["'])(.*?)\1/.exec(match[1]);
+    fileValue = quoted ? quoted[2] : match[1].split(/\s+#/)[0].trimEnd();
+  }
+  const v = (env.HABBLAUD_CODEX ?? fileValue)?.trim();
   return !!v && !/^(1|true|yes|sim|on)$/i.test(v);
 }
 
@@ -355,6 +380,7 @@ export function renderOverride(
   remoteTlsDir?: string,
   extraPorts: string[] = [],
   omp: AccountMount[] = [],
+  codexHookKey?: { file: string; gid?: number },
 ): string {
   const env: Array<[string, string]> = [
     ['HABBLAUD_CLAUDE_DIRS', mounts.map((m) => m.mountDir).join(',')],
@@ -364,6 +390,7 @@ export function renderOverride(
   if (omp.length) env.push(['HABBLAUD_OMP_DIRS', omp.map((m) => m.mountDir).join(',')]);
   if (usageDir) env.push(['HABBLAUD_USAGE_DIR', CONTAINER_USAGE_DIR]);
   if (timeZone) env.push(['TZ', timeZone]);
+  if (codexHookKey) env.push(['HABBLAUD_CODEX_HOOK_KEY', CONTAINER_CODEX_KEY]);
   const lines = [
     `# Gerado por scripts/docker-up.ts em ${generatedAt.toISOString()} — não edite: é recriado a cada \`npm run docker:up\`.`,
     '# Contém caminhos do host e e-mails das contas: fica fora do git e com permissão 600.',
@@ -377,8 +404,10 @@ export function renderOverride(
   ];
   // O Compose junta estas portas às do docker-compose.yml.
   if (extraPorts.length) lines.push('    ports:', ...extraPorts.map((p) => `      - ${yamlString(p)}`));
+  if (codexHookKey?.gid !== undefined) lines.push('    group_add:', `      - "${codexHookKey.gid}"`);
   const binds = [...mounts, ...codex, ...omp].flatMap((m) => m.binds);
   if (usageDir) binds.push({ source: usageDir, target: CONTAINER_USAGE_DIR });
+  if (codexHookKey) binds.push({ source: codexHookKey.file, target: CONTAINER_CODEX_KEY });
   // Acesso remoto: SÓ a pasta do certificado do servidor (a chave da CA fica no host).
   if (remoteTlsDir) binds.push({ source: remoteTlsDir, target: CONTAINER_REMOTE_TLS_DIR });
   if (binds.length) {
@@ -697,6 +726,32 @@ function down(port: number): void {
   say(tr('Pronto. Os nomes dos personagens continuam guardados no volume habblaud-data.'));
 }
 
+/** No Docker Engine no Linux, só um grupo privado pode ler a chave de outro UID. */
+function prepareCodexKey(): { file: string; gid?: number } | undefined {
+  const file = join(STATE_DIR, HOOK_KEY_FILE);
+  if (!loadHookKey(file, 0o600)) return undefined;
+  const uid = process.getuid?.();
+  let gid: number | undefined;
+  if (process.platform === 'linux' && uid !== CONTAINER_NODE_UID) {
+    try {
+      gid = statSync(file).gid;
+    } catch {
+      return undefined;
+    }
+    const group = spawnSync('getent', ['group', String(gid)], { encoding: 'utf8' });
+    const passwd = spawnSync('getent', ['passwd'], { encoding: 'utf8' });
+    const users = passwd.stdout?.trim().split('\n').map((line) => line.split(':')) ?? [];
+    const owner = users.find((user) => Number(user[2]) === uid)?.[0];
+    const members = group.stdout?.trim().split(':')[3]?.split(',').filter(Boolean) ?? [];
+    if (group.status !== 0 || passwd.status !== 0 || !owner ||
+      members.some((name) => name !== owner) || users.some((user) => Number(user[3]) === gid && user[0] !== owner)) {
+      return undefined;
+    }
+  }
+  if (gid !== undefined && !loadHookKey(file, 0o640)) return undefined;
+  return { file, gid };
+}
+
 async function up(opts: Options, port: number): Promise<void> {
   checkDocker();
   warnLegacyEnv();
@@ -732,7 +787,7 @@ async function up(opts: Options, port: number): Promise<void> {
   // Pasta do Codex (CODEX_HOME) listada ou achada como se fosse do Claude Code: não é montada como conta do Claude.
   // Ela entra (só as conversas e os locks) como conta do Codex, logo abaixo.
   const claudeRefused = codexDirsRefused(process.env, HOME);
-  const codexDirs = codexDisabled(process.env) ? [] : discoverCodexDirs(process.env, HOME);
+  const codexDirs = codexDisabled(process.env, readEnvFile()) ? [] : discoverCodexDirs(process.env, HOME);
   for (const dir of claudeRefused) if (!codexDirs.includes(dir)) warn(tr('{0} é uma pasta do Codex, não do Claude Code; conta ignorada.', [tildify(dir)]));
   const codexAccounts = detectCodexAccounts(codexDirs, {
     home: HOME,
@@ -760,11 +815,13 @@ async function up(opts: Options, port: number): Promise<void> {
 
   migrateStateDir();
   const usageDir = ensureUsageDir();
+  const codexHookKey = codexMounts.length ? prepareCodexKey() : undefined;
+  if (codexMounts.length && !codexHookKey) warn('Codex: a chave do hook não pôde ser montada com acesso privado. As decisões ficam no terminal.');
   if (usageDir) say(tr('Uso ao vivo (mod ou tap de statusline): monta {0} em {1}, somente leitura.', [tildify(USAGE_DIR), CONTAINER_USAGE_DIR]));
   const remoteTlsDir = prepareRemoteTls();
   const remotePorts = remoteTlsDir || remoteInsecure() ? remotePortsToPublish() : [];
   const tmp = `${OVERRIDE_FILE}.tmp`;
-  writeFileSync(tmp, renderOverride(mounts, new Date(), usageDir, hostTimeZone(), codexMounts, remoteTlsDir, remotePorts, ompMounts), { mode: 0o600 });
+  writeFileSync(tmp, renderOverride(mounts, new Date(), usageDir, hostTimeZone(), codexMounts, remoteTlsDir, remotePorts, ompMounts, codexHookKey), { mode: 0o600 });
   chmodSync(tmp, 0o600);
   renameSync(tmp, OVERRIDE_FILE);
   say(tr('docker-compose.override.yml gerado.'));

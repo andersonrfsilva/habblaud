@@ -8,6 +8,7 @@ import { NamedAgentSettings, PERSONA_MAX_CHARS, parseTelegramRequest } from '../
 import type { AccessInfo, AgentInfo, ModSummary, OfficeSnapshot, SourceInfo, UpdateStatus } from '../../shared/types';
 import type { AccountsService } from '../accounts/service';
 import { handleCodexEvent } from '../codex/http';
+import { createHookAuthenticator, NONCE_HEADER, PROOF_HEADER } from '../codex/key';
 import { handleCommandCodeEvent } from '../commandcode/http';
 import { handleOmpEvent } from '../omp/http';
 import type { DayStatsService } from '../history/daystats';
@@ -58,7 +59,7 @@ export interface ApiDeps {
    * Rotas de /api/permissions (responder pelo escritório, server/permissions/http.ts). Só existem com bind
    * local (ServerConfig.terminal); a trava do Host local é conferida aqui antes de chamá-las.
    */
-  permissions?: (req: IncomingMessage, res: ServerResponse, path: string) => void;
+  permissions?: (req: IncomingMessage, res: ServerResponse, path: string, allowCodexHook: (req: IncomingMessage, res: ServerResponse) => boolean) => void;
   /**
    * Rotas das mensagens pelo escritório (/api/messages, a caixa de entrada do plugin em /api/mod/inbox e a do auxiliar
    * do Codex em /api/codex/bridge/*, server/messages/http.ts). Só existem com ServerConfig.messages (a trava do
@@ -81,15 +82,15 @@ export interface ApiDeps {
   pty?: (req: IncomingMessage, res: ServerResponse, path: string) => void;
   /**
    * Fonte do Codex ao vivo: recebe os eventos dos hooks do Codex (POST /api/codex/events, server/codex/http.ts). Sem
-   * ela a rota responde {ok: false}. Só com Host local e, fora do Docker, conexão pelo loopback (os eventos só observam:
-   * não dependem da trava do terminal).
+   * ela a rota responde {ok: false}. Exige Host local e, fora do Docker, o loopback. Com prova da chave do hook, ela
+   * é conferida e a resposta assinada; as aprovações do Codex exigem essa prova.
    */
   codexLive?: CodexLive;
+  codexHookKey?: Buffer;
   commandcodeLive?: CommandCodeLive;
   /**
    * Fonte do omp ao vivo: recebe os eventos da extensão do Habblaud no omp (POST /api/omp/events, server/omp/http.ts).
-   * Sem ela a rota responde {ok: false}. A mesma trava de /api/codex/events: Host local e, fora do Docker, conexão pelo
-   * loopback.
+   * Sem ela a rota responde {ok: false}. Exige Host local e, fora do Docker, conexão pelo loopback.
    */
   ompLive?: OmpLive;
   /** Configurações › Sala do omp segue o projeto (OmpSettings): POST /api/omp/settings. Ausente = sem omp (404). */
@@ -322,6 +323,13 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
   const terminals = deps.terminal ? deps.terminals : undefined;
 
   const isRemote = (req: IncomingMessage): boolean => !!deps.remote?.is(req);
+  const authenticateCodexHook = createHookAuthenticator(deps.codexHookKey);
+  const allowCodexHook = (req: IncomingMessage, res: ServerResponse): boolean => {
+    if (isRemote(req)) return false;
+    const local = isLoopbackAddress(req.socket.remoteAddress);
+    if (!local && !deps.inDocker) return false;
+    return authenticateCodexHook(req, res);
+  };
   const watchRemoteStream = (req: IncomingMessage, res: ServerResponse): void => {
     if (!deps.remoteSessions || !res.headersSent || res.writableEnded || res.destroyed) return;
     const token = remoteTokenOf(req);
@@ -561,7 +569,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       } else if (!trusted(req, 'permissions')) {
         sendJson(res, 403, { error: denied(req, tr('pedidos de permissão só são respondidos pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
       } else {
-        deps.permissions(req, res, path);
+        deps.permissions(req, res, path, allowCodexHook);
       }
       return true;
     }
@@ -665,11 +673,12 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       return true;
     }
     if (path === '/api/codex/events') {
-      // Eventos dos hooks do Codex: só observam, mas só valem vindos do próprio computador. Fora do Docker o hook
-      // sempre conecta pelo loopback (o Host sozinho um cliente da rede consegue imitar); no Docker ele chega pela porta
-      // publicada, com o endereço do gateway.
+      // Eventos sem prova: as regras de antes (fora do Docker, só pelo loopback). Com prova, ela é conferida e a resposta
+      // assinada, que o hook exige antes de mandar aprovações.
       if (method !== 'POST') methodNotAllowed(res, 'POST');
-      else if (!trusted(req) || (!deps.inDocker && !isLoopbackAddress(req.socket.remoteAddress))) {
+      else if (!trusted(req) || (req.headers[NONCE_HEADER] === undefined && req.headers[PROOF_HEADER] === undefined
+        ? !deps.inDocker && !isLoopbackAddress(req.socket.remoteAddress)
+        : !allowCodexHook(req, res))) {
         sendJson(res, 403, { error: denied(req, tr('eventos do Codex só são aceitos pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
       } else handleCodexEvent(req, res, { live: deps.codexLive, entries: () => accounts.entriesOf('codex') }).catch((err) => fail(res, err));
       return true;

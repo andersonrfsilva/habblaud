@@ -1,6 +1,9 @@
 // Rota dos eventos dos hooks do Codex (POST /api/codex/events) pelas rotas de verdade (guard e app): repassa à fonte
 // do Codex ao vivo (um falso) com a conta certa (pela pasta CODEX_HOME), só com Host local, só POST com JSON, corpo até
 // 256 KB; sem a fonte, {ok: false}. Dados sintéticos.
+import { createHmac, randomBytes } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -15,6 +18,7 @@ import type { CodexLive } from '../sources/codex/live';
 import { tempDir } from '../test/fixtures';
 import { request } from '../test/permission-server';
 import { codexAccountOf, parseCodexEvent } from './http';
+import { loadHookKey, NONCE_HEADER, PROOF_HEADER } from './key';
 
 setQuiet(true);
 
@@ -26,7 +30,7 @@ afterEach(async () => {
   close = undefined;
 });
 
-async function serve(live?: CodexLive): Promise<{ base: string; accounts: AccountsService }> {
+async function serve(live?: CodexLive, codexHookKey?: Buffer): Promise<{ base: string; accounts: AccountsService }> {
   const tmp = tempDir();
   const office = new Office({ names: new NameStore(null), version: 't', startedAt: 0, accounts: () => [], sources: () => [], accountName: () => undefined });
   const hub = new Hub(office, { throttleMs: 10 });
@@ -36,7 +40,7 @@ async function serve(live?: CodexLive): Promise<{ base: string; accounts: Accoun
     { dir: '/montada/a', detected: { id: '.codex', configDir: '/Users/x/.codex', short: 'X', name: 'Codex X', color: '#000' } },
     { dir: '/montada/b', detected: { id: '.codex', configDir: '/Volumes/y/.codex', short: 'Y', name: 'Codex Y', color: '#111' } },
   ]);
-  const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false, codexLive: live });
+  const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false, codexLive: live, codexHookKey });
   const guard = createRequestGuard({ allowedHosts: new Set(['habblaud.lan']) });
   const server = http.createServer((req, res) => {
     if (guard(req, res)) return;
@@ -56,6 +60,31 @@ async function serve(live?: CodexLive): Promise<{ base: string; accounts: Accoun
 }
 
 describe('POST /api/codex/events', () => {
+  it('aceita uma prova válida uma vez, sem entregar novamente o evento', async () => {
+    const events: unknown[] = [];
+    const key = randomBytes(32);
+    const { base } = await serve({ applyHookEvent: (_a, event) => (events.push(event), true) }, key);
+    const nonce = `${Date.now()}.${randomBytes(16).toString('hex')}`;
+    const signature = createHmac('sha256', key).update(`hook:${nonce}`).digest('hex');
+    const event = { method: 'POST', headers: { [NONCE_HEADER]: nonce, [PROOF_HEADER]: signature }, body: { event: EVENT } };
+    expect((await request(base, '/api/codex/events', event)).status).toBe(200);
+    expect((await request(base, '/api/codex/events', event)).status).toBe(403);
+    expect(events).toEqual([EVENT]);
+  });
+
+  it('o dono regenera a chave truncada em vez de desligar as aprovações', () => {
+    const tmp = tempDir();
+    try {
+      const file = join(tmp.dir, 'codex-hook.key');
+      writeFileSync(file, '', { mode: 0o600 });
+      expect(loadHookKey(file)).toBeUndefined();
+      expect(loadHookKey(file, 0o600)).toHaveLength(32);
+      expect(readFileSync(file)).toHaveLength(32);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
   it('repassa o evento à fonte do Codex com a conta da pasta CODEX_HOME (ou a do hook) e devolve {ok}', async () => {
     const calls: Array<[string | undefined, Record<string, unknown>]> = [];
     const { base } = await serve({ applyHookEvent: (a, e) => (calls.push([a, e]), true) });

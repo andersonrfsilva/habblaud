@@ -718,6 +718,12 @@ describe('guarda de Host/Origin', () => {
     expect([...allowed]).toEqual(['meu-mac.local', 'habblaud.lan']);
     expect(hostnameOf('LocalHost:4747')).toBe('localhost');
     expect(hostnameOf('[::1]:4747')).toBe('::1');
+    for (const host of ['localhost:1', 'localhost:65535', '[::1]:1', '[::1]:65535']) {
+      expect(hostAllowed(host, allowed)).toBe(true);
+    }
+    for (const host of ['localhost:0', 'localhost:65536', '[::1]:0', '[::1]:65536']) {
+      expect(hostAllowed(host, allowed)).toBe(false);
+    }
     expect(hostnameOf('a b')).toBeUndefined();
     expect(hostnameOf('[::1]lixo')).toBeUndefined();
   });

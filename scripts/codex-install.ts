@@ -27,7 +27,7 @@
 // - usa um comando sem opções e valores fixos (porta e espera ficam em ~/.habblaud/codex-hook.json, que o hook lê):
 //   mudar a porta não pede aprovação nova; mudar a espera muda o timeout do PermissionRequest e pede.
 // Rodar de novo não duplica (o grupo do Habblaud é reconhecido pelo comando).
-import { execFileSync, execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -74,12 +74,17 @@ function rec(v: unknown): Rec | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
 }
 
+/** No Windows, aspas duplas e barras normais funcionam no PowerShell e no cmd. */
+export function quoteHookPath(p: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? `"${p.replace(/\\/g, '/')}"` : quotePath(p);
+}
+
 /**
  * `node "<hook>"` (ou `"<node>" "<hook>"` com um Node escolhido, ver chooseNode), sem opções: o comando entra no hash
  * da confiança do Codex.
  */
-export function hookCommand(scriptPath: string, nodeBin?: string): string {
-  return `${nodeBin ? quotePath(nodeBin) : 'node'} ${quotePath(scriptPath)}`;
+export function hookCommand(scriptPath: string, nodeBin?: string, platform: NodeJS.Platform = process.platform): string {
+  return `${nodeBin ? quoteHookPath(nodeBin, platform) : 'node'} ${quoteHookPath(scriptPath, platform)}`;
 }
 
 /** Major de uma versão como `node --version` imprime ("v24.17.0" → 24). */
@@ -193,9 +198,23 @@ function removeAt(list: unknown[], positions: Array<{ g: number; h: number }>): 
   return out;
 }
 
+/** Remove cópias apenas quando nenhum handler de outro app muda de posição. */
+function dropDuplicates(list: unknown[]): { list: unknown[]; removed: number } {
+  const others = otherPositions(list);
+  let out = list;
+  let removed = 0;
+  for (const p of ourPositions(list).slice(1).reverse()) {
+    const next = removeAt(out, [p]);
+    if (otherPositions(next) !== others) continue;
+    out = next;
+    removed++;
+  }
+  return { list: out, removed };
+}
+
 /**
  * Plano de instalação para um hooks.json já lido (não grava nada). Evento sem o Habblaud: um grupo novo no FIM da
- * lista. Com ele: o handler é trocado no MESMO lugar se mudou (caminho do repositório, espera); cópias repetidas saem.
+ * lista. Com ele: o handler é trocado no MESMO lugar se mudou; cópias repetidas saem sem deslocar outros handlers.
  */
 export function planInstall(file: Settings, command: string, waitS: number): PlanAction {
   const parsed = hooksOf(file);
@@ -203,6 +222,7 @@ export function planInstall(file: Settings, command: string, waitS: number): Pla
   const hooks: Rec = { ...parsed };
   const added: string[] = [];
   const updated: string[] = [];
+  const deduped: string[] = [];
   for (const event of EVENTS) {
     const handler = handlerFor(event, command, waitS);
     let list = [...((hooks[event] as unknown[] | undefined) ?? [])];
@@ -214,23 +234,25 @@ export function planInstall(file: Settings, command: string, waitS: number): Pla
       const first = found[0];
       const group = rec(list[first.g])!;
       const handlers = [...(group.hooks as unknown[])];
-      let changed = false;
       if (canonical(handlers[first.h]) !== canonical(handler)) {
         handlers[first.h] = handler;
         list[first.g] = { ...group, hooks: handlers };
-        changed = true;
+        updated.push(event);
       }
-      // Cópias repetidas (editadas à mão): o hook rodaria duas vezes.
-      if (found.length > 1) {
-        list = removeAt(list, found.slice(1));
-        changed = true;
+      const dedup = found.length > 1 ? dropDuplicates(list) : undefined;
+      if (dedup?.removed) {
+        list = dedup.list;
+        deduped.push(event);
       }
-      if (changed) updated.push(event);
     }
     hooks[event] = list;
   }
-  if (!added.length && !updated.length) return { action: 'none', message: tr('já instalado') };
-  const parts = [added.length ? (updated.length ? tr('instalado em {0}', [added.join(', ')]) : tr('instalado ({0} eventos)', [added.length])) : '', updated.length ? tr('atualizado em {0}', [updated.join(', ')]) : ''].filter(Boolean);
+  if (!added.length && !updated.length && !deduped.length) return { action: 'none', message: tr('já instalado') };
+  const parts = [
+    added.length ? (updated.length || deduped.length ? tr('instalado em {0}', [added.join(', ')]) : tr('instalado ({0} eventos)', [added.length])) : '',
+    updated.length ? tr('atualizado em {0}', [updated.join(', ')]) : '',
+    deduped.length ? tr('cópias repetidas tiradas em {0}', [deduped.join(', ')]) : '',
+  ].filter(Boolean);
   return { action: 'install', file: { ...file, hooks }, message: parts.join('; '), approve: [...added, ...updated] };
 }
 
@@ -344,6 +366,8 @@ export interface RunContext {
   nodeProbe?: (bin: string | undefined) => string | undefined;
   /** Candidatos a Node quando o do shell de login é antigo. */
   nodeCandidates?: readonly string[];
+  /** Plataforma do Codex; ausente usa a plataforma atual. */
+  platform?: NodeJS.Platform;
 }
 
 class FatalError extends Error {}
@@ -439,7 +463,10 @@ export async function run(opts: RunOptions, ctx: RunContext): Promise<number> {
     else if ((nodeMajor(pick.login) ?? 0) < MIN_NODE_MAJOR)
       out(tr('! O shell de login (onde o Codex roda os hooks) tem {0} e não achei um Node {1}+: os hooks podem falhar. Use --node <caminho de um Node {2}+>.', [login, MIN_NODE_MAJOR, MIN_NODE_MAJOR]));
   }
-  const command = hookCommand(ctx.hookPath, nodeBin);
+  const platform = ctx.platform ?? process.platform;
+  if (nodeBin && platform === 'win32')
+    out(tr('! No Windows o Codex roda os hooks pelo PowerShell, que não roda um caminho entre aspas no começo do comando: os hooks podem falhar. Ponha um Node {0}+ no PATH e rode o codex:install de novo.', [MIN_NODE_MAJOR]));
+  const command = hookCommand(ctx.hookPath, nodeBin, platform);
   let failures = 0;
   let changed = 0;
   const approve = new Set<string>();
@@ -565,7 +592,7 @@ function probeNode(bin: string | undefined): string | undefined {
     const out = bin
       ? execFileSync(bin, ['--version'], opts)
       : process.platform === 'win32'
-        ? execSync('node --version', opts)
+        ? execFileSync('node', ['--version'], opts)
         : execFileSync(process.env.SHELL || '/bin/sh', ['-lc', 'node --version'], opts);
     return out.trim().split('\n').pop();
   } catch {

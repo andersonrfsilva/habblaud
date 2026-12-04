@@ -5,8 +5,9 @@
 #   - montagens SOMENTE LEITURA de <conta>/projects e <conta>/sessions em /claude/<conta>/...
 #     (nunca a pasta inteira da conta: lá ficam credenciais e configurações) e de ~/.habblaud/usage
 #     (uso de 5h/semanal capturado pelo tap de statusline) em /usage;
-#   - do Codex, SOMENTE <pasta>/sessions, <pasta>/archived_sessions e <pasta>/thread-writer-locks em
-#     /codex/<conta>/... (nunca auth.json, config.toml, history.jsonl, logs nem os bancos SQLite);
+#   - do Codex, SOMENTE <pasta>/sessions, <pasta>/archived_sessions, <pasta>/thread-writer-locks e
+#     <pasta>/session_index.jsonl em /codex/<conta>/...; pastas sem sessions/ são ignoradas.
+#     auth.json, config.toml, history.jsonl, logs e bancos SQLite ficam no host;
 #   - do omp (oh-my-pi), SOMENTE <agent dir>/sessions em /omp/<conta>/sessions (nunca agent.db, config.yml nem models.yml);
 #   - HABBLAUD_CLAUDE_DIRS, HABBLAUD_CODEX_DIRS, HABBLAUD_OMP_DIRS, HABBLAUD_ACCOUNTS e HABBLAUD_USAGE_DIR.
 # O Compose mescla o override automaticamente em qualquer `docker compose ...` rodado nesta pasta.
@@ -38,7 +39,7 @@ services:
       # 0 desliga a verificação de versão nova (consulta às releases no GitHub a cada 6 h).
       HABBLAUD_UPDATE_CHECK: ${HABBLAUD_UPDATE_CHECK:-}
       HABBLAUD_LANG: ${HABBLAUD_LANG:-}
-      # 0 desliga as sessões do Codex no escritório.
+      # 0 desliga as sessões e montagens do Codex; o ambiente prevalece sobre o .env.
       HABBLAUD_CODEX: ${HABBLAUD_CODEX:-}
       # 0 desliga as sessões do omp (oh-my-pi) no escritório. HABBLAUD_OMP_DIRS: no Docker, quem preenche é o override do
       # docker:up (só o sessions/ de cada agent dir do omp, somente leitura, em /omp/<conta>).

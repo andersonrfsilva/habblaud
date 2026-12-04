@@ -68,12 +68,13 @@ function item(id: string, a: AgentInfo): FeedItem {
 let elements: Element[];
 function panel(feed: FeedItem[] = [], agents: AgentInfo[] = []) {
   let receive!: (fresh: FeedItem[]) => void;
+  let update!: (items: FeedItem[]) => void;
   let social!: (e: SocialEvent) => void;
   const snapshot = { agents, rooms: [] };
   const prefs = { hiddenAccounts: [] as string[] };
   let open = true;
   const ctx = {
-    store: { feed, snapshot, on: (_event: string, cb: typeof receive) => { receive = cb; } },
+    store: { feed, snapshot, on: (event: string, cb: typeof receive) => { if (event === 'feed') receive = cb; else if (event === 'feedUpdate') update = cb; } },
     world: { onSocialEvent: (cb: typeof social) => { social = cb; } },
     prefs, agent: (id: string) => snapshot.agents.find((a) => a.id === id), account: () => undefined,
     invalidate: () => {}, togglePanel: () => {}, isPanelOpen: () => open,
@@ -81,7 +82,7 @@ function panel(feed: FeedItem[] = [], agents: AgentInfo[] = []) {
   const view = new FeedPanel(ctx);
   view.render();
   const el = (name: string) => elements.find((e) => e.className === name)!;
-  return { view, receive: (fresh: FeedItem[]) => receive(fresh), social: (e: SocialEvent) => social(e), snapshot, prefs, close: () => { open = false; },
+  return { view, receive: (fresh: FeedItem[]) => receive(fresh), update: (items: FeedItem[]) => update(items), social: (e: SocialEvent) => social(e), snapshot, prefs, close: () => { open = false; },
     scroller: el('ui-feed__scroll'), list: el('ui-feed__list'), pill: el('ui-feed__new') };
 }
 
@@ -94,6 +95,21 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('FeedPanel pausado', () => {
+  it('updates visible and pending items without increasing the new count', () => {
+    const a = agent('a');
+    const p = panel([item('visible', a)], [a]);
+    p.scroller.scrollTop = 0;
+    p.scroller.fire('scroll');
+    p.receive([item('pending', a)]);
+    const updated = (id: string) => ({ ...item(id, a), activity: { ...item(id, a).activity, text: 'updated' } });
+    p.update([updated('visible'), updated('pending')]);
+    p.view.render();
+    const state = p.view as unknown as { items: FeedItem[]; pending: FeedItem[] };
+    expect(state.items[0].activity.text).toBe('updated');
+    expect(state.pending[0].activity.text).toBe('updated');
+    expect(p.pill.textContent).toBe('1 nova');
+  });
+
   it.each(['SSE', 'social'])('guarda só os 50 eventos mais novos de %s, sem perder a contagem por conta', (source) => {
     const shown = agent('visível');
     const hidden = agent('oculto', '.claude-2');

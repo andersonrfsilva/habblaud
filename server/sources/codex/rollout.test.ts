@@ -164,7 +164,7 @@ describe('rollout do Codex: paginated', () => {
     const at = Date.parse('2026-10-09T12:00:00Z');
     // Posições trocadas: vale a duração (10080 = semana).
     const swapped = usageFromRateLimits(R.rateLimits({ primary: { used: 70, minutes: 10080, resetsAt: 1_900_000_000 }, secondary: { used: 5.5, minutes: 300 } }), at);
-    expect(swapped).toEqual({ source: 'codex', fetchedAt: at, sevenDay: { utilization: 70, resetsAt: 1_900_000_000_000 }, fiveHour: { utilization: 5.5, resetsAt: 2_000_000_000_000 } });
+    expect(swapped).toEqual({ source: 'codex', fetchedAt: at, sevenDay: { utilization: 70, resetsAt: 1_900_000_000_000 }, fiveHour: { utilization: 5.5, resetsAt: 2_000_000_000_000 }, windows: [{ windowMinutes: 10080, usedPercent: 70, resetsAt: 1_900_000_000_000 }, { windowMinutes: 300, usedPercent: 5.5, resetsAt: 2_000_000_000_000 }] });
     const none = usageFromRateLimits(R.rateLimits({ primary: null, secondary: null, reached: 'workspace_owner_credits_depleted' }), at);
     expect(none).toEqual({ source: 'codex', fetchedAt: at, noQuota: true });
     expect(usageFromRateLimits(R.rateLimits({ primary: null, secondary: null }), at)).toBeUndefined();
@@ -256,5 +256,162 @@ describe('pathFromUri', () => {
     expect(pathFromUri('file:///tmp/%ZZ')).toBe('/tmp/%ZZ');
     expect(pathFromUri('file://%')).toBe('%');
     expect(pathFromUri('file:///home/user/a%2Fb.png')).toBe('/home/user/a/b.png');
+  });
+});
+
+const AT = Date.parse('2026-10-09T12:00:00Z');
+/** Montado em partes: nenhum token inteiro no código. */
+const GHP = 'gh' + 'p_' + 'Z9'.repeat(10);
+const signalsOf = (results: CodexLineResult[]) => results.flatMap((r) => r.signals);
+const typesOf = (r: CodexLineResult) => r.signals.map((s) => s.type);
+
+describe('request_user_input: o agente espera você (P9)', () => {
+  const questions = [
+    { id: 'banco', header: 'Banco', question: `Qual banco usar? token ${GHP}`, options: [{ label: 'Postgres', description: 'Recomendado' }, { label: 'SQLite', description: 'Mais simples' }] },
+    { id: 'dist', header: 'Limpeza', question: 'Posso apagar a pasta dist?', options: [{ label: 'Sim' }, { label: 'Não' }] },
+  ];
+  const ask = (callId: string, qs: unknown[] = questions) => R.functionCall(callId, 'request_user_input', { autoResolutionMs: 60_000, questions: qs }, AT);
+
+  it('pergunta sem output: atividade ask com as perguntas mascaradas, sinal asking com o resumo e a pergunta aberta no estado; o output fecha', () => {
+    const { state, results } = feed([R.meta(T, { at: AT }), R.taskStarted('t1', AT), ask('call_ask')]);
+    const open = results[2];
+    expect(open.activities[0]).toMatchObject({ toolUseId: 'call_ask', current: true });
+    expect(open.activities[0].activity).toMatchObject({ id: 'acc:t#call_ask', kind: 'ask', text: 'Esperando você responder', tool: 'request_user_input', detail: 'Qual banco usar? token gh*_***' });
+    expect(open.activities[0].activity.questions?.map((q) => q.question)).toEqual(['Qual banco usar? token gh*_***', 'Posso apagar a pasta dist?']);
+    expect(open.signals).toEqual([{ type: 'asking', questions: 'Qual banco usar? token gh*_*** · Posso apagar a pasta dist?' }]);
+    expect([...state.asking.keys()]).toEqual(['call_ask']);
+    const answered = parseRolloutLine(state, R.functionOutput('call_ask', '{"answers":{"banco":{"answers":["Postgres"]}}}', AT + 5_000), ctx);
+    expect(answered.signals).toEqual([{ type: 'answered' }]);
+    expect(answered.activities.map((a) => a.activity)).toEqual([
+      expect.objectContaining({ id: 'acc:t#call_ask:ans', kind: 'ask', text: 'Recebeu a sua resposta', detail: 'Qual banco usar? token gh*_*** · Posso apagar a pasta dist?' }),
+    ]);
+    expect(state.asking.size).toBe(0);
+  });
+
+  it('o resumo é mascarado antes do corte (token cruzando o limite de 120 não vaza)', () => {
+    const prefix = `Pergunta ${'x'.repeat(102)} `;
+    expect(prefix.length).toBe(112);
+    const token = 'gh' + 'p_' + 'Z9'.repeat(20);
+    const { results } = feed([R.meta(T), ask('c1', [{ id: 'q', header: 'X', question: `${prefix}${token} resto`, options: [] }])]);
+    const sig = results[1].signals.find((s) => s.type === 'asking');
+    expect(sig).toBeDefined();
+    const summary = sig?.type === 'asking' ? sig.questions : '';
+    expect(summary.length).toBeLessThanOrEqual(120);
+    expect(summary).toContain('gh*_***');
+    expect(summary).not.toContain('gh' + 'p_Z');
+  });
+
+  it('fim do turno com a pergunta aberta: answered antes do turnEnd (e do turnStart de um turno novo); já respondida, nada de answered', () => {
+    const base = [R.meta(T, { at: AT }), R.taskStarted('t1', AT), ask('c1')];
+    const done = feed([...base, R.taskComplete('t1', AT + 9_000)]);
+    expect(typesOf(done.results[3])).toEqual(['answered', 'turnEnd']);
+    expect(done.state.asking.size).toBe(0);
+    expect(typesOf(feed([...base, R.turnAborted('t1', AT + 9_000)]).results[3])).toEqual(['answered', 'turnEnd']);
+    const next = feed([...base, R.taskStarted('t2', AT + 9_000)]);
+    expect(typesOf(next.results[3])).toEqual(['answered', 'turnStart']);
+    expect(next.state.asking.size).toBe(0);
+    const replied = feed([...base, R.functionOutput('c1', '{"answers":{}}', AT + 1_000), R.taskComplete('t1', AT + 9_000)]);
+    expect(typesOf(replied.results[4])).toEqual(['turnEnd']);
+  });
+
+  it('request_user_input_async não abre espera; no legacy e sem atividades (só estado) a pergunta abre e fecha igual', () => {
+    const asyncAsk = feed([R.meta(T), R.functionCall('c2', 'request_user_input_async', { questions: [{ title: 'Posso apagar a pasta dist?', options: ['Sim', 'Não'] }] }, AT)]);
+    expect(signalsOf(asyncAsk.results).some((s) => s.type === 'asking')).toBe(false);
+    expect(asyncAsk.state.asking.size).toBe(0);
+    const legacy = feed([R.meta(T, { history: null }), ask('c3'), R.functionOutput('c3', '{"answers":{}}', AT + 1)]);
+    expect(legacy.results.map(typesOf)).toEqual([['meta'], ['asking'], ['answered']]);
+    const state = createCodexState();
+    const quiet = [ask('c4'), R.functionOutput('c4', '{"answers":{}}', AT + 1)].map((l) => parseRolloutLine(state, l, { idPrefix: '', now: 0, activities: false }));
+    expect(quiet.map(typesOf)).toEqual([['asking'], ['answered']]);
+    expect(quiet.flatMap((r) => r.activities)).toEqual([]);
+  });
+});
+
+describe('regressões de rollouts bifurcados', () => {
+  it('ignora metadados posteriores e linhas herdadas antes de alterar estado', () => {
+    const line = (type: string, payload: object, ordinal?: number) => JSON.stringify({ type, payload, ordinal });
+    const { state, results } = feed([
+      line('session_meta', { id: T, subagent_history_start_ordinal: 10 }),
+      line('session_meta', { id: threadId(2) }),
+      line('event_msg', { type: 'user_message', message: 'História do pai' }, 9),
+      line('event_msg', { type: 'user_message', message: 'Tarefa própria' }, 10),
+    ]);
+    expect(state.meta?.threadId).toBe(T);
+    expect(state.meta?.historyStartOrdinal).toBe(10);
+    expect(results[1].signals).toEqual([]);
+    expect(results[2].activities).toEqual([]);
+    expect(state.title).toBe('Tarefa própria');
+  });
+
+  it('falha termina uma vez e mascara segredo; limpeza tardia não substitui conclusão', () => {
+    const error = JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', turn_id: 't', error: { message: 'token ghp_abcdefghijklmnopqrstuvwxyz123456' } } });
+    const { results } = feed([R.meta(T), R.taskStarted('t'), error, R.command(T, 't', 'c', 'echo x', { exit: -1 })]);
+    expect(results[2].activities).toHaveLength(1);
+    expect(results[2].activities[0].activity).toMatchObject({ kind: 'done', error: true });
+    expect(results[2].activities[0].activity.detail).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz');
+    expect(results[3].activities).toEqual([]);
+  });
+
+  it('oculta texto cifrado e reconhece wrappers de comandos', () => {
+    const encrypted = 'gAAAAA' + 'a'.repeat(40);
+    expect(JSON.stringify(describeCodexTool('spawn_agent', { message: encrypted, task_name: 'Revisar' }))).not.toContain(encrypted);
+    expect(commandText(['pwsh.exe', '-NoProfile', '-Command', 'cmd /c git status'])).toBe('git status');
+    expect(commandText('cmd /c "git status"')).toBe('git status');
+    expect(commandText(['fish', '-C', 'git status'])).not.toBe('git status');
+  });
+
+  it('aceita limites antigos e mantém janelas em ordem', () => {
+    const usage = usageFromRateLimits({ primary_used_percent: 15, primary_window_minutes: 10080, secondary: { used_percent: 5, window_minutes: 300, resets_in_seconds: 60 } }, 1000);
+    expect(usage?.windows).toEqual([{ windowMinutes: 10080, usedPercent: 15 }, { windowMinutes: 300, usedPercent: 5, resetsAt: 61000 }]);
+  });
+
+  it('interrupção de filho não culpa a pessoa usuária', () => {
+    const meta = parseSessionMeta({ id: T, parent_thread_id: threadId(2) });
+    const { results } = feed([R.turnAborted('t')], createCodexState(meta));
+    expect(results[0].activities[0].activity.text).toBe('Interrompido');
+  });
+});
+
+describe('multiagente v2: filhos, envelope e destino das mensagens', () => {
+  const at = Date.parse('2026-10-09T12:00:00Z');
+  const child = threadId(5);
+  const ev = (type: string, payload: Record<string, unknown>) => JSON.stringify({ timestamp: new Date(at).toISOString(), type, payload });
+  const started = (extra: Record<string, unknown> = {}) =>
+    ev('event_msg', { type: 'item_completed', thread_id: T, turn_id: 't', item: { type: 'SubAgentActivity', id: 'c1', kind: 'started', agent_thread_id: child, ...extra } });
+
+  it('conta o filho uma vez e manda o título do spawn_agent pelo id do filho', () => {
+    const { state, results } = feed([
+      R.meta(T, { at }),
+      ev('response_item', { type: 'function_call', name: 'spawn_agent', call_id: 'c1', arguments: JSON.stringify({ message: 'Revisar os testes', task_name: 'revisar' }) }),
+      started({ agent_path: '/root/revisar' }),
+      started(),
+    ]);
+    expect(state.stats.subagents).toBe(1);
+    expect(results.flatMap((r) => r.signals).filter((s) => s.type === 'spawn')).toEqual([{ type: 'spawn', childThreadId: child, title: 'Revisar os testes' }]);
+  });
+
+  it('sem o spawn_agent visto, o started vira a delegação com o nome da tarefa', () => {
+    const { state, results } = feed([R.meta(T, { at }), started({ agent_path: '/root/revisar_testes' })]);
+    expect(state.stats.subagents).toBe(1);
+    expect(texts(results).join(' ')).toContain('revisar_testes');
+  });
+
+  it('título do filho vem do Payload ou do Task name do envelope; texto cifrado nunca', () => {
+    const meta = parseSessionMeta({ id: child, parent_thread_id: T });
+    const message = (text: string) => ev('response_item', { type: 'agent_message', recipient: '/root/revisar_testes', content: [{ text }] });
+    const header = 'Message Type: NEW_TASK\nTask name: /root/revisar_testes\nSender: /root\n';
+    expect(feed([message(`${header}Payload:\nRode os testes`)], createCodexState(meta)).state.title).toBe('Rode os testes');
+    expect(feed([message(`${header}Payload:\ngAAAAA${'b'.repeat(40)}`)], createCodexState(meta)).state.title).toBe('revisar_testes');
+    expect(feed([message(`gAAAAA${'b'.repeat(40)}`)], createCodexState(meta)).state.title).toBeUndefined();
+  });
+
+  it.each([
+    ['/root', '/root/a', 'Mensagem para o agente principal'],
+    ['/root/a/b', '/root/a', 'Mensagem para um subagente'],
+    ['b', '/root/a', 'Mensagem para um subagente'],
+    ['/root/a', '/root/a/b', 'Mensagem para o agente pai'],
+    ['/root/x', undefined, 'Mensagem entre agentes'],
+  ])('send_message para %s vindo de %s', (target, from, text) => {
+    expect(describeCodexTool('send_message', { target }, undefined, { agentPath: from }).desc.text).toBe(text);
   });
 });

@@ -8,10 +8,13 @@
 //   POST /api/permissions/:id/decision    (página; a extensão do omp com {behavior: terminal} retira o pedido) {behavior: allow | deny | terminal | answer, message?, answers?, ...}
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { HttpError, readJson, sendJson } from '../http/app';
+import { log } from '../log';
 import { InvalidRequest, parseDecision, WAIT_MAX_MS, type PermissionRegistry } from './registry';
 import { tr } from '../../shared/i18n';
 
 const ITEM = /^\/api\/permissions\/([^/]+)(?:\/(wait|decision))?$/;
+const CODEX_IDS_MAX = 1_024;
+type AllowCodexHook = (req: IncomingMessage, res: ServerResponse) => boolean;
 
 function methodNotAllowed(res: ServerResponse, allow: string): void {
   res.setHeader('Allow', allow);
@@ -32,15 +35,24 @@ export function waitMs(url: URL): number {
   return Math.min(WAIT_MAX_MS, Math.max(50, raw * 1_000));
 }
 
-export function createPermissionRoutes(registry: PermissionRegistry): (req: IncomingMessage, res: ServerResponse, path: string) => void {
-  const register = async (req: IncomingMessage, res: ServerResponse) => {
+export function createPermissionRoutes(registry: PermissionRegistry): (req: IncomingMessage, res: ServerResponse, path: string, allowCodexHook?: AllowCodexHook) => void {
+  // O detalhe some ao decidir, mas a espera ainda pode precisar devolver a decisão.
+  const codexIds = new Set<string>();
+  const register = async (req: IncomingMessage, res: ServerResponse, allowCodexHook: AllowCodexHook | undefined) => {
     const body = await readJson(req);
+    const codex = (body as { provider?: unknown } | null)?.provider === 'codex';
+    if (codex && !allowCodexHook?.(req, res)) return sendJson(res, 403, { error: tr('Origem não permitida.') });
     const r = registry.register(body);
-    if ('skip' in r) sendJson(res, 200, { skip: r.skip });
-    else sendJson(res, 201, r);
+    if ('skip' in r) return sendJson(res, 200, { skip: r.skip });
+    if (codex) {
+      codexIds.add(r.id);
+      if (codexIds.size > CODEX_IDS_MAX) codexIds.delete(codexIds.values().next().value!);
+    }
+    sendJson(res, 201, r);
   };
 
-  const wait = (req: IncomingMessage, res: ServerResponse, id: string) => {
+  const wait = (req: IncomingMessage, res: ServerResponse, id: string, allowCodexHook: AllowCodexHook | undefined) => {
+    if (codexIds.has(id) && !allowCodexHook?.(req, res)) return sendJson(res, 403, { error: tr('Origem não permitida.') });
     const w = registry.wait(id, waitMs(new URL(req.url ?? '/', 'http://localhost')));
     if (!w) return sendJson(res, 404, { error: tr('pedido desconhecido') });
     req.socket.setTimeout(0);
@@ -61,7 +73,8 @@ export function createPermissionRoutes(registry: PermissionRegistry): (req: Inco
     if (!d) {
       throw new HttpError(400, 'esperado {behavior: "allow" | "deny" | "terminal", message?, interrupt?, suggestion?} ou {behavior: "answer", answers: [{question, options?, other?}]}');
     }
-    switch (registry.decide(id, d)) {
+    const result = registry.decide(id, d);
+    switch (result) {
       case 'ok':
         return sendJson(res, 200, { ok: true });
       case 'not-found':
@@ -74,14 +87,19 @@ export function createPermissionRoutes(registry: PermissionRegistry): (req: Inco
         return sendJson(res, 400, { error: tr('resposta que não serve para este pedido: pergunta se responde com "answer" (cada pergunta uma vez, com as opções dela); os outros pedidos, com "allow" ou "deny"') });
       case 'unsupported':
         return sendJson(res, 400, { error: tr('o Codex e o omp não aceitam interromper nem "sempre permitir" pelo Habblaud: aprove, recuse (com um motivo, se quiser) ou responda no terminal') });
+      default: {
+        const unknown: never = result;
+        log.warnOnce(`permissions-decide-result:${String(unknown)}`, `Pedidos de permissão: resultado de decisão sem tratamento (${String(unknown)}).`);
+        return sendJson(res, 500, { error: tr('erro interno') });
+      }
     }
   };
 
-  return (req, res, path) => {
+  return (req, res, path, allowCodexHook) => {
     const method = req.method ?? 'GET';
     if (path === '/api/permissions') {
       if (method !== 'POST') return methodNotAllowed(res, 'POST');
-      register(req, res).catch((err) => fail(res, err));
+      register(req, res, allowCodexHook).catch((err) => fail(res, err));
       return;
     }
     const m = ITEM.exec(path);
@@ -94,7 +112,7 @@ export function createPermissionRoutes(registry: PermissionRegistry): (req: Inco
     }
     if (m[2] === 'wait') {
       if (method !== 'GET') return methodNotAllowed(res, 'GET');
-      return wait(req, res, id);
+      return wait(req, res, id, allowCodexHook);
     }
     if (m[2] === 'decision') {
       if (method !== 'POST') return methodNotAllowed(res, 'POST');

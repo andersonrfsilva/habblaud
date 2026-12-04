@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getLocale, setLocale } from '../../../shared/i18n';
 import {
   calendarDayDiff,
   clampPercent,
@@ -65,6 +66,21 @@ describe('formatDuration / formatCountdown', () => {
     expect(formatCountdown(now - 1, now)).toBe('agora');
     expect(formatCountdown(now + 30 * S, now)).toBe('em menos de 1 min');
     expect(formatCountdown(now + 2 * H + 10 * M, now)).toBe('em 2 h 10 min');
+  });
+
+  it.each([
+    ['en', 'in 2 d 4 h', '2d4h'],
+    ['es', 'en 2 d 4 h', '2d4h'],
+    ['fr', 'dans 2 j 4 h', '2j4h'],
+  ] as const)('usa o idioma %s no prazo e na duração compacta', (locale, countdown, compact) => {
+    const previous = getLocale();
+    try {
+      setLocale(locale);
+      expect(formatCountdown(2 * D + 4 * H, 0)).toBe(countdown);
+      expect(compactDuration(2 * D + 4 * H)).toBe(compact);
+    } finally {
+      setLocale(previous);
+    }
   });
 });
 

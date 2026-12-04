@@ -13,6 +13,21 @@ import { DONE_GRACE_MS, Office, OFFLINE_GRACE_MS, REPLIES_LIMIT, SNAPSHOT_RECENT
 import { normalizeCwd, roomDisplayNames, SlotAllocator } from './rooms';
 
 setQuiet(true);
+it('replaces a completed subagent synthetic completion with an error completion', () => {
+  const { office, advance, now } = makeOffice();
+  office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p/a', role: 'x', startedAt: now(), status: 'working', provider: 'codex' });
+  office.addSub({ id: 's1:x', parentId: 'acc:1', sessionId: 's1', role: 'Explore', background: false, startedAt: now() });
+  office.completeSub('s1:x');
+  const id = office.get('s1:x')!.activity!.id;
+  office.commit();
+  advance(10);
+  office.addActivity('s1:x', act('response', now(), 'respond'), true);
+  office.addActivity('s1:x', { ...act('real', now(), 'done'), error: true }, true);
+  expect(office.get('s1:x')!.activity).toMatchObject({ id, error: true });
+  expect(office.detail('s1:x')!.history.filter((a) => a.kind === 'done')).toHaveLength(1);
+  expect(office.commit().feed.find((f) => f.id === id)?.activity).toMatchObject({ id, error: true });
+});
+
 
 describe('SlotAllocator', () => {
   it('menor slot livre, estável enquanto a sala existe', () => {
@@ -580,6 +595,20 @@ describe('Office: elenco', () => {
     office.cast.put({ ...ana, last: { '/p/api': 'old-api', '/p/web': 'old-web' } });
     office.addMain({ ...main('a', 's1', '/p/api', now()), cast: 'ana' });
     expect(Object.entries(office.cast.get('ana')!.last!)).toEqual([['/p/web', 'old-web'], ['/p/api', 's1']]);
+  });
+
+  it('une a sala do Claude à do Codex e mantém a aparência da sessão vinculada após reiniciar', () => {
+    const cast = new CastStore(null);
+    cast.put({ ...ana, seed: 77, parts: { hairStyle: 'bob' } });
+    const before = makeOffice(new NameStore(null), cast);
+    before.office.addMain({ ...main('a', 's1', '\\\\?\\c:\\repo', before.now()), cast: 'ana' });
+    before.office.addMain({ ...main('b', 's2', 'file:///C:/repo', before.now()), provider: 'codex' });
+    expect(before.office.get('a')?.roomId).toBe('C:\\repo');
+    expect(before.office.get('b')?.roomId).toBe('C:\\repo');
+
+    const after = makeOffice(new NameStore(null), cast);
+    after.office.addMain(main('a', 's1', 'C:\\outra', after.now()));
+    expect(after.office.get('a')).toMatchObject({ cast: 'ana', name: ana.name, seed: 77, parts: { hairStyle: 'bob' } });
   });
 
   it('cria a partir do agente: o nome dele não conflita e ele já veste o personagem', () => {

@@ -1,5 +1,5 @@
 // Integração: registro + transcript + subagentes em um config dir temporário.
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInfo, Notice } from '../../shared/types';
@@ -257,6 +257,71 @@ describe('ClaudeWatcher', () => {
     expect(c.agent('sess-a:b1')!.status).toBe('done');
   });
 
+  // Retomado por SendMessage: o meta mantém o toolUseId do spawn (já notificado), perde o "finished" e o .jsonl volta a crescer.
+  const KAREN = { agentType: 'karen', description: 'KAREN confere a R06', toolUseId: 'toolu_k', requestShape: 'background' };
+  const writeMeta = (jsonl: string, meta: Record<string, unknown>) => writeFileSync(jsonl.replace(/\.jsonl$/, '.meta.json'), JSON.stringify(meta));
+  const resumeLines = [
+    L.assistant([L.tool('toolu_s', 'SendMessage', { to: 'k1', message: 'Confira a R07' })]),
+    L.result('toolu_s', 'ok', { toolUseResult: { success: true, resumedAgentId: 'k1' } }),
+  ];
+
+  it('subagente retomado por SendMessage volta a trabalhar e sai de novo ao concluir', () => {
+    bootWithSession();
+    appendLines(c.transcript('sess-a'), [
+      L.assistant([L.tool('toolu_k', 'Agent', { description: 'KAREN confere a R06', subagent_type: 'karen', run_in_background: true })]),
+      L.result('toolu_k', 'lançado', { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'k1' } }),
+    ]);
+    const path = c.subFile('sess-a', 'k1', KAREN, [L.prompt('Confira a R06', { agentId: 'k1' }), L.assistant([L.tool('r1', 'Read', { file_path: '/p/R06.pdf' })], { agentId: 'k1' })]);
+    c.poll();
+    expect(c.agent('sess-a:k1')).toMatchObject({ kind: 'sub', status: 'working' });
+    // Primeira execução termina: meta "finished" + notificação do spawn.
+    appendLines(path, [L.assistant([L.text('R06 reprovada.')], { agentId: 'k1', stop: 'end_turn' })]);
+    writeMeta(path, { ...KAREN, finished: true });
+    appendLines(c.transcript('sess-a'), [L.notification('toolu_k', 'completed', 'Agent "KAREN confere a R06" finished')]);
+    c.poll();
+    expect(c.agent('sess-a:k1')!.status).toBe('done');
+    c.advance(26_000);
+    c.poll();
+    expect(c.agent('sess-a:k1')).toBeUndefined();
+    // Retomada: o arquivo cresce e o meta perde o "finished".
+    appendLines(c.transcript('sess-a'), resumeLines);
+    writeMeta(path, KAREN);
+    appendLines(path, [L.prompt('Confira a R07', { agentId: 'k1' }), L.assistant([L.tool('r2', 'Read', { file_path: '/p/R07.pdf' })], { agentId: 'k1' })]);
+    c.poll(); // descarta o tracker da execução anterior
+    c.poll();
+    expect(c.agent('sess-a:k1')).toMatchObject({ kind: 'sub', status: 'working', role: 'karen' });
+    expect(c.agent('sess-a:k1')!.activity?.text).toBe('Lendo R07.pdf');
+    // Conclui de novo (a notificação agora traz o toolUseId do SendMessage): sai da sala como antes.
+    appendLines(path, [L.assistant([L.text('R07 aprovada.')], { agentId: 'k1', stop: 'end_turn' })]);
+    writeMeta(path, { ...KAREN, finished: true });
+    appendLines(c.transcript('sess-a'), [L.notification('toolu_s', 'completed', 'Agent "KAREN confere a R06" finished')]);
+    c.poll();
+    expect(c.agent('sess-a:k1')!.status).toBe('done');
+    c.advance(26_000);
+    c.poll();
+    expect(c.agent('sess-a:k1')).toBeUndefined();
+  });
+
+  it('boot com um subagente retomado já em andamento: entra assim que volta a escrever', () => {
+    writeLines(c.transcript('sess-k'), [
+      L.prompt('Confira a planta'),
+      L.assistant([L.tool('toolu_k', 'Agent', { description: 'KAREN confere a R06', subagent_type: 'karen', run_in_background: true })]),
+      L.result('toolu_k', 'lançado', { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'k1' } }),
+      L.notification('toolu_k', 'completed', 'Agent "KAREN confere a R06" finished'),
+      ...resumeLines,
+    ]);
+    const path = c.subFile('sess-k', 'k1', KAREN, [
+      L.prompt('Confira a R06', { agentId: 'k1' }),
+      L.assistant([L.text('R06 reprovada.')], { agentId: 'k1', stop: 'end_turn' }),
+      L.prompt('Confira a R07', { agentId: 'k1' }),
+    ]);
+    c.openSession(300, 'sess-k');
+    c.watcher.boot();
+    appendLines(path, [L.assistant([L.tool('r2', 'Read', { file_path: '/p/R07.pdf' })], { agentId: 'k1' })]);
+    c.poll();
+    expect(c.agent('sess-k:k1')).toMatchObject({ kind: 'sub', status: 'working', title: 'KAREN confere a R06' });
+  });
+
   it('fork em segundo plano: entra e trabalha (a cópia da chamada do pai não o conclui); a notificação conclui', () => {
     const mainId = bootWithSession();
     appendLines(c.transcript('sess-a'), [
@@ -296,6 +361,183 @@ describe('ClaudeWatcher', () => {
     c.advance(2_000);
     c.poll();
     expect(c.agent('sess-a:fk2')).toMatchObject({ status: 'working' });
+  });
+
+  const TEAMMATE_META = { agentType: 'impl', description: 'Membro impl da equipe', requestShape: 'background', taskKind: 'in_process_teammate' };
+
+  function spawnTeammate(agentId = 'tm1') {
+    appendLines(c.transcript('sess-a'), [
+      L.assistant([L.tool(`toolu_${agentId}`, 'Agent', { description: 'Membro impl da equipe', subagent_type: 'impl', name: 'impl' })]),
+      L.result(`toolu_${agentId}`, 'Spawned successfully.', { toolUseResult: { status: 'teammate_spawned', agentId, name: 'impl', tmux_session_name: 'in-process' } }),
+    ]);
+    return c.subFile('sess-a', agentId, TEAMMATE_META, [
+      L.prompt('Responda pronto', { agentId }),
+      L.assistant([L.text('impl pronto')], { agentId, stop: 'end_turn' }),
+    ]);
+  }
+
+  it('membro de equipe: fica ocioso no escritório entre as tarefas e volta ao trabalho com nova mensagem', () => {
+    bootWithSession();
+    const path = spawnTeammate();
+    c.poll();
+    expect(c.agent('sess-a:tm1')).toMatchObject({ status: 'working', background: true });
+    c.advance(6_000);
+    c.poll();
+    expect(c.agent('sess-a:tm1')!.status).toBe('idle');
+    // Ocioso não é entregue nem sai do escritório.
+    c.advance(10 * 60_000);
+    c.poll();
+    expect(c.agent('sess-a:tm1')!.status).toBe('idle');
+    expect(c.notices.some((n) => n.text.startsWith('📦'))).toBe(false);
+    // O aviso de ocioso do membro chega ao líder como mensagem: não o tira do escritório.
+    appendLines(c.transcript('sess-a'), [
+      L.prompt('Another Claude session sent a message: <teammate-message teammate_id="impl" color="cyan"> {"type":"idle_notification","from":"impl","idleReason":"available"} </teammate-message>'),
+    ]);
+    appendLines(path, [
+      L.prompt('Nova tarefa', { agentId: 'tm1' }),
+      L.assistant([L.tool('r1', 'Read', { file_path: `${CWD}/src/a.ts` })], { agentId: 'tm1' }),
+    ]);
+    c.poll();
+    expect(c.agent('sess-a:tm1')).toMatchObject({ status: 'working' });
+    appendLines(path, [L.assistant([L.text('feito')], { agentId: 'tm1', stop: 'end_turn' })]);
+    c.advance(6_000);
+    c.poll();
+    expect(c.agent('sess-a:tm1')!.status).toBe('idle');
+  });
+
+  it('membro de equipe: aprovar o shutdown encerra (entrega e sai); fechar a sessão também o leva', () => {
+    bootWithSession();
+    const path = spawnTeammate();
+    spawnTeammate('tm2');
+    c.poll();
+    c.advance(6_000);
+    c.poll();
+    appendLines(path, [
+      L.prompt('{"type":"shutdown_request","request_id":"req-1"}', { agentId: 'tm1' }),
+      L.assistant([L.tool('sd1', 'SendMessage', { to: 'team-lead', message: { type: 'shutdown_response', request_id: 'req-1', approve: true } })], { agentId: 'tm1', stop: 'tool_use' }),
+    ]);
+    c.poll();
+    expect(c.agent('sess-a:tm1')!.status).toBe('done');
+    expect(c.agent('sess-a:tm2')!.status).toBe('idle');
+    // O resultado do SendMessage gravado depois do shutdown não o traz de volta.
+    c.advance(5_000);
+    appendLines(path, [L.result('sd1', 'Shutdown approved', { agentId: 'tm1' })]);
+    c.poll();
+    expect(c.agent('sess-a:tm1')!.status).toBe('done');
+    c.advance(30_000);
+    c.poll();
+    expect(c.agent('sess-a:tm1')).toBeUndefined();
+    c.closeSession(100);
+    c.poll();
+    c.advance(2_000);
+    c.poll();
+    expect(c.agent('sess-a:tm2')!.status).toBe('done');
+  });
+
+  it('membro de equipe: dispensado pelo líder com TaskStop (pelo nome) entrega e sai; os outros continuam', () => {
+    bootWithSession();
+    appendLines(c.transcript('sess-a'), [
+      L.assistant([L.tool('toolu_r', 'Agent', { description: 'Nomes dos nós', subagent_type: 'redator', name: 'redator' })]),
+      L.result('toolu_r', 'Spawned successfully.', {
+        toolUseResult: { status: 'teammate_spawned', agentId: 'tmr', agent_id: 'tmr', name: 'redator', teammate_id: 'redator@session-a', tmux_session_name: 'in-process' },
+      }),
+    ]);
+    c.subFile('sess-a', 'tmr', { ...TEAMMATE_META, agentType: 'redator', name: 'redator' }, [
+      L.assistant([L.text('redator pronto')], { agentId: 'tmr', stop: 'end_turn' }),
+    ]);
+    spawnTeammate('tm2');
+    c.poll();
+    c.advance(6_000);
+    c.poll();
+    expect(c.agent('sess-a:tmr')!.status).toBe('idle');
+    // Formato real do Claude Code: task_id = nome do membro; o resultado traz o id interno da tarefa.
+    appendLines(c.transcript('sess-a'), [
+      L.assistant([L.tool('stop1', 'TaskStop', { task_id: 'redator' })], { stop: 'tool_use' }),
+      L.result('stop1', 'Successfully stopped task: tr7j8vsnf (Nomes dos nós)', {
+        toolUseResult: { message: 'Successfully stopped task: tr7j8vsnf (Nomes dos nós)', task_id: 'tr7j8vsnf', task_type: 'in_process_teammate', command: 'Nomes dos nós' },
+      }),
+    ]);
+    c.poll();
+    expect(c.agent('sess-a:tmr')!.status).toBe('done');
+    expect(c.agent('sess-a:tm2')!.status).toBe('idle');
+    c.advance(30_000);
+    c.poll();
+    expect(c.agent('sess-a:tmr')).toBeUndefined();
+    expect(c.agent('sess-a:tm2')!.status).toBe('idle');
+  });
+
+  it('membro de equipe: TaskStop com o teammate_id (nome@equipe) também dispensa', () => {
+    bootWithSession();
+    spawnTeammate();
+    c.poll();
+    appendLines(c.transcript('sess-a'), [
+      L.assistant([L.tool('stop2', 'TaskStop', { task_id: 'impl@session-a' })], { stop: 'tool_use' }),
+      L.result('stop2', 'Successfully stopped task: tx1 (Membro impl da equipe)', {
+        toolUseResult: { task_id: 'tx1', task_type: 'in_process_teammate', command: 'Membro impl da equipe' },
+      }),
+    ]);
+    c.poll();
+    expect(c.agent('sess-a:tm1')!.status).toBe('done');
+  });
+
+  it('subagente comum: shutdown_response aprovado não o encerra (vale só para membro de equipe)', () => {
+    bootWithSession();
+    const path = c.subFile('sess-a', 'cm1', { agentType: 'Plan', description: 'Planejar', toolUseId: 'toolu_cm1' }, [
+      L.prompt('Planeje', { agentId: 'cm1' }),
+      L.assistant([L.tool('sd9', 'SendMessage', { to: 'team-lead', message: { type: 'shutdown_response', request_id: 'r', approve: true } })], { agentId: 'cm1', stop: 'tool_use' }),
+    ]);
+    c.poll();
+    expect(c.agent('sess-a:cm1')!.status).toBe('working');
+    appendLines(path, [L.result('sd9', 'ok', { agentId: 'cm1' })]);
+    c.poll();
+    expect(c.agent('sess-a:cm1')!.status).toBe('working');
+  });
+
+  it('membro de equipe: shutdown recusado não encerra', () => {
+    bootWithSession();
+    const path = spawnTeammate();
+    c.poll();
+    appendLines(path, [
+      L.assistant([L.tool('sd1', 'SendMessage', { to: 'team-lead', message: '{"type":"shutdown_response","request_id":"r","approve":false}' })], { agentId: 'tm1', stop: 'tool_use' }),
+      L.result('sd1', 'ok', { agentId: 'tm1' }),
+      L.assistant([L.text('sigo aqui')], { agentId: 'tm1', stop: 'end_turn' }),
+    ]);
+    c.poll();
+    c.advance(6_000);
+    c.poll();
+    expect(c.agent('sess-a:tm1')!.status).toBe('idle');
+  });
+
+  it('membro de equipe no boot: o ocioso do processo atual entra como ocioso; o de um processo anterior fica de fora', () => {
+    writeLines(c.transcript('sess-t'), [L.prompt('oi')]);
+    const quiet = (path: string, ms: number) => {
+      const t = (c.now() - ms) / 1000;
+      utimesSync(path, t, t);
+    };
+    const meta = { ...TEAMMATE_META };
+    // Processo começou há 60 s (openSession): ocioso há 30 s = deste processo.
+    const live = c.subFile('sess-t', 'vivo', meta, [L.assistant([L.text('pronto')], { agentId: 'vivo', at: c.now() - 30_000, stop: 'end_turn' })]);
+    quiet(live, 30_000);
+    // Escrito há 10 min: membro de um processo anterior (sessão retomada), já morto.
+    const dead = c.subFile('sess-t', 'morto', meta, [L.assistant([L.text('pronto')], { agentId: 'morto', at: c.now() - 600_000, stop: 'end_turn' })]);
+    quiet(dead, 600_000);
+    c.openSession(600, 'sess-t');
+    c.watcher.boot();
+    const subs = c.agents().filter((a) => a.kind === 'sub');
+    expect(subs.map((s) => [s.id, s.status])).toEqual([['sess-t:vivo', 'idle']]);
+  });
+
+  it('membro de equipe no boot, registro sem o início do processo: o já quieto fica de fora; o recém-escrito entra', () => {
+    writeLines(c.transcript('sess-t'), [L.prompt('oi')]);
+    const meta = { ...TEAMMATE_META };
+    const quiet = c.subFile('sess-t', 'quieto', meta, [L.assistant([L.text('pronto')], { agentId: 'quieto', at: c.now() - 30_000, stop: 'end_turn' })]);
+    const t = (c.now() - 30_000) / 1000;
+    utimesSync(quiet, t, t);
+    c.subFile('sess-t', 'recente', meta, [L.assistant([L.tool('r1', 'Read', { file_path: `${CWD}/a.ts` })], { agentId: 'recente' })]);
+    c.openSession(601, 'sess-t', { startedAt: undefined });
+    c.watcher.boot();
+    const subs = c.agents().filter((a) => a.kind === 'sub');
+    expect(subs.map((s) => s.id)).toEqual(['sess-t:recente']);
   });
 
   it('subagente conclui por end_turn + 5 s de silêncio', () => {
@@ -744,5 +986,62 @@ describe('ClaudeWatcher — shell lançado no começo de um transcript maior que
       c.watcher.stop();
       c.tmp.cleanup();
     }
+  });
+});
+
+describe('ClaudeWatcher — sessão que troca de worktree', () => {
+  let c: Ctx;
+  beforeEach(() => {
+    c = setup();
+  });
+  afterEach(() => {
+    c.watcher.stop();
+    c.tmp.cleanup();
+  });
+
+  it('segue o transcript movido para o projeto novo, muda de sala e mantém os subagentes', () => {
+    const NEW = '/projetos/loja/.claude/worktrees/t1.2-sync';
+    writeLines(c.transcript('sess-a'), [
+      L.prompt('Arruma o total do carrinho', { at: c.now() - 5000 }),
+      L.assistant([L.tool('r1', 'Read', { file_path: `${CWD}/src/Cart.tsx` })], { at: c.now() - 4000 }),
+    ]);
+    c.openSession(100, 'sess-a');
+    c.watcher.boot();
+    c.office.commit();
+    appendLines(c.transcript('sess-a'), [L.assistant([L.tool('toolu_f', 'Agent', { description: 'Mapear arquivos', subagent_type: 'Explore', prompt: 'x' })])]);
+    const oldSub = c.subFile('sess-a', 'f1', { agentType: 'Explore', description: 'Mapear arquivos', toolUseId: 'toolu_f', spawnDepth: 1, requestShape: 'foreground' }, [
+      L.prompt('Mapeie os arquivos do carrinho', { agentId: 'f1' }),
+      L.assistant([L.tool('g1', 'Grep', { pattern: 'useCart' })], { agentId: 'f1' }),
+    ]);
+    c.poll();
+    const mainId = '.claude:100';
+    expect(c.agent('sess-a:f1')).toMatchObject({ status: 'working', roomId: CWD });
+    const toolCalls = c.agent(mainId)!.stats.toolCalls;
+
+    // O Claude Code entra na worktree: transcript e pasta da sessão vão para o projeto do cwd novo.
+    const oldProject = join(c.dir, 'projects', encodeCwd(CWD));
+    const newProject = join(c.dir, 'projects', encodeCwd(NEW));
+    mkdirSync(newProject, { recursive: true });
+    renameSync(c.transcript('sess-a'), join(newProject, 'sess-a.jsonl'));
+    renameSync(join(oldProject, 'sess-a'), join(newProject, 'sess-a'));
+    c.openSession(100, 'sess-a', { cwd: NEW });
+    c.advance(4_000);
+    c.poll();
+
+    appendLines(join(newProject, 'sess-a.jsonl'), [L.assistant([L.tool('e1', 'Edit', { file_path: `${NEW}/src/Cart.tsx` })])]);
+    appendLines(oldSub.replace(oldProject, newProject), [L.assistant([L.tool('g2', 'Grep', { pattern: 'total' })], { agentId: 'f1' })]);
+    c.advance(1_000);
+    c.poll();
+
+    const main = c.agent(mainId)!;
+    expect(main.roomId).toBe(NEW);
+    expect(main.activity?.text).toBe('Editando Cart.tsx');
+    // Mesmo arquivo, só mudou de pasta: nada é contado de novo.
+    expect(main.stats.toolCalls).toBe(toolCalls + 1);
+    expect(c.agent('sess-a:f1')).toMatchObject({ status: 'working', roomId: NEW });
+    expect(c.agent('sess-a:f1')!.activity?.text).toBe('Buscando “total”');
+    c.advance(1_000);
+    c.poll();
+    expect(c.office.commit().snapshot.rooms.map((r) => r.id)).toEqual([NEW]);
   });
 });

@@ -26,10 +26,10 @@ describe('terminal do Codex', () => {
       R.agent(T, 't', 'a1', 'Corrigi o **teste**.'),
       R.taskComplete('t', Date.now(), 65_000),
     ]);
-    expect(out.map((e) => e.kind)).toEqual(['user', 'thinking', 'tool', 'result', 'tool', 'tool', 'result', 'assistant', 'system']);
-    expect(out[0]).toMatchObject({ kind: 'user', id: 'u1:u', text: 'Rode os testes com o token sk-***' });
-    expect(out[1]).toMatchObject({ kind: 'thinking', text: '**Lendo** o projeto' });
-    expect(out[2]).toMatchObject({ kind: 'tool', id: 'c1', tool: 'Bash', title: 'Bash(npm test)', input: 'npm test', inputKind: 'command' });
+    expect(out.map((e) => e.kind)).toEqual(['tool', 'user', 'thinking', 'result', 'tool', 'tool', 'result', 'assistant', 'system']);
+    expect(out[0]).toMatchObject({ kind: 'tool', id: 'c1', tool: 'Bash', title: 'Bash(npm test)', input: 'npm test', inputKind: 'command' });
+    expect(out[1]).toMatchObject({ kind: 'user', id: 'u1:u', text: 'Rode os testes com o token sk-***' });
+    expect(out[2]).toMatchObject({ kind: 'thinking', text: '**Lendo** o projeto' });
     expect(out[3]).toMatchObject({ kind: 'result', toolUseId: 'c1', error: true, text: 'Código de saída 1\nFAIL src/a.test.ts' });
     expect(out[4]).toMatchObject({ kind: 'tool', tool: 'Edit', title: 'Edit(src/a.ts)', inputKind: 'diff' });
     expect((out[4] as { input?: string }).input).toContain('+novo');
@@ -75,8 +75,29 @@ describe('terminal do Codex', () => {
     expect(out).toEqual([{ kind: 'assistant', id: 'call_msg', at: expect.any(Number), text: 'Achei o **bug**' }]);
   });
 
-  it('paginated ignora os eventos legacy e as chamadas de response_item', () => {
-    const out = entries([R.meta(T), R.legacyUser('dup'), R.functionCall('c1', 'exec_command', { cmd: 'ls' }), R.functionOutput('c1', 'x')]);
-    expect(out).toEqual([]);
+  it('paginated mostra chamadas e ignora saída intermediária', () => {
+    const out = entries([R.meta(T), R.legacyUser('dup'), R.functionCall('c1', 'exec_command', { cmd: 'ls' }), R.functionOutput('c1', 'Process running with session ID 12')]);
+    expect(out).toMatchObject([{ kind: 'tool', title: 'Bash(ls)' }]);
+  });
+
+  it('não mostra caracteres de write_stdin nem falha tardia após turno concluído', () => {
+    const out = entries([R.meta(T), R.functionCall('stdin', 'write_stdin', { chars: 'segredo' }), R.taskComplete('t', Date.now(), 1), R.command(T, 't', 'late', 'fim', { exit: -1 })]);
+    expect(JSON.stringify(out)).not.toContain('segredo');
+    expect(out.some((e) => e.id === 'late')).toBe(false);
+  });
+
+  it('não expõe o prompt cifrado do agente', () => {
+    const prompt = `gAAAAA${'a'.repeat(40)}`;
+    const line = JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CollabAgentToolCall', id: 'collab', tool: 'spawn_agent', prompt } } });
+    const out = entries([R.meta(T), line]);
+    expect(out).toMatchObject([{ kind: 'tool', title: 'spawn_agent(mensagem cifrada)' }]);
+    expect(JSON.stringify(out)).not.toContain(prompt);
+  });
+
+  it('descarta histórico herdado usando metadados do cabeçalho', () => {
+    const parser = createCodexTerminalParser({ meta: { historyMode: 'paginated', internal: false, historyStartOrdinal: 5 } });
+    const row = (ordinal: number, command: string) => JSON.stringify({ ordinal, type: 'response_item', payload: { type: 'function_call', call_id: command, name: 'shell_command', arguments: JSON.stringify({ command }) } });
+    expect(parser.push(row(4, 'herdado'))).toEqual([]);
+    expect(parser.push(row(5, 'próprio'))).toMatchObject([{ kind: 'tool', title: 'Bash(próprio)' }]);
   });
 });

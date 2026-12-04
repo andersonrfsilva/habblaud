@@ -59,6 +59,13 @@ describe('trava local', () => {
 });
 
 describe('rotas', () => {
+  it('responde 500 para resultado de decisão desconhecido', async () => {
+    srv = await servePermissions();
+    const registry = srv.registry!;
+    registry.decide = (() => 'futuro') as unknown as typeof registry.decide;
+    const response = await request(srv.base, '/api/permissions/x/decision', { method: 'POST', body: { behavior: 'allow' } });
+    expect(response.status).toBe(500);
+  });
   it('sem página aberta: resposta imediata {skip: no-viewers}; sessão desconhecida: {skip: unknown-session}', async () => {
     srv = await servePermissions({ viewers: 0 });
     const t0 = Date.now();

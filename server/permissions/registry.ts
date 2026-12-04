@@ -21,7 +21,7 @@
 // O Command Code (mod mod/habblaud-commandcode, `provider: "commandcode"`) segue o omp, sem perguntas: só aprova ou
 // recusa (a recusa não leva motivo ao agente), casa pela sessão e retira o pedido do mesmo jeito.
 import { randomBytes } from 'node:crypto';
-import { describeTool, maskSecrets, truncate } from '../../shared/activity';
+import { codexApprovalReason, describeTool, maskSecrets, truncate } from '../../shared/activity';
 import { answerSummary, ASK_TOOL, checkAnswers } from '../../shared/answers';
 import { ANSWER_OTHER_MAX, ASK_MAX_QUESTIONS } from '../../shared/ask-limits';
 import type { Activity, AgentInfo, PermissionAnswer, PermissionDecision, PermissionRequestInfo, PermissionSuggestionInfo } from '../../shared/types';
@@ -275,7 +275,8 @@ export function applyPermission(a: AgentInfo, p: PermissionRequestInfo | undefin
     a.status = 'waiting';
     a.statusSince = p.createdAt;
   }
-  a.waitingFor ??= isQuestion(p) ? tr('responder uma pergunta') : isCli(p.provider) ? tr('aprovar um comando') : tr('aprovar uma permissão');
+  if (p.provider === 'codex') a.waitingFor = codexApprovalReason(p.tool, p.icon === '🌐');
+  else a.waitingFor ??= isQuestion(p) ? tr('responder uma pergunta') : isCli(p.provider) ? tr('aprovar um comando') : tr('aprovar uma permissão');
   return a;
 }
 
@@ -535,6 +536,8 @@ export class PermissionRegistry {
       return this.opts.demoDecide?.(id, d) ? 'ok' : 'not-found';
     }
     if (p.outcome) return 'conflict';
+    // O hook do Codex não volta a esperar depois do prazo.
+    if (p.info.provider === 'codex' && this.now() >= p.info.expiresAt) return 'not-found';
     if (unsupportedByCli(p.info, d)) return 'unsupported';
     if (d.suggestion !== undefined && !p.info.suggestions?.some((s) => s.index === d.suggestion)) return 'invalid';
     if (d.behavior === 'terminal') {

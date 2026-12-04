@@ -136,6 +136,8 @@ export interface SubInput {
   title?: string;
   background: boolean;
   startedAt: number;
+  /** Entra ocioso (membro de equipe esperando a próxima tarefa). */
+  idle?: boolean;
 }
 
 interface AgentRecord {
@@ -653,7 +655,7 @@ export class Office {
     this.markDirty();
   }
 
-  /** O agente principal (e os subagentes dele) passa a trabalhar na sala de `cwd`; a sala antiga vazia some no tick. */
+  /** Move a sessão e seus subagentes; remove a sala anterior se ficou vazia. */
   moveMain(id: string, cwd: string): void {
     const rec = this.agents.get(id);
     const roomId = normalizeCwd(cwd);
@@ -666,6 +668,8 @@ export class Office {
       sub.info.roomId = roomId;
       this.applyCast(sub.info, this.castFor({ id: sub.info.id, session: sub.info.sessionId, sub: true, role: sub.info.role, agentType: sub.info.agentType }));
     }
+    this.dropEmptyRooms();
+    this.notice('arrive', id, 'info', tr('🚚 {0} foi para {1}', [rec.info.name, this.roomName(roomId)]), roomId);
     this.markDirty();
   }
 
@@ -692,7 +696,7 @@ export class Office {
       role: p.role,
       sessionId: p.sessionId,
       account: parent.info.account,
-      status: 'working',
+      status: p.idle ? 'idle' : 'working',
       recent: [],
       tasks: [],
       startedAt: p.startedAt,
@@ -711,6 +715,17 @@ export class Office {
     return true;
   }
 
+  /** Atualiza o pai visível sem entregar nem recriar o subagente. */
+  moveSub(id: string, parentId: string): void {
+    const sub = this.agents.get(id);
+    if (sub?.info.kind !== 'sub' || sub.info.parentId === parentId) return;
+    for (let ancestor: string | undefined = parentId; ancestor; ancestor = this.agents.get(ancestor)?.info.parentId) {
+      if (ancestor === id) return;
+    }
+    sub.info.parentId = parentId;
+    this.markDirty();
+  }
+
   completeSub(id: string, opts: { notify?: boolean } = {}): void {
     const rec = this.agents.get(id);
     if (!rec || rec.info.kind !== 'sub' || rec.info.status === 'done' || rec.info.status === 'offline') return;
@@ -723,6 +738,7 @@ export class Office {
     if (!this.booting && info.activity?.kind !== 'done') {
       const act: Activity = { id: `${id}#done:${++this.seq}`, at: now, ...SPECIAL.turnDone(now - info.startedAt), durationMs: now - info.startedAt };
       this.addActivity(id, act, true);
+      rec.synthDone = { id: act.id, at: now };
     }
     if (opts.notify !== false) {
       const parent = info.parentId ? this.agents.get(info.parentId)?.info : undefined;
@@ -741,6 +757,7 @@ export class Office {
     rec.info.status = 'working';
     rec.info.statusSince = this.now();
     delete rec.removeAt;
+    delete rec.synthDone;
     this.markDirty();
   }
 
@@ -789,7 +806,7 @@ export class Office {
    * Registra uma atividade. `feed: false` = só histórico (ex.: releitura do fim de um transcript
    * antigo ao abrir uma sessão retomada — não é novidade para o feed ao vivo).
    */
-  addActivity(id: string, activity: Activity, current: boolean, opts: { feed?: boolean; filler?: boolean } = {}): void {
+  addActivity(id: string, activity: Activity, current: boolean, opts: { feed?: boolean; filler?: boolean; replace?: boolean } = {}): void {
     const rec = this.agents.get(id);
     if (!rec) return;
     const info = rec.info;
@@ -805,15 +822,27 @@ export class Office {
       const swap = (list: Activity[]) => list.map((a) => (a.id === synthId ? replaced : a));
       info.recent = swap(info.recent);
       rec.history = swap(rec.history);
-      if (info.activity?.id === synthId) info.activity = replaced;
+      if (info.activity?.id === synthId || (current && info.status === 'done')) info.activity = replaced;
+      if (info.provider === 'codex') this.updateFeed(synthId, replaced);
       delete rec.synthDone;
       this.markDirty();
       return;
     }
     // Releitura de um transcript regravado (ex.: o omp reescreveu o slot do título): `recent` guarda só 30, então
     // sozinho ele deixa passar as mais antigas e o histórico (200) recebia cópias de tudo.
-    if (rec.history.some((a) => a.id === activity.id) || info.recent.some((a) => a.id === activity.id)) return;
-    if (activity.kind !== 'done') delete rec.synthDone;
+    const historyIndex = rec.history.findIndex((a) => a.id === activity.id);
+    const recentIndex = info.recent.findIndex((a) => a.id === activity.id);
+    const old = rec.history[historyIndex] ?? info.recent[recentIndex];
+    if (old) {
+      if (!opts.replace) return;
+      const replacement = { ...activity, at: old.at };
+      if (historyIndex >= 0) rec.history[historyIndex] = replacement;
+      if (recentIndex >= 0) info.recent = info.recent.with(recentIndex, replacement);
+      if (info.activity?.id === activity.id) info.activity = replacement;
+      this.markDirty();
+      return;
+    }
+    if (activity.kind !== 'done' && info.status !== 'done') delete rec.synthDone;
     info.recent = [...info.recent, activity].slice(-RECENT_LIMIT);
     rec.history.push(activity);
     if (rec.history.length > HISTORY_LIMIT) rec.history.splice(0, rec.history.length - HISTORY_LIMIT);
@@ -1025,6 +1054,16 @@ export class Office {
     return 'ok';
   }
 
+  private updateFeed(id: string, activity: Activity): void {
+    const i = this.feed.findIndex((f) => f.id === id);
+    if (i < 0) return;
+    const item: FeedItem = { ...this.feed[i], activity };
+    this.feed[i] = item;
+    const p = this.pendingFeed.findIndex((f) => f.id === id);
+    if (p >= 0) this.pendingFeed[p] = item;
+    else this.pendingFeed.push(item);
+  }
+
   // ---------------------------------------------------------------- relógio
 
   /** Avança o demo e remove quem já cumpriu o período de graça. Chamar a cada ~250 ms. */
@@ -1051,9 +1090,7 @@ export class Office {
     // festa acabou / alarme expirou: o snapshot sai sem o efeito
     if (this.effects.prune(now)) this.markDirty();
     if (removed) {
-      const occupied = new Set([...this.agents.values()].map((r) => r.info.roomId));
-      for (const id of [...this.rooms.keys()]) if (!occupied.has(id)) this.rooms.delete(id);
-      this.recomputeRoomNames();
+      this.dropEmptyRooms();
       this.markDirty();
     }
   }
@@ -1177,6 +1214,13 @@ export class Office {
       }
     }
     return out;
+  }
+
+  /** Tira as salas sem ninguém (nem em período de graça). */
+  private dropEmptyRooms(): void {
+    const occupied = new Set([...this.agents.values()].map((r) => r.info.roomId));
+    for (const id of [...this.rooms.keys()]) if (!occupied.has(id)) this.rooms.delete(id);
+    this.recomputeRoomNames();
   }
 
   private ensureRoom(roomId: string, now: number): void {

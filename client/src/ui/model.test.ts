@@ -23,6 +23,8 @@ import {
   shellWaitingAgents,
   shortcutHint,
   sortByUrgency,
+  subagentsOf,
+  subLevels,
   statusLabel,
   taskProgress,
   taskRows,
@@ -82,6 +84,16 @@ describe('computeCounters', () => {
 });
 
 describe('groupRooms', () => {
+  it('inclui descendentes Codex em ordem e recua apenas pais visíveis', () => {
+    const root = agent({ id: 'root', roomId: 'api', provider: 'codex' });
+    const child = agent({ id: 'child', roomId: 'api', provider: 'codex', kind: 'sub', parentId: 'root' });
+    const grandchild = agent({ id: 'grandchild', roomId: 'api', provider: 'codex', kind: 'sub', parentId: 'child' });
+    const node = groupRooms({ rooms: [room('api', 0)], agents: [root, child, grandchild], accounts })[0].nodes[0];
+    expect(node.subs.map((a) => a.id)).toEqual(['child', 'grandchild']);
+    expect([...subLevels(node.subs).values()]).toEqual([1, 2]);
+    expect(subLevels([grandchild]).get('grandchild')).toBe(1);
+    expect(subagentsOf(child, [root, child, grandchild])).toEqual([grandchild]);
+  });
   it('ordena salas por slot e aninha subagentes sob o pai', () => {
     const g = groupRooms(snap);
     expect(g.map((r) => r.room.id)).toEqual(['api', 'site', 'loja']);

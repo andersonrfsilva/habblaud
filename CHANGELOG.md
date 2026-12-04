@@ -21,6 +21,42 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Codex — subagentes:** a história herdada do pai não vira título, número nem atividade do filho. O filho entra
+  com a tarefa dada pelo pai e conta uma vez só. Netos aparecem na barra lateral e na gaveta. Um subagente mostra
+  um «Concluiu» só, inclusive no feed, e o interrompido pelo Codex não diz «por você».
+- **Codex — turnos:** o turno que termina com erro mostra um «Concluiu» com o erro. O comando encerrado pelo Codex
+  depois do fim do turno não vira erro. A última resposta de um subagente não se perde quando ele solta a trava.
+- **Codex — textos:** mensagens cifradas do multiagente não aparecem na tela. O `send_message` diz para quem vai a
+  mensagem. O balão de aprovação diz se o pedido é um comando, uma edição ou uma permissão. O título segue o nome
+  dado à conversa (`/rename`).
+- **Codex — terminal e histórico:** o terminal mostra comandos em andamento e os de rollouts migrados. A lista de
+  conversas filtra subagentes antes do limite e ordena pelo horário das linhas, não pelo do arquivo.
+- **Codex — uso:** o cartão mostra só as janelas do plano, com «—» na que já reiniciou, e aceita os formatos
+  antigos de `rate_limits`. A conta sem sessão aberta relê o uso a cada minuto e fica com a leitura mais nova.
+- **Codex — instalação:** `codex:install` tira cópias repetidas sem deslocar hooks de outros apps. No Windows, o
+  hook vira `node "<caminho>"`, que roda no PowerShell e no cmd. Rode `npm run codex:install` de novo nas contas.
+- **Docker:** `docker:up` monta o índice das sessões do Codex, pula pastas sem `sessions/` e respeita
+  `HABBLAUD_CODEX=0` no `.env`.
+- **Codex:** leituras, listagens e buscas que o Codex reconhece após executar um comando atualizam a atividade original.
+- **Salas:** caminhos estendidos do Windows, letras de drive minúsculas e URLs `file://` não criam salas duplicadas.
+  O elenco mantém o histórico dessas salas.
+- **Claude Code:** a contagem de compactações inclui o trecho anterior de transcripts longos.
+- **Idiomas:** contagens regressivas e durações em dias usam o idioma ativo.
+- **Codex:** o cartão desativa as decisões quando o prazo do hook termina. Entre dois rollouts da mesma sessão,
+  o escritório prefere o da última linha mais recente. Subagentes retomam a atividade sem entregar antes da hora.
+- **Claude Code:** «Assumir» abre uma nova sessão quando não há conversa para retomar. Membros de equipe
+  aparecem no escritório e ficam ociosos entre tarefas.
+- **Entregas:** substituir um arquivo no cache não conta os bytes duas vezes.
+- **Claude Code:** sessões órfãs não voltam quando o sistema reaproveita seu PID. Subagentes retomados voltam a trabalhar
+  no escritório. O fim do turno fecha tarefas em andamento, exceto quando o app aguarda uma resposta.
+- **Worktrees:** o escritório acompanha o transcript movido e leva o agente e seus subagentes para a nova sala.
+- **Codex:** sessões vivas não somem só porque a trava é antiga. O escritório consulta a trava sem adquiri-la e
+  reconstrói o estado do turno ao abrir rollouts longos.
+- **Segurança:** o servidor rejeita portas fora de `1–65535` no cabeçalho `Host`. O escritório mascara segredos
+  conhecidos antes de encurtar as prévias.
+- **Codex:** o hook verifica a identidade do Habblaud antes de aceitar decisões de aprovação. No Docker, chamadas
+  do hook pelo gateway exigem a chave privada montada por `npm run docker:up`. Atualize o hook com
+  `npm run codex:install` nas contas usadas.
 - **Entregas (web, Zaplaud Android, iPad e desktop):** arquivos citados na resposta com `~/` (pasta pessoal) e nos
   formatos texto, planilha, documento e zip (`.md`, `.txt`, `.csv`, `.log`, `.xlsx`, `.docx`, `.pptx`, `.zip`) agora
   entram como arquivos da entrega; antes só imagem, PDF, vídeo e HTML com caminho absoluto contavam. Caminhos do

@@ -230,6 +230,26 @@ describe('parseLine — sinais de subagentes', () => {
     expect(r[5].signals).toEqual([{ type: 'stopped', taskId: 'w1' }]);
   });
 
+  it('membro de equipe (teammate_spawned): lançado, não concluído', () => {
+    const s = createTranscriptState();
+    const r = feed(s, [
+      L.assistant([L.tool('toolu_t', 'Agent', { description: 'Membro impl da equipe', subagent_type: 'impl', name: 'impl', prompt: '...' })]),
+      L.result('toolu_t', 'Spawned successfully.', {
+        toolUseResult: { status: 'teammate_spawned', agentId: 'tm1', agent_id: 'tm1', name: 'impl', teammate_id: 'impl@session-x', tmux_session_name: 'in-process' },
+      }),
+    ]);
+    expect(r[1].signals).toEqual([{ type: 'launched', toolUseId: 'toolu_t', agentId: 'tm1', taskId: 'impl' }]);
+  });
+
+  it('membro de equipe dispensado com TaskStop: parado pelo nome (sem o sufixo @equipe)', () => {
+    const s = createTranscriptState();
+    const r = feed(s, [
+      L.assistant([L.tool('st1', 'TaskStop', { task_id: 'impl@session-x' })]),
+      L.result('st1', 'Successfully stopped task: tq1 (Membro impl)', { toolUseResult: { task_id: 'tq1', task_type: 'in_process_teammate', command: 'Membro impl' } }),
+    ]);
+    expect(r[1].signals).toEqual([{ type: 'stopped', taskId: 'impl' }]);
+  });
+
   it('fork: a cópia herdada da chamada Agent não vira spawn nem término; a instrução vira o prompt', () => {
     const s = createTranscriptState();
     const r = feed(s, [
@@ -465,7 +485,37 @@ describe('janela final + prefixo em segundo plano', () => {
     ]);
   });
 
+  it('soma as compactações antes e depois do ponto de corte sem precisar ler atividades', async () => {
+    const tmp = tempDir();
+    try {
+      const boundary = L.system('compact_boundary');
+      const prefix = `${boundary}\n${boundary}\n`;
+      const file = join(tmp.dir, 'compact.jsonl');
+      writeFileSync(file, `${prefix}${boundary}\n`);
+      const state = createTranscriptState({ trackPrefix: true });
+      feed(state, [boundary]);
+      const scanned = await scanPrefix(file, Buffer.byteLength(prefix), new Set());
+      mergePrefix(state, scanned.state);
+      expect(state.stats.compactions).toBe(3);
+      expect(scanned.activities).toEqual([]);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
   it('applyTaskOp ignora atualização de tarefa desconhecida', () => {
     expect(applyTaskOp([], { op: 'update', id: '9', status: 'completed' })).toEqual([]);
+  });
+
+  it.each([false, true])('wrap_up do app fecha só o passo em andamento (blocked=%s)', (blocked) => {
+    const s = createTranscriptState();
+    feed(s, [
+      L.assistant([L.tool('t1', 'TodoWrite', { todos: [
+        { content: 'Testar', status: 'in_progress' },
+        { content: 'Publicar', status: 'pending' },
+      ] })]),
+      L.assistant([L.tool('w1', 'mcp__ccd_turn__wrap_up', { blocked })]),
+    ]);
+    expect(s.tasks.map((t) => t.status)).toEqual([blocked ? 'in_progress' : 'completed', 'pending']);
   });
 });

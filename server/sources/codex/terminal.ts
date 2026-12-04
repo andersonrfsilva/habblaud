@@ -16,12 +16,14 @@ import {
   fileChanges,
   mcpName,
   parseArguments,
+  isEncryptedAgentText,
   parseSessionMeta,
   patchFiles,
   pathFromUri,
   promptText,
   userMessagingText,
   type HistoryMode,
+  type RolloutMeta,
 } from './rollout';
 import { tr } from '../../../shared/i18n';
 
@@ -75,12 +77,24 @@ function resultText(raw: unknown): string {
 class CodexTerminalParser implements TerminalParser {
   private out: TerminalEntry[] = [];
   private readonly seen = new Set<string>();
+  private meta?: RolloutMeta;
   private mode?: HistoryMode;
   private cwd?: string;
   private lastAt?: number;
   private seq = 0;
+  private turnOpen?: boolean;
   /** Chamadas do legacy (call_id → nome), para rotular o resultado. */
   private readonly calls = new Map<string, string>();
+
+  constructor(opts: { meta?: RolloutMeta } = {}) {
+    if (opts.meta) this.useMeta(opts.meta);
+  }
+
+  private useMeta(meta: RolloutMeta): void {
+    this.meta = meta;
+    this.mode = meta.historyMode;
+    this.cwd = meta.cwd;
+  }
 
   push(line: string): TerminalEntry[] {
     this.out = [];
@@ -110,15 +124,14 @@ class CodexTerminalParser implements TerminalParser {
     const j = rec(parsed);
     const p = rec(j?.payload);
     if (!j || !p) return;
+    if (this.meta && (j.type === 'session_meta' || (this.meta.historyStartOrdinal !== undefined && typeof j.ordinal === 'number' && j.ordinal < this.meta.historyStartOrdinal))) return;
     const ts = toMs(j.timestamp);
     if (ts !== undefined) this.lastAt = ts;
     const at = ts ?? this.lastAt ?? Date.now();
     const key = typeof j.ordinal === 'number' ? `o${j.ordinal}` : `l${++this.seq}`;
     switch (j.type) {
       case 'session_meta': {
-        const meta = parseSessionMeta(p);
-        this.mode = meta.historyMode;
-        this.cwd = meta.cwd;
+        this.useMeta(parseSessionMeta(p));
         return;
       }
       case 'turn_context':
@@ -130,7 +143,7 @@ class CodexTerminalParser implements TerminalParser {
         // Resposta entregue no code mode do app: vale em qualquer formato (o id é o da chamada que a mandou).
         const delivered = deliveredMessage(j);
         if (delivered) return this.assistant(delivered.id ?? key, at, delivered.text);
-        if (this.mode === 'legacy') this.responseItem(p, at, key);
+        this.responseItem(p, at, key);
         return;
       }
       case 'compacted':
@@ -192,8 +205,13 @@ class CodexTerminalParser implements TerminalParser {
     switch (p.type) {
       case 'item_completed':
         return this.item(rec(p.item), at, key);
+      case 'task_started':
+      case 'turn_started':
+        this.turnOpen = true;
+        return;
       case 'task_complete':
       case 'turn_complete': {
+        this.turnOpen = false;
         const ms = num(p.duration_ms);
         const err = rec(p.error);
         if (err) this.sys(`${str(p.turn_id) ?? key}:err`, at, tr('Erro: {0}', [oneLine(str(err.message) ?? tr('desconhecido'), 160)]), { level: 'error' });
@@ -201,6 +219,7 @@ class CodexTerminalParser implements TerminalParser {
         return;
       }
       case 'turn_aborted':
+        this.turnOpen = false;
         if (p.reason === 'interrupted' || p.reason === undefined) this.sys(`${str(p.turn_id) ?? key}:int`, at, tr('Interrompido pelo usuário'), { level: 'warn' });
         return;
       // ---- legacy
@@ -268,6 +287,7 @@ class CodexTerminalParser implements TerminalParser {
         return this.sys(id, at, tr('Conversa compactada'));
       case 'CollabAgentToolCall': {
         const tool = str(item.tool) ?? 'spawn_agent';
+        if (isEncryptedAgentText(str(item.prompt) ?? '')) return this.tool(id, at, tool, { title: `${tool}(${tr('mensagem cifrada')})` });
         return this.tool(id, at, tool, toolView(tool, str(item.prompt) ? { prompt: item.prompt } : {}, this.cwd));
       }
       case 'Plan':
@@ -278,6 +298,7 @@ class CodexTerminalParser implements TerminalParser {
   }
 
   private command(id: string, at: number, cmd: unknown, output: string, exitCode: number | undefined, status: string | undefined): void {
+    if (this.turnOpen === false && exitCode === -1) return;
     const command = commandText(cmd);
     this.tool(id, at, 'Bash', toolView('Bash', { command }, this.cwd));
     if (status === 'declined') return this.result(id, at, tr('Recusado pelo usuário'), true);
@@ -314,6 +335,7 @@ class CodexTerminalParser implements TerminalParser {
       case 'custom_tool_call': {
         const id = str(p.call_id) ?? key;
         const name = str(p.name) ?? 'ferramenta';
+        if (p.type === 'custom_tool_call' && name === 'exec' && this.mode !== 'legacy') return;
         this.calls.set(id, name);
         if (this.calls.size > 512) this.calls.delete(this.calls.keys().next().value as string);
         if (p.type === 'custom_tool_call' && name === 'apply_patch') {
@@ -324,6 +346,7 @@ class CodexTerminalParser implements TerminalParser {
           return this.tool(id, at, 'Edit', input ? { title, input, inputKind: 'diff' } : { title });
         }
         const args = p.type === 'custom_tool_call' ? { input: p.input } : parseArguments(p.arguments);
+        if (name === 'write_stdin') return this.tool(id, at, name, { title: name });
         if (SHELL_TOOLS.test(name)) return this.tool(id, at, 'Bash', toolView('Bash', { command: commandText(args.cmd ?? args.command) }, this.cwd));
         return this.tool(id, at, name, toolView(name, args, this.cwd));
       }
@@ -337,7 +360,8 @@ class CodexTerminalParser implements TerminalParser {
         const id = str(p.call_id);
         if (!id || !this.calls.has(id)) return;
         const text = resultText(p.output);
-        const exit = /^Exit code:\s*(-?\d+)/m.exec(text.slice(0, 500))?.[1];
+        if (this.calls.get(id) === 'exec_command' && this.mode !== 'legacy' && /^Process running with session ID\b/m.test(text.slice(0, 500))) return;
+        const exit = /^(?:Exit code:|Process exited with code)\s*(-?\d+)/m.exec(text.slice(0, 500))?.[1];
         return this.result(id, at, text, exit !== undefined && exit !== '0');
       }
       default:
@@ -347,6 +371,6 @@ class CodexTerminalParser implements TerminalParser {
 }
 
 /** Parser com estado do terminal do Codex: uma instância por leitura de arquivo, alimentada na ordem do arquivo. */
-export function createCodexTerminalParser(): TerminalParser {
-  return new CodexTerminalParser();
+export function createCodexTerminalParser(opts: { meta?: RolloutMeta } = {}): TerminalParser {
+  return new CodexTerminalParser(opts);
 }

@@ -7,8 +7,8 @@
 // - write_stdin: {session_id, chars, ...}. Aqui `session_id` é o id de um PROCESSO (o terminal em que o agente
 //   digita), não o da sessão; `chars` pode ser uma senha digitada num prompt: o título só diz o tamanho e o texto
 //   (mascarado) fica no detalhe, que só sai por GET /api/permissions/:id.
-// Tudo mascarado (maskSecrets) e cortado como no terminal.
-import { basename, describeTool, maskSecrets, truncate } from '../../shared/activity';
+// Mascara antes de cortar, como no terminal.
+import { basename, describeTool, maskedCut, truncate } from '../../shared/activity';
 import type { TerminalInputKind } from '../../shared/types';
 import { TITLE_ARG_MAX, toolView } from '../sources/terminal';
 import { tr } from '../../shared/i18n';
@@ -36,7 +36,7 @@ function str(v: unknown): string | undefined {
 
 /** Uma linha mascarada e cortada. */
 function line(s: string, max: number): string {
-  return truncate(maskSecrets(s.slice(0, max * 8)), max);
+  return maskedCut(s, max);
 }
 
 /** Texto mascarado e cortado como o terminal mostra os argumentos (o mesmo tratamento do comando do Bash). */
@@ -59,7 +59,12 @@ export function patchFiles(patch: string | undefined): Array<{ op: 'Add' | 'Upda
 
 /** Texto do write_stdin com os caracteres de controle visíveis ("y\n", "\u0003"). */
 function escaped(chars: string): string {
-  return JSON.stringify(chars.slice(0, 2_000)).slice(1, -1);
+  return JSON.stringify(maskedCut(chars).slice(0, 2_000)).slice(1, -1);
+}
+
+/** Destino de um pedido de acesso à rede (a description do Bash começa com "network-access"); senão, undefined. */
+export function networkTarget(input: Rec): string | undefined {
+  return NETWORK.exec(str(input.description)?.trim() ?? '')?.[1];
 }
 
 /** Título, resumo e argumentos de um pedido do Codex. */
@@ -67,7 +72,7 @@ export function codexToolView(tool: string, input: Rec, cwd?: string): CodexTool
   switch (tool) {
     case 'Bash': {
       const command = str(input.command);
-      const target = NETWORK.exec(str(input.description)?.trim() ?? '')?.[1];
+      const target = networkTarget(input);
       if (target) return { title: tr('Rede({0})', [line(target, TITLE_ARG_MAX)]), text: line(tr('Acessar a rede: {0}', [target]), TEXT_MAX), icon: '🌐', ...shown(command, 'command') };
       const view = toolView('Bash', { command: command ?? '' }, cwd);
       const desc = describeTool('Bash', { command: command ?? '', description: str(input.description) });

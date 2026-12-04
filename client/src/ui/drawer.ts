@@ -40,6 +40,7 @@ import {
   shellKindLabel,
   shellStage,
   shellWaitIn,
+  subagentsOf,
   sortByUrgency,
   statusLabel,
   taskProgress,
@@ -289,6 +290,8 @@ class AgentView {
   private favStar = createFavStar();
   private pinButton = createFavStar('', true);
   private teamEmpty: HTMLElement;
+  private childSec: ReturnType<typeof section>;
+  private children: KeyedList<AgentInfo>;
   private timeline: KeyedList<Activity>;
   private timelineSec: ReturnType<typeof section>;
   private timelineMore: HTMLButtonElement;
@@ -477,6 +480,13 @@ class AgentView {
       create: (a) => createAgentRow(a, (id) => ctx.select({ type: 'agent', id }, { focus: true }), 'sm'),
       update: (row, a) => updateAgentRow(row, a, ctx.account(a.account), false, ctx.now(), ctx.store.snapshot?.agents),
     });
+    const childList = h('div', { class: 'ui-team' });
+    this.childSec = section(tr('Subagentes'), childList);
+    this.children = new KeyedList<AgentInfo>(childList, {
+      key: (a) => a.id,
+      create: (a) => createAgentRow(a, (id) => ctx.select({ type: 'agent', id }, { focus: true }), 'sm'),
+      update: (row, a) => updateAgentRow(row, a, ctx.account(a.account), false, ctx.now(), ctx.store.snapshot?.agents),
+    });
 
     const tl = h('ol', { class: 'ui-timeline' });
     this.timelineMore = h('button', { class: 'ui-btn ui-btn--sm', type: 'button', on: { click: () => this.showTimeline(this.timelineShown + TIMELINE_STEP) } });
@@ -536,6 +546,7 @@ class AgentView {
       this.social.el,
       this.tasksSec.el,
       this.teamSec.el,
+      this.childSec.el,
       this.timelineSec.el,
       statsSec.el,
       this.codexHint,
@@ -756,8 +767,9 @@ class AgentView {
     this.tasks.sync(taskRows([a]));
 
     // Equipe: subagentes (principal) ou responsável (sub).
+    const subs = subagentsOf(a, this.ctx.store.snapshot?.agents ?? []);
     if (a.kind === 'main') {
-      const subs = sortByUrgency((this.ctx.store.snapshot?.agents ?? []).filter((s) => s.parentId === a.id));
+      setHidden(this.childSec.el, true);
       setText(this.teamSec.title, tr('Subagentes'));
       setText(this.teamSec.extra, subs.length ? String(subs.length) : '');
       setText(this.teamEmpty, a.stats.subagents ? tr('Nenhum ativo agora ({0} nesta sessão).', [plural(a.stats.subagents, tr('disparado'), tr('disparados'))]) : tr('Nenhum subagente disparado ainda.'));
@@ -770,6 +782,9 @@ class AgentView {
       setText(this.teamEmpty, tr('O agente principal já não está no escritório.'));
       setHidden(this.teamEmpty, !!parent);
       this.team.sync(parent ? [parent] : []);
+      setHidden(this.childSec.el, subs.length === 0);
+      setText(this.childSec.extra, subs.length ? String(subs.length) : '');
+      this.children.sync(subs);
     }
 
     // Linha do tempo (mais recente primeiro). No replay, nada depois do instante reproduzido.

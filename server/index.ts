@@ -36,6 +36,7 @@ import { HistorySet, SourceSet } from './sources/source';
 import { createPermissionRoutes } from './permissions/http';
 import { PermissionRegistry } from './permissions/registry';
 import { codexAccountOf } from './codex/http';
+import { HOOK_KEY_FILE, loadHookKey } from './codex/key';
 import { createCodexQueueRunner, findCodexBin } from './messages/codex';
 import { createAsideRoutes, handleAsideProgress } from './asides/http';
 import { AsideStore } from './asides/store';
@@ -222,6 +223,13 @@ if (codex) agents.add(codex);
 // Eventos dos hooks do Codex (POST /api/codex/events, mod/habblaud-codex/hook.mjs): vão para a fonte do Codex ao vivo
 // (CodexLive); sem ela (nenhuma pasta do Codex ou HABBLAUD_CODEX=0) a rota responde {ok: false}.
 const codexLive: CodexLive | undefined = codex;
+const codexHookKeyPath = config.inDocker ? process.env.HABBLAUD_CODEX_HOOK_KEY?.trim() : join(config.home, '.habblaud', HOOK_KEY_FILE);
+const codexHookKey = codex && codexHookKeyPath ? loadHookKey(codexHookKeyPath, config.inDocker ? undefined : 0o600) : undefined;
+if (codex && !codexHookKey) {
+  log.warn(config.inDocker
+    ? 'Codex: chave do hook indisponível. Rode npm run docker:up para montar a chave.'
+    : 'Codex: chave do hook indisponível. As decisões ficam no terminal.');
+}
 // A do omp (quando há agent dir com sessions/; HABBLAUD_OMP=0 desliga) entra do mesmo jeito; `omp` também recebe os eventos
 // da extensão do Habblaud no omp (POST /api/omp/events, OmpLive); sem ela a rota responde {ok: false}.
 const omp = config.ompDirs.length
@@ -544,6 +552,7 @@ const api = createApiHandler({
     return recentFolders(history ? await history.list().catch(() => []) : [], rooms);
   },
   codexLive,
+  codexHookKey,
   commandcodeLive: commandcode,
   ompLive,
   stats,

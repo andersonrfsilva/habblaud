@@ -68,6 +68,12 @@ export class FeedPanel implements UiComponent {
       this.flushSoon();
     });
 
+    ctx.store.on('feedUpdate', (updated) => {
+      const byId = new Map(updated.map((f) => [f.id, f]));
+      this.items = this.items.map((f) => byId.get(f.id) ?? f);
+      this.pending = this.pending.map((f) => byId.get(f.id) ?? f);
+      ctx.invalidate();
+    });
     ctx.store.on('feed', (fresh) => {
       this.appendPending(fresh);
       ctx.invalidate();

@@ -26,6 +26,16 @@ describe('CastStore', () => {
     ]) expect(parseCastMember({ ...ana, ...fields })).toBeNull();
     expect(parseCastMember({ ...ana, idleMinutes: 0 })).not.toBeNull();
   });
+
+  it('carrega o histórico de salas antigas e mantém a sessão mais recente por pasta', () => {
+    const file = join(folder(), 'cast.json');
+    writeFileSync(file, JSON.stringify({ version: 1, bindings: {}, members: [
+      { ...ana, last: { 'c:\\projeto': 'antiga', '/outra': 'outra', 'file:///C:/projeto': 'nova' } },
+    ] }));
+    const store = new CastStore(file);
+    store.load();
+    expect(Object.entries(store.get('ana')!.last!)).toEqual([['/outra', 'outra'], ['C:\\projeto', 'nova']]);
+  });
   it('migrates rooms and owners after backing up names', () => {
     const dir = folder();
     const names = JSON.stringify({ version: 1, names: {}, rooms: { '/a': { name: 'Ana', look: 'f', seed: 1, owner: 's', at: 100 } } });

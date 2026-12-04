@@ -121,6 +121,35 @@ describe('codex-install.ts (funções puras)', () => {
     expect(planUninstall({ hooks: 'x' }).action).toBe('skip');
   });
 
+  it('preserva posições alheias ao remover cópias repetidas', () => {
+    const h = (event: string) => handlerFor(event, CMD, 25);
+    const other = { type: 'command', command: 'orca-hook' };
+    const file = { hooks: {
+      Stop: [{ hooks: [h('Stop')] }, { hooks: [h('Stop')] }, { hooks: [other] }],
+      PreToolUse: [{ hooks: [h('PreToolUse')] }, { hooks: [h('PreToolUse'), other] }],
+      SessionStart: [{ hooks: [h('SessionStart')] }, { hooks: [other, h('SessionStart')] }, { hooks: [h('SessionStart')] }],
+    } };
+    const p = planInstall(file, CMD, 25);
+    if (p.action !== 'install') throw new Error('esperado install');
+    const hooks = p.file.hooks as Record<string, unknown[]>;
+    expect(hooks.Stop).toEqual(file.hooks.Stop);
+    expect(hooks.PreToolUse).toEqual(file.hooks.PreToolUse);
+    expect(hooks.SessionStart).toEqual([{ hooks: [h('SessionStart')] }, { hooks: [other] }]);
+    expect(p.message).toContain('cópias repetidas tiradas em SessionStart');
+    expect(p.approve).not.toContain('SessionStart');
+    expect(planInstall(p.file, CMD, 25)).toEqual({ action: 'none', message: 'já instalado' });
+  });
+
+  it('Windows usa aspas duplas e barras normais; POSIX mantém quotePath', () => {
+    const script = 'C:\\Users\\a\\habblaud\\mod\\habblaud-codex\\hook.mjs';
+    const command = hookCommand(script, undefined, 'win32');
+    expect(command).toBe('node "C:/Users/a/habblaud/mod/habblaud-codex/hook.mjs"');
+    expect(hookCommand(script, 'C:\\Program Files\\nodejs\\node.exe', 'win32')).toBe('"C:/Program Files/nodejs/node.exe" "C:/Users/a/habblaud/mod/habblaud-codex/hook.mjs"');
+    expect(scriptPathOf(command)).toBe('C:/Users/a/habblaud/mod/habblaud-codex/hook.mjs');
+    expect(isOurHandler({ command })).toBe(true);
+    expect(hookCommand('/r/a\\b/mod/habblaud-codex/hook.mjs', undefined, 'linux')).toBe("node '/r/a\\b/mod/habblaud-codex/hook.mjs'");
+  });
+
   it('parseArgs', () => {
     expect(parseArgs(['install'], {})).toEqual({ command: 'install', dryRun: false, account: undefined, port: 4747, waitS: DEFAULT_WAIT_S });
     expect(parseArgs(['status', '--port', '4851', '--espera', '60', '--conta', '.codex', '--dry-run'], {})).toEqual({ command: 'status', dryRun: true, account: '.codex', port: 4851, waitS: 60 });
@@ -176,6 +205,16 @@ describe('codex-install.ts (arquivos, HOME falso)', () => {
     );
   const read = (acc: string) => JSON.parse(readFileSync(join(home, acc, 'hooks.json'), 'utf8'));
   const cmd = hookCommand(HOOK_SCRIPT);
+
+  it('Windows avisa quando um Node escolhido não roda no PowerShell', async () => {
+    const code = await run(
+      { command: 'install', dryRun: false, port: 4747, waitS: DEFAULT_WAIT_S, node: 'C:\\Program Files\\nodejs\\node.exe' },
+      { env: { HOME: home }, home, now: new Date(2026, 9, 9), hookPath: HOOK_SCRIPT, out: (l) => out.push(l), platform: 'win32' },
+    );
+    expect(code).toBe(0);
+    expect(out.join('\n')).toContain('Ponha um Node 22+ no PATH');
+    expect(read('.codex').hooks.PermissionRequest.at(-1).hooks[0].command).toBe(hookCommand(HOOK_SCRIPT, 'C:\\Program Files\\nodejs\\node.exe', 'win32'));
+  });
 
   it('descobre ~/.codex* do Codex (e CODEX_HOME); HABBLAUD_CODEX_DIRS substitui e recusa pasta do Claude Code', () => {
     expect(discoverCodexHomes({}, home).dirs).toEqual([join(home, '.codex'), join(home, '.codex-trabalho')]);

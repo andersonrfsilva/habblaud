@@ -8,7 +8,7 @@ import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
 import { Office } from '../model/office';
 import { appendLines, L, tempDir, writeLines } from '../test/fixtures';
-import { EXPIRY_GRACE_MS, parseDecision, pickSuggestions, PermissionRegistry, UNWATCHED_MS, type WaitResult } from './registry';
+import { applyPermission, EXPIRY_GRACE_MS, parseDecision, pickSuggestions, PermissionRegistry, UNWATCHED_MS, type WaitResult } from './registry';
 import { callSignature, scanToolCall } from './transcript';
 
 setQuiet(true);
@@ -81,6 +81,14 @@ const ASK_INPUT = {
 const askInput = (over: Record<string, unknown> = {}) => hookInput({ tool_name: 'AskUserQuestion', tool_input: ASK_INPUT, permission_suggestions: [], ...over });
 
 describe('PermissionRegistry: registro', () => {
+  it('aprovação Codex prevalece sobre pergunta na cópia do snapshot', () => {
+    const { registry, office } = setup();
+    registered(registry.register(hookInput()));
+    const agent = snapAgent(office, MAIN)!;
+    const permission = { ...agent.permission!, provider: 'codex' as const };
+    agent.waitingFor = 'responder uma pergunta';
+    expect(applyPermission(agent, permission).waitingFor).toBe('aprovar um comando');
+  });
   it('sem página local aberta, com sessão desconhecida ou AskUserQuestion sem perguntas para mostrar: não desvia (skip)', () => {
     const { registry, setViewers } = setup({ viewers: 0 });
     expect(registry.register(hookInput())).toEqual({ skip: 'no-viewers' });

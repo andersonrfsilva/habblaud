@@ -13,9 +13,9 @@
 // Tokens: o `total_token_usage` do token_count é cumulativo e o cache JÁ está dentro de input (não soma de novo).
 // Tipos de linha desconhecidos são ignorados; uma linha inválida nunca derruba a leitura.
 import { fileURLToPath } from 'node:url';
-import { describePrompt, describeTool, maskSecrets, SPECIAL, truncate, type ActivityDescription } from '../../../shared/activity';
+import { describePrompt, describeTool, maskedCut, SPECIAL, truncate, type ActivityDescription } from '../../../shared/activity';
 import type { GitHubEvent } from '../../../shared/github';
-import type { AccountUsage, Activity, AgentStats, TaskItem, TaskStatus, UsageWindow } from '../../../shared/types';
+import type { AccountUsage, Activity, AgentStats, TaskItem, TaskStatus, UsageWindowInfo } from '../../../shared/types';
 import { detectGitHubResult, githubCallOf } from '../github';
 import type { ParsedActivity } from '../transcript';
 import { tr } from '../../../shared/i18n';
@@ -67,6 +67,9 @@ export interface RolloutMeta {
   parentThreadId?: string;
   agentNickname?: string;
   agentRole?: string;
+  /** Caminho do subagente no multiagente v2 ("/root/tarefa_filho"), quando o thread_spawn o traz. */
+  agentPath?: string;
+  historyStartOrdinal?: number;
 }
 
 /** Chaves de um objeto em minúsculas e sem `_` (o Codex já gravou `subagent`, `subAgent`, `thread_spawn`...). */
@@ -119,9 +122,22 @@ export function parseSessionMeta(payload: Rec, at?: number): RolloutMeta {
   if (parent && isThreadId(parent) && parent !== id) meta.parentThreadId = parent;
   const nickname = str(src.spawn ? looseGet(src.spawn, 'agent_nickname') : undefined) ?? str(payload.agent_nickname);
   const role = str(src.spawn ? (looseGet(src.spawn, 'agent_role') ?? looseGet(src.spawn, 'agent_type')) : undefined) ?? str(payload.agent_role);
-  if (nickname) meta.agentNickname = truncate(nickname, 40);
-  if (role) meta.agentRole = truncate(role, 40);
+  if (nickname) meta.agentNickname = maskedCut(nickname, 40);
+  if (role) meta.agentRole = maskedCut(role, 40);
+  const agentPath = str(src.spawn ? looseGet(src.spawn, 'agent_path') : undefined);
+  if (agentPath && AGENT_PATH.test(agentPath)) meta.agentPath = agentPath;
+  const historyStart = num(payload.subagent_history_start_ordinal);
+  if (historyStart !== undefined && historyStart >= 0) meta.historyStartOrdinal = historyStart;
   return meta;
+}
+
+/** Caminho absoluto de agente do multiagente v2: "/root" e nomes em minúsculas, dígitos e `_`. */
+const AGENT_PATH = /^\/root(?:\/[a-z0-9_]+)*$/;
+
+/** Caminho do próprio agente: o principal é o "/root"; o subagente, o do thread_spawn (se veio). */
+export function codexAgentPath(meta: RolloutMeta | undefined): string | undefined {
+  if (!meta || meta.internal) return undefined;
+  return meta.parentThreadId ? meta.agentPath : '/root';
 }
 
 // ------------------------------------------------------------------ uso do plano
@@ -129,16 +145,17 @@ export function parseSessionMeta(payload: Rec, at?: number): RolloutMeta {
 /** Janelas do Codex pela duração (não pela posição): 300 min = sessão de 5 h, 10080 min = semana. */
 const WINDOW_BY_MINUTES: Record<number, 'fiveHour' | 'sevenDay'> = { 300: 'fiveHour', 10080: 'sevenDay' };
 
-function usageWindow(raw: unknown): { key: 'fiveHour' | 'sevenDay'; window: UsageWindow } | undefined {
+function usageWindow(raw: unknown, at: number): UsageWindowInfo | undefined {
   const w = rec(raw);
   const minutes = num(w?.window_minutes);
   const used = num(w?.used_percent);
-  const key = minutes !== undefined ? WINDOW_BY_MINUTES[minutes] : undefined;
-  if (!w || !key || used === undefined) return undefined;
-  const window: UsageWindow = { utilization: Math.min(100, Math.max(0, used)) };
+  if (!w || minutes === undefined || minutes <= 0 || used === undefined) return undefined;
+  const info: UsageWindowInfo = { windowMinutes: minutes, usedPercent: Math.min(100, Math.max(0, used)) };
   const resets = num(w.resets_at);
-  if (resets !== undefined) window.resetsAt = resets < 1e12 ? Math.round(resets * 1000) : Math.round(resets);
-  return { key, window };
+  const resetsIn = num(w.resets_in_seconds);
+  if (resets !== undefined) info.resetsAt = resets < 1e12 ? Math.round(resets * 1000) : Math.round(resets);
+  else if (resetsIn !== undefined) info.resetsAt = at + Math.round(resetsIn * 1000);
+  return info;
 }
 
 /**
@@ -152,31 +169,97 @@ export function usageFromRateLimits(raw: unknown, at: number): AccountUsage | un
   const limit = str(rl.limit_id);
   if (limit && limit !== 'codex') return undefined;
   const usage: AccountUsage = { source: 'codex', fetchedAt: at };
-  for (const w of [rl.primary, rl.secondary]) {
-    const parsed = usageWindow(w);
-    if (parsed && !usage[parsed.key]) usage[parsed.key] = parsed.window;
+  const windows: UsageWindowInfo[] = [];
+  for (const slot of ['primary', 'secondary'] as const) {
+    const w = usageWindow(rl[slot], at) ?? usageWindow({
+      used_percent: rl[`${slot}_used_percent`], window_minutes: rl[`${slot}_window_minutes`],
+      resets_at: rl[`${slot}_resets_at`], resets_in_seconds: rl[`${slot}_resets_in_seconds`],
+    }, at);
+    if (!w || windows.some((x) => x.windowMinutes === w.windowMinutes)) continue;
+    windows.push(w);
+    const key = WINDOW_BY_MINUTES[w.windowMinutes];
+    if (key) usage[key] = { utilization: w.usedPercent, ...(w.resetsAt !== undefined ? { resetsAt: w.resetsAt } : {}) };
   }
-  if ((rl.primary === null || rl.primary === undefined) && str(rl.rate_limit_reached_type)) usage.noQuota = true;
-  return usage.fiveHour || usage.sevenDay || usage.noQuota ? usage : undefined;
+  if (windows.length) usage.windows = windows;
+  if ((rl.primary === null || (rl.primary === undefined && num(rl.primary_used_percent) === undefined)) && str(rl.rate_limit_reached_type)) usage.noQuota = true;
+  return windows.length || usage.noQuota ? usage : undefined;
+}
+
+export function isEncryptedAgentText(text: string): boolean {
+  return /^gAAAAA[A-Za-z0-9_-]{20,}={0,2}$/.test(text.trim());
+}
+
+/** O texto, se for legível: nem vazio, nem cifrado. */
+function plainText(v: unknown): string | undefined {
+  const s = str(v);
+  return s && !isEncryptedAgentText(s) ? s : undefined;
+}
+
+/**
+ * Rótulo do send_message pelo destino (`target`: caminho absoluto "/root/…" ou relativo a quem manda) e pelo caminho
+ * de quem manda, quando conhecido. Sem dados que bastem, o rótulo é neutro.
+ */
+function messageLabel(target: unknown, self: string | undefined): string {
+  const t = typeof target === 'string' ? target.trim() : '';
+  if (t === '/root') return tr('Mensagem para o agente principal');
+  if (t && !t.startsWith('/')) return tr('Mensagem para um subagente');
+  if (self && (t ? t.startsWith(`${self}/`) : self === '/root')) return tr('Mensagem para um subagente');
+  if (self && t && t === self.slice(0, self.lastIndexOf('/'))) return tr('Mensagem para o agente pai');
+  return tr('Mensagem entre agentes');
 }
 
 // ------------------------------------------------------------------ comandos
 
-const SHELLS = /^(?:.*\/)?(?:ba|z|da|k|fi)?sh$/;
+const SHELLS = /^(?:ba|z|da|k|fi)?sh$/;
 
 /**
  * O comando legível de um CommandExecution/exec: `command` é uma lista (`["/bin/zsh", "-lc", "npm test"]`) ou um
  * texto. O invólucro do shell (`-lc`, `-c`) sai; o resto é juntado com espaços (palavras com espaço entre aspas).
  */
 export function commandText(cmd: unknown): string {
-  if (typeof cmd === 'string') return cmd.trim();
-  if (!Array.isArray(cmd)) return '';
-  const words = cmd.filter((w): w is string => typeof w === 'string');
-  if (words.length >= 3 && SHELLS.test(words[0]) && /^-[a-z]*c$/.test(words[1])) return words.slice(2).join(' ').trim();
-  return words
-    .map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`))
-    .join(' ')
-    .trim();
+  let words = Array.isArray(cmd) ? cmd.filter((w): w is string => typeof w === 'string') : undefined;
+  let text = typeof cmd === 'string' ? cmd.trim() : '';
+  for (let depth = 0; depth < 4; depth++) {
+    const matches = words ? undefined : [...text.matchAll(/"([^"]*)"|'([^']*)'|[^\s]+/g)];
+    const args = words ?? matches!.map((m) => m[1] ?? m[2] ?? m[0]);
+    const shell = args[0]?.split(/[\\/]/).pop()?.replace(/\.exe$/i, '').toLowerCase() ?? '';
+    const posix = SHELLS.test(shell);
+    const pwsh = shell === 'pwsh' || shell === 'powershell';
+    const cmdShell = shell === 'cmd';
+    if (!posix && !pwsh && !cmdShell) break;
+    let i = 1;
+    for (; i < args.length; i++) {
+      const arg = args[i];
+      if (posix && (/^-[a-z]*c[a-z]*$/.test(arg) || arg === '--command')) break;
+      if (pwsh && /^[-/](?:c|com(?:m(?:a(?:n(?:d)?)?)?)?)$/i.test(arg)) break;
+      if (cmdShell && /^\/[ck]$/i.test(arg)) break;
+      if (!/^[-+/]/.test(arg)) { i = args.length; break; }
+      if ((posix && (arg === '-o' || arg === '+o')) || (pwsh && /^[-/](?:executionpolicy|ep|windowstyle|workingdirectory|inputformat|outputformat|configurationname|settingsfile)$/i.test(arg))) i++;
+    }
+    if (i + 1 >= args.length) break;
+    if (words) text = (posix ? args[i + 1] : args.slice(i + 1).join(' ')).trim();
+    else {
+      const first = matches![i + 1];
+      text = first.index! + first[0].length === text.length ? args[i + 1] : text.slice(first.index).trim();
+      if (cmdShell && text.startsWith('"') && text.endsWith('"')) text = text.slice(1, -1);
+    }
+    words = undefined;
+  }
+  return words ? words.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`)).join(' ').trim() : text;
+}
+
+const EXPLORE_CMD = { read: true, list_files: true, search: true };
+
+/** Só reclassifica comandos cujos segmentos são todos de exploração. */
+function parsedCmdActivity(parsed: unknown): ActivityDescription | undefined {
+  if (!Array.isArray(parsed) || !parsed.every((part) => Object.hasOwn(EXPLORE_CMD, String(rec(part)?.type)))) return undefined;
+  const first = rec(parsed[0]);
+  if (!first) return undefined;
+  const path = str(first.path) ?? str(first.name);
+  if (first.type === 'read' && path) return describeTool('Read', { file_path: path });
+  if (first.type === 'list_files') return describeTool('LS', { path: path ?? '' });
+  if (first.type === 'search') return describeTool('Grep', { pattern: str(first.query) ?? '' });
+  return undefined;
 }
 
 /** Arquivos tocados por um patch do apply_patch ("*** Add File: x", "*** Update File: y", "*** Delete File: z"). */
@@ -287,7 +370,7 @@ export function deliveredMessage(line: Rec): { id?: string; text: string } | und
 
 /** Atividade de uma instrução recebida pelo Codex: "Recebeu “…”" (kind 'prompt', a base do "Concluiu em X"). */
 export function describeCodexPrompt(text: string): ActivityDescription {
-  const shown = truncate(maskSecrets(text.slice(0, 1_000)), 34);
+  const shown = maskedCut(text, 34);
   return { ...describePrompt(text), text: truncate(tr('Recebeu “{0}”', [shown]), 46) };
 }
 
@@ -302,7 +385,7 @@ export function planTasks(args: Rec): TaskItem[] | undefined {
     const title = str(p?.step);
     if (!p || !title) return;
     const status = typeof p.status === 'string' && PLAN_STATUS.has(p.status) ? (p.status as TaskStatus) : 'pending';
-    out.push({ id: String(i + 1), title: truncate(maskSecrets(title.slice(0, 480)), 120), status });
+    out.push({ id: String(i + 1), title: maskedCut(title, 120), status });
   });
   return out;
 }
@@ -310,9 +393,10 @@ export function planTasks(args: Rec): TaskItem[] | undefined {
 /**
  * Atividade de uma ferramenta do Codex pelo nome que ela tem no rollout, no hook ou no app (exec_command, shell,
  * Bash, apply_patch, mcp__…, spawn_agent, exec do code mode...). `name` volta normalizado (Bash, Edit, Write,
- * mcp__…) para o Activity.tool.
+ * mcp__…) para o Activity.tool. `from.agentPath` = o caminho de quem chama (codexAgentPath), para o destino do
+ * send_message.
  */
-export function describeCodexTool(rawName: string, input: Rec, namespace?: string): { desc: ActivityDescription; tool: string } {
+export function describeCodexTool(rawName: string, input: Rec, namespace?: string, from: { agentPath?: string } = {}): { desc: ActivityDescription; tool: string } {
   const name = namespace && /^mcp__/.test(namespace) ? `${namespace.replace(/_+$/, '')}__${rawName}` : rawName;
   switch (name) {
     case 'Bash':
@@ -333,7 +417,7 @@ export function describeCodexTool(rawName: string, input: Rec, namespace?: strin
       if (!first) return { desc: describeTool('Edit', {}), tool: 'Edit' };
       const tool = first.kind === 'add' ? 'Write' : 'Edit';
       const desc = describeTool(tool, { file_path: first.path });
-      if (files.length > 1) desc.detail = truncate(files.map((f) => f.path).join(', '), 300);
+      if (files.length > 1) desc.detail = maskedCut(files.map((f) => f.path).join(', '), 300);
       return { desc, tool };
     }
     case 'exec':
@@ -350,20 +434,24 @@ export function describeCodexTool(rawName: string, input: Rec, namespace?: strin
       return { desc: describeTool('WebSearch', { query: input.query }), tool: 'WebSearch' };
     case 'spawn_agent':
     case 'Agent': {
-      const prompt = str(input.message) ?? str(input.prompt) ?? str(input.task);
-      return { desc: describeTool('Agent', { description: prompt ? truncate(prompt, 60) : undefined, subagent_type: input.agent_type }), tool: 'Agent' };
+      const prompt = [input.message, input.prompt, input.task, input.task_name]
+        .map(str).find((text) => text && !isEncryptedAgentText(text));
+      return { desc: describeTool('Agent', { description: prompt ? maskedCut(prompt, 60) : undefined, subagent_type: input.agent_type }), tool: 'Agent' };
     }
     case 'wait':
     case 'wait_agent':
       return { desc: { kind: 'delegate', icon: '⏳', text: tr('Esperando os subagentes') }, tool: name };
-    case 'send_input':
     case 'send_message':
+      return { desc: { kind: 'communicate', icon: '💬', text: messageLabel(input.target, from.agentPath) }, tool: name };
+    case 'send_input':
     case 'followup_task':
       return { desc: { kind: 'communicate', icon: '💬', text: tr('Mensagem para um subagente') }, tool: name };
     case 'close_agent':
       return { desc: { kind: 'delegate', icon: '👥', text: tr('Encerrando um subagente') }, tool: name };
     case 'request_permissions':
       return { desc: { kind: 'wait', icon: '🔐', text: tr('Pedindo permissões') }, tool: name };
+    case 'request_user_input':
+      return { desc: { ...describeTool('AskUserQuestion', { questions: input.questions }), text: tr('Esperando você responder') }, tool: name };
     default:
       return { desc: describeTool(name, input), tool: name };
   }
@@ -391,6 +479,10 @@ export interface CodexState {
   lastAt?: number;
   /** Chamadas de ferramenta ainda sem resultado (call_id → nome). */
   pending: Map<string, string>;
+  /** request_user_input abertos (sem output): call_id → resumo das perguntas (mascarado e cortado). */
+  asking: Map<string, string>;
+  /** Filhos do multiagente: id do spawn (call_id) → título do filho e se já contou (cada filho conta uma vez). */
+  spawns: Map<string, { title: string; counted: boolean }>;
   /** Uso do plano mais recente (rate_limits) e o plano. */
   usage?: AccountUsage;
   planType?: string;
@@ -398,7 +490,7 @@ export interface CodexState {
 }
 
 export function createCodexState(meta?: RolloutMeta): CodexState {
-  const s: CodexState = { tasks: [], stats: { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 }, pending: new Map() };
+  const s: CodexState = { tasks: [], stats: { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 }, pending: new Map(), asking: new Map(), spawns: new Map() };
   if (meta) applyMeta(s, meta);
   return s;
 }
@@ -418,7 +510,13 @@ export type CodexSignal =
   | { type: 'progress' }
   | { type: 'usage'; usage: AccountUsage; plan?: string }
   | { type: 'github'; event: GitHubEvent; key: string }
-  | { type: 'meta'; meta: RolloutMeta };
+  | { type: 'meta'; meta: RolloutMeta }
+  /** request_user_input aberto (sem output): o agente espera você responder. */
+  | { type: 'asking'; questions: string }
+  /** O output do request_user_input chegou (ou o turno acabou). */
+  | { type: 'answered' }
+  /** spawn_agent: título do filho, pelo id do filho quando conhecido. */
+  | { type: 'spawn'; childThreadId?: string; title: string };
 
 export interface CodexLineResult {
   activities: ParsedActivity[];
@@ -439,6 +537,47 @@ export interface CodexParseContext {
 
 const TITLE_MAX = 90;
 const MAX_PENDING = 128;
+const ASK_SUMMARY_MAX = 120;
+
+/** Resumo das perguntas de um request_user_input ("Qual banco? · Posso apagar dist?"), mascarado ANTES do corte. */
+function askSummary(raw: unknown): string {
+  const questions = Array.isArray(raw) ? raw.map((q) => str(rec(q)?.question)).filter((q): q is string => q !== undefined) : [];
+  return maskedCut(questions.join(' · '), ASK_SUMMARY_MAX);
+}
+
+/** 1º texto de um conteúdo: o próprio texto ou o 1º bloco {text} da lista. */
+function firstText(content: unknown): string | undefined {
+  if (typeof content === 'string') return str(content);
+  if (!Array.isArray(content)) return undefined;
+  for (const b of content) {
+    const text = str(rec(b)?.text);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+/** Nome da tarefa pelo caminho do agente ("/root/revisar_testes" → "revisar_testes"). */
+function agentTask(path: string | undefined): string | undefined {
+  const last = path?.split('/').filter(Boolean).pop();
+  return last && last !== 'root' ? last : undefined;
+}
+
+/** Título do filho pelo spawn_agent: o 1º texto legível da mensagem (ou dos formatos antigos), senão o task_name. */
+function spawnTitle(input: Rec): string {
+  const text = plainText(firstText(input.message)) ?? plainText(input.prompt) ?? plainText(input.task) ?? plainText(input.task_name);
+  return text ? maskedCut(text, TITLE_MAX) : '';
+}
+
+/** Envelope do multiagente: "Message Type: NEW_TASK\nTask name: /root/…\nSender: …\nPayload:\n<conteúdo>". */
+const ENVELOPE = /^Message Type:[^\n]*\n/;
+
+/** A tarefa numa mensagem para um filho: o Payload legível do envelope, senão o "Task name"; o cabeçalho nunca. */
+function messageTask(text: string): string | undefined {
+  if (!ENVELOPE.test(text)) return plainText(text);
+  const at = text.search(/^Payload:/m);
+  const payload = at >= 0 ? plainText(text.slice(at + 'Payload:'.length).trim()) : undefined;
+  return payload ?? agentTask(/^Task name:[ \t]*(\S+)/m.exec(text)?.[1]);
+}
 /** Texto injetado pelo Codex que não é instrução sua. */
 const INJECTED = /^<(environment_context|user_instructions|turn_aborted|subagent_notification|user_shell_command_output|collaboration_mode)\b/;
 
@@ -485,7 +624,7 @@ function outputOf(raw: unknown): { text: string; exitCode?: number } {
 
 function firstLine(s: string, max = 140): string | undefined {
   const line = s.split('\n').find((l) => l.trim());
-  return line ? truncate(line, max) : undefined;
+  return line ? maskedCut(line, max) : undefined;
 }
 
 class RolloutLineParser {
@@ -515,7 +654,7 @@ class RolloutLineParser {
 
   private autoKeys = 0;
 
-  private push(desc: ActivityDescription, opts: { key?: string; tool?: string; current?: boolean; durationMs?: number; callId?: string } = {}): void {
+  private push(desc: ActivityDescription, opts: { key?: string; tool?: string; current?: boolean; durationMs?: number; callId?: string; replace?: boolean } = {}): void {
     if (!this.withActivities) return;
     const key = opts.key ?? this.autoKey();
     const activity: Activity = { id: `${this.ctx.idPrefix}#${key}`, at: this.at, ...desc };
@@ -523,7 +662,9 @@ class RolloutLineParser {
     if (opts.durationMs !== undefined) activity.durationMs = opts.durationMs;
     if (desc.kind === 'error') activity.error = true;
     const current = opts.current ?? true;
-    this.out.activities.push(opts.callId ? { activity, current, toolUseId: opts.callId } : { activity, current });
+    const parsed: ParsedActivity = opts.callId ? { activity, current, toolUseId: opts.callId } : { activity, current };
+    if (opts.replace) parsed.replace = true;
+    this.out.activities.push(parsed);
     if (current) this.s.current = { id: activity.id, kind: desc.kind, at: this.at, callId: opts.callId };
   }
 
@@ -581,6 +722,7 @@ class RolloutLineParser {
         return this.item(rec(p.item));
       case 'task_started':
       case 'turn_started':
+        this.closeAsks();
         this.s.turnOpen = true;
         this.out.signals.push({ type: 'turnStart' });
         return;
@@ -590,14 +732,13 @@ class RolloutLineParser {
         const ms = num(p.duration_ms);
         const err = rec(p.error);
         const turn = str(p.turn_id) ?? this.autoKey();
-        if (err) this.push(SPECIAL.error(undefined, firstLine(str(err.message) ?? '')), { key: `${turn}:err`, current: false });
         const detail = !err && str(p.last_agent_message) ? SPECIAL.respond(str(p.last_agent_message)).detail : undefined;
-        this.push({ ...SPECIAL.turnDone(ms), ...(detail ? { detail } : {}) }, { key: `${turn}:done`, durationMs: ms });
+        this.push(err ? SPECIAL.turnFailed(ms, str(err.message)) : { ...SPECIAL.turnDone(ms), ...(detail ? { detail } : {}) }, { key: `${turn}:done`, durationMs: ms });
         return;
       }
       case 'turn_aborted':
         this.endTurn(true);
-        if (p.reason === 'interrupted' || p.reason === undefined) this.push(SPECIAL.interrupted(), { key: `${str(p.turn_id) ?? this.autoKey()}:int` });
+        if (p.reason === 'interrupted' || p.reason === undefined) this.push(SPECIAL.interrupted(!this.s.meta?.parentThreadId), { key: `${str(p.turn_id) ?? this.autoKey()}:int` });
         return;
       case 'token_count':
         return this.tokens(p);
@@ -621,7 +762,7 @@ class RolloutLineParser {
         return this.think();
       case 'exec_command_end':
         if (this.paginated()) return;
-        return this.command({ id: str(p.call_id), command: p.command, exitCode: num(p.exit_code), output: str(p.aggregated_output) ?? str(p.formatted_output) ?? str(p.stdout) ?? '', status: str(p.status) });
+        return this.command({ id: str(p.call_id), command: p.command, parsed: p.parsed_cmd, exitCode: num(p.exit_code), output: str(p.aggregated_output) ?? str(p.formatted_output) ?? str(p.stdout) ?? '', status: str(p.status) });
       case 'patch_apply_end':
         if (this.paginated()) return;
         return this.fileChange(str(p.call_id), p.changes, p.success === false ? 'failed' : str(p.status));
@@ -642,7 +783,36 @@ class RolloutLineParser {
   private endTurn(aborted: boolean): void {
     this.s.turnOpen = false;
     this.s.pending.clear();
+    this.closeAsks();
     this.out.signals.push({ type: 'turnEnd', aborted });
+  }
+
+  /** request_user_input chamado e ainda sem output: a pergunta fica aberta e o agente espera você. */
+  private ask(callId: string, questions: unknown): void {
+    const summary = askSummary(questions);
+    this.s.asking.set(callId, summary);
+    if (this.s.asking.size > MAX_PENDING) this.s.asking.delete(this.s.asking.keys().next().value as string);
+    this.out.signals.push({ type: 'asking', questions: summary });
+  }
+
+  /** O output de um request_user_input aberto: respondida. false = não era uma pergunta aberta. */
+  private answer(callId: string): boolean {
+    const summary = this.s.asking.get(callId);
+    if (summary === undefined) return false;
+    this.s.asking.delete(callId);
+    this.out.signals.push({ type: 'answered' });
+    this.push(SPECIAL.answered(summary || undefined), { key: `${callId}:ans` });
+    return true;
+  }
+
+  /**
+   * Fim do turno (ou um turno novo) com pergunta aberta: ninguém mais espera a resposta. O 'answered' sai ANTES do
+   * turnEnd/turnStart, para quem aplica os sinais em ordem terminar no status do turno.
+   */
+  private closeAsks(): void {
+    if (!this.s.asking.size) return;
+    this.s.asking.clear();
+    this.out.signals.push({ type: 'answered' });
   }
 
   private progress(): void {
@@ -689,7 +859,7 @@ class RolloutLineParser {
     const text = promptText(raw) || (images ? tr('[imagem]') : '');
     if (!text) return;
     if (this.s.title === undefined) {
-      this.s.title = truncate(maskSecrets(text.slice(0, 1_000)), TITLE_MAX);
+      this.s.title = maskedCut(text, TITLE_MAX);
       this.changed();
     }
     this.push(describeCodexPrompt(text), { key });
@@ -721,7 +891,7 @@ class RolloutLineParser {
         this.sawPaginated();
         this.s.stats.toolCalls++;
         this.changed();
-        return this.command({ id, command: item.command, exitCode: num(item.exit_code), output: str(item.aggregated_output) ?? '', status: str(item.status) });
+        return this.command({ id, command: item.command, parsed: item.parsed_cmd, exitCode: num(item.exit_code), output: str(item.aggregated_output) ?? '', status: str(item.status) });
       case 'FileChange':
         this.sawPaginated();
         this.s.stats.toolCalls++;
@@ -754,15 +924,17 @@ class RolloutLineParser {
         this.sawPaginated();
         const tool = str(item.tool) ?? 'spawn_agent';
         if (tool === 'spawn_agent') {
-          this.s.stats.subagents++;
-          this.changed();
+          const prompt = plainText(item.prompt);
+          this.spawned(id, Array.isArray(item.receiver_thread_ids) ? item.receiver_thread_ids[0] : undefined, prompt ? maskedCut(prompt, TITLE_MAX) : '');
         }
         this.done(id);
-        const { desc, tool: name } = describeCodexTool(tool, { prompt: item.prompt });
+        const { desc, tool: name } = describeCodexTool(tool, { prompt: item.prompt, task_name: item.task_name }, undefined, this.from());
         this.push(desc, { key: id, tool: name, callId: id });
         this.progress();
         return;
       }
+      case 'SubAgentActivity':
+        return this.subAgentActivity(id, item);
       case 'Plan':
         this.sawPaginated();
         this.push(describeTool('ExitPlanMode', {}), { key: id, tool: 'Plan' });
@@ -770,7 +942,7 @@ class RolloutLineParser {
       case 'DynamicToolCall': {
         this.sawPaginated();
         this.done(id);
-        const { desc, tool } = describeCodexTool(str(item.tool) ?? 'ferramenta', rec(item.arguments) ?? {}, str(item.namespace));
+        const { desc, tool } = describeCodexTool(str(item.tool) ?? 'ferramenta', rec(item.arguments) ?? {}, str(item.namespace), this.from());
         this.push(desc, { key: id, tool, callId: id });
         return;
       }
@@ -779,17 +951,65 @@ class RolloutLineParser {
     }
   }
 
+  /** Quem chama, para o describeCodexTool (o destino do send_message). */
+  private from(): { agentPath?: string } {
+    return { agentPath: codexAgentPath(this.s.meta) };
+  }
+
+  /** spawn_agent chamado: guarda o título do filho até o SubAgentActivity started (o mesmo call_id). */
+  private rememberSpawn(callId: string, title: string): void {
+    if (this.s.spawns.has(callId)) return;
+    this.s.spawns.set(callId, { title, counted: false });
+    if (this.s.spawns.size > MAX_PENDING) this.s.spawns.delete(this.s.spawns.keys().next().value as string);
+  }
+
+  /**
+   * Um filho nasceu (SubAgentActivity started ou CollabAgentToolCall spawn_agent): conta uma vez por id e emite o
+   * sinal spawn com o título guardado (senão `fallback`). Devolve o título ('' = sem título), ou undefined se já contou.
+   */
+  private spawned(id: string | undefined, child: unknown, fallback: string): string | undefined {
+    const known = id !== undefined ? this.s.spawns.get(id) : undefined;
+    if (known?.counted) return undefined;
+    const title = known?.title || fallback;
+    if (id !== undefined) {
+      this.s.spawns.set(id, { title, counted: true });
+      if (this.s.spawns.size > MAX_PENDING) this.s.spawns.delete(this.s.spawns.keys().next().value as string);
+    }
+    this.s.stats.subagents++;
+    this.changed();
+    if (title) this.out.signals.push(isThreadId(child) ? { type: 'spawn', childThreadId: child, title } : { type: 'spawn', title });
+    return title;
+  }
+
+  /** Multiagente v2: só o `started` conta o filho; sem o spawn_agent visto, vira a atividade de delegar. */
+  private subAgentActivity(id: string | undefined, item: Rec): void {
+    if (item.kind !== 'started') return;
+    const seen = id !== undefined && this.s.spawns.has(id);
+    const task = agentTask(str(item.agent_path));
+    const title = this.spawned(id, item.agent_thread_id, task ? maskedCut(task, TITLE_MAX) : '');
+    if (title === undefined) return;
+    this.done(id);
+    if (seen) return;
+    const { desc, tool } = describeCodexTool('spawn_agent', { message: title || undefined });
+    this.push(desc, { key: id, tool, callId: id });
+  }
+
   /** Chamada concluída: sai da lista das em andamento e tira a espera por aprovação. */
   private done(callId: string | undefined): void {
     if (callId) this.s.pending.delete(callId);
     this.progress();
   }
 
-  private command(c: { id?: string; command: unknown; exitCode?: number; output: string; status?: string }): void {
+  private command(c: { id?: string; command: unknown; parsed?: unknown; exitCode?: number; output: string; status?: string }): void {
+    if (this.s.turnOpen === false && c.exitCode === -1) {
+      if (c.id) this.s.pending.delete(c.id);
+      return;
+    }
     const command = commandText(c.command);
     this.done(c.id);
     const key = c.id ?? this.autoKey();
-    this.push(describeTool('Bash', { command }), { key, tool: 'Bash', callId: c.id });
+    const parsed = parsedCmdActivity(c.parsed);
+    this.push(parsed ?? describeTool('Bash', { command }), { key, tool: 'Bash', callId: c.id, replace: parsed !== undefined });
     if (c.status === 'declined') {
       this.push(SPECIAL.rejected('Bash'), { key: `${key}:r` });
       return;
@@ -873,8 +1093,10 @@ class RolloutLineParser {
           }
         }
         // Atividade em andamento: o item concluído (paginated) chega depois com o mesmo id e não duplica.
-        const { desc, tool } = describeCodexTool(name, input, str(p.namespace));
+        const { desc, tool } = describeCodexTool(name, input, str(p.namespace), this.from());
         this.push(desc, { key: callId, tool, callId });
+        if (name === 'request_user_input') this.ask(callId ?? this.autoKey(), input.questions);
+        if (name === 'spawn_agent' && callId) this.rememberSpawn(callId, spawnTitle(input));
         return;
       }
       case 'local_shell_call': {
@@ -892,6 +1114,8 @@ class RolloutLineParser {
         const callId = str(p.call_id);
         const name = callId ? this.s.pending.get(callId) : undefined;
         if (callId) this.s.pending.delete(callId);
+        // A resposta do request_user_input (nos dois formatos; o item concluído não existe para ele).
+        if (callId && this.answer(callId)) return;
         if (this.paginated()) return;
         // Legacy: o resultado de um comando (o item concluído não existe nesse formato).
         if (!name || !/^(shell|shell_command|local_shell|exec_command|container\.exec)$/.test(name)) return;
@@ -906,6 +1130,17 @@ class RolloutLineParser {
         if (this.paginated()) return;
         this.push(describeTool('WebSearch', { query: rec(p.action)?.query }), { tool: 'WebSearch' });
         return;
+      case 'agent_message': {
+        // Multiagente v2: a 1ª mensagem para um subagente (recipient /root/<tarefa>) é a tarefa que o pai mandou.
+        const recipient = str(p.recipient);
+        const text = firstText(p.content);
+        if (this.s.title !== undefined || !text || !recipient || !/^\/root\/./.test(recipient)) return;
+        const task = messageTask(text);
+        if (!task) return;
+        this.s.title = maskedCut(task, TITLE_MAX);
+        this.changed();
+        return;
+      }
       default:
         return;
     }
@@ -923,6 +1158,10 @@ export function parseRolloutLine(state: CodexState, raw: string, ctx: CodexParse
   const r = rec(j);
   if (!r) return { activities: [], signals: [], changed: false, at: ctx.now };
   const at = toMs(r.timestamp);
+  const ordinal = num(r.ordinal);
+  if (state.meta && (r.type === 'session_meta' || (state.meta.historyStartOrdinal !== undefined && ordinal !== undefined && ordinal < state.meta.historyStartOrdinal))) {
+    return { activities: [], signals: [], changed: false, at: at ?? ctx.now };
+  }
   if (at !== undefined) {
     if (state.firstAt === undefined || at < state.firstAt) state.firstAt = at;
     if (state.lastAt === undefined || at > state.lastAt) state.lastAt = at;

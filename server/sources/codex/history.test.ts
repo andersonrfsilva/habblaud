@@ -1,11 +1,11 @@
 // Histórico do terminal do Codex: listagem dos rollouts recentes e a sessão resolvida com segurança.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setQuiet } from '../../log';
 import { codexHome, R, SOURCES, threadId } from '../../test/codex-fixtures';
-import { symlinkOrSkip, tempDir } from '../../test/fixtures';
-import { CodexHistory } from './history';
+import { symlinkOrSkip, tempDir, writeLines } from '../../test/fixtures';
+import { CodexHistory, ThreadNameIndex } from './history';
 
 setQuiet(true);
 
@@ -79,6 +79,16 @@ describe('histórico do Codex', () => {
     expect(history.resolve('.codex', SUB)).toMatchObject({ status: 404 });
   });
 
+  it.each([false, true])('resolve rollouts duplicados pela última linha, com mtime no empate=%s', (tie) => {
+    const { home, history, now } = setup();
+    const at = now - 60_000;
+    const original = home.rollout(A, [R.meta(A, { at }), R.user(A, 't', 'u', 'original', at)], { mtime: now - 10_000 });
+    const reverted = join(dirname(original), `rollout-2026-10-09T10-00-00-${A}_${B}.jsonl`);
+    writeLines(reverted, [R.meta(A, { at }), R.user(A, 't', 'u', 'revertido', tie ? at : at - 1_000)]);
+    home.touch(reverted, now);
+    expect(history.resolve('.codex', A)).toMatchObject({ path: tie ? reverted : original });
+  });
+
   it('cache: o rollout só é relido quando muda', async () => {
     const { home, history, now } = setup();
     const path = home.rollout(A, [R.meta(A, { at: now - 1_000 }), R.user(A, 't', 'u', 'primeiro', now - 900)]);
@@ -86,4 +96,26 @@ describe('histórico do Codex', () => {
     home.append(path, [R.agent(A, 't', 'a', 'resposta', now - 100)]);
     expect((await history.list())[0].lastAt).toBe(now - 100);
   });
+
+  it('filtra subagentes antes do limite e usa o último nome do índice', async () => {
+    const { home, history, now } = setup();
+    home.rollout(A, [R.meta(A, { at: now - 5_000 }), R.user(A, 't', 'u', 'primeiro', now - 4_000)]);
+    home.rollout(SUB, [R.meta(SUB, { at: now - 1_000, source: SOURCES.sub(A) })]);
+    writeFileSync(join(home.dir, 'session_index.jsonl'), [JSON.stringify({ id: A, thread_name: 'anterior' }), JSON.stringify({ id: A, thread_name: 'novo' })].join('\n'));
+    expect(await history.list({ limit: 1, maxAgeMs: 86_400_000 })).toMatchObject([{ sessionId: A, title: 'novo' }]);
+  });
+});
+
+it('título ao vivo pelo índice: relido quando muda, no máximo a cada 2 s', () => {
+  const tmp = tempDir();
+  cleanups.push(tmp.cleanup);
+  let now = 0;
+  const names = new ThreadNameIndex(() => now);
+  const file = join(tmp.dir, 'session_index.jsonl');
+  writeFileSync(file, `${JSON.stringify({ id: A, thread_name: 'Primeiro' })}\n`);
+  expect(names.nameOf(tmp.dir, A)).toBe('Primeiro');
+  appendFileSync(file, `${JSON.stringify({ id: A, thread_name: 'Renomeado' })}\n`);
+  expect(names.nameOf(tmp.dir, A)).toBe('Primeiro');
+  now = 2_000;
+  expect(names.nameOf(tmp.dir, A)).toBe('Renomeado');
 });

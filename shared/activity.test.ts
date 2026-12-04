@@ -4,8 +4,10 @@ import {
   describePrompt,
   describeShellJob,
   describeTool,
+  codexApprovalReason,
   describeWaitingFor,
   looksPortuguese,
+  maskedCut,
   maskSecrets,
   shellWords,
   SPECIAL,
@@ -102,6 +104,22 @@ describe('segredos mascarados', () => {
     expect(maskSecrets('AKIAABCDEFGHIJKLMNOP eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4f')).toBe('AKIA*** eyJ***');
     // Prompt do usuário com um token colado.
     expect(describePrompt('usa a chave sk-proj-0123456789abcdef pra testar').detail).toBe('usa a chave sk-*** pra testar');
+  });
+
+  it('mascara o token antes de montar rótulos curtos', () => {
+    const pattern = `prefixo longo ${' '}npm_${'a'.repeat(36)}`;
+    expect(describeTool('Grep', { pattern }).text).toContain('npm_***');
+    expect(describeCommand(`rg '${pattern}'`).text).not.toContain('npm_a');
+    expect(describePrompt(pattern).text).toContain('npm_***');
+  });
+
+  it('mascara o sufixo sensível de um nome longo', () => {
+    const name = `${'segment.'.repeat(80)}DB_PASSWORD`;
+    expect(maskSecrets(`${name}=example-secret`)).toBe(`${name}=***`);
+  });
+
+  it('texto enorme sem espaços não vira prévia vazia', () => {
+    expect(maskedCut('x'.repeat(20_000), 80)).toBe(`${'x'.repeat(79)}…`);
   });
 
   it('webhooks e tokens npm_/hf_ (o segredo some, o host fica)', () => {
@@ -242,5 +260,14 @@ describe('AskUserQuestion no escritório', () => {
 
   it('sem perguntas válidas, não cria o campo', () => {
     expect(describeTool('AskUserQuestion', {}).questions).toBeUndefined();
+  });
+});
+
+describe('codexApprovalReason', () => {
+  it('diz o que o pedido do Codex quer aprovar', () => {
+    expect(codexApprovalReason('exec_command')).toBe('aprovar um comando');
+    expect(codexApprovalReason('Bash', true)).toBe('aprovar uma permissão');
+    expect(codexApprovalReason('apply_patch')).toBe('aprovar uma edição');
+    expect(codexApprovalReason('mcp__github__create_issue')).toBe('aprovar uma permissão');
   });
 });

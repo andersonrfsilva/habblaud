@@ -1,9 +1,11 @@
 // Arquivos de uma pasta do Codex (CODEX_HOME) que a fonte lê: os rollouts (sessions/AAAA/MM/DD/ e
 // archived_sessions/) e os locks dos threads carregados (thread-writer-locks/<thread>.lock). Só leitura: nada é
-// criado e os locks são só conferidos pela EXISTÊNCIA (abrir com flock seguraria o lock e quebraria o Codex).
+// criado e os locks são só SONDADOS (locks.ts: nunca adquiridos; segurar a trava quebraria o Codex).
 // auth.json, config.toml, history.jsonl, shell_snapshots/, logs e os SQLite nunca são abertos.
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import type { LockProber, LockState } from './locks';
+import { lineTimestamp, scanBackward } from './reader';
 import { createCodexState, metaFromLine, parseRolloutLine, type RolloutMeta } from './rollout';
 
 /** rollout-<AAAA-MM-DDThh-mm-ss>-<thread>[_<rollout>].jsonl[.zst] (o `_<rollout>` é de thread revertido). */
@@ -49,13 +51,15 @@ export interface LockInfo {
   threadId: string;
   /** Criação do lock (o Codex nunca escreve nele: o mtime é o momento em que foi criado). */
   createdAt: number;
+  /** O que a sondagem disse: held = sessão viva; free = órfã (vale como lock sumido); unknown = só a existência. */
+  state: LockState;
 }
 
 /**
- * Locks dos threads carregados agora; null = a pasta não existe (versão do Codex sem locks, ou não montada no
- * Docker). O `.coordination.lock` e qualquer outro arquivo ficam de fora.
+ * Locks dos threads carregados agora, cada um com o estado da sondagem; null = a pasta não existe (versão do Codex
+ * sem locks, ou não montada no Docker). O `.coordination.lock` e qualquer outro arquivo ficam de fora.
  */
-export function readLocks(home: string): Map<string, LockInfo> | null {
+export function readLocks(home: string, prober: LockProber): Map<string, LockInfo> | null {
   const dir = join(home, LOCKS_DIR);
   let names: string[];
   try {
@@ -64,13 +68,15 @@ export function readLocks(home: string): Map<string, LockInfo> | null {
     return null;
   }
   const out = new Map<string, LockInfo>();
+  const probe = prober.snapshot?.() ?? ((path: string) => prober.probe(path));
   for (const name of names) {
     const m = LOCK_FILE.exec(name);
     if (!m) continue;
+    const path = join(dir, name);
     try {
-      const st = statSync(join(dir, name));
+      const st = statSync(path);
       const born = st.birthtimeMs > 0 ? Math.min(st.birthtimeMs, st.mtimeMs) : st.mtimeMs;
-      out.set(m[1].toLowerCase(), { threadId: m[1].toLowerCase(), createdAt: born });
+      out.set(m[1].toLowerCase(), { threadId: m[1].toLowerCase(), createdAt: born, state: probe(path) });
     } catch {
       // sumiu entre a listagem e o stat
     }
@@ -83,10 +89,27 @@ interface Found {
   mtimeMs: number;
 }
 
+/** Procura o horário da última linha completa nos últimos 64 KiB. */
+function rolloutLastAt(path: string): number | undefined {
+  try {
+    const scan = scanBackward(path, { size: statSync(path).size, isBoundary: (line) => lineTimestamp(line) !== undefined, maxBytes: 64 * 1024 });
+    return scan.hitBoundary ? lineTimestamp(scan.lines[0]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Na mesma thread, ganha o rollout com a última linha mais recente; o mtime desempata. */
+export function compareRollouts(a: Found, b: Found): number {
+  const left = rolloutLastAt(a.path);
+  const right = rolloutLastAt(b.path);
+  return left !== undefined && right !== undefined && left !== right ? left - right : a.mtimeMs - b.mtimeMs;
+}
+
 /**
  * Onde está o rollout de cada thread (pelo id no nome do arquivo), com cache. Um thread retomado continua no arquivo
  * antigo (a pasta é a da criação), então a procura varre as pastas por data; um thread revertido tem mais de um
- * arquivo e vale o modificado por último. As pastas dos dias mais recentes são revistas a cada 2 s e a
+ * arquivo e vale o de última linha mais recente. As pastas dos dias mais recentes são revistas a cada 2 s e a
  * varredura completa, no máximo a cada 30 s.
  */
 export class RolloutIndex {
@@ -129,7 +152,7 @@ export class RolloutIndex {
     }
   }
 
-  /** Varredura completa (sem stat, a não ser para desempatar um thread com mais de um arquivo). */
+  /** Varredura completa (o fim dos arquivos só é lido para escolher entre os rollouts de um thread revertido). */
   scanAll(): void {
     this.lastFullScan = this.lastRecentScan = this.now();
     this.scan(rolloutDirs(this.home));
@@ -153,16 +176,22 @@ export class RolloutIndex {
         } catch {
           continue;
         }
-        if (prev) {
-          try {
-            prev.mtimeMs = statSync(prev.path).mtimeMs;
-          } catch {
-            prev.mtimeMs = -Infinity;
-          }
-        }
-        if (!prev || mtimeMs >= prev.mtimeMs) this.paths.set(r.threadId, { path, mtimeMs });
+        this.consider(r.threadId, { path, mtimeMs });
       }
     }
+  }
+
+  private consider(threadId: string, found: Found): void {
+    const prev = this.paths.get(threadId);
+    if (prev && prev.path !== found.path) {
+      try {
+        prev.mtimeMs = statSync(prev.path).mtimeMs;
+        if (compareRollouts(found, prev) < 0) return;
+      } catch {
+        // O rollout anterior sumiu; o disponível assume.
+      }
+    }
+    this.paths.set(threadId, found);
   }
 
   /**
@@ -183,8 +212,7 @@ export class RolloutIndex {
         } catch {
           continue;
         }
-        const prev = this.paths.get(r.threadId);
-        if (!prev || mtimeMs >= prev.mtimeMs) this.paths.set(r.threadId, { path, mtimeMs });
+        this.consider(r.threadId, { path, mtimeMs });
         if (now - mtimeMs > maxAgeMs) continue;
         const cur = out.get(r.threadId);
         if (!cur || mtimeMs > cur.mtimeMs) out.set(r.threadId, { threadId: r.threadId, path, mtimeMs });

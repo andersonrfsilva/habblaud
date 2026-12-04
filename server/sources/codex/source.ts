@@ -3,32 +3,45 @@
 // (CodexLive, via POST /api/codex/events) chegam por applyHookEvent e adiantam o que os arquivos ainda não contam.
 //
 // Presença (o Codex não grava um registro de sessões como o do Claude Code):
-// - um thread carregado tem o arquivo `thread-writer-locks/<thread>.lock`, conferido só pela EXISTÊNCIA (polling;
-//   nunca flock). O lock precisa ter alguns segundos de vida (LOCK_SETTLE_MS, pela idade do arquivo): operações de
-//   manutenção (arquivar, renomear, migrar, compactar) criam locks rápidos que não são sessões;
+// - um thread carregado tem o arquivo `thread-writer-locks/<thread>.lock`, travado pelo processo do Codex. A trava é
+//   SONDADA a cada ciclo (locks.ts; nunca adquirida): 'held' (Windows: EBUSY; Linux: /proc/locks) = sessão viva, por
+//   mais velhos que sejam o lock e o rollout; 'free' = órfã de um crash, vale como lock sumido; 'unknown' (macOS,
+//   Docker: só a existência) = vale a regra de 12 h abaixo. O lock precisa ter alguns segundos de vida
+//   (LOCK_SETTLE_MS, pela idade do arquivo): operações de manutenção (arquivar, renomear, migrar, compactar) criam
+//   locks rápidos que não são sessões;
 // - o rollout do thread (achado pelo id no nome do arquivo) dá o projeto (cwd do session_meta), o título e o que o
 //   agente faz. Lock sem rollout = sessão aberta e ainda vazia: o Codex só cria o arquivo (e o hook SessionStart só
 //   dispara) no primeiro prompt, e o lock não diz a pasta. Sem o projeto não há sala: o principal só entra quando o
 //   rollout ou um hook disser o cwd (uma CLI recém-aberta aparece com a primeira mensagem);
-// - sem lock = fechada (com a mesma folga de 1,5 s do Claude Code). Lock velho de crash (o Codex só o limpa na
-//   próxima vez que abre): lock criado há mais de STALE_LOCK_MS, rollout parado há mais de STALE_LOCK_MS (ou sem
-//   rollout) e nenhum evento de hook = fechada. Uma escrita nova no rollout (ou um hook) reabre. Limite conhecido:
-//   uma sessão aberta e esquecida por mais de 12 h sem nada novo também sai (volta ao primeiro sinal de vida);
-// - versão sem `thread-writer-locks/` (ou Docker sem a pasta montada): rollout modificado nos últimos 30 min;
+// - sem lock (ou órfã) = fechada, depois da graça de MAIN_GONE_GRACE_MS (principal) ou de 1,5 s (subagente; o que ainda
+//   não concluiu espera SUB_FOLLOWUP_GRACE_MS, porque volta com o mesmo id num followup_task). Só no modo 'unknown':
+//   lock criado há mais de STALE_LOCK_MS, rollout parado há mais de STALE_LOCK_MS pela ÚLTIMA LINHA
+//   (ou sem rollout) e nenhum evento de hook = órfã de um crash, mesmo com o turno aberto. Uma escrita nova no rollout
+//   (ou um hook) reabre;
+// - versão sem `thread-writer-locks/` (ou Docker sem a pasta montada): o mtime só escolhe os rollouts a abrir; fica o
+//   que tem escrita nos últimos 30 min (crescimento do arquivo ou horário da última linha);
 // - um evento de hook segura o agente presente por HOOK_PRESENCE_MS mesmo sem lock visível; SessionEnd fecha (se o
 //   lock também sumiu, ou depois de SESSION_END_GRACE_MS).
+// O mtime nunca decide presença, progresso nem status (no Windows ele fica parado durante as escritas): a "última
+// escrita" é o crescimento do arquivo visto pelo tail ou o `timestamp` da última linha.
 // Subagentes (spawn_agent) são threads próprios, com lock e rollout: o session_meta aponta o pai. Entram como
 // subagentes do pai enquanto trabalham e entregam ao concluir o turno (ou ao sumir); threads internos (guardian,
 // revisão, compactação, memória) ficam de fora.
 //
 // Status: aplicado por bordas (início/fim de turno no rollout, eventos de hook), a informação mais nova vence; um
-// rollout relido nunca sobrescreve o 'waiting' de um PermissionRequest mais novo. Boot curto e síncrono (só a janela
-// final de rollouts grandes; o começo é lido depois, em segundo plano), com endBoot num `finally`.
-import { createReadStream, readdirSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs';
+// rollout relido nunca sobrescreve o 'waiting' de um PermissionRequest mais novo. Com a trava segura o turno aberto
+// continua 'working' sem prazo; sem sondagem, 'working' sem nenhuma escrita por WORKING_QUIET_MS vira 'idle'. Ao abrir
+// um rollout: o começo (session_meta, título) e, do fim para trás, pelo menos `tailBytes` e até a fronteira de turno
+// (reader.ts: o turno aberto pode estar a vários MB do fim); o tail continua de onde a varredura parou e o começo
+// anterior a ela é lido depois, em segundo plano (números e linha do tempo longa). Boot síncrono, com endBoot num
+// `finally`.
+import { createReadStream, existsSync, readdirSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
+import { codexApprovalReason } from '../../../shared/activity';
 import type { AccountUsage, Activity, AgentStatus, SourceInfo } from '../../../shared/types';
 import type { DetectedAccount } from '../../accounts/detect';
 import type { AccountEntry, AccountsService } from '../../accounts/service';
+import { detectDocker } from '../../config';
 import { errMsg, log } from '../../log';
 import type { Office, TranscriptSummary } from '../../model/office';
 import type { AgentSource } from '../source';
@@ -37,7 +50,10 @@ import type { TerminalParser } from '../terminal';
 import { codexPlanLabel, detectCodexAccounts } from './accounts';
 import { readLocks, readRolloutHead, rolloutDirs, RolloutIndex, parseRolloutName, LOCKS_DIR, type LockInfo } from './files';
 import type { CodexLive } from './live';
+import { createLockProber, type LockProber } from './locks';
+import { isTurnBoundary, lineTimestamp, scanBackward } from './reader';
 import {
+  codexAgentPath,
   createCodexState,
   describeCodexTool,
   isThreadId,
@@ -47,21 +63,37 @@ import {
   type RolloutMeta,
 } from './rollout';
 import { createCodexTerminalParser } from './terminal';
+import { ThreadNameIndex } from './history';
+import { networkTarget } from '../../permissions/codex';
 import { tr } from '../../../shared/i18n';
 
 /** Idade mínima do lock para valer como sessão aberta (os locks de manutenção duram menos). */
 export const LOCK_SETTLE_MS = 3_000;
-/** Lock presente com rollout parado há mais que isto e nenhum evento de hook: lock velho de um crash. */
+/**
+ * Só no modo sem sondagem ('unknown'): lock criado há mais que isto, rollout parado há mais que isto (pela última
+ * linha) e nenhum evento de hook = lock velho de um crash.
+ */
 export const STALE_LOCK_MS = 12 * 3600_000;
-/** Sem `thread-writer-locks/`: presença = rollout modificado nos últimos 30 min. */
+/** Sem `thread-writer-locks/`: presença = escrita no rollout nos últimos 30 min (o mtime só escolhe o que abrir). */
 export const FALLBACK_RECENT_MS = 30 * 60_000;
 /** Um evento de hook segura o agente presente por este tempo (sem lock visível). */
 export const HOOK_PRESENCE_MS = 60_000;
 /** SessionEnd com o lock ainda presente: fecha mesmo assim depois disto. */
 export const SESSION_END_GRACE_MS = 5_000;
-/** Tempo que o thread precisa ficar ausente para ser dado como encerrado. */
+/** Principal ausente (lock sumido ou órfão, presença do hook vencida) por este tempo: encerrado. */
+export const MAIN_GONE_GRACE_MS = 5_000;
+/** Subagente ausente por este tempo: entrega e sai. */
 const CLOSE_AFTER_MISSING_MS = 1_500;
-/** 'working' sem nenhuma escrita no rollout nem evento de hook por este tempo: o turno morreu (crash). */
+/**
+ * Subagente que ainda não concluiu e cuja trava sumiu: espera isto antes de sair, porque ele volta com o mesmo id (o
+ * pai manda um followup_task e o Codex o carrega de novo). O concluído sai com CLOSE_AFTER_MISSING_MS.
+ */
+export const SUB_FOLLOWUP_GRACE_MS = 120_000;
+const QUESTION_WAIT = 'responder uma pergunta';
+/**
+ * 'working' sem nenhuma escrita no rollout nem evento de hook por este tempo: o turno morreu (crash). Só sem a trava
+ * segura: com ela, um comando longo pode passar horas sem escrever.
+ */
 export const WORKING_QUIET_MS = 30 * 60_000;
 /** Sem eventos de turno (legacy antigo): escreveu há pouco = trabalhando. */
 const LEGACY_WORKING_MS = 90_000;
@@ -71,6 +103,9 @@ const PREFIX_HISTORY = 120;
 const BACKLOG_MAX = 400;
 /** Conta sem sessão aberta ao subir: quantos rollouts recentes tentar até achar um com o uso do plano. */
 const SEED_USAGE_FILES = 8;
+const USAGE_RESCAN_MS = 60_000;
+/** Títulos de filhos (sinal spawn) guardados até o filho aparecer. */
+const SPAWN_TITLES_MAX = 256;
 const MAIN_ROLE = tr('Agente principal (Codex)');
 const SUB_ROLE = tr('Subagente (Codex)');
 
@@ -98,10 +133,17 @@ export interface CodexSourceOptions {
   home?: string;
   now?: () => number;
   pollMs?: number;
-  /** Quanto do fim de cada rollout é lido ao abrir a sessão (padrão 1 MB). */
+  /**
+   * Mínimo lido do fim de cada rollout ao abrir a sessão (padrão 1 MB, as atividades recentes); a leitura continua para
+   * trás até a fronteira de turno (no máximo SCAN_MAX_BYTES).
+   */
   tailBytes?: number;
+  /** Teto da leitura síncrona (padrão: SCAN_MAX_BYTES). */
+  scanMaxBytes?: number;
   /** Desliga o fs.watch (testes). */
   watch?: boolean;
+  /** Sondagem das travas (testes); padrão `createLockProber({ platform: process.platform, inDocker: detectDocker(env) })`. */
+  lockProber?: LockProber;
 }
 
 interface CodexAccount {
@@ -111,11 +153,12 @@ interface CodexAccount {
   /** Pasta para exibir (no Docker, a do host). */
   configDir: string;
   index: RolloutIndex;
-  /** Locks vistos no último ciclo (null = sem a pasta de locks). */
+  /** Locks vistos no último ciclo, com o estado da sondagem (null = sem a pasta de locks). */
   locks: Map<string, LockInfo> | null;
-  /** Modo sem locks: rollouts modificados há pouco (thread → mtime), revistos a cada 10 s. */
-  recent: Map<string, number>;
+  /** Modo sem locks: candidatos a abrir (rollouts com mtime recente), revistos a cada 10 s. */
+  recent: Set<string>;
   recentAt: number;
+  usageScanAt: number;
   usage?: AccountUsage;
   plan?: string;
   error?: string;
@@ -142,9 +185,15 @@ interface ThreadTracker {
   /** Quando o status foi decidido (linha do rollout ou evento de hook): informação mais velha não o muda. */
   statusAt: number;
   waitingFor?: string;
+  reviveAt?: number;
   lastHookAt?: number;
-  /** mtime do rollout na última leitura. */
+  /**
+   * Última escrita no rollout: o `timestamp` da última linha lida ao abrir, depois o momento em que o tail viu o
+   * arquivo crescer. Nunca o mtime.
+   */
   lastWriteAt?: number;
+  /** Tamanho do rollout já visto (o que passar disto é escrita nova). */
+  sizeSeen?: number;
   endedAt?: number;
   missingSince?: number;
   /** Subagente que já entregou (turno concluído). */
@@ -174,6 +223,10 @@ export class CodexSource implements AgentSource, CodexLive {
   private entries: readonly AccountEntry[] = [];
   private detected: DetectedAccount[] = [];
   private threads = new Map<string, ThreadTracker>();
+  /** Título de cada filho pelo spawn_agent do pai ("<conta>:<thread do filho>" → título), até o filho aparecer. */
+  private spawnTitles = new Map<string, string>();
+  /** Nome das threads (session_index.jsonl): o título do principal, como no histórico. */
+  private readonly threadNames = new ThreadNameIndex(() => this.now());
   private dirWatchers = new Map<string, FSWatcher>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private kick: ReturnType<typeof setTimeout> | null = null;
@@ -182,6 +235,7 @@ export class CodexSource implements AgentSource, CodexLive {
   private readonly now: () => number;
   private readonly tailBytes: number;
   private readonly useWatch: boolean;
+  private readonly prober: LockProber;
   private stopped = false;
 
   constructor(private readonly opts: CodexSourceOptions) {
@@ -189,6 +243,9 @@ export class CodexSource implements AgentSource, CodexLive {
     this.tailBytes = opts.tailBytes ?? 1024 * 1024;
     this.useWatch = opts.watch ?? true;
     const env = opts.env ?? process.env;
+    // Num contêiner o /proc/locks esconde as travas de processos do host, mesmo com HABBLAUD_IN_DOCKER=0.
+    const inContainer = detectDocker(env) || existsSync('/run/.containerenv') || existsSync('/.dockerenv');
+    this.prober = opts.lockProber ?? createLockProber({ platform: process.platform, inDocker: inContainer });
     const claude = opts.accounts.entries();
     this.detected = detectCodexAccounts(opts.dirs, {
       env,
@@ -213,7 +270,7 @@ export class CodexSource implements AgentSource, CodexLive {
         old.configDir = e.detected.configDir;
         return old;
       }
-      return { id: e.id, dir: e.dir, configDir: e.detected.configDir, index: new RolloutIndex(e.dir, this.now), locks: null, recent: new Map(), recentAt: -Infinity };
+      return { id: e.id, dir: e.dir, configDir: e.detected.configDir, index: new RolloutIndex(e.dir, this.now), locks: null, recent: new Set(), recentAt: -Infinity, usageScanAt: -Infinity };
     });
   }
 
@@ -234,7 +291,10 @@ export class CodexSource implements AgentSource, CodexLive {
     try {
       for (const acc of this.accs) acc.index.scanAll();
       this.poll(true);
-      for (const acc of this.accs) if (!acc.usage) this.seedUsage(acc);
+      for (const acc of this.accs) {
+        acc.usageScanAt = this.now();
+        if (!acc.usage) this.seedUsage(acc);
+      }
     } finally {
       this.opts.office.endBoot();
     }
@@ -266,8 +326,10 @@ export class CodexSource implements AgentSource, CodexLive {
     return t?.inOffice ? t.rolloutPath : undefined;
   }
 
+  /** Com o session_meta do cabeçalho: a janela do fim lida pelo terminal pode não ter o dele (fork: o do pai vem depois). */
   terminalParser(agentId: string): TerminalParser | undefined {
-    return this.threads.has(agentId) ? createCodexTerminalParser() : undefined;
+    const t = this.threads.get(agentId);
+    return t ? createCodexTerminalParser({ meta: t.meta ?? t.state.meta }) : undefined;
   }
 
   /** Espera as leituras do começo dos rollouts (testes). */
@@ -297,7 +359,8 @@ export class CodexSource implements AgentSource, CodexLive {
 
   poll(boot = false): void {
     const now = (this.lastPollAt = this.now());
-    const seen = new Set<string>();
+    /** Threads presentes neste ciclo, e por quê. */
+    const seen = new Map<string, 'lock' | 'recent' | 'hook'>();
     for (const acc of this.accs) {
       const present = this.presentThreads(acc, now);
       for (const [threadId, via] of present) {
@@ -312,46 +375,76 @@ export class CodexSource implements AgentSource, CodexLive {
         } catch (err) {
           log.warnOnce(`codex-thread:${key}:${errMsg(err)}`, tr('Codex: thread {0}: {1}', [key, errMsg(err)]));
         }
-        seen.add(key);
+        seen.set(key, via);
       }
     }
     for (const [key, t] of [...this.threads]) {
       if (seen.has(key)) continue;
-      t.missingSince ??= now;
-      if (!boot && now - t.missingSince < CLOSE_AFTER_MISSING_MS) continue;
+      if (t.missingSince === undefined) {
+        t.missingSince = now;
+        try {
+          this.pump(t, boot);
+        } catch (err) {
+          log.warnOnce(`codex-thread:${key}:${errMsg(err)}`, tr('Codex: thread {0}: {1}', [key, errMsg(err)]));
+        }
+      }
+      const grace = t.kind === 'main' ? MAIN_GONE_GRACE_MS : t.kind === 'sub' && !t.subDone && t.status !== 'idle' ? SUB_FOLLOWUP_GRACE_MS : CLOSE_AFTER_MISSING_MS;
+      if (!boot && now - t.missingSince < grace) continue;
       this.leave(t);
       this.unwatch(t);
       this.threads.delete(key);
     }
-    // Subagentes que ficaram para depois (o pai entrou neste ciclo).
-    for (const t of this.threads.values()) if (t.kind === 'sub' && !t.inOffice && seen.has(t.key)) this.reconcile(t, now);
+    // Ler todos os threads antes de ligar os filhos evita depender da ordem dos arquivos.
+    const subs = [...this.threads.values()].filter((t) => t.kind === 'sub' && seen.has(t.key));
+    const depths = new Map(subs.map((t) => [t, this.depthOf(t)]));
+    for (const t of subs.sort((a, b) => depths.get(a)! - depths.get(b)!)) {
+      try {
+        this.reconcile(t, now, seen.get(t.key));
+        if (t.inOffice) this.quietCheck(t, now);
+      } catch (err) {
+        log.warnOnce(`codex-thread:${t.key}:${errMsg(err)}`, tr('Codex: thread {0}: {1}', [t.key, errMsg(err)]));
+      }
+    }
+    if (!boot) {
+      for (const acc of this.accs) {
+        if (now - acc.usageScanAt < USAGE_RESCAN_MS || [...this.threads.values()].some((t) => t.acc === acc && t.kind === 'main' && t.inOffice)) continue;
+        acc.usageScanAt = now;
+        this.seedUsage(acc);
+      }
+    }
   }
 
   /**
-   * Threads presentes de uma conta e por quê: 'lock' (lock com idade suficiente), 'recent' (sem pasta de locks:
-   * rollout modificado há pouco) ou 'hook' (evento de hook recente).
+   * Threads presentes de uma conta e por quê: 'lock' (lock com idade suficiente que a sondagem não deu como órfão),
+   * 'recent' (sem pasta de locks: candidato pelo mtime ou com escrita recente; quem decide é `wanted`) ou 'hook'
+   * (evento de hook recente).
    */
   private presentThreads(acc: CodexAccount, now: number): Map<string, 'lock' | 'recent' | 'hook'> {
     const out = new Map<string, 'lock' | 'recent' | 'hook'>();
-    acc.locks = readLocks(acc.dir);
+    acc.locks = readLocks(acc.dir, this.prober);
     if (acc.locks) {
       this.watchDir(`${acc.dir}${sep}${LOCKS_DIR}`);
       for (const lock of acc.locks.values()) {
+        // Uma trava aparentemente livre ainda conta se há sinal recente de outro kernel.
         const known = this.threads.get(`${acc.id}:${lock.threadId}`);
+        if (lock.state === 'free') {
+          if (!known || ![known.lastHookAt, known.lastWriteAt].some((at) => at !== undefined && now - at < HOOK_PRESENCE_MS)) continue;
+          acc.locks.set(lock.threadId, { ...lock, state: 'unknown' });
+        }
         // Lock novo demais (manutenção?): espera (o polling de ~1 s confere de novo). O que já está no escritório
         // não precisa esperar de novo.
         if (now - lock.createdAt < LOCK_SETTLE_MS && !known?.inOffice) continue;
         out.set(lock.threadId, 'lock');
       }
     } else {
+      // O mtime só escolhe o que abrir (no Windows ele pode ficar parado); depois de lido, vale a última escrita.
       if (now - acc.recentAt >= 10_000) {
         acc.recentAt = now;
-        acc.recent = new Map(acc.index.recentlyModified(FALLBACK_RECENT_MS).map((r) => [r.threadId, r.mtimeMs]));
+        acc.recent = new Set(acc.index.recentlyModified(FALLBACK_RECENT_MS).map((r) => r.threadId));
       }
-      for (const [threadId, mtime] of acc.recent) {
-        const t = this.threads.get(`${acc.id}:${threadId}`);
-        const last = Math.max(mtime, t?.lastWriteAt ?? 0);
-        if (now - last <= FALLBACK_RECENT_MS) out.set(threadId, 'recent');
+      for (const threadId of acc.recent) out.set(threadId, 'recent');
+      for (const t of this.threads.values()) {
+        if (t.acc === acc && t.lastWriteAt !== undefined && now - t.lastWriteAt <= FALLBACK_RECENT_MS) out.set(t.threadId, 'recent');
       }
     }
     for (const t of this.threads.values()) {
@@ -377,11 +470,15 @@ export class CodexSource implements AgentSource, CodexLive {
     };
   }
 
-  /** Um ciclo de um thread presente: acha/lê o rollout e decide se ele está (ou continua) no escritório. */
+  /**
+   * Um ciclo de um thread presente: acha/lê o rollout e decide se ele está (ou continua) no escritório. O subagente é
+   * decidido no fim do ciclo (poll), depois de todos os threads lidos.
+   */
   private syncThread(t: ThreadTracker, via: 'lock' | 'recent' | 'hook', now: number, boot: boolean): void {
     delete t.missingSince;
     if (t.inOffice && !this.opts.office.has(t.key)) t.inOffice = false; // saiu do escritório (graça encerrada)
     this.pump(t, boot);
+    if (t.kind === 'sub') return;
     this.reconcile(t, now, via);
     if (t.inOffice && t.kind === 'main') {
       this.quietCheck(t, now);
@@ -404,18 +501,21 @@ export class CodexSource implements AgentSource, CodexLive {
     const hookRecent = t.lastHookAt !== undefined && now - t.lastHookAt < HOOK_PRESENCE_MS;
     // SessionEnd: fecha, a não ser que algo novo tenha acontecido depois.
     if (t.endedAt !== undefined) {
-      const lock = t.acc.locks?.get(t.threadId);
+      const lock = this.lockOf(t);
       const newer = (t.lastHookAt ?? 0) > t.endedAt || (t.lastWriteAt ?? 0) > t.endedAt + 1_000 || (lock?.createdAt ?? 0) > t.endedAt;
       if (newer) delete t.endedAt;
       else if (!lock || now - t.endedAt >= SESSION_END_GRACE_MS) return false;
     }
     if (!hookRecent && via === 'lock') {
-      const lock = t.acc.locks?.get(t.threadId);
-      // Lock velho de um crash: o lock é antigo e o rollout está parado há muito tempo (ou nem existe). Um thread
-      // antigo retomado agora tem lock novo (o Codex cria o arquivo ao carregar e o apaga ao descarregar).
+      const lock = this.lockOf(t);
+      // Só sem sondagem ('unknown'): lock velho de um crash = o lock é antigo e o rollout está parado há muito tempo
+      // pela última linha (ou nem existe), mesmo com o turno aberto. Um thread antigo retomado agora tem lock novo (o
+      // Codex cria o arquivo ao carregar e o apaga ao descarregar). Com a trava segura ('held'), a sessão está viva.
       const rolloutIdle = !t.rolloutPath || (t.lastWriteAt !== undefined && now - t.lastWriteAt > STALE_LOCK_MS);
-      if (lock && now - lock.createdAt > STALE_LOCK_MS && rolloutIdle) return false;
+      if (lock?.state === 'unknown' && now - lock.createdAt > STALE_LOCK_MS && rolloutIdle) return false;
     }
+    // Sem a pasta de locks: o mtime só trouxe o candidato; fica quem escreveu nos últimos 30 min.
+    if (!hookRecent && via === 'recent' && (t.lastWriteAt === undefined || now - t.lastWriteAt > FALLBACK_RECENT_MS)) return false;
     // Sem o projeto (sessão aberta ainda sem prompt, só com o lock) não há sala para o principal: espera o rollout ou um
     // hook dizer o cwd. Isso também segura um lock de subagente até o rollout dele dizer de quem ele é.
     if (t.kind === 'main' && !this.cwdOf(t)) return false;
@@ -424,14 +524,35 @@ export class CodexSource implements AgentSource, CodexLive {
       if (!parent || !this.opts.office.has(parent) || this.opts.office.isSubDone(parent) || this.opts.office.get(parent)?.status === 'offline') return false;
       // Subagente só aparece trabalhando (ou recém-criado pelo hook); depois de entregar, sai.
       if (!t.inOffice && t.status !== 'working' && t.status !== 'waiting' && !t.hookSpawned) return false;
+      if (t.inOffice) this.opts.office.moveSub(t.key, parent);
     }
     return true;
+  }
+
+  /** Lock do thread que ainda conta: a órfã ('free', ninguém segura a trava) vale como sumida. */
+  private lockOf(t: ThreadTracker): LockInfo | undefined {
+    const lock = t.acc.locks?.get(t.threadId);
+    return lock && lock.state !== 'free' ? lock : undefined;
+  }
+
+  /** A trava do thread está segura por um processo vivo do Codex (a sondagem viu). */
+  private lockHeld(t: ThreadTracker): boolean {
+    return t.acc.locks?.get(t.threadId)?.state === 'held';
   }
 
   private parentKey(t: ThreadTracker): string | undefined {
     if (!t.parentThreadId) return undefined;
     const direct = `${t.acc.id}:${t.parentThreadId}`;
-    return direct;
+    const parent = this.threads.get(direct);
+    if (this.opts.office.has(direct) && !this.opts.office.isSubDone(direct)) return direct;
+    const root = t.meta?.sessionId ?? parent?.meta?.sessionId;
+    return root ? `${t.acc.id}:${root.toLowerCase()}` : direct;
+  }
+
+  private depthOf(t: ThreadTracker): number {
+    let depth = 0;
+    for (let p: ThreadTracker | undefined = t; p?.parentThreadId && depth < 8; depth++) p = this.threads.get(`${p.acc.id}:${p.parentThreadId}`);
+    return depth;
   }
 
   /** Projeto conhecido do thread (session_meta ou hook). */
@@ -465,7 +586,8 @@ export class CodexSource implements AgentSource, CodexLive {
         parentId: parent,
         sessionId: t.threadId,
         role: roleOf(t.meta?.agentRole ?? t.hookRole),
-        title: t.state.title,
+        // A tarefa que o pai deu no spawn_agent; sem ela, o 1º texto do próprio filho.
+        title: this.spawnTitles.get(t.key) ?? t.state.title,
         background: false,
         startedAt: t.meta?.startedAt ?? t.state.firstAt ?? now,
       });
@@ -545,7 +667,11 @@ export class CodexSource implements AgentSource, CodexLive {
         t.nextResolveAt = 0;
         return;
       }
-      t.lastWriteAt = t.tail.mtimeMs;
+      // Escrita nova = o arquivo cresceu além do que já foi visto (o mtime não acompanha as escritas no Windows).
+      if (t.tail.size > (t.sizeSeen ?? 0)) {
+        t.sizeSeen = t.tail.size;
+        t.lastWriteAt = Math.max(t.lastWriteAt ?? 0, this.now());
+      }
       if (r.reset) {
         // Reescrito no mesmo caminho (ex.: codex migrate-rollouts): relê como histórico.
         this.load(t, t.tail.path);
@@ -555,26 +681,29 @@ export class CodexSource implements AgentSource, CodexLive {
       if (r.lines.length) this.applySummary(t);
       if (!r.more) break;
     }
+    if (t.reviveAt !== undefined && t.status === 'idle' && t.state.turnOpen === true) {
+      this.decide(t, t.state.asking.size ? 'waiting' : 'working', t.reviveAt, t.state.asking.size ? QUESTION_WAIT : undefined, true);
+    }
+    delete t.reviveAt;
   }
 
-  /** Lê o começo (session_meta, título) e a janela do fim do rollout; o resto do começo vai em segundo plano. */
+  /** Busca a fronteira de turno no fim; lê o prefixo restante em segundo plano. */
   private load(t: ThreadTracker, path: string): void {
     this.unwatch(t);
     const head = readRolloutHead(path);
     if (head.meta) this.setMeta(t, head.meta);
     const tail = new FileTail(path);
-    const start = tail.seekTail(this.tailBytes);
+    tail.seekEnd();
+    const scan = scanBackward(path, { size: tail.size, isBoundary: boundaryAfter(this.tailBytes), maxBytes: this.opts.scanMaxBytes });
+    tail.offset = scan.end;
     t.tail = tail;
     t.rolloutPath = path;
+    t.sizeSeen = tail.size;
     t.state = createCodexState(head.meta);
     if (head.title) t.state.title = head.title;
     t.backlog = [];
-    for (let i = 0; i < 64; i++) {
-      const r = tail.read();
-      for (const line of r.lines) this.apply(t, parseRolloutLine(t.state, line, { idPrefix: t.key, now: this.now() }), false);
-      if (!r.more) break;
-    }
-    t.lastWriteAt = tail.mtimeMs;
+    for (const line of scan.lines) this.apply(t, parseRolloutLine(t.state, line, { idPrefix: t.key, now: this.now() }), false);
+    t.lastWriteAt = lastLineAt(scan.lines) ?? t.state.lastAt;
     this.settleStatus(t);
     if (t.inOffice) {
       this.flushBacklog(t);
@@ -582,7 +711,7 @@ export class CodexSource implements AgentSource, CodexLive {
     }
     this.applySummary(t);
     this.watchFile(t, path);
-    if (start > 0) this.queuePrefix(t, path, start);
+    if (scan.start > 0) this.queuePrefix(t, path, scan.start, scan.hitBoundary);
   }
 
   private setMeta(t: ThreadTracker, meta: RolloutMeta): void {
@@ -600,8 +729,9 @@ export class CodexSource implements AgentSource, CodexLive {
   }
 
   /**
-   * Status depois de ler a janela do rollout: o turno aberto (ou, no legacy antigo sem eventos de turno, uma escrita
-   * recente) é 'working'. Um status mais novo vindo de hook vence.
+   * Status depois de ler o rollout: o turno aberto (ou, no legacy antigo sem eventos de turno, uma escrita recente) é
+   * 'working'; sem a trava segura, um turno aberto sem escrita há WORKING_QUIET_MS é dado como morto. Um status mais
+   * novo vindo de hook vence.
    */
   private settleStatus(t: ThreadTracker): void {
     const s = t.state;
@@ -610,7 +740,11 @@ export class CodexSource implements AgentSource, CodexLive {
     let status: AgentStatus;
     if (s.turnOpen !== undefined) status = s.turnOpen ? 'working' : 'idle';
     else status = s.lastAt !== undefined && this.now() - s.lastAt < LEGACY_WORKING_MS ? 'working' : 'idle';
-    if (status === 'working' && this.now() - Math.max(t.lastWriteAt ?? 0, at) > WORKING_QUIET_MS) status = 'idle';
+    if (s.asking.size && (t.status !== 'waiting' || t.waitingFor === QUESTION_WAIT)) {
+      this.decide(t, 'waiting', at, QUESTION_WAIT, false);
+      return;
+    }
+    if (status === 'working' && !this.lockHeld(t) && this.now() - Math.max(t.lastWriteAt ?? 0, at) > WORKING_QUIET_MS) status = 'idle';
     t.status = status;
     t.statusAt = at;
     delete t.waitingFor;
@@ -618,6 +752,8 @@ export class CodexSource implements AgentSource, CodexLive {
 
   /** Aplica um resultado de linha: ao vivo vai direto ao escritório; na carga inicial, fica no backlog. */
   private apply(t: ThreadTracker, r: CodexLineResult, live: boolean): void {
+    const doneFirst = live && t.inOffice && t.kind === 'sub' && r.activities.some((a) => a.activity.kind === 'done');
+    if (doneFirst) this.toOffice(t, r, true);
     for (const sig of r.signals) {
       switch (sig.type) {
         case 'meta':
@@ -633,11 +769,29 @@ export class CodexSource implements AgentSource, CodexLive {
           this.decide(t, 'idle', r.at, undefined, live);
           break;
         case 'progress':
-          if (t.status === 'waiting') this.decide(t, 'working', r.at, undefined, live);
+          if (t.status === 'waiting') this.decide(t, t.state.asking.size ? 'waiting' : 'working', r.at, t.state.asking.size ? QUESTION_WAIT : undefined, live);
+          break;
+        case 'asking':
+          if (t.status !== 'waiting' || t.waitingFor === QUESTION_WAIT) this.decide(t, 'waiting', r.at, QUESTION_WAIT, live);
+          break;
+        case 'answered':
+          if (t.waitingFor === QUESTION_WAIT && !t.state.asking.size) this.decide(t, 'working', r.at, undefined, live);
+          break;
+        case 'spawn':
+          // Título do filho: vale quando ele entrar no escritório (sem o id dele não há como casar).
+          if (sig.childThreadId) {
+            const key = `${t.acc.id}:${sig.childThreadId.toLowerCase()}`;
+            this.spawnTitles.delete(key);
+            this.spawnTitles.set(key, sig.title);
+            if (this.spawnTitles.size > SPAWN_TITLES_MAX) this.spawnTitles.delete(this.spawnTitles.keys().next().value as string);
+          }
           break;
         default:
           break;
       }
+    }
+    if (live && t.status === 'idle' && t.state.turnOpen === true && (r.activities.length || r.signals.some((s) => s.type === 'progress'))) {
+      t.reviveAt = r.at;
     }
     if (!live || !t.inOffice) {
       if (r.activities.length || r.signals.some((s) => s.type === 'github')) {
@@ -646,12 +800,13 @@ export class CodexSource implements AgentSource, CodexLive {
       }
       return;
     }
+    if (doneFirst) return;
     this.toOffice(t, r, true);
   }
 
   private toOffice(t: ThreadTracker, r: CodexLineResult, live: boolean): void {
     const office = this.opts.office;
-    for (const a of r.activities) office.addActivity(t.key, a.activity, a.current, { feed: live });
+    for (const a of r.activities) office.addActivity(t.key, a.activity, a.current, { feed: live, replace: a.replace });
     for (const sig of r.signals) {
       // Só o que chega ao vivo anima a sala; a carga inicial vai para o histórico.
       if (sig.type === 'github') office.githubEvent(t.key, sig.event, { key: sig.key, at: r.at, live });
@@ -677,9 +832,12 @@ export class CodexSource implements AgentSource, CodexLive {
     if (live) this.statusToOffice(t);
   }
 
-  /** 'working' sem nenhuma notícia por muito tempo (turno morto num crash): vira 'idle'. */
+  /**
+   * 'working' sem nenhuma notícia por muito tempo (turno morto num crash): vira 'idle'. Só sem a trava segura: com ela
+   * o processo está vivo e o turno aberto continua (um comando longo pode passar horas sem escrever nada).
+   */
   private quietCheck(t: ThreadTracker, now: number): void {
-    if (t.status !== 'working') return;
+    if (t.status !== 'working' || this.lockHeld(t)) return;
     const last = Math.max(t.lastWriteAt ?? 0, t.lastHookAt ?? 0, t.statusAt);
     if (now - last > WORKING_QUIET_MS) this.decide(t, 'idle', now, undefined, true);
   }
@@ -688,7 +846,9 @@ export class CodexSource implements AgentSource, CodexLive {
     if (!t.inOffice) return;
     const s = t.state;
     const summary: TranscriptSummary = { tasks: s.tasks, stats: { ...s.stats } };
-    if (s.title) summary.title = s.title;
+    // Como no histórico: o nome dado à thread (/rename) vale mais que a 1ª instrução. Só o principal tem título.
+    const title = (t.kind === 'main' ? this.threadNames.nameOf(t.acc.dir, t.threadId) : undefined) ?? s.title;
+    if (title) summary.title = title;
     if (s.model) summary.model = s.model;
     const branch = s.gitBranch ?? t.meta?.gitBranch;
     if (branch) summary.gitBranch = branch;
@@ -697,13 +857,16 @@ export class CodexSource implements AgentSource, CodexLive {
     this.opts.office.applyTranscript(t.key, summary);
   }
 
-  /** Começo de um rollout grande (antes da janela lida): números, título e a linha do tempo longa. */
-  private queuePrefix(t: ThreadTracker, path: string, end: number): void {
+  /**
+   * Começo de um rollout grande (os bytes antes da varredura, sem sobreposição com ela): números, título e a linha do
+   * tempo longa. O prefixo só decide o turno se a varredura bateu no teto sem encontrar uma fronteira.
+   */
+  private queuePrefix(t: ThreadTracker, path: string, end: number, hitBoundary: boolean): void {
     const state = t.state;
     this.prefixChain = this.prefixChain
       .then(async () => {
         if (this.stopped) return;
-        const prefix = await scanPrefix(path, end, t.key, PREFIX_HISTORY);
+        const prefix = await scanPrefix(path, end, t.key, PREFIX_HISTORY, this.now());
         if (this.threads.get(t.key) !== t || t.state !== state) return;
         state.stats.toolCalls += prefix.state.stats.toolCalls;
         state.stats.subagents += prefix.state.stats.subagents;
@@ -711,6 +874,11 @@ export class CodexSource implements AgentSource, CodexLive {
         state.model ??= prefix.state.model;
         if (!state.tasks.length && prefix.state.tasks.length) state.tasks = prefix.state.tasks;
         if (prefix.state.firstAt !== undefined && (state.firstAt === undefined || prefix.state.firstAt < state.firstAt)) state.firstAt = prefix.state.firstAt;
+        if (!hitBoundary && state.turnOpen === undefined && prefix.state.turnOpen !== undefined) {
+          state.turnOpen = prefix.state.turnOpen;
+          this.settleStatus(t);
+          this.statusToOffice(t);
+        }
         this.applySummary(t);
         if (t.inOffice) this.opts.office.mergeHistory(t.key, prefix.activities);
       })
@@ -767,6 +935,7 @@ export class CodexSource implements AgentSource, CodexLive {
     }
     files.sort((a, b) => b.mtimeMs - a.mtimeMs);
     let plan: string | undefined;
+    let best: { usage: AccountUsage; plan?: string } | undefined;
     for (const f of files.slice(0, SEED_USAGE_FILES)) {
       try {
         const tail = new FileTail(f.path);
@@ -778,11 +947,12 @@ export class CodexSource implements AgentSource, CodexLive {
           if (!r.more) break;
         }
         plan ??= state.planType;
-        if (state.usage) return this.pushUsage(acc, state.usage, state.planType ?? plan);
+        if (state.usage && (!best || state.usage.fetchedAt > best.usage.fetchedAt)) best = { usage: state.usage, plan: state.planType };
       } catch {
         // ilegível agora: tenta o seguinte
       }
     }
+    if (best) return this.pushUsage(acc, best.usage, best.plan ?? plan);
     if (!acc.plan) this.pushPlan(acc, plan);
   }
 
@@ -850,15 +1020,18 @@ export class CodexSource implements AgentSource, CodexLive {
         if (t !== rootT) this.reconcile(t, now, 'hook');
         const toolName = str(input.tool_name) ?? 'ferramenta';
         const toolInput = rec(input.tool_input) ?? {};
-        const { desc, tool } = describeCodexTool(toolName, toolInput);
+        // Quem chama (o destino do send_message): o thread raiz é o "/root"; o subagente, o caminho do session_meta dele.
+        const { desc, tool } = describeCodexTool(toolName, toolInput, undefined, { agentPath: t === rootT ? '/root' : codexAgentPath(t.meta) });
         const id = str(input.tool_use_id);
         const act: Activity = { id: `${t.key}#${id ?? `hook${now.toString(36)}`}`, at: now, ...desc, tool };
         if (t.inOffice) office.addActivity(t.key, act, true);
         break;
       }
-      case 'PermissionRequest':
-        this.decide(t, 'waiting', now, tr('aprovar um comando'), true);
+      case 'PermissionRequest': {
+        const toolName = str(input.tool_name) ?? 'ferramenta';
+        this.decide(t, 'waiting', now, codexApprovalReason(toolName, !!networkTarget(rec(input.tool_input) ?? {})), true);
         break;
+      }
       case 'Stop':
       case 'Interrupt':
         this.decide(t, 'idle', now, undefined, true);
@@ -989,18 +1162,43 @@ function samePath(a: string, b: string | undefined): boolean {
 }
 
 /**
- * Lê em stream (sem travar o event loop) os bytes [0, end) de um rollout: os números, o título e as últimas
- * `keep` atividades anteriores à janela lida ao abrir a sessão.
+ * Fronteira de turno para a varredura reversa, mas só depois de juntar `minBytes` do fim: as atividades recentes e o
+ * último token_count/rate_limits vêm junto, como na janela fixa de antes, mesmo com o turno recém-fechado.
  */
-export async function scanPrefix(path: string, end: number, idPrefix: string, keep: number): Promise<{ state: CodexState; activities: Activity[] }> {
+function boundaryAfter(minBytes: number): (line: string) => boolean {
+  let bytes = 0;
+  return (line) => {
+    bytes += Buffer.byteLength(line) + 1;
+    return bytes >= minBytes && isTurnBoundary(line);
+  };
+}
+
+/** `timestamp` da última linha que tiver um (as linhas vêm na ordem do arquivo). */
+function lastLineAt(lines: string[]): number | undefined {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const at = lineTimestamp(lines[i]);
+    if (at !== undefined) return at;
+  }
+  return undefined;
+}
+
+/**
+ * Lê em stream (sem travar o event loop) os bytes [0, end) de um rollout: os números, o título e as últimas
+ * `keep` atividades anteriores à varredura feita ao abrir a sessão.
+ */
+export async function scanPrefix(path: string, end: number, idPrefix: string, keep: number, now = Date.now()): Promise<{ state: CodexState; activities: Activity[] }> {
   const state = createCodexState();
-  let activities: Activity[] = [];
-  if (end <= 0) return { state, activities };
-  const ctx = { idPrefix, now: Date.now(), activities: keep > 0 };
+  const byId = new Map<string, Activity>();
+  if (end <= 0) return { state, activities: [] };
+  const ctx = { idPrefix, now, activities: keep > 0 };
   const take = (line: string) => {
     const r = parseRolloutLine(state, line, ctx);
-    for (const a of r.activities) activities.push(a.activity);
-    if (activities.length > keep * 2) activities = activities.slice(-keep);
+    for (const a of r.activities) {
+      const old = byId.get(a.activity.id);
+      if (!old) byId.set(a.activity.id, a.activity);
+      else if (a.replace) byId.set(a.activity.id, { ...a.activity, at: old.at });
+    }
+    while (byId.size > keep * 2) byId.delete(byId.keys().next().value!);
   };
   const pending = new LineBuffer();
   let discarded = 0;
@@ -1016,5 +1214,5 @@ export async function scanPrefix(path: string, end: number, idPrefix: string, ke
   const rest = pending.flush();
   if (rest?.length) take(rest.toString('utf8'));
   if (discarded) warnOversizedLine(path);
-  return { state, activities: activities.slice(-keep) };
+  return { state, activities: [...byId.values()].slice(-keep) };
 }

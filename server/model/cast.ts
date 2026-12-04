@@ -25,8 +25,20 @@ export function parseCastMember(raw: unknown, namedAliases: readonly string[] = 
   if (v.agent === undefined && v.instructions !== undefined && (typeof v.instructions !== 'string' || v.instructions.length > 8000)) return null;
   if (v.idleMinutes !== undefined && (typeof v.idleMinutes !== 'number' || !Number.isInteger(v.idleMinutes) || (v.idleMinutes !== 0 && (v.idleMinutes < 5 || v.idleMinutes > 1440)))) return null;
   if (v.account !== undefined && (typeof v.account !== 'string' || !v.account || v.account.length > 200)) return null;
-  if (v.last !== undefined && (!v.last || typeof v.last !== 'object' || Array.isArray(v.last) || Object.entries(v.last).some(([room, session]) => !normalizeCwd(room) || room.length > 1024 || typeof session !== 'string' || !session || session.length > 200))) return null;
-  return { id: v.id, name, seed, look: v.look, kind: v.kind, ...(parts && Object.keys(parts).length ? { parts } : {}), ...(v.match !== undefined ? { match: [...v.match as string[]] } : {}), ...(v.agent !== undefined ? { agent: v.agent as string } : { ...(v.model !== undefined ? { model: v.model as string } : {}), ...(v.instructions !== undefined ? { instructions: v.instructions as string } : {}) }), ...(v.idleMinutes !== undefined ? { idleMinutes: v.idleMinutes as number } : {}), ...(v.account !== undefined ? { account: v.account as string } : {}), ...(v.last !== undefined ? { last: { ...v.last as Record<string, string> } } : {}) };
+  let last: CastMember['last'];
+  if (v.last !== undefined) {
+    if (!v.last || typeof v.last !== 'object' || Array.isArray(v.last)) return null;
+    const rooms = new Map<string, string>();
+    for (const [room, session] of Object.entries(v.last)) {
+      const key = normalizeCwd(room);
+      if (!key || room.length > 1024 || typeof session !== 'string' || !session || session.length > 200) return null;
+      // A última grafia vence e mantém a posição mais recente no «Continuar».
+      rooms.delete(key);
+      rooms.set(key, session);
+    }
+    last = Object.fromEntries(rooms);
+  }
+  return { id: v.id, name, seed, look: v.look, kind: v.kind, ...(parts && Object.keys(parts).length ? { parts } : {}), ...(v.match !== undefined ? { match: [...v.match as string[]] } : {}), ...(v.agent !== undefined ? { agent: v.agent as string } : { ...(v.model !== undefined ? { model: v.model as string } : {}), ...(v.instructions !== undefined ? { instructions: v.instructions as string } : {}) }), ...(v.idleMinutes !== undefined ? { idleMinutes: v.idleMinutes as number } : {}), ...(v.account !== undefined ? { account: v.account as string } : {}), ...(last ? { last } : {}) };
 }
 
 export class CastStore {

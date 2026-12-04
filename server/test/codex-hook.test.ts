@@ -3,6 +3,7 @@
 // transcript_path ou ~/.codex, a configuração em ~/.habblaud/codex-hook.json, e o PermissionRequest (aprovar, recusar,
 // terminal, tempo esgotado, Habblaud fora do ar). HOME e CODEX_HOME sempre em pastas temporárias; stdin sintético.
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -10,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setQuiet } from '../log';
 import { tempDir } from './fixtures';
-import { CODEX_MAIN, CODEX_THREAD, servePermissions, type PermissionServer } from './permission-server';
+import { CODEX_MAIN, CODEX_THREAD, servePermissions as serve, type PermissionServer } from './permission-server';
 
 setQuiet(true);
 
@@ -48,12 +49,20 @@ let home: string;
 let codexHome: string;
 let srv: PermissionServer | undefined;
 let live: FakeLive;
+let key: Buffer;
+
+function servePermissions(opts: Parameters<typeof serve>[0]): Promise<PermissionServer> {
+  return serve({ codexHookKey: key, ...opts });
+}
 
 beforeEach(() => {
   tmp = tempDir();
   home = join(tmp.dir, 'home');
   codexHome = join(home, '.codex-trabalho');
   mkdirSync(codexHome, { recursive: true });
+  key = randomBytes(32);
+  mkdirSync(join(home, '.habblaud'), { recursive: true });
+  writeFileSync(join(home, '.habblaud', 'codex-hook.key'), key, { mode: 0o600 });
   live = new FakeLive();
 });
 afterEach(async () => {
@@ -120,6 +129,15 @@ async function deadPort(): Promise<number> {
 }
 
 describe('hook.mjs do Codex (processo)', () => {
+  it('não registra nem decide se o servidor não prova a chave', async () => {
+    srv = await servePermissions({ codex: true, codexLive: live, codexHookKey: randomBytes(32) });
+    writeConfig({ port: srv.port });
+    const r = await runHook(JSON.stringify(permission()), { CODEX_HOME: codexHome });
+    expect(r).toMatchObject({ code: 0, stdout: '' });
+    expect(srv.registry!.size).toBe(0);
+    expect(live.calls).toHaveLength(0);
+  });
+
   it('evento de observação: vai para /api/codex/events com a conta e o CODEX_HOME; nada no stdout', async () => {
     srv = await servePermissions({ codex: true, codexLive: live });
     writeConfig({ port: srv.port });

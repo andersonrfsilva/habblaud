@@ -20,7 +20,7 @@
 // numa sala só dele; depois, ~20% das sessões novas, pelo hash do id (sem gastar o sorteio principal; o omp não
 // sorteia custo).
 import type { AccountInfo, AccountUsage, Activity, AgentInfo, FeedItem, Notice, OfficeSnapshot, PermissionDecision, RoomInfo, ShellJob, TaskItem } from '../types';
-import { describePrompt, describeShellJob, describeTool, SHELL_DONE_TOOL, SHELL_WAIT_TOOL, SPECIAL, type ActivityDescription, type ShellOutcome } from '../activity';
+import { codexApprovalReason, describePrompt, describeShellJob, describeTool, SHELL_DONE_TOOL, SHELL_WAIT_TOOL, SPECIAL, type ActivityDescription, type ShellOutcome } from '../activity';
 import { answerSummary, ASK_TOOL, checkAnswers } from '../answers';
 import { describeGitHubEvent, GITHUB_TOOL, RoomEffects } from '../github';
 import { hash32, mulberry32 } from '../hash';
@@ -493,7 +493,8 @@ export class DemoSimulator {
     const id = `${this.prefix}perm-${this.tag}-${++this.seq}`;
     const permission = a.info.provider === 'codex' ? demoCodexPermission : a.info.provider === 'omp' ? demoOmpPermission : undefined;
     a.info.permission = permission ? permission(id, a.project, a.rng, now) : demoPermission(id, a.project, a.rng, now, kind);
-    const reason = permission ? tr('aprovar um comando') : a.info.permission.tool === ASK_TOOL ? tr('responder uma pergunta') : tr('aprovar uma permissão');
+    const p = a.info.permission;
+    const reason = a.info.provider === 'codex' ? codexApprovalReason(p.tool, p.icon === '🌐') : permission ? tr('aprovar um comando') : p.tool === ASK_TOOL ? tr('responder uma pergunta') : tr('aprovar uma permissão');
     a.info.waitingFor = reason;
     this.setStatus(a, 'waiting', now);
     this.activity(a, now, SPECIAL.waiting(reason));

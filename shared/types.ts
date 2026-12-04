@@ -201,6 +201,8 @@ export interface AgentStats {
   linesRemoved?: number;
   /** Total de subagentes disparados por este agente. */
   subagents: number;
+  /** Fronteiras de compactação gravadas no transcript do Claude Code. */
+  compactions?: number;
 }
 
 export interface ContextUsage {
@@ -402,6 +404,12 @@ export interface OmpProviderUsage {
   fetchedAt: number;
 }
 
+export interface UsageWindowInfo {
+  windowMinutes: number;
+  usedPercent: number;
+  resetsAt?: number;
+}
+
 export interface AccountUsage {
   /** Sessão de 5 horas. */
   fiveHour?: UsageWindow;
@@ -432,6 +440,7 @@ export interface AccountUsage {
    * esgotados). Não é "0% usado": as janelas ficam ausentes.
    */
   noQuota?: boolean;
+  windows?: UsageWindowInfo[];
   /**
    * Só 'omp': os números são a cota de uso da instalação, não o uso do provedor (um proxy multiusuário que responde
    * no lugar de `omp usage`, com `"quota": true` no JSON). O cartão mostra só as duas janelas, e cota esgotada fica

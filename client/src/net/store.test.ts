@@ -34,6 +34,25 @@ class FakeSource implements EventSourceLike {
   }
 }
 
+it('updates a known feed item without emitting a new item', () => {
+  const source = new FakeSource();
+  const store = new OfficeStore({ eventSource: () => source });
+  const fresh = vi.fn();
+  const updates = vi.fn();
+  store.on('feed', fresh);
+  store.on('feedUpdate', updates);
+  store.connect();
+  source.open();
+  const item = (text: string) => ({ id: 'd', agentId: 'a', roomId: 'r', agentName: 'Ana', roomName: 'x', activity: { id: 'd', at: 0, kind: 'done', icon: '', text } });
+  source.fire('feed', [item('old')]);
+  source.fire('feed', [item('new')]);
+  source.fire('feed', [item('new')]);
+  expect(store.feed[0].activity.text).toBe('new');
+  expect(fresh).toHaveBeenCalledTimes(1);
+  expect(updates).toHaveBeenCalledTimes(1);
+  store.disconnect();
+});
+
 describe('ações do elenco', () => {
   it('envia chamada e dispensa, e lê a presença do auxiliar', async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ jobs: [], available: true }), { status: 200 }));

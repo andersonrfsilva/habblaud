@@ -225,3 +225,11 @@ describe('timeline: leitura do arquivo', () => {
     expect(toAgentInfo(plain).parts).toBeUndefined();
   });
 });
+
+it('preserva as janelas do Codex na timeline', () => {
+  const a = account('codex');
+  a.usage = { source: 'codex', fetchedAt: T0, windows: [{ windowMinutes: 10080, usedPercent: 27 }] };
+  const compact = compactSnapshot({ agents: [], rooms: [], accounts: [a] } as unknown as OfficeSnapshot);
+  const restored = toAccountInfo(compact.accounts.get('codex')!, T0);
+  expect(restored.usage?.windows).toEqual(a.usage.windows);
+});

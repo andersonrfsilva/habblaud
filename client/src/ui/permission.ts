@@ -236,6 +236,7 @@ export class PermissionCard {
   private opts: PermissionOptions = { always: false, interrupt: true, reasonRequired: false, seconds: false, note: '' };
   /** O pedido atual é do omp (os textos de "motivo" mudam). */
   private omp = false;
+  private codexExpiresAt = Infinity;
   private status: HTMLElement;
   private remote: HTMLElement;
   /** Perguntas do AskUserQuestion, montadas uma vez por pedido (a seleção sobrevive aos snapshots). */
@@ -348,6 +349,7 @@ export class PermissionCard {
     const now = this.ctx.now();
     const opts = (this.opts = permissionOptions(p, agent));
     const codex = p.provider === 'codex';
+    this.codexExpiresAt = codex ? p.expiresAt : Infinity;
     const omp = p.provider === 'omp';
     this.omp = omp;
     this.el.classList.toggle('is-codex', codex);
@@ -450,6 +452,7 @@ export class PermissionCard {
     this.id = id;
     this.agentId = agentId;
     this.phase = 'idle';
+    this.codexExpiresAt = Infinity;
     this.detail = null;
     this.reason.value = '';
     this.interrupt.checked = false;
@@ -490,7 +493,7 @@ export class PermissionCard {
 
   private async send(d: PermissionDecision): Promise<void> {
     const id = this.id;
-    if (!id || this.phase === 'sending' || this.phase === 'sent') return;
+    if (!id || this.isBusy()) return;
     this.phase = 'sending';
     this.status.classList.remove('is-error');
     setText(this.status, tr('Enviando a resposta…'));
@@ -520,9 +523,9 @@ export class PermissionCard {
     return this.ctx.store.mock || access().permissions;
   }
 
-  /** Sem como responder agora: enviando, já respondido ou página aberta de fora do computador. */
+  /** Inclui a fase de envio, o acesso remoto e o prazo do hook do Codex. */
   private isBusy(): boolean {
-    return this.phase === 'sending' || this.phase === 'sent' || !this.isLocal();
+    return this.phase === 'sending' || this.phase === 'sent' || this.ctx.now() >= this.codexExpiresAt || !this.isLocal();
   }
 
   // ---------------------------------------------------------------- perguntas (AskUserQuestion)

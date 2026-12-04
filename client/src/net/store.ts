@@ -33,6 +33,7 @@ export type ConnectionState = 'connecting' | 'open' | 'closed' | 'mock';
 export interface StoreEvents {
   snapshot: OfficeSnapshot;
   feed: FeedItem[];
+  feedUpdate: FeedItem[];
   notice: Notice;
   connection: ConnectionState;
   /** O servidor está servindo outro build do cliente: esta página está desatualizada. Emitido uma vez. */
@@ -522,7 +523,13 @@ export class OfficeStore {
 
   private applyFeed(items: FeedItem[]): void {
     if (!items.length) return;
-    const known = new Set(this.feed.map((f) => f.id));
+    const known = new Map(this.feed.map((f) => [f.id, f]));
+    const updated = items.filter((f) => known.has(f.id) && JSON.stringify(known.get(f.id)) !== JSON.stringify(f));
+    if (updated.length) {
+      const byId = new Map(updated.map((f) => [f.id, f]));
+      this.feed = this.feed.map((f) => byId.get(f.id) ?? f);
+      this.emit('feedUpdate', updated);
+    }
     const fresh = items.filter((f) => !known.has(f.id));
     if (!fresh.length) return;
     this.feed = [...this.feed, ...fresh].slice(-FEED_LIMIT);

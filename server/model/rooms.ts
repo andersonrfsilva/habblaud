@@ -1,8 +1,21 @@
 // Salas do escritório: identidade (cwd normalizado), nome exibido e posição (slot) no prédio.
 
-/** cwd normalizado: sem barras repetidas nem barra final. */
+/** Normaliza caminhos estendidos e URIs sem alterar a caixa do restante do caminho. */
 export function normalizeCwd(cwd: string): string {
-  const p = cwd.trim().replace(/\/{2,}/g, '/');
+  let p = cwd.trim();
+  if (/^\\\\\?\\UNC\\/i.test(p)) p = `\\\\${p.slice(8)}`;
+  else if (p.startsWith('\\\\?\\')) p = p.slice(4);
+  const uri = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(p);
+  if (uri) {
+    try {
+      const path = decodeURIComponent(uri[1]);
+      const drive = /^\/([a-z]:)(\/.*)?$/i.exec(path);
+      p = drive ? `${drive[1]}${drive[2]?.replace(/\/+$/, '').replace(/\//g, '\\') || '\\'}` : path;
+    } catch {
+      return p;
+    }
+  }
+  p = p.replace(/^[a-z](?=:(?:[\\/]|$))/, (drive) => drive.toUpperCase()).replace(/\/{2,}/g, '/');
   return p.length > 1 ? p.replace(/\/+$/, '') : p;
 }
 

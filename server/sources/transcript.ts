@@ -4,7 +4,7 @@
 // Tipos de linha desconhecidos são ignorados; uma linha inválida nunca derruba a leitura.
 import { createReadStream } from 'node:fs';
 import type { Activity, AgentStats, TaskItem, TaskStatus } from '../../shared/types';
-import { describePrompt, describeShellJob, describeTool, maskSecrets, SPECIAL, truncate, type ActivityDescription } from '../../shared/activity';
+import { describePrompt, describeShellJob, describeTool, maskedCut, SPECIAL, type ActivityDescription } from '../../shared/activity';
 import type { GitHubEvent } from '../../shared/github';
 import { detectGitHubNotification, detectGitHubResult, githubCallOf, type GitHubCall } from './github';
 import type { ShellStart } from './shells';
@@ -16,7 +16,8 @@ export type TaskOp =
   | { op: 'replace'; tasks: TaskItem[] }
   | { op: 'create'; id: string; title: string; activeForm?: string }
   | { op: 'update'; id: string; status?: TaskStatus | 'deleted'; title?: string; activeForm?: string }
-  | { op: 'rename'; from: string; to: string };
+  | { op: 'rename'; from: string; to: string }
+  | { op: 'finish' };
 
 const TASK_STATUSES = new Set<string>(['pending', 'in_progress', 'completed']);
 
@@ -44,6 +45,8 @@ export function applyTaskOp(tasks: TaskItem[], op: TaskOp): TaskItem[] {
     }
     case 'rename':
       return tasks.map((t) => (t.id === op.from ? { ...t, id: op.to } : t));
+    case 'finish':
+      return tasks.map((t) => (t.status === 'in_progress' ? { ...t, status: 'completed' } : t));
   }
 }
 
@@ -56,9 +59,9 @@ function todosToTasks(raw: unknown): TaskItem[] {
     const title = str(t.content) ?? str(t.subject) ?? str(t.title);
     if (!title) return;
     const status = typeof t.status === 'string' && TASK_STATUSES.has(t.status) ? (t.status as TaskStatus) : 'pending';
-    const task: TaskItem = { id: str(t.id) ?? String(i + 1), title: truncate(title, 120), status };
+    const task: TaskItem = { id: str(t.id) ?? String(i + 1), title: maskedCut(title, 120), status };
     const af = str(t.activeForm);
-    if (af) task.activeForm = truncate(af, 120);
+    if (af) task.activeForm = maskedCut(af, 120);
     out.push(task);
   });
   return out;
@@ -105,6 +108,8 @@ export interface ParsedActivity {
   current: boolean;
   /** Chamada de ferramenta que originou a atividade, quando houver. */
   toolUseId?: string;
+  /** Substitui a descrição anterior da mesma chamada no histórico. */
+  replace?: boolean;
 }
 
 export interface TranscriptState {
@@ -156,6 +161,24 @@ export interface TranscriptState {
   fork?: 'expect-spawn' | 'expect-result';
   /** tool_use id da chamada herdada (o mesmo do meta.json do fork): não é uma ferramenta do fork. */
   inheritedSpawn?: string;
+  /** Membro de equipe aprovou o próprio shutdown (SendMessage com shutdown_response, approve true): encerrou. */
+  shutdown?: boolean;
+}
+
+/** Mensagem do protocolo de equipe que aprova o shutdown (objeto ou JSON em texto): o membro encerra. */
+function approvesShutdown(message: unknown): boolean {
+  let m = message;
+  if (typeof m === 'string') {
+    if (!m.includes('shutdown_response')) return false;
+    try {
+      m = JSON.parse(m) as unknown;
+    } catch {
+      return false;
+    }
+  }
+  if (!m || typeof m !== 'object') return false;
+  const o = m as Record<string, unknown>;
+  return o.type === 'shutdown_response' && o.approve === true;
 }
 
 export function createTranscriptState(opts: { trackPrefix?: boolean } = {}): TranscriptState {
@@ -231,7 +254,7 @@ function textOf(content: unknown): string {
 
 function firstLine(s: string, max = 140): string | undefined {
   const line = s.split('\n').find((l) => l.trim());
-  return line ? truncate(line.replace(/<\/?[a-z_-]+>/gi, ''), max) : undefined;
+  return line ? maskedCut(line.replace(/<\/?[a-z_-]+>/gi, ''), max) : undefined;
 }
 
 /** Extrai os campos de um `<task-notification>` (resultado de tarefa em segundo plano). */
@@ -341,7 +364,7 @@ class LineParser {
         return this.meta('aiTitle', j.aiTitle);
       case 'last-prompt': {
         const p = str(j.lastPrompt);
-        if (p && !p.trimStart().startsWith('<')) this.meta('lastPrompt', truncate(maskSecrets(p.slice(0, 1_000)), 200));
+        if (p && !p.trimStart().startsWith('<')) this.meta('lastPrompt', maskedCut(p, 200));
         return;
       }
       case 'permission-mode':
@@ -489,8 +512,15 @@ class LineParser {
         this.out.signals.push({ type: 'spawn', spawn });
         break;
       }
+      case 'SendMessage':
+        if (approvesShutdown(input.message)) s.shutdown = true;
+        break;
       case 'TodoWrite':
         this.taskOp({ op: 'replace', tasks: todosToTasks(input.todos) });
+        break;
+      case 'mcp__ccd_turn__wrap_up':
+        // Quando o app pausa para pedir uma resposta, o passo continua em andamento.
+        if (input.blocked !== true) this.taskOp({ op: 'finish' });
         break;
       case 'TaskCreate': {
         const title = str(input.subject) ?? str(input.description);
@@ -498,7 +528,7 @@ class LineParser {
         const tid = `pending:${id}`;
         remember(s.pendingTaskCreates, id, tid, 64);
         const af = str(input.activeForm);
-        this.taskOp(af ? { op: 'create', id: tid, title: truncate(title, 120), activeForm: truncate(af, 120) } : { op: 'create', id: tid, title: truncate(title, 120) });
+        this.taskOp(af ? { op: 'create', id: tid, title: maskedCut(title, 120), activeForm: maskedCut(af, 120) } : { op: 'create', id: tid, title: maskedCut(title, 120) });
         break;
       }
       case 'TaskUpdate': {
@@ -508,9 +538,9 @@ class LineParser {
         const op: TaskOp = { op: 'update', id: tid };
         if (status) op.status = status;
         const title = str(input.subject);
-        if (title) op.title = truncate(title, 120);
+        if (title) op.title = maskedCut(title, 120);
         const af = str(input.activeForm);
-        if (af) op.activeForm = truncate(af, 120);
+        if (af) op.activeForm = maskedCut(af, 120);
         this.taskOp(op);
         break;
       }
@@ -590,7 +620,7 @@ class LineParser {
       prompt = `${cmd} ${args}`.trim();
     }
     this.s.ended = false;
-    this.meta('lastPrompt', truncate(maskSecrets(prompt.slice(0, 1_000)), 200));
+    this.meta('lastPrompt', maskedCut(prompt, 200));
     this.push(describePrompt(prompt));
   }
 
@@ -636,11 +666,13 @@ class LineParser {
     if (isSpawn) {
       const agentId = str(tur.agentId);
       const runId = str(tur.runId);
-      if (tur.status === 'async_launched' || tur.isAsync === true) {
+      // Membro de equipe (`teammate_spawned`) vive além do turno: é lançamento, não término.
+      if (tur.status === 'async_launched' || tur.status === 'teammate_spawned' || tur.isAsync === true) {
         const sig: TranscriptSignal = { type: 'launched', toolUseId: id };
         if (agentId) sig.agentId = agentId;
         if (runId) sig.runId = runId;
-        const taskId = str(tur.taskId);
+        // Membro de equipe é parado pelo nome (TaskStop {task_id: "redator"}): o nome faz as vezes do id da tarefa.
+        const taskId = str(tur.taskId) ?? (tur.status === 'teammate_spawned' ? str(tur.name) : undefined);
         if (taskId) sig.taskId = taskId;
         this.out.signals.push(sig);
       } else {
@@ -664,7 +696,9 @@ class LineParser {
     const stopped = s.stopRequests.get(id);
     if (stopped !== undefined) {
       s.stopRequests.delete(id);
-      if (!isError) this.out.signals.push({ type: 'stopped', taskId: stopped });
+      // Membro de equipe também pode vir como teammate_id ("redator@session-x"): vale o nome (o que vem antes do "@").
+      const taskId = tur.task_type === 'in_process_teammate' ? stopped.replace(/@.*$/, '') : stopped;
+      if (!isError) this.out.signals.push({ type: 'stopped', taskId });
     }
 
     // Bash/Monitor: em segundo plano o resultado traz o id da tarefa; em primeiro plano, é o fim do comando.
@@ -698,6 +732,7 @@ class LineParser {
         return;
       }
       case 'compact_boundary':
+        this.s.stats.compactions = (this.s.stats.compactions ?? 0) + 1;
         this.push(SPECIAL.compact());
         return;
       case 'api_error':
@@ -741,7 +776,7 @@ export function parseLine(state: TranscriptState, raw: string, ctx: ParseContext
 /** Título exibido: custom-title > agent-name > ai-title > último prompt (truncado). */
 export function titleOf(state: TranscriptState): string | undefined {
   const t = state.customTitle ?? state.agentName ?? state.aiTitle ?? state.lastPrompt;
-  return t ? truncate(t, 90) : undefined;
+  return t ? maskedCut(t, 90) : undefined;
 }
 
 // ------------------------------------------------------------------ prefixo do arquivo
@@ -762,6 +797,7 @@ const PREFIX_MARKERS = [
   // Shells em segundo plano: lançamento e término (para saber quais ainda rodam).
   '"backgroundTaskId"',
   '<task-notification>',
+  '"subtype":"compact_boundary"',
 ];
 
 function prefixRelevant(state: TranscriptState, line: string): boolean {
@@ -850,6 +886,7 @@ export function mergePrefix(state: TranscriptState, prefix: TranscriptState): vo
   state.stats.tokensIn += prefix.stats.tokensIn;
   state.stats.tokensOut += prefix.stats.tokensOut;
   state.stats.subagents += prefix.stats.subagents;
+  if (prefix.stats.compactions) state.stats.compactions = (state.stats.compactions ?? 0) + prefix.stats.compactions;
   if (!state.costSeen && prefix.costSeen) {
     state.costSeen = true;
     if (prefix.stats.costUSD !== undefined) state.stats.costUSD = prefix.stats.costUSD;

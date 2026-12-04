@@ -26,6 +26,7 @@
 // (o Codex não os aceita: o hook "falha" sem decidir). Nos eventos de observação, nada vai para o stdout (no
 // UserPromptSubmit e no SessionStart ele viraria contexto do modelo). Só fala com 127.0.0.1.
 // HABBLAUD_HOOK_DEBUG=1 escreve o que acontece no stderr.
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
@@ -38,6 +39,9 @@ export const MIN_WAIT_S = 5;
 export const MAX_WAIT_S = 120;
 /** Arquivo de configuração, em ~/.habblaud (o instalador grava). */
 export const CONFIG_FILE = 'codex-hook.json';
+const KEY_FILE = 'codex-hook.key';
+const NONCE_HEADER = 'x-habblaud-nonce';
+const PROOF_HEADER = 'x-habblaud-proof';
 /** Eventos mandados ao Habblaud (o PermissionRequest também, antes de registrar o pedido). */
 export const OBSERVED = new Set(['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SubagentStart', 'SubagentStop', 'PermissionRequest']);
 /** Prazo do envio de um evento: o Habblaud responde na hora (e o hook não pode atrasar o Codex). */
@@ -174,14 +178,24 @@ function readStdin() {
 }
 
 /** Requisição ao Habblaud local; null = fora do ar, tempo esgotado ou resposta ilegível. */
-async function call(base, method, path, body, timeoutMs) {
+async function call(base, method, path, body, timeoutMs, key) {
   try {
+    const headers = body === undefined ? {} : { 'Content-Type': 'application/json' };
+    const nonce = key ? `${Date.now()}.${randomBytes(16).toString('hex')}` : undefined;
+    if (nonce) {
+      headers[NONCE_HEADER] = nonce;
+      headers[PROOF_HEADER] = createHmac('sha256', key).update(`hook:${nonce}`).digest('hex');
+    }
     const res = await fetch(`${base}${path}`, {
       method,
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers,
+      redirect: 'error',
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
+    const signature = res.headers.get(PROOF_HEADER);
+    const verified = !!(nonce && signature && /^[0-9a-f]{64}$/.test(signature) &&
+      timingSafeEqual(createHmac('sha256', key).update(`server:${nonce}`).digest(), Buffer.from(signature, 'hex')));
     const text = await res.text();
     let json;
     try {
@@ -189,7 +203,7 @@ async function call(base, method, path, body, timeoutMs) {
     } catch {
       json = undefined;
     }
-    return { status: res.status, json };
+    return { status: res.status, json, verified };
   } catch (err) {
     debug(`${method} ${path}: ${err?.name ?? 'erro'} ${err?.message ?? ''}`);
     return null;
@@ -213,19 +227,26 @@ export async function run(env = process.env, stdinText) {
     if (!OBSERVED.has(event)) return undefined;
 
     const cfg = readConfig(env);
+    let key;
+    try {
+      const bytes = readFileSync(join(env.HOME || homedir(), '.habblaud', KEY_FILE));
+      if (bytes.length === 32) key = bytes;
+    } catch {
+      // Sem chave, apenas observação local; nunca decide uma permissão.
+    }
     const codexHome = codexHomeOf(env, input);
     const account = accountOf(codexHome);
     const base = `http://127.0.0.1:${cfg.port}`;
-    const sent = await call(base, 'POST', '/api/codex/events', eventBody(input, account, codexHome), event === 'SessionEnd' ? SESSION_END_TIMEOUT_MS : EVENT_TIMEOUT_MS);
+    const sent = await call(base, 'POST', '/api/codex/events', eventBody(input, account, codexHome), event === 'SessionEnd' ? SESSION_END_TIMEOUT_MS : EVENT_TIMEOUT_MS, key);
     debug(`${event}: ${sent ? `${sent.status} ${JSON.stringify(sent.json ?? null)}` : 'Habblaud fora do ar'}`);
     if (event !== 'PermissionRequest' || typeof input.tool_name !== 'string' || !input.tool_name) return undefined;
-    // Sem resposta nem ao evento: o Habblaud está fora do ar (ou travado); a aprovação segue no terminal.
-    if (!sent) return undefined;
+    // Sem prova do servidor, a aprovação segue no terminal.
+    if (!sent?.verified) return undefined;
 
     // A espera conta desde o início do hook (o Codex só mostra a aprovação no terminal quando ele termina).
     const deadline = startedAt + cfg.waitMs;
-    const reg = await call(base, 'POST', '/api/permissions', permissionBody(input, account, codexHome, Math.max(0, deadline - Date.now())), REGISTER_TIMEOUT_MS);
-    if (!reg || reg.status !== 201 || typeof reg.json?.id !== 'string') {
+    const reg = await call(base, 'POST', '/api/permissions', permissionBody(input, account, codexHome, Math.max(0, deadline - Date.now())), REGISTER_TIMEOUT_MS, key);
+    if (!reg?.verified || reg.status !== 201 || typeof reg.json?.id !== 'string') {
       debug(`sem desvio (${reg ? `${reg.status} ${JSON.stringify(reg.json ?? null)}` : 'Habblaud fora do ar'})`);
       return undefined;
     }
@@ -237,8 +258,8 @@ export async function run(env = process.env, stdinText) {
         return undefined;
       }
       const waitS = Math.max(0.05, Math.min(POLL_S, left / 1_000));
-      const r = await call(base, 'GET', `/api/permissions/${id}/wait?timeout=${waitS}`, undefined, waitS * 1_000 + 5_000);
-      if (!r || r.status !== 200) return undefined;
+      const r = await call(base, 'GET', `/api/permissions/${id}/wait?timeout=${waitS}`, undefined, waitS * 1_000 + 5_000, key);
+      if (!r?.verified || r.status !== 200) return undefined;
       if (r.json?.status === 'pending') continue;
       debug(`resposta: ${JSON.stringify(r.json)}`);
       return decisionOutput(r.json);

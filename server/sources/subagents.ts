@@ -20,6 +20,9 @@ export interface SubagentMeta {
   spawnDepth?: number;
   requestShape?: string;
   workflowPhase?: string;
+  /** O Claude Code grava "finished": true quando o subagente para; some quando ele é retomado (SendMessage). */
+  finished?: boolean;
+  taskKind?: string;
 }
 
 /** Sem escrita há 5 s depois de um end_turn: concluiu. */
@@ -83,6 +86,9 @@ export function parseSubagentMeta(raw: string): SubagentMeta | undefined {
     if (typeof j.spawnDepth === 'number') meta.spawnDepth = j.spawnDepth;
     if (requestShape) meta.requestShape = requestShape;
     if (workflowPhase) meta.workflowPhase = workflowPhase;
+    if (j.finished === true) meta.finished = true;
+    const taskKind = str(j.taskKind);
+    if (taskKind) meta.taskKind = taskKind;
     return meta;
   } catch {
     return undefined;
@@ -95,6 +101,11 @@ export function readSubagentMeta(metaPath: string): SubagentMeta | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Membro de equipe (Agent com `name` numa equipe): vive até o shutdown ou o fim da sessão. */
+export function isTeammate(meta: SubagentMeta | undefined): boolean {
+  return meta?.taskKind === 'in_process_teammate';
 }
 
 export interface JournalAgent {

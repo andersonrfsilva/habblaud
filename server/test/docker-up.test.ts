@@ -38,6 +38,14 @@ const acc = (id: string, extra: Partial<DetectedAccount> = {}): DetectedAccount 
 const slash = (p: string) => p.replaceAll('\\', '/');
 
 describe('docker-up', () => {
+  it('Codex respeita .env, monta índice e ignora conta sem sessions', () => {
+    expect(codexDisabled({}, 'HABBLAUD_CODEX=0')).toBe(true);
+    expect(codexDisabled({ HABBLAUD_CODEX: '' }, 'HABBLAUD_CODEX=0')).toBe(false);
+    const paths = new Set(['/a/sessions', '/a/session_index.jsonl', '/b/archived_sessions']);
+    const mounts = planCodexMounts(['/a', '/b'], [acc('a'), acc('b')], (p) => paths.has(slash(p)) ? slash(p) : undefined);
+    expect(mounts).toHaveLength(1);
+    expect(renderOverride([], new Date(0), undefined, undefined, mounts)).toContain('target: "/codex/a/session_index.jsonl"\n        read_only: true');
+  });
   it('a linha do Habblaud World: o padrão sem URL; ligado com o endereço conferido; o ambiente vale mais que o .env', () => {
     expect(worldLine({})).toBe('Habblaud World: ligado: https://server.habblaud.com (padrão)');
     expect(worldLine({ HABBLAUD_WORLD_URL: 'wss://server.habblaud.com/' })).toBe('Habblaud World: ligado: https://server.habblaud.com');
@@ -134,6 +142,14 @@ describe('docker-up', () => {
     expect(codexDisabled({ HABBLAUD_CODEX: 'off' })).toBe(true);
     expect(codexDisabled({ HABBLAUD_CODEX: '1' })).toBe(false);
     expect(codexDisabled({})).toBe(false);
+  });
+
+  it('monta a chave do hook do Codex como arquivo somente leitura', () => {
+    const file = '/home/agent/.habblaud/codex-hook.key';
+    const yml = renderOverride([], new Date(0), undefined, undefined, [], undefined, [], [], { file, gid: 1200 });
+    expect(yml).toContain('HABBLAUD_CODEX_HOOK_KEY: "/codex-hook.key"');
+    expect(yml).toContain(`source: "${file}"\n        target: "/codex-hook.key"\n        read_only: true`);
+    expect(yml).toContain('group_add:\n      - "1200"');
   });
 
   it('omp: monta SÓ sessions/ (somente leitura) em /omp/<conta>/sessions e passa HABBLAUD_OMP_DIRS e a conta com a pasta do host', () => {

@@ -67,7 +67,7 @@ export function windowShort(ms: number | undefined): string {
   if (!ms) return '';
   if (ms === FIVE_HOURS_MS) return '5h';
   if (ms === WEEK_MS) return tr('Sem.');
-  return ms % DAY_MS === 0 ? `${ms / DAY_MS}d` : `${Math.round(ms / HOUR_MS)}h`;
+  return ms < HOUR_MS ? `${Math.round(ms / 60_000)}min` : ms % DAY_MS === 0 ? `${ms / DAY_MS}d` : `${Math.round(ms / HOUR_MS)}h`;
 }
 
 /** Rótulo do limite sem a janela, para agrupar: "Claude 7 Day (Fable)" -> "Claude (Fable)", "7 days" -> "". */
@@ -126,6 +126,8 @@ export function ompProviderViews(u: AccountUsage | undefined): OmpProviderView[]
 
 interface Meter {
   el: HTMLElement;
+  labelLong: HTMLElement;
+  labelShort: HTMLElement;
   bar: HTMLElement;
   pct: HTMLElement;
   reset: HTMLElement;
@@ -167,14 +169,11 @@ function createMeter(long: string, short: string, title: string): Meter {
   const resetLong = h('span', { class: 'ui-meter__reset-long' });
   const resetShort = h('span', { class: 'ui-meter__reset-short' });
   const reset = h('span', { class: 'ui-meter__reset' }, resetLong, resetShort);
-  const label = h(
-    'span',
-    { class: 'ui-meter__label' },
-    h('span', { class: 'ui-meter__label-long', text: long }),
-    h('span', { class: 'ui-meter__label-short', text: short, attrs: { 'aria-hidden': 'true' } }),
-  );
+  const labelLong = h('span', { class: 'ui-meter__label-long', text: long });
+  const labelShort = h('span', { class: 'ui-meter__label-short', text: short, attrs: { 'aria-hidden': 'true' } });
+  const label = h('span', { class: 'ui-meter__label' }, labelLong, labelShort);
   const el = h('div', { class: 'ui-meter', role: 'img', attrs: { 'aria-label': title } }, label, bar, pct, reset);
-  return { el, bar, pct, reset, resetLong, resetShort };
+  return { el, labelLong, labelShort, bar, pct, reset, resetLong, resetShort };
 }
 
 function updateMeter(m: Meter, view: UsageWindowView | null, windowName: string): void {
@@ -230,8 +229,21 @@ export function createUsageSetup(): HTMLElement {
 /** ok/stale: números recentes/antigos; empty: sem números; noquota: Codex sem cota nem créditos (nunca 0%). */
 export type CardState = 'ok' | 'stale' | 'empty' | 'noquota';
 
+export function usageMeters(a: Pick<AccountInfo, 'usage'>, now: number): Array<{ label: string; view: UsageWindowView | null }> {
+  const u = a.usage;
+  if (!u) return [];
+  if (u.source === 'codex' && u.windows?.length) return u.windows.map((w) => ({
+    label: w.windowMinutes === 10080 ? tr('Semana') : windowShort(w.windowMinutes * 60_000),
+    view: usageWindowView({ utilization: w.usedPercent, resetsAt: w.resetsAt }, u.fetchedAt, now, w.windowMinutes * 60_000),
+  }));
+  return [
+    { label: '5h', view: usageWindowView(u.fiveHour, u.fetchedAt, now, FIVE_HOURS_MS) },
+    { label: tr('Semana'), view: usageWindowView(u.sevenDay, u.fetchedAt, now, WEEK_MS) },
+  ];
+}
+
 function hasWindows(a: Pick<AccountInfo, 'usage'>): boolean {
-  return !!a.usage && !!(a.usage.fiveHour || a.usage.sevenDay);
+  return !!a.usage && !!(a.usage.fiveHour || a.usage.sevenDay || (a.usage.source === 'codex' && a.usage.windows?.length));
 }
 
 /** Estado efetivo do cartão. */
@@ -564,13 +576,20 @@ export class UsageCards {
     const usage = a.usage;
     const state = cardState(a);
     setVariant(card, 'is-', state);
-    const five = usage ? usageWindowView(usage.fiveHour, usage.fetchedAt, now, FIVE_HOURS_MS) : null;
-    const week = usage ? usageWindowView(usage.sevenDay, usage.fetchedAt, now, WEEK_MS) : null;
+    const specs = usageMeters(a, now);
+    const five = specs[0]?.view ?? null;
+    const week = specs[1]?.view ?? null;
     const showMeters = hasWindows(a);
     setHidden(r.meters, !showMeters);
-    if (usage && showMeters) {
-      updateMeter(r.five, five, tr('Sessão de 5 horas'));
-      updateMeter(r.week, week, tr('Semana'));
+    if (showMeters) {
+      [r.five, r.week].forEach((meter, i) => {
+        const spec = specs[i];
+        setHidden(meter.el, !spec);
+        if (!spec) return;
+        setText(meter.labelLong, spec.label);
+        setText(meter.labelShort, spec.label === tr('Semana') ? tr('Sem.') : spec.label);
+        updateMeter(meter, spec.view, spec.label);
+      });
     }
     r.meters.classList.toggle('is-dim', state !== 'ok');
 
@@ -638,9 +657,13 @@ export class UsageCards {
     if (a.plan) rows.push([tr('Plano'), a.plan]);
     rows.push([tr('Pasta'), a.configDir]);
     rows.push([tr('Sessões abertas'), String(a.sessions)]);
-    if (u && (u.fiveHour || u.sevenDay)) {
-      rows.push([tr('Sessão de 5 h'), five?.summary ?? '—']);
-      rows.push([tr('Semana'), week?.summary ?? '—']);
+    if (u && hasWindows(a)) {
+      if (codex && u.windows?.length) {
+        for (const meter of usageMeters(a, now)) rows.push([meter.label, meter.view?.summary ?? '—']);
+      } else {
+        rows.push([tr('Sessão de 5 h'), five?.summary ?? '—']);
+        rows.push([tr('Semana'), week?.summary ?? '—']);
+      }
       // Opus e Sonnet são janelas do Claude: no Codex e no omp não existem.
       const opus = codex || omp ? null : usageWindowView(u.sevenDayOpus, u.fetchedAt, now, WEEK_MS);
       const sonnet = codex || omp ? null : usageWindowView(u.sevenDaySonnet, u.fetchedAt, now, WEEK_MS);
