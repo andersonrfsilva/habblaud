@@ -12,6 +12,8 @@ export struct SessionRow {
     working: bool, since: string, activity-text: string, codex: bool,
     avatar-key: string, unread-label: string,
     pinned: bool, favorite: bool,
+    // Trecho da mensagem em que a busca achou a frase («Pedido: …» ou «Resposta: …»); vazio fora da busca.
+    search: string,
 }
 export struct ServerRow { origin: string, label: string, connection: string, needs-login: bool, error: string }
 // Cota de 7 dias de um provedor; severity 0 ok, 1 atenção (≥70%), 2 crítica (≥90% ou esgotada).
@@ -237,6 +239,7 @@ export component ListPane inherits Rectangle {
                             Text { height: 20px; text: Clock.spinner(row.codex, Clock.tick, Clock.focused); font-family: "DejaVu Sans"; color: Theme.primary; font-size: 12px; vertical-alignment: center; horizontal-stretch: 0; }
                             Text { height: 20px; text: row.working && row.since != "" ? Clock.activity(row.activity-text, row.since, Clock.tick) : row.activity; color: Theme.primary; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                         }
+                        if row.search != "": Text { text: row.search; color: Theme.on-surface-variant; font-size: 12px; wrap: word-wrap; overflow: elide; max-lines: 2; }
                         if row.permission != "": TextButton { text: row.permission; foreground: Theme.error; clicked => { ListState.permission(row.key); } }
                     }
                 }

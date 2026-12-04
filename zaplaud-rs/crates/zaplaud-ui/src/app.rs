@@ -20,6 +20,46 @@ use zaplaud_core::{
     model::{Access, SessionCollection, SessionKey, StreamEvent},
 };
 
+/// Recomeça a busca nos prompts e respostas: 300 ms depois da última tecla, em cada servidor logado com terminal (só o
+/// do filtro, se houver), na janela de Recentes atual. Frase nova apaga os achados da anterior na hora.
+fn restart_search(
+    state: &mut AppState,
+    task: &mut Option<tokio::task::JoinHandle<()>>,
+    sender: &UnboundedSender<Event>,
+) {
+    if let Some(task) = task.take() {
+        task.abort();
+    }
+    let query = state.query.trim().to_owned();
+    if state.search_query != query {
+        state.search_query.clear();
+        state.search_hits.clear();
+    }
+    if query.chars().count() < zaplaud_core::model::SESSION_SEARCH_MIN {
+        return;
+    }
+    let step = state.recent_paging.step();
+    let apis: Vec<_> = state
+        .servers
+        .iter()
+        .filter(|s| {
+            !s.reading.needs_login
+                && s.reading.state.terminal_allowed
+                && state.filter.as_deref().is_none_or(|f| s.api.origin() == f)
+        })
+        .map(|s| s.api.clone())
+        .collect();
+    let send = sender.clone();
+    *task = Some(tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let results =
+            futures_util::future::join_all(apis.iter().map(|api| api.search_sessions(&query, step))).await;
+        // Servidor antigo (404) ou sem terminal (403) não acha nada; os outros continuam valendo.
+        let hits = results.into_iter().filter_map(Result::ok).flatten().collect();
+        let _ = send.send(Event::SearchFinished { query, hits });
+    }));
+}
+
 fn status(error: &Error) -> Option<i32> {
     match error {
         Error::Unauthorized => Some(401),
@@ -225,6 +265,7 @@ pub async fn run(
     let mut alert_selected = None;
     let recent_step = Arc::new(AtomicU8::new(state.recent_paging.step()));
     let mut recent_more_task = None;
+    let mut search_task: Option<tokio::task::JoinHandle<()>> = None;
     let mut alert_origins = Vec::<String>::new();
     match state.persistence.call(|store| store.servers()).await {
         Ok(servers) => {
@@ -579,6 +620,17 @@ pub async fn run(
                 }
                 state.recent_paging.finish(any_success);
                 recent_step.store(state.recent_paging.step(), Ordering::Relaxed);
+                // A janela de Recentes cresceu: a busca nas mensagens passa a cobrir a janela nova.
+                if any_success {
+                    restart_search(&mut state, &mut search_task, &sender);
+                }
+            }
+            Event::SearchFinished { query, hits } => {
+                search_task = None;
+                if query == state.query.trim() {
+                    state.search_query = query;
+                    state.search_hits = hits.into_iter().map(|hit| (hit.key.clone(), hit)).collect();
+                }
             }
             Event::Connection {
                 origin,
@@ -617,10 +669,15 @@ pub async fn run(
                 recent,
                 favorites,
             } => {
-                state.filter = (!origin.is_empty()).then_some(origin);
+                let filter = (!origin.is_empty()).then_some(origin);
+                let search_changed = query.trim() != state.query.trim() || filter != state.filter;
+                state.filter = filter;
                 state.query = query;
                 state.recent = recent;
                 state.favorites = favorites;
+                if search_changed {
+                    restart_search(&mut state, &mut search_task, &sender);
+                }
             }
             Event::ToggleMark { key, pin } => {
                 let Ok(key) = SessionKey::deserialize(&key) else {
@@ -843,6 +900,9 @@ pub async fn run(
         let _ = snapshots.send(Arc::new(crate::feature::AppSnapshot::from_state(&state)));
     }
     if let Some(task) = login_task {
+        task.abort();
+    }
+    if let Some(task) = search_task {
         task.abort();
     }
     if let Some(task) = recent_more_task {

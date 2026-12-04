@@ -140,6 +140,11 @@ pub enum Event {
         step: u8,
     },
     LoadMoreRecent,
+    /// Resultado da busca nos prompts e respostas para `query` (já sem espaços nas pontas), somando os servidores.
+    SearchFinished {
+        query: String,
+        hits: Vec<zaplaud_core::model::SessionSearchHit>,
+    },
     RecentMoreFinished(Vec<(u64, Result<String, zaplaud_core::Error>)>),
     SnapshotData {
         origin: String,
@@ -236,6 +241,9 @@ pub struct AppState {
     pub servers: Vec<ServerState>,
     pub filter: Option<String>,
     pub query: String,
+    /// Frase da última busca no servidor e as sessões que ela achou; só valem enquanto a busca é a mesma frase.
+    pub search_query: String,
+    pub search_hits: HashMap<SessionKey, zaplaud_core::model::SessionSearchHit>,
     pub recent: bool,
     pub recent_paging: RecentPaging,
     pub favorites: bool,
@@ -257,6 +265,8 @@ impl AppState {
             servers: Vec::new(),
             filter: None,
             query: String::new(),
+            search_query: String::new(),
+            search_hits: HashMap::new(),
             recent: false,
             recent_paging: RecentPaging::default(),
             favorites: false,

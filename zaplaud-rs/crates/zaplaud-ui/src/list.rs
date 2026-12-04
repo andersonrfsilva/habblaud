@@ -197,6 +197,8 @@ struct Row {
     activity: String,
     time: String,
     marks: zaplaud_store::SessionMarks,
+    /// «Pedido: …» ou «Resposta: …» quando a busca no servidor achou a frase nesta sessão.
+    search: String,
 }
 
 pub fn publish(state: &AppState, weak: &slint::Weak<AppWindow>) {
@@ -207,7 +209,7 @@ pub fn publish(state: &AppState, weak: &slint::Weak<AppWindow>) {
             .map(|s| (s.api.origin(), &s.reading.state)),
         state.filter.as_deref(),
     );
-    let sessions = visible_sessions(&sessions, state.recent, &state.query);
+    let sessions = visible_sessions(&sessions, state.recent, &state.query, &state.search_hits);
     let mut marked: Vec<_> = sessions
         .into_iter()
         .map(|item| {
@@ -256,6 +258,15 @@ pub fn publish(state: &AppState, weak: &slint::Weak<AppWindow>) {
                 selected: selected.as_ref().is_some_and(|s| s.key == session.key),
                 sub_last,
                 marks: if is_sub { Default::default() } else { marks },
+                search: state
+                    .search_hits
+                    .get(&session.key)
+                    .filter(|_| !is_sub)
+                    .map(|hit| {
+                        let key = if hit.role == "user" { "search_hit_prompt" } else { "search_hit_reply" };
+                        formatted(key, &[&hit.snippet])
+                    })
+                    .unwrap_or_default(),
                 unread: if is_sub { 0 } else { unread },
                 subtitle: if is_sub {
                     session.activity.clone().unwrap_or_default()
@@ -505,6 +516,7 @@ fn row_model(window: &AppWindow, row: Row) -> SessionRow {
         selected: row.selected,
         pinned: row.marks.pinned,
         favorite: row.marks.favorite,
+        search: row.search.into(),
         sub: item.sub,
         sub_last: row.sub_last,
         permission: if item.permission {
@@ -583,7 +595,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let mut rows = marked(visible_sessions(&sessions, true, ""));
+        let none = std::collections::HashMap::new();
+        let mut rows = marked(visible_sessions(&sessions, true, "", &none));
         order_marked_sessions(&mut rows, false);
         assert_eq!(
             rows.iter()
@@ -598,7 +611,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["3", "1", "4"]
         );
-        let mut rows = marked(visible_sessions(&sessions, false, ""));
+        let mut rows = marked(visible_sessions(&sessions, false, "", &none));
         order_marked_sessions(&mut rows, false);
         assert_eq!(
             rows.iter()
@@ -606,7 +619,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["3", "4", "2"]
         );
-        let mut rows = marked(visible_sessions(&sessions, true, "4"));
+        let mut rows = marked(visible_sessions(&sessions, true, "4", &none));
         order_marked_sessions(&mut rows, true);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0.title, "4");

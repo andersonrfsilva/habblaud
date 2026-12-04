@@ -115,6 +115,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
@@ -339,6 +340,25 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     var searchOpen by remember { mutableStateOf(false) }
     var recent by remember { mutableStateOf(false) }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    // Busca nos prompts e respostas (servidor): começa 300 ms depois da última tecla, na janela de Recentes de cada
+    // servidor. O resultado vale só para a frase que o pediu; servidor antigo (404) ou sem terminal (403) não acha nada.
+    var searchHits by remember { mutableStateOf<Pair<String, Map<SessionKey, SessionSearchHit>>>("" to emptyMap()) }
+    val searchTerm = query.trim()
+    val searchSteps = states.filter { (origin, s) -> origin !in needsLogin && origin in apis && s.terminalAllowed && (filter == null || origin == filter) }
+        .mapValues { it.value.recentWindow?.requestedStep ?: 1 }
+    LaunchedEffect(searchTerm, searchSteps) {
+        if (searchTerm.length < SESSION_SEARCH_MIN) return@LaunchedEffect
+        delay(300)
+        val found = searchSteps.map { (origin, step) ->
+            async {
+                try { apis.getValue(origin).searchSessions(searchTerm, step) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyList() }
+            }
+        }.awaitAll().flatten().associateBy { it.key }
+        searchHits = searchTerm to found
+    }
+    val visibleHits = searchHits.second.takeIf { searchHits.first == searchTerm && searchTerm.isNotEmpty() }.orEmpty()
     // A busca fica acima da lista, oculta até uma puxada longa para baixo no topo.
     val sessionsList = rememberLazyListState()
     /** Conversa que estava no topo na última composição (sem ser estado: mudar não recompõe). */
@@ -644,7 +664,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
             }
             if (!state.terminalAllowed) Text(stringResource(Res.string.terminal_blocked))
             // Como num chat: a conversa com a resposta mais nova no topo.
-            val items = markedSessions(state.sessions, state.marks, recent, query, favoritesOnly)
+            val items = markedSessions(state.sessions, state.marks, recent, query, favoritesOnly, visibleHits.keys)
             // Outra conversa subiu para o topo com a lista no topo: sem isto, a lista segura a que estava em cima (pela
             // chave) e a nova fica escondida acima dela.
             val top = items.firstOrNull()?.key?.serialize()
@@ -736,6 +756,14 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                                 }
                             }
                             if (session.agentId != null && session.status == "working") StatusLine(session)
+                            visibleHits[session.key]?.let { hit ->
+                                Text(
+                                    stringResource(if (hit.role == "user") Res.string.search_hit_prompt else Res.string.search_hit_reply, hit.snippet),
+                                    Modifier.testTag("session-search-hit:${session.key.sessionId}"),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             if (session.permission) TextButton(onClick = { permissionSession = session }) { Text(stringResource(Res.string.permission_pending), color = MaterialTheme.colorScheme.error) }
                         }
                     }

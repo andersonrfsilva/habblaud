@@ -43,6 +43,10 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud (Android, iPad e desktop):** a busca da lista também procura nos prompts e nas respostas das conversas
+  de Recentes. A sessão achada aparece com o trecho («Pedido: …» ou «Resposta: …») embaixo do título. A busca não
+  diferencia maiúsculas nem acentos e não olha ferramentas nem pensamentos. O servidor ganhou a rota
+  `GET /api/sessions/search?q=…[&step=N]`, com a mesma permissão do histórico.
 - **Zaplaud (Android, iPad e desktop):** com o Command Code disponível no servidor, a lista de contatos ganha um
   segundo botão de novo contato, com «$», que abre um agente Command Code direto. O botão de sempre volta a ser só do
   omp e do elenco: o diálogo não lista mais «Novo Command Code».

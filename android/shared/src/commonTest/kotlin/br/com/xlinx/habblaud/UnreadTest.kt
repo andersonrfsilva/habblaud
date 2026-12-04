@@ -8,6 +8,7 @@ import br.com.xlinx.habblaud.data.updatedSeen
 import br.com.xlinx.habblaud.data.SessionMarks
 import br.com.xlinx.habblaud.data.ReadingState
 import br.com.xlinx.habblaud.data.markedSessions
+import br.com.xlinx.habblaud.data.parseSessionSearch
 import br.com.xlinx.habblaud.data.mergeSessions
 import br.com.xlinx.habblaud.data.publishUnread
 import br.com.xlinx.habblaud.data.readingSession
@@ -77,5 +78,24 @@ class UnreadTest {
         assertEquals(listOf(history, first), markedSessions(sessions, marks, true, "", false))
         assertTrue(markedSessions(sessions, marks, false, "", true).isEmpty())
         assertTrue(markedSessions(sessions, marks, true, "Visible", true).isEmpty())
+    }
+
+    @Test fun serverSearchHitsJoinTheMetadataSearchOnlyForTheirOwnServerAndProvider() {
+        val hits = parseSessionSearch(
+            """{"hits":[{"account":"a","sessionId":"msg","role":"user","at":1,"snippet":"o relatório","count":2},{"account":"a","sessionId":"cc"},{"sessionId":"sem conta"}],"step":1}""",
+            "https://one.invalid",
+        )
+        // Sem provider = Claude Code; hit sem conta fica de fora.
+        assertEquals(listOf(SessionKey("https://one.invalid", "claude", "a", "msg"), SessionKey("https://one.invalid", "claude", "a", "cc")), hits.map { it.key })
+        assertEquals(Triple("user", "o relatório", 2), Triple(hits[0].role, hits[0].snippet, hits[0].count))
+
+        fun item(id: String, provider: String = "claude", origin: String = "https://one.invalid") = SessionItem(SessionKey(origin, provider, "a", id), id, id, null, null, null, lastAt = 1)
+        val byMessage = item("msg")
+        val byTitle = item("relatorio-titulo")
+        val otherServer = item("msg", origin = "https://two.invalid")
+        val otherProvider = item("msg", provider = "omp")
+        val sessions = listOf(byMessage, byTitle, otherServer, otherProvider)
+        val keys = hits.map { it.key }.toSet()
+        assertEquals(setOf(byMessage, byTitle), markedSessions(sessions, emptyMap(), true, "relatorio", false, keys).toSet())
     }
 }

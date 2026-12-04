@@ -68,10 +68,12 @@
     <string name="recent_loading_more">Carregando mais sessões…</string>
     <string name="recent_window">Mostrando os últimos %1$d dias</string>
     <string name="recent_load_more_failed">Não foi possível carregar mais sessões.</string>
-    <string name="search_sessions">Buscar por título, projeto ou agente</string>
+    <string name="search_sessions">Buscar por título, agente ou mensagens</string>
     <string name="search_close">Fechar busca</string>
     <string name="search_clear">Limpar busca</string>
     <string name="search_no_match">Nenhuma sessão corresponde à busca.</string>
+    <string name="search_hit_prompt">Pedido: %1$s</string>
+    <string name="search_hit_reply">Resposta: %1$s</string>
     <string name="find_in_conversation">Buscar na conversa</string>
     <string name="find_placeholder">Buscar nesta conversa</string>
     <string name="find_count">%1$d de %2$d</string>

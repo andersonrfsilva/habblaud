@@ -148,6 +148,17 @@ impl HabblaudApi {
             .filter_map(|o| SessionItem::parse(self.origin(), o, None, 0, 0))
             .collect())
     }
+    /// Busca nos prompts e respostas das sessões da janela de Recentes do degrau `step`.
+    pub async fn search_sessions(&self, query: &str, step: u8) -> Result<Vec<SessionSearchHit>, Error> {
+        let query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+        let step = step.clamp(1, crate::rules::list::RECENT_MAX_STEP);
+        let path = if step == 1 {
+            format!("/api/sessions/search?q={query}")
+        } else {
+            format!("/api/sessions/search?q={query}&step={step}")
+        };
+        Ok(model::parse_session_search(self.origin(), &self.request(&path, None).await?)?)
+    }
     pub async fn session_summary(&self, key: &SessionKey) -> Result<SessionSummary, Error> {
         let path = format!(
             "/api/sessions/{}/{}/summary",

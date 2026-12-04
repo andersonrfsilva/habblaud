@@ -1,5 +1,6 @@
 // Histórico do terminal (rotas /api/sessions/*):
 //   GET /api/sessions/recent                       -> RecentSessionsResponse (sessões dos últimos 7 dias)
+//   GET /api/sessions/search?q=…[&step=N]          -> SessionSearchResponse (frase nos prompts e respostas)
 //   GET /api/sessions/:conta/:sessionId/terminal   -> SSE com o mesmo protocolo do terminal do agente
 //   GET /api/sessions/:conta/:sessionId/summary    -> SessionSummary com o resumo do transcript
 // Mesma trava do terminal (ServerConfig.terminal + Host local), porque expõem títulos e conversas. A conta
@@ -7,10 +8,11 @@
 // pasta da conta (cada ferramenta valida o seu: sources/history.ts para o Claude Code): nada de path traversal.
 // Quem lista e resolve é o HistorySet (sources/source.ts), que junta o histórico de todas as ferramentas.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { RecentSession, RecentSessionsResponse } from '../../shared/types';
+import type { RecentSession, RecentSessionsResponse, SessionSearchResponse } from '../../shared/types';
 import { errMsg, log } from '../log';
 import { HISTORY_STEPS, historyWindow } from '../sources/history';
 import { readSessionSummary } from '../sources/session-summary';
+import { SEARCH_QUERY_MAX, SEARCH_QUERY_MIN, SessionSearch } from '../sources/search';
 import type { SessionLookup } from '../sources/source';
 import { sendJson } from './app';
 import { isLoopbackHost } from './guard';
@@ -27,6 +29,9 @@ export interface SessionRoutesDeps {
 }
 
 const RECENT_ROUTE = '/api/sessions/recent';
+const SEARCH_ROUTE = '/api/sessions/search';
+/** Um índice de busca por histórico (o servidor tem um só; os testes criam outros). */
+const searches = new WeakMap<SessionLookup, SessionSearch>();
 /** Segmentos sem '/'; um %2F só aparece depois de decodificar. */
 const SESSION_ROUTE = /^\/api\/sessions\/([^/]+)\/([^/]+)\/(terminal|summary)$/;
 
@@ -51,7 +56,8 @@ export function handleSessionsRoute(req: IncomingMessage, res: ServerResponse, p
   const method = req.method ?? 'GET';
   const sessionMatch = SESSION_ROUTE.exec(path);
   const recent = path === RECENT_ROUTE;
-  if (!recent && !sessionMatch) return sendJson(res, 404, { error: tr('rota desconhecida') });
+  const search = path === SEARCH_ROUTE;
+  if (!recent && !search && !sessionMatch) return sendJson(res, 404, { error: tr('rota desconhecida') });
   if (method !== 'GET' && !(recent && method === 'HEAD')) {
     res.setHeader('Allow', recent ? 'GET, HEAD' : 'GET');
     return sendJson(res, 405, { error: tr('método não permitido') });
@@ -60,6 +66,27 @@ export function handleSessionsRoute(req: IncomingMessage, res: ServerResponse, p
   const locked = sessionsLockError(!!history && !!terminals, req.headers.host, deps.trusted);
   if (locked || !history || !terminals) return sendJson(res, 403, { error: locked });
 
+  if (search) {
+    const params = new URL(req.url ?? '/', 'http://x').searchParams;
+    const query = (params.get('q') ?? '').trim();
+    if (query.length < SEARCH_QUERY_MIN || query.length > SEARCH_QUERY_MAX) {
+      return sendJson(res, 400, { error: tr('a busca precisa ter de {0} a {1} caracteres', [String(SEARCH_QUERY_MIN), String(SEARCH_QUERY_MAX)]) });
+    }
+    const window = historyWindow(Number(params.get('step') ?? 1));
+    let index = searches.get(history);
+    if (!index) searches.set(history, (index = new SessionSearch(history, (s) => !isTestSession(s))));
+    index
+      .search(query, { limit: window.limit, maxAgeMs: window.maxAgeMs })
+      .then((hits) => {
+        const body: SessionSearchResponse = { hits, step: window.step };
+        sendJson(res, 200, body);
+      })
+      .catch((err) => {
+        log.warnOnce(`history-search:${errMsg(err)}`, tr('Histórico de sessões: falha na busca ({0}).', [errMsg(err)]));
+        if (!res.headersSent) sendJson(res, 500, { error: tr('não foi possível buscar nas sessões') });
+      });
+    return;
+  }
   if (recent) {
     // «Carregar mais» nos Recentes: ?step=2..4 amplia a janela (dias) e o máximo de sessões; sem step, o padrão.
     const window = historyWindow(Number(new URL(req.url ?? '/', 'http://x').searchParams.get('step') ?? 1));

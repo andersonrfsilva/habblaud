@@ -1708,6 +1708,9 @@ export const FR: Readonly<Record<string, string>> = {
   // server/http/sessions.ts
   "Histórico de sessões: falha ao listar ({0}).": "Historique des sessions : échec du listage ({0}).",
   "não foi possível listar as sessões": "impossible de lister les sessions",
+  "não foi possível buscar nas sessões": "impossible de rechercher dans les sessions",
+  "a busca precisa ter de {0} a {1} caracteres": "la recherche doit contenir de {0} à {1} caractères",
+  "Histórico de sessões: falha na busca ({0}).": "Historique des sessions : échec de la recherche ({0}).",
   "endereço inválido": "adresse invalide",
 
   // server/http/static.ts

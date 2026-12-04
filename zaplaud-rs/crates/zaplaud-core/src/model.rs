@@ -116,6 +116,37 @@ pub fn deliveries_of(mut deliveries: Vec<Delivery>, key: &SessionKey) -> Vec<Del
     deliveries
 }
 
+/// Menor busca que o servidor aceita em `GET /api/sessions/search`.
+pub const SESSION_SEARCH_MIN: usize = 2;
+
+/// Sessão em que a busca achou a frase num prompt (`role` = "user") ou numa resposta; `snippet` tem uma linha.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionSearchHit {
+    pub key: SessionKey,
+    pub role: String,
+    pub snippet: String,
+    pub count: i64,
+}
+
+pub fn parse_session_search(origin: &str, data: &str) -> Result<Vec<SessionSearchHit>, serde_json::Error> {
+    let value = root(data)?;
+    Ok(objects(&value, "hits")
+        .filter_map(|hit| {
+            Some(SessionSearchHit {
+                key: SessionKey {
+                    origin: origin.into(),
+                    provider: string(hit, "provider").unwrap_or_else(|| "claude".into()),
+                    account: string(hit, "account")?,
+                    session_id: string(hit, "sessionId")?,
+                },
+                role: string(hit, "role").unwrap_or_else(|| "assistant".into()),
+                snippet: string(hit, "snippet").unwrap_or_default(),
+                count: integer(hit, "count").unwrap_or(1),
+            })
+        })
+        .collect())
+}
+
 pub const NEW_CAST_PREFIX: &str = "novo-";
 pub const MAX_ATTACHMENT_SIZE: i64 = 15 * 1024 * 1024;
 pub const MAX_ATTACHMENTS: usize = 5;
@@ -1677,6 +1708,20 @@ impl EntryRow {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn session_search_hits_default_to_claude_and_skip_hits_without_account() {
+        let hits = parse_session_search(
+            "https://test",
+            r#"{"hits":[{"account":"a","sessionId":"s","provider":"omp","role":"user","snippet":"o relatório","count":2},{"account":"a","sessionId":"c"},{"sessionId":"x"}],"step":1}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            hits.iter().map(|h| (h.key.provider.as_str(), h.key.session_id.as_str(), h.role.as_str(), h.count)).collect::<Vec<_>>(),
+            [("omp", "s", "user", 2), ("claude", "c", "assistant", 1)]
+        );
+        assert_eq!(hits[0].snippet, "o relatório");
+    }
 
     #[test]
     fn session_item_parses_next_message_predictions() {

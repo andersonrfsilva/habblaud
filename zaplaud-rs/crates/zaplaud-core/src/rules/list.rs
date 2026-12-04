@@ -1,4 +1,6 @@
-use crate::model::{AccountQuota, ReadingState, RecentWindow, SEVEN_DAYS_MS, SessionItem};
+use crate::model::{
+    AccountQuota, ReadingState, RecentWindow, SEVEN_DAYS_MS, SessionItem, SessionKey, SessionSearchHit,
+};
 use std::collections::HashMap;
 
 pub const RECENT_MAX_STEP: u8 = 4;
@@ -130,11 +132,20 @@ pub fn search_matches(session: &SessionItem, query: &str) -> bool {
     .any(|s| s.to_lowercase().contains(&query))
 }
 
-pub fn visible_sessions(sessions: &[SessionItem], recent: bool, query: &str) -> Vec<SessionItem> {
+/// `hits`: sessões em que a busca do servidor achou a frase nos prompts ou respostas.
+pub fn visible_sessions(
+    sessions: &[SessionItem],
+    recent: bool,
+    query: &str,
+    hits: &HashMap<SessionKey, SessionSearchHit>,
+) -> Vec<SessionItem> {
     by_last_message(
         &sessions
             .iter()
-            .filter(|s| (recent || s.agent_id.is_some()) && search_matches(s, query))
+            .filter(|s| {
+                (recent || s.agent_id.is_some())
+                    && (hits.contains_key(&s.key) || search_matches(s, query))
+            })
             .cloned()
             .collect::<Vec<_>>(),
     )
@@ -382,11 +393,22 @@ mod tests {
         let mut open = session("Title", None, &[]);
         open.agent_id = Some("agent".into());
         open.project = Some("/Project/Deep".into());
-        let all = [open, session("closed", None, &[])];
-        assert_eq!(visible_sessions(&all, false, "").len(), 1);
-        assert_eq!(visible_sessions(&all, true, "").len(), 2);
-        assert_eq!(visible_sessions(&all, true, "PROJECT").len(), 1);
-        assert!(visible_sessions(&all, true, " Title").is_empty());
+        let mut closed = session("closed", None, &[]);
+        closed.key.session_id = "closed".into();
+        let all = [open, closed];
+        let none = HashMap::new();
+        assert_eq!(visible_sessions(&all, false, "", &none).len(), 1);
+        assert_eq!(visible_sessions(&all, true, "", &none).len(), 2);
+        assert_eq!(visible_sessions(&all, true, "PROJECT", &none).len(), 1);
+        assert!(visible_sessions(&all, true, " Title", &none).is_empty());
+        // Achada pelo servidor nas mensagens: entra mesmo sem casar título ou projeto, mas não fura a aba Abertas.
+        let closed = all[1].key.clone();
+        let hits = HashMap::from([(
+            closed.clone(),
+            SessionSearchHit { key: closed, role: "user".into(), snippet: "x".into(), count: 1 },
+        )]);
+        assert_eq!(visible_sessions(&all, true, "relatório", &hits).len(), 1);
+        assert!(visible_sessions(&all, false, "relatório", &hits).is_empty());
     }
 
     #[test]

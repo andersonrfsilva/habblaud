@@ -834,6 +834,26 @@ export interface RecentSessionsResponse {
   maxStep?: number;
 }
 
+/** Sessão em que a busca achou a frase num prompt ou numa resposta. */
+export interface SessionSearchHit {
+  account: string;
+  sessionId: string;
+  /** Ausente = Claude Code. */
+  provider?: Provider;
+  /** Onde está a ocorrência mais recente, quando ela aconteceu (epoch ms) e o trecho em volta dela (uma linha). */
+  role: 'user' | 'assistant';
+  at: number;
+  snippet: string;
+  /** Quantos prompts e respostas da sessão têm a frase. */
+  count: number;
+}
+
+/** Resposta de GET /api/sessions/search?q=…[&step=N]: as sessões da mesma janela de Recentes, na mesma ordem. */
+export interface SessionSearchResponse {
+  hits: SessionSearchHit[];
+  step: number;
+}
+
 // ------------------------------------------------------------------ responder pelo escritório
 
 /** Regra "sempre permitir" sugerida pelo Claude Code para um pedido (permission_suggestions do hook). */

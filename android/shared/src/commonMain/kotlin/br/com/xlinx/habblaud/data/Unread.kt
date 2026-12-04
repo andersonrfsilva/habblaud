@@ -23,10 +23,12 @@ internal fun markedSessions(
     recent: Boolean,
     query: String,
     favoritesOnly: Boolean,
+    /** Sessões em que a busca do servidor achou a frase nos prompts ou respostas. */
+    searchHits: Set<SessionKey> = emptySet(),
 ): List<SessionItem> = byLastMessage(sessions.filter { item ->
     (recent || item.agentId != null) && (!favoritesOnly || marks[item.key]?.favorite == true) &&
-        listOfNotNull(item.title, item.characterName, item.agentName, item.project, item.key.provider, item.key.account)
-            .any { it.contains(query, true) }
+        (item.key in searchHits || listOfNotNull(item.title, item.characterName, item.agentName, item.project, item.key.provider, item.key.account)
+            .any { it.contains(query, true) })
 }).sortedByDescending { marks[it.key]?.pinned == true }
 
 fun mergeSessions(states: Map<String, ReadingState>, filter: String?): List<SessionItem> =
