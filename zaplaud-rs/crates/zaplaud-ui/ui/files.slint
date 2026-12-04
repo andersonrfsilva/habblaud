@@ -6,7 +6,7 @@ import { MaterialIcons } from "widgets/material-icons.slint";
 export struct FilesRootRow { label: string, path: string }
 export struct FilesCrumbRow { label: string, path: string }
 export struct FilesEntryRow { name: string, path: string, detail: string, directory: bool }
-export struct FilesDownloadRow { id: int, name: string, status: string, progress: float, running: bool, done: bool }
+export struct FilesDownloadRow { id: int, name: string, status: string, progress: float, running: bool, done: bool, failed: bool }
 
 export global FilesState {
     in-out property <bool> visible;
@@ -27,6 +27,10 @@ export global FilesState {
     in property <string> parent-label;
     in property <string> download-label;
     in property <string> downloads-label;
+    in property <string> clear-label;
+    in property <string> tree-label;
+    // Há algum download parado (concluído, cancelado ou com erro) que «Limpar concluídos» tiraria da lista.
+    in property <bool> downloads-clearable;
     in property <string> open-label;
     in property <string> show-folder-label;
     callback open(bool);
@@ -37,33 +41,56 @@ export global FilesState {
     callback parent();
     callback cancel(int);
     callback open-download(int, bool);
+    callback clear-downloads();
     // Arquivo do servidor tocado num link da conversa: a janela abre e baixa.
     callback download-link(string);
 }
 
+// Downloads desta janela, o mais novo em cima: uma linha por arquivo com estado, progresso e ações.
 export component DownloadPanel inherits VerticalLayout {
     in property <[FilesDownloadRow]> downloads;
+    in property <bool> clearable;
     callback cancel(int);
     callback open-download(int, bool);
-    spacing: 8px;
+    callback clear();
+    spacing: 4px;
     vertical-stretch: 0;
     Divider {}
-    Text { text: FilesState.downloads-label; color: Theme.on-surface; font-size: 16px; font-weight: 500; }
+    HorizontalLayout { spacing: 8px;
+        Text {
+            text: FilesState.downloads-label + " (" + root.downloads.length + ")";
+            color: Theme.on-surface; font-size: 16px; font-weight: 500; vertical-alignment: center;
+        }
+        if root.clearable: TextButton { horizontal-stretch: 0; text: FilesState.clear-label; clicked => { root.clear(); } }
+    }
     ScrollList {
-        height: min(224px, root.downloads.length * 112px);
+        height: min(192px, root.downloads.length * 64px);
         vertical-stretch: 0;
-        for download in root.downloads: VerticalLayout { height: 112px; spacing: 4px; padding-bottom: 8px;
-            Text { text: download.name; color: Theme.on-surface; font-size: 14px; overflow: elide; }
-            Text { text: download.status; color: Theme.on-surface-variant; font-size: 12px; overflow: elide; }
-            if download.running: Rectangle {
-                height: 4px; background: Theme.surface-container-highest; border-radius: 2px;
-                accessible-role: progress-indicator; accessible-label: download.name + ": " + download.status;
-                Rectangle { width: parent.width * max(0, min(1, download.progress)); height: parent.height; border-radius: 2px; background: Theme.primary; }
+        for download in root.downloads: HorizontalLayout { height: 64px; spacing: 12px;
+            VerticalLayout { alignment: center; horizontal-stretch: 0;
+                Image {
+                    width: 24px; height: 24px;
+                    source: download.failed ? MaterialIcons.info : download.done ? MaterialIcons.check : download.running ? MaterialIcons.arrow-downward : MaterialIcons.close;
+                    colorize: download.failed ? Theme.error : download.done || download.running ? Theme.primary : Theme.on-surface-variant;
+                }
             }
-            HorizontalLayout { alignment: end; spacing: 4px;
-                if download.running: TextButton { text: Labels.cancel; clicked => { root.cancel(download.id); } }
-                if download.done: TextButton { text: FilesState.open-label; clicked => { root.open-download(download.id, false); } }
-                if download.done: TextButton { text: FilesState.show-folder-label; clicked => { root.open-download(download.id, true); } }
+            VerticalLayout { alignment: center; spacing: 4px; min-width: 0px; horizontal-stretch: 1;
+                Text { text: download.name; color: Theme.on-surface; font-size: 14px; overflow: elide; }
+                Text { text: download.status; color: download.failed ? Theme.error : Theme.on-surface-variant; font-size: 12px; overflow: elide; }
+                if download.running: Rectangle {
+                    height: 4px; background: Theme.surface-container-highest; border-radius: 2px;
+                    accessible-role: progress-indicator; accessible-label: download.name + ": " + download.status;
+                    Rectangle { x: 0px; width: parent.width * max(0, min(1, download.progress)); height: parent.height; border-radius: 2px; background: Theme.primary; }
+                }
+            }
+            if download.running: VerticalLayout { alignment: center; horizontal-stretch: 0;
+                IconButton { icon: MaterialIcons.close; label: Labels.cancel + ": " + download.name; clicked => { root.cancel(download.id); } }
+            }
+            if download.done: VerticalLayout { alignment: center; horizontal-stretch: 0;
+                TextButton { text: FilesState.open-label; accessible-label: self.text + ": " + download.name; clicked => { root.open-download(download.id, false); } }
+            }
+            if download.done: VerticalLayout { alignment: center; horizontal-stretch: 0;
+                TextButton { text: FilesState.show-folder-label; accessible-label: self.text + ": " + download.name; clicked => { root.open-download(download.id, true); } }
             }
         }
     }
@@ -192,8 +219,10 @@ component FilesPanel inherits FocusScope {
         }
         if FilesState.downloads.length > 0: DownloadPanel {
             downloads: FilesState.downloads;
+            clearable: FilesState.downloads-clearable;
             cancel(id) => { FilesState.cancel(id); }
             open-download(id, folder) => { FilesState.open-download(id, folder); }
+            clear => { FilesState.clear-downloads(); }
         }
         last := FocusScope { width: 0px; height: 0px; key-pressed(event) => {
             if event.text == Key.Tab && !event.modifiers.shift { close.focus(); return accept; }

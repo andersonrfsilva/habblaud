@@ -33,6 +33,8 @@ const TYPES: Readonly<Record<string, { kind: DeliveryAttachmentKind; type: strin
   pptx: { kind: 'file', type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
   zip: { kind: 'file', type: 'application/zip' },
 };
+/** Extensões que viram anexo de entrega (as chaves de TYPES). */
+export const DELIVERY_EXTENSIONS: readonly string[] = Object.keys(TYPES);
 
 /** Pastas e nomes que nunca saem, mesmo que um agente os "entregue" (texto injetado num transcript, por exemplo). */
 const SECRET_DIRS = /(^|[\\/])(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.password-store|\.config[\\/]gh|\.config[\\/]gcloud|Keychains|\.habblaud[\\/]remote-tls)([\\/]|$)/i;

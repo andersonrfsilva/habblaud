@@ -10,8 +10,21 @@ do meio (0.**3**.0).
 
 ## [Não lançado]
 
+### Alterado
+
+- **Zaplaud (Android, iPad e desktop):** no menu da conversa, «Arquivos» abre duas opções: «Toda a árvore», a
+  pasta de trabalho como hoje, e «Entregas desta sessão», que lista só os arquivos entregues na conversa, com
+  legenda, hora e manchete da entrega. O item «Entregas» separado saiu do menu.
+- **Zaplaud (Android, iPad e desktop):** a lista de downloads ficou mais compacta: o mais novo em cima, uma linha
+  por arquivo com ícone de estado, progresso com percentual, cancelar, «Abrir» e «Mostrar na pasta» na mesma linha,
+  erro em vermelho, contador no título e «Limpar concluídos».
+
 ### Corrigido
 
+- **Entregas (web, Zaplaud Android, iPad e desktop):** arquivos citados na resposta com `~/` (pasta pessoal) e nos
+  formatos texto, planilha, documento e zip (`.md`, `.txt`, `.csv`, `.log`, `.xlsx`, `.docx`, `.pptx`, `.zip`) agora
+  entram como arquivos da entrega; antes só imagem, PDF, vídeo e HTML com caminho absoluto contavam. Caminhos do
+  Windows citados numa resposta não viram mais arquivo falso num servidor Linux ou macOS.
 - **Elenco:** um personagem com terminal tmux aberto continua ocupado mesmo quando some do escritório. A tentativa
   de chamar ou retomar com ele informa «personagem ocupado» sem fechar o terminal existente.
 - **Zaplaud (Android, iPad e desktop):** «Nova conversa» no bate-papo paralelo põe o cursor direto na caixa da

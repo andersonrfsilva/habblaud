@@ -410,9 +410,9 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
         val canControl = liveSession?.agentId == agentId && sessionControlsAvailable(liveSession, state)
         val canChangeModel = canControl && !composer.controlPending
         @Composable fun Back() = DropdownMenuItem(text = { Text(stringResource(Res.string.back), style = MaterialTheme.typography.labelLarge) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp)) }, onClick = { modelQuery = ""; page = "" })
-        @Composable fun Group(label: StringResource, value: String?, target: String, enabled: Boolean = true) = DropdownMenuItem(
+        @Composable fun Group(label: StringResource, value: String?, target: String, enabled: Boolean = true, modifier: Modifier = Modifier) = DropdownMenuItem(
             text = { Column { Text(stringResource(label)); value?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) } } },
-            trailingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }, enabled = enabled, onClick = { page = target })
+            modifier = modifier, trailingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }, enabled = enabled, onClick = { page = target })
         @Composable fun Choice(label: String, checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
             DropdownMenuItem(text = { Text(label) }, modifier = modifier, leadingIcon = { RadioButton(selected = checked, onClick = null, enabled = enabled) }, enabled = enabled, onClick = onClick)
         val viewLabels = listOf("all" to Res.string.view_all, "prompts" to Res.string.view_prompts, "no_tools" to Res.string.view_no_tools)
@@ -481,6 +481,11 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     }
                 }
             }
+            "files" -> {
+                Back()
+                DropdownMenuItem(modifier = Modifier.testTag("files-tree"), text = { Text(stringResource(Res.string.files_tree)) }, onClick = { filesOpen = true; close() })
+                DropdownMenuItem(modifier = Modifier.testTag("deliveries-menu"), text = { Text(stringResource(Res.string.deliveries_menu)) }, onClick = { deliveriesOpen = true; close() })
+            }
             "thinking" -> { Back(); thinkingLevels(selected?.key?.provider).forEach { level -> Choice(thinkingLabel(level), level == selected!!.thinking, enabled = canChangeModel) { controller.messages.setThinking(agentId!!, level); close() } } }
             else -> {
                 if (selected != null) DropdownMenuItem(
@@ -488,10 +493,9 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     onClick = { close(); findOpen = true },
                 )
-                DropdownMenuItem(modifier = Modifier.testTag("files-menu"), text = { Text(stringResource(Res.string.files_title)) }, onClick = { filesOpen = true; close() })
-                if (selected != null && !selected.sub) {
-                    DropdownMenuItem(modifier = Modifier.testTag("deliveries-menu"), text = { Text(stringResource(Res.string.deliveries_menu)) }, onClick = { deliveriesOpen = true; close() })
-                }
+                // Sessão principal: «Arquivos» abre a árvore toda ou só os arquivos entregues nesta sessão.
+                if (selected != null && !selected.sub) Group(Res.string.files_title, null, "files", modifier = Modifier.testTag("files-menu"))
+                else DropdownMenuItem(modifier = Modifier.testTag("files-menu"), text = { Text(stringResource(Res.string.files_title)) }, onClick = { filesOpen = true; close() })
                 Group(Res.string.view_menu, viewLabels.firstOrNull { it.first == menuView }?.let { stringResource(it.second) }, "view", loaded)
                 if (sessionControls) {
                     Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, menuDelivery) }?.let { stringResource(it.second) }, "deliver", loaded)

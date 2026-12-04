@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createTerminalParser } from '../sources/terminal';
@@ -63,8 +64,17 @@ describe('entregas: texto', () => {
     expect(linkedFiles(REPLY, '/Users/ana/proj')).toEqual([normalize('/Users/ana/proj/relatorio.pdf')]);
     expect(linkedFiles('veja [a](telas/a.png) e [b](https://x.com/b.png) e /Users/ana/.ssh/k.png', '/Users/ana/proj')).toEqual([normalize('/Users/ana/proj/telas/a.png')]);
     expect(linkedFiles('[c](relativo.png)')).toEqual([]);
+    // Todo tipo que a entrega serve (não só imagem, PDF e vídeo) e caminhos a partir da pasta pessoal.
+    expect(linkedFiles('Relatório em `~/docs/vendas.xlsx`, notas em [plano](plans/001-x.md) e /srv/a/log.txt.', '/Users/ana/proj')).toEqual([
+      normalize('/Users/ana/proj/plans/001-x.md'),
+      join(homedir(), 'docs/vendas.xlsx'),
+      normalize('/srv/a/log.txt'),
+    ]);
+    expect(linkedFiles('fonte em /srv/a/main.rs e ~/.ssh/k.txt')).toEqual([]);
     if (process.platform === 'win32') {
       expect(linkedFiles('veja [a](C:\\p\\a.png), [b](file:///C:/p/b.png) e C:\\p\\c.pdf')).toEqual(['C:\\p\\a.png', 'C:\\p\\b.png', 'C:\\p\\c.pdf']);
+    } else {
+      expect(linkedFiles('log em C:\\Windows\\Temp\\lo.log', '/Users/ana/proj')).toEqual([]);
     }
   });
 });

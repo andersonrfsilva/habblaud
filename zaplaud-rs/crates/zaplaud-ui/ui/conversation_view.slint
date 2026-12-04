@@ -783,13 +783,14 @@ export component ConversationMenu inherits Rectangle {
                 label: ConversationViewState.aside-label; enabled: AsideState.enabled;
                 clicked => { ConversationViewState.menu-open = false; AsideState.open(); }
             }
-            MenuAction {
-                label: FilesState.title;
-                clicked => { ConversationViewState.menu-open = false; FilesState.open(true); }
-            }
+            // Sessão principal: «Arquivos» abre a árvore toda ou só os arquivos entregues nesta sessão.
             if DeliveriesState.available: MenuAction {
-                label: DeliveriesState.menu-label;
-                clicked => { ConversationViewState.menu-open = false; DeliveriesState.open(); }
+                label: FilesState.title; group: true;
+                clicked => { ConversationViewState.menu-page = "files"; }
+            }
+            if !DeliveriesState.available: MenuAction {
+                label: FilesState.title;
+                clicked => { root.dismiss(); FilesState.open(true); }
             }
             if CastState.dismiss-visible: MenuAction {
                 label: CastState.dismiss-label; leading-icon: MaterialIcons.exit-to-app; enabled: CastState.enabled;
@@ -806,6 +807,11 @@ export component ConversationMenu inherits Rectangle {
                 label: (ConversationViewState.view == (index == 0 ? "all" : index == 1 ? "prompts" : "no_tools") ? "◉  " : "○  ") + label;
                 clicked => { ConversationViewState.choose-view(index); ConversationViewState.menu-open = false; ConversationViewState.menu-page = ""; }
             }
+        }
+        if ConversationViewState.menu-page == "files": VerticalLayout {
+            vertical-stretch: 0;
+            MenuAction { label: FilesState.tree-label; clicked => { root.dismiss(); FilesState.open(true); } }
+            MenuAction { label: DeliveriesState.menu-label; clicked => { root.dismiss(); DeliveriesState.open(); } }
         }
         if ConversationViewState.menu-page == "deliver": VerticalLayout {
             vertical-stretch: 0;

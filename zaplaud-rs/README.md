@@ -232,14 +232,14 @@ Os campos de `Theme` incluem os 48 papéis Material 3 em claro e escuro. O [base
 
 ### Arquivos da pasta de trabalho
 
-O menu da conversa abre **Arquivos** na pasta da sessão; o menu da lista começa pela primeira raiz. O painel direito permite escolher raízes, seguir breadcrumbs e navegar por teclado (↑/↓, Enter, Backspace e Esc). Acesso depende da permissão remota `terminal`. Clique em arquivo baixa para Downloads, respeitando `XDG_DOWNLOAD_DIR` no Linux e `~/Downloads` no macOS. Nomes são saneados e colisões recebem ` (1)`, ` (2)` antes da extensão. Downloads simultâneos mostram progresso e cancelamento; o resultado oferece **Abrir** e **Mostrar na pasta**. A transferência usa streaming sem limite total, com timeout de leitura; falhas e cancelamento removem o temporário sem deixar arquivo parcial.
+No menu da conversa principal, **Arquivos** abre um submenu: **Toda a árvore** abre a pasta da sessão e **Entregas desta sessão** lista só os arquivos entregues (veja abaixo). Em subagente, **Arquivos** abre direto a árvore; o menu da lista começa pela primeira raiz. O painel direito permite escolher raízes, seguir breadcrumbs e navegar por teclado (↑/↓, Enter, Backspace e Esc). Acesso depende da permissão remota `terminal`. Clique em arquivo baixa para Downloads, respeitando `XDG_DOWNLOAD_DIR` no Linux e `~/Downloads` no macOS. Nomes são saneados e colisões recebem ` (1)`, ` (2)` antes da extensão. A lista de downloads mostra o mais novo em cima, uma linha por arquivo com ícone de estado, progresso (com percentual) e cancelamento; o resultado oferece **Abrir** e **Mostrar na pasta**, e **Limpar concluídos** tira da lista os que pararam. A transferência usa streaming sem limite total, com timeout de leitura; falhas e cancelamento removem o temporário sem deixar arquivo parcial.
 
 Para exercitar o recurso na fixture, acrescente `--files /caminho/da/arvore` ao comando `scripts/android-smoke.ts`. Sem essa opção, arquivos permanecem desligados.
 
 ### Entregas da sessão
 
-No menu da conversa, abra **Entregas da sessão**. A lista mostra os trabalhos concluídos daquela conversa.
-Abra uma entrega para ler o pedido e a resposta. O texto da resposta é selecionável. Use **Baixar** junto ao arquivo desejado.
+No menu da conversa, abra **Arquivos › Entregas desta sessão**. A lista mostra só os arquivos entregues naquela conversa, do mais recente para o mais antigo,
+com a legenda, a hora e a manchete da entrega. Use **Baixar** junto ao arquivo desejado.
 O servidor precisa ter Entregas habilitadas e autorizar `terminal` para listar e baixar os arquivos.
 
 ### Acesso neste servidor

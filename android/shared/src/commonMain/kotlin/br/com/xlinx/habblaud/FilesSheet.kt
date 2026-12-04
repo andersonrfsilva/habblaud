@@ -8,7 +8,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -167,35 +171,59 @@ internal fun FilesSheet(api: HabblaudApi, selected: SessionItem?, onUnauthorized
     }
 }
 
+/** Downloads desta janela, o mais novo em cima: uma linha por arquivo com estado, progresso e ações. */
 @Composable
-internal fun FileDownloads(downloads: List<FileDownload>) {
-    if (downloads.isNotEmpty()) {
-        HorizontalDivider()
-        Text(stringResource(Res.string.files_downloads), style = MaterialTheme.typography.titleSmall)
-        LazyColumn(Modifier.heightIn(max = 200.dp)) {
-            items(downloads) { item ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    when {
-                        item.saved != null -> {
-                            Text(stringResource(Res.string.files_completed), Modifier.testTag("files-completed:${item.name}"), style = MaterialTheme.typography.bodySmall)
-                            Row {
-                                TextButton(onClick = { try { openDownload(item.saved!!) } catch (e: Exception) { item.error = e.message.orEmpty() } }) { Text(stringResource(Res.string.files_open)) }
-                                if (canShowDownloadFolder) TextButton(onClick = { try { showDownloadFolder(item.saved!!) } catch (e: Exception) { item.error = e.message.orEmpty() } }) { Text(stringResource(Res.string.files_show_folder)) }
-                            }
-                        }
-                        item.cancelled -> Text(stringResource(Res.string.files_cancelled))
-                        item.error == null -> {
-                            val total = item.total
-                            if (total != null && total > 0) LinearProgressIndicator(progress = { (item.received.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("${stringResource(Res.string.files_downloading)} ${fileSize(item.received)}${total?.let { " / ${fileSize(it)}" }.orEmpty()}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                                TextButton(onClick = { item.job?.cancel() }) { Text(stringResource(Res.string.cancel)) }
-                            }
-                        }
-                    }
-                    item.error?.let { Text(stringResource(Res.string.files_error, it), color = MaterialTheme.colorScheme.error) }
-                }
+internal fun FileDownloads(downloads: MutableList<FileDownload>) {
+    if (downloads.isEmpty()) return
+    HorizontalDivider()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("${stringResource(Res.string.files_downloads)} (${downloads.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        if (downloads.any { !it.running }) TextButton(onClick = { downloads.removeAll { !it.running } }, modifier = Modifier.testTag("files-downloads-clear")) {
+            Text(stringResource(Res.string.files_downloads_clear))
+        }
+    }
+    LazyColumn(Modifier.heightIn(max = 216.dp)) {
+        items(downloads) { item -> DownloadRow(item) }
+    }
+}
+
+@Composable
+private fun DownloadRow(item: FileDownload) {
+    val saved = item.saved
+    val error = item.error
+    val total = item.total
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            when {
+                error != null -> Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
+                saved != null -> Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
+                item.cancelled -> Icon(Icons.Default.Close, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                total != null && total > 0 -> CircularProgressIndicator(progress = { (item.received.toFloat() / total).coerceIn(0f, 1f) }, Modifier.size(20.dp), strokeWidth = 2.dp)
+                else -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            val status = when {
+                error != null -> stringResource(Res.string.files_error, error)
+                saved != null -> stringResource(Res.string.files_completed)
+                item.cancelled -> stringResource(Res.string.files_cancelled)
+                total != null && total > 0 -> "${fileSize(item.received)} / ${fileSize(total)} · ${(item.received * 100 / total).coerceIn(0, 100)}%"
+                else -> "${stringResource(Res.string.files_downloading)} ${fileSize(item.received)}"
+            }
+            Text(
+                status,
+                if (saved != null && error == null) Modifier.testTag("files-completed:${item.name}") else Modifier,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (item.running) IconButton(onClick = { item.job?.cancel() }) { Icon(Icons.Default.Close, stringResource(Res.string.cancel)) }
+        if (saved != null) {
+            TextButton(onClick = { try { openDownload(saved); item.error = null } catch (e: Exception) { item.error = e.message.orEmpty() } }) { Text(stringResource(Res.string.files_open)) }
+            if (canShowDownloadFolder) IconButton(onClick = { try { showDownloadFolder(saved); item.error = null } catch (e: Exception) { item.error = e.message.orEmpty() } }) {
+                Icon(Icons.Default.FolderOpen, stringResource(Res.string.files_show_folder))
             }
         }
     }

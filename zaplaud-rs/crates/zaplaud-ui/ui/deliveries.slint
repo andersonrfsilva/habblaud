@@ -1,13 +1,10 @@
 import { Theme } from "resources.slint";
 import { DownloadPanel, FilesDownloadRow, FilesState } from "files.slint";
-import { Sheet, TextButton, IconButton, ScrollContainer, Divider, ProgressRing } from "widgets/kit.slint";
+import { Sheet, TextButton, IconButton, ScrollList, Divider, ProgressRing } from "widgets/kit.slint";
 import { MaterialIcons } from "widgets/material-icons.slint";
 
-export struct DeliveryAttachmentRow { id: string, name: string, caption: string }
-export struct DeliveryRow {
-    id: string, headline: string, time: string, summary: string, count: string,
-    request: string, response: string, attachments: [DeliveryAttachmentRow],
-}
+// Um arquivo entregue na sessão; `detail` traz quando e em qual entrega.
+export struct DeliveryFileRow { id: string, name: string, caption: string, detail: string }
 
 export global DeliveriesState {
     in property <bool> visible;
@@ -15,14 +12,14 @@ export global DeliveriesState {
     in property <bool> loading;
     in property <string> error;
     in property <string> download-error;
-    in property <[DeliveryRow]> rows;
+    in property <[DeliveryFileRow]> rows;
     in property <[FilesDownloadRow]> downloads;
+    in property <bool> downloads-clearable;
     in property <string> title;
     in property <string> menu-label;
     in property <string> refresh-label;
     in property <string> loading-label;
     in property <string> empty-label;
-    in property <string> request-label;
     in property <string> download-label;
     callback open();
     callback close();
@@ -30,62 +27,7 @@ export global DeliveriesState {
     callback download(string, string);
     callback cancel(int);
     callback open-download(int, bool);
-}
-
-component DeliveryCard inherits VerticalLayout {
-    in property <DeliveryRow> entry;
-    in property <bool> expanded;
-    callback toggle();
-    spacing: 8px;
-    TextButton {
-        accessible-label: root.entry.headline == "" ? DeliveriesState.title : root.entry.headline;
-        accessible-expanded: root.expanded;
-        trailing-icon: root.expanded ? MaterialIcons.keyboard-arrow-up : MaterialIcons.keyboard-arrow-down;
-        min-height: heading.preferred-height;
-        preferred-height: heading.preferred-height;
-        clicked => { root.toggle(); }
-        heading := VerticalLayout {
-            width: parent.width - 32px; height: self.preferred-height;
-            padding: 8px; spacing: 4px;
-            Text { text: root.entry.headline; font-size: 16px; font-weight: 500; color: Theme.on-surface; wrap: word-wrap; overflow: elide; max-lines: 2; }
-            Text { text: root.entry.time; font-size: 12px; color: Theme.on-surface-variant; }
-            if root.entry.summary != "": Text {
-                text: root.entry.summary; font-size: 14px; color: Theme.on-surface;
-                wrap: word-wrap; overflow: elide; max-lines: 3;
-            }
-            if root.entry.count != "": Text { text: root.entry.count; font-size: 12px; color: Theme.on-surface-variant; }
-        }
-    }
-    if root.expanded: VerticalLayout {
-        padding-left: 8px; padding-right: 8px; padding-bottom: 8px; spacing: 8px;
-        Text { text: DeliveriesState.request-label; color: Theme.on-surface; font-weight: 500; }
-        Text { text: root.entry.request; color: Theme.on-surface; wrap: word-wrap; }
-        if root.entry.response != "": Rectangle {
-            height: metrics.preferred-height;
-            // O Text mede as linhas na largura real; o TextInput permite selecionar a resposta inteira.
-            metrics := Text { visible: false; width: parent.width; text: root.entry.response; wrap: word-wrap; }
-            TextInput {
-                width: parent.width; height: parent.height;
-                text: root.entry.response; read-only: true; wrap: word-wrap;
-                color: Theme.on-surface; accessible-role: text; accessible-label: root.entry.response;
-                selection-background-color: Theme.primary; selection-foreground-color: Theme.on-primary;
-            }
-        }
-        for attachment in root.entry.attachments: HorizontalLayout {
-            spacing: 8px;
-            VerticalLayout { alignment: center; min-width: 0px;
-                Text { text: attachment.name; color: Theme.on-surface; wrap: word-wrap; }
-                if attachment.caption != "": Text { text: attachment.caption; font-size: 12px; color: Theme.on-surface-variant; wrap: word-wrap; }
-            }
-            TextButton {
-                horizontal-stretch: 0;
-                text: DeliveriesState.download-label;
-                accessible-label: self.text + ": " + attachment.name;
-                clicked => { DeliveriesState.download(attachment.id, attachment.name); }
-            }
-        }
-    }
-    Divider {}
+    callback clear-downloads();
 }
 
 export component DeliveriesSheet inherits Sheet {
@@ -93,7 +35,6 @@ export component DeliveriesSheet inherits Sheet {
     dismissed => { DeliveriesState.close(); }
     forward-focus: close;
     init => { close.focus(); }
-    private property <string> expanded-id;
     VerticalLayout { padding: 16px; spacing: 8px;
         FocusScope { width: 0px; height: 0px; key-pressed(event) => {
             if event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift) { last.focus(); return accept; }
@@ -101,10 +42,8 @@ export component DeliveriesSheet inherits Sheet {
         } }
         HorizontalLayout { spacing: 8px;
             Text { text: DeliveriesState.title; font-size: 22px; color: Theme.on-surface; vertical-alignment: center; }
+            IconButton { icon: MaterialIcons.refresh; label: DeliveriesState.refresh-label; enabled: !DeliveriesState.loading; clicked => { DeliveriesState.refresh(); } }
             close := IconButton { icon: MaterialIcons.close; label: FilesState.close-label; clicked => { DeliveriesState.close(); } }
-        }
-        HorizontalLayout { alignment: start;
-            TextButton { text: DeliveriesState.refresh-label; enabled: !DeliveriesState.loading; clicked => { DeliveriesState.refresh(); } }
         }
         Rectangle { vertical-stretch: 1; min-height: 64px;
             if DeliveriesState.loading: VerticalLayout { alignment: center; spacing: 8px;
@@ -116,24 +55,36 @@ export component DeliveriesSheet inherits Sheet {
                 color: DeliveriesState.error != "" ? Theme.error : Theme.on-surface-variant;
                 wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
             }
-            if !DeliveriesState.loading && DeliveriesState.error == "" && DeliveriesState.rows.length > 0: list := ScrollContainer {
-                content-width: self.visible-width;
-                content-height: cards.preferred-height;
-                horizontal-scrollbar-policy: always-off;
-                cards := VerticalLayout { width: list.visible-width; height: self.preferred-height; spacing: 8px;
-                    for delivery in DeliveriesState.rows: DeliveryCard {
-                        entry: delivery;
-                        expanded: root.expanded-id == delivery.id;
-                        toggle => { root.expanded-id = self.expanded ? "" : delivery.id; }
+            if !DeliveriesState.loading && DeliveriesState.error == "": ScrollList {
+                for file in DeliveriesState.rows: VerticalLayout {
+                    HorizontalLayout { spacing: 12px; padding-top: 8px; padding-bottom: 8px;
+                        VerticalLayout { alignment: center; horizontal-stretch: 0;
+                            Image { width: 24px; height: 24px; source: MaterialIcons.attach-file; colorize: Theme.on-surface-variant; }
+                        }
+                        VerticalLayout { alignment: center; spacing: 2px; min-width: 0px; horizontal-stretch: 1;
+                            Text { text: file.name; color: Theme.on-surface; font-size: 16px; overflow: elide; }
+                            if file.caption != "": Text { text: file.caption; color: Theme.on-surface; font-size: 12px; wrap: word-wrap; overflow: elide; max-lines: 2; }
+                            Text { text: file.detail; color: Theme.on-surface-variant; font-size: 12px; overflow: elide; }
+                        }
+                        VerticalLayout { alignment: center; horizontal-stretch: 0;
+                            TextButton {
+                                text: DeliveriesState.download-label;
+                                accessible-label: self.text + ": " + file.name;
+                                clicked => { DeliveriesState.download(file.id, file.name); }
+                            }
+                        }
                     }
+                    Divider {}
                 }
             }
         }
         if DeliveriesState.download-error != "": Text { text: DeliveriesState.download-error; color: Theme.error; wrap: word-wrap; }
         if DeliveriesState.downloads.length > 0: DownloadPanel {
             downloads: DeliveriesState.downloads;
+            clearable: DeliveriesState.downloads-clearable;
             cancel(id) => { DeliveriesState.cancel(id); }
             open-download(id, folder) => { DeliveriesState.open-download(id, folder); }
+            clear => { DeliveriesState.clear-downloads(); }
         }
         last := FocusScope { width: 0px; height: 0px; key-pressed(event) => {
             if event.text == Key.Tab && !event.modifiers.shift { close.focus(); return accept; }

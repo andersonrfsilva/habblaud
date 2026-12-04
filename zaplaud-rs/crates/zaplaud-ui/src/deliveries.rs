@@ -1,5 +1,5 @@
 use crate::{
-    AppWindow, DeliveriesState, DeliveryAttachmentRow, DeliveryRow, feature::AppSnapshot,
+    AppWindow, DeliveriesState, DeliveryFileRow, feature::AppSnapshot,
     files::Command as FilesCommand, state::Event, strings, update_ui,
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -28,7 +28,6 @@ pub(crate) fn setup(window: &AppWindow, send: &Sender) {
     state.set_loading_label(strings::DELIVERIES_LOADING.into());
     state.set_empty_label(strings::DELIVERIES_EMPTY.into());
     state.set_refresh_label(strings::DELIVERIES_REFRESH.into());
-    state.set_request_label(strings::DELIVERIES_REQUEST.into());
     state.set_download_label(strings::DELIVERIES_DOWNLOAD.into());
     let sender = send.clone();
     state.on_open(move || {
@@ -56,6 +55,10 @@ pub(crate) fn setup(window: &AppWindow, send: &Sender) {
     let sender = send.clone();
     state.on_open_download(move |id, folder| {
         let _ = sender.send(FilesCommand::OpenDownload(id, folder));
+    });
+    let sender = send.clone();
+    state.on_clear_downloads(move || {
+        let _ = sender.send(FilesCommand::ClearDownloads(true));
     });
 }
 
@@ -191,40 +194,26 @@ impl Drop for Controller {
     }
 }
 
-fn delivery_rows(items: Vec<Delivery>) -> Vec<DeliveryRow> {
+/// Só os arquivos das entregas, na ordem delas (mais recente primeiro).
+fn delivery_rows(items: Vec<Delivery>) -> Vec<DeliveryFileRow> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or_default();
     items
         .into_iter()
-        .map(|item| {
-            let count = item.attachments.len();
-            DeliveryRow {
-                id: item.id.into(),
-                headline: item.headline.into(),
-                time: entry_time(item.finished_at, now).unwrap_or_default().into(),
-                summary: item.summary.unwrap_or_default().into(),
-                count: if count == 0 {
-                    String::new()
-                } else {
-                    strings::format_plural("deliveries_files", count as i64, &[&count.to_string()])
-                        .unwrap_or_default()
-                }
-                .into(),
-                request: item.request.into(),
-                response: item.text.into(),
-                attachments: ModelRc::new(VecModel::from(
-                    item.attachments
-                        .into_iter()
-                        .map(|attachment| DeliveryAttachmentRow {
-                            id: attachment.id.into(),
-                            name: attachment.name.into(),
-                            caption: attachment.caption.unwrap_or_default().into(),
-                        })
-                        .collect::<Vec<_>>(),
-                )),
-            }
+        .flat_map(|item| {
+            let detail = [entry_time(item.finished_at, now).unwrap_or_default(), item.headline]
+                .into_iter()
+                .filter(|part| !part.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            item.attachments.into_iter().map(move |attachment| DeliveryFileRow {
+                id: attachment.id.into(),
+                name: attachment.name.into(),
+                caption: attachment.caption.unwrap_or_default().into(),
+                detail: detail.as_str().into(),
+            })
         })
         .collect()
 }

@@ -7,12 +7,13 @@
 // Cada transcript é relido só quando muda (mtime/tamanho). Os anexos ganham ids opacos: o navegador nunca vê caminhos.
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
 import { tr } from '../../shared/i18n';
 import type { DeliveryAttachment, DeliveryInfo, Provider, RecentSession, TerminalEntry } from '../../shared/types';
 import type { TerminalParser } from '../sources/terminal';
 import { FileTail } from '../sources/tail';
-import { fileType, pathProblem } from './files';
+import { DELIVERY_EXTENSIONS, fileType, pathProblem } from './files';
 
 /** Quanto do fim de cada transcript entra (os pedidos mais antigos de uma sessão longa ficam de fora). */
 export const TAIL_BYTES = 6 * 1024 * 1024;
@@ -26,9 +27,10 @@ const SUMMARY_MAX = 600;
 const REQUEST_MAX = 240;
 const MIN_TEXT = 30;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch']);
-/** Caminhos de arquivo de ver citados na resposta: em links markdown ou soltos. */
-const LINK_RE = /\]\(\s*<?([^)\s>]+?\.(?:png|jpe?g|gif|webp|svg|pdf|mp4|mov|webm|html?))(?::\d+)?>?\s*\)/gi;
-const BARE_RE = /(?:^|[\s(`"'])((?:\/|[A-Za-z]:[\\/])[^\s`"'()<>]+?\.(?:png|jpe?g|gif|webp|svg|pdf|mp4|mov|webm|html?))(?=$|[\s`"'),.;:!?])/gim;
+/** Caminhos de arquivo citados na resposta, em links markdown ou soltos: as mesmas extensões que `fileType` aceita. */
+const EXT = `(?:${DELIVERY_EXTENSIONS.join('|')})`;
+const LINK_RE = new RegExp(`\\]\\(\\s*<?([^)\\s>]+?\\.${EXT})(?::\\d+)?>?\\s*\\)`, 'gi');
+const BARE_RE = new RegExp(`(?:^|[\\s(\`"'])((?:~?/|[A-Za-z]:[\\\\/])[^\\s\`"'()<>]+?\\.${EXT})(?=$|[\\s\`"'),.;:!?])`, 'gim');
 
 export interface SessionSource {
   path: string;
@@ -128,7 +130,7 @@ export function summaryOf(text: string, headline: string): string | undefined {
   return cut(plain, SUMMARY_MAX);
 }
 
-/** Caminhos de arquivos de ver citados na resposta (absolutos, ou relativos à pasta do projeto). */
+/** Caminhos de arquivos citados na resposta (absolutos, `~/...` ou relativos à pasta do projeto). */
 export function linkedFiles(text: string, project?: string): string[] {
   const out = new Set<string>();
   const add = (raw: string) => {
@@ -141,6 +143,9 @@ export function linkedFiles(text: string, project?: string): string[] {
     if (p.startsWith('file://')) p = p.slice(7).replace(/^\/([A-Za-z]:)/, '$1');
     // Esquema de URL (http:, mailto:...); uma letra só é unidade do Windows (C:\...), não esquema.
     if (/^[a-z][a-z0-9+.-]+:/i.test(p)) return;
+    if (p.startsWith('~/')) p = join(homedir(), p.slice(2));
+    // Caminho do Windows (C:\...) citado num servidor Linux ou macOS: não é arquivo daqui.
+    if (/^[A-Za-z]:[\\/]/.test(p) && !isAbsolute(p)) return;
     if (!isAbsolute(p)) {
       if (!project) return;
       p = join(project, p);

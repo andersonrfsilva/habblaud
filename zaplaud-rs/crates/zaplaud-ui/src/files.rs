@@ -35,6 +35,8 @@ pub(crate) enum Command {
     Finished(i32, String, Result<(), Error>),
     Cancel(i32),
     OpenDownload(i32, bool),
+    /// Tira da lista os downloads parados; `true` para os da janela de entregas.
+    ClearDownloads(bool),
     /// Arquivo do servidor tocado num link da conversa (caminho absoluto no host).
     DownloadLink(String),
 }
@@ -51,6 +53,7 @@ struct Download {
     progress: f32,
     running: bool,
     done: bool,
+    failed: bool,
     task: tokio::task::JoinHandle<()>,
 }
 #[derive(Default)]
@@ -77,6 +80,8 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     global.set_parent_label(crate::strings::FILES_PARENT.into());
     global.set_download_label(crate::strings::FILES_DOWNLOAD.into());
     global.set_downloads_label(crate::strings::FILES_DOWNLOADS.into());
+    global.set_clear_label(crate::strings::FILES_DOWNLOADS_CLEAR.into());
+    global.set_tree_label(crate::strings::FILES_TREE.into());
     global.set_open_label(crate::strings::FILES_OPEN.into());
     global.set_show_folder_label(crate::strings::FILES_SHOW_FOLDER.into());
     let sender = send.clone();
@@ -114,6 +119,10 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     let sender = send.clone();
     global.on_open_download(move |id, folder| {
         let _ = sender.send(Command::OpenDownload(id, folder));
+    });
+    let sender = send.clone();
+    global.on_clear_downloads(move || {
+        let _ = sender.send(Command::ClearDownloads(false));
     });
     let sender = send.clone();
     global.on_download_link(move |path| {
@@ -164,6 +173,7 @@ async fn run(
                 | Command::Finished(..)
                 | Command::Cancel(..)
                 | Command::OpenDownload(..)
+                | Command::ClearDownloads(..)
         );
         let mut download_source = None;
         match command {
@@ -393,9 +403,14 @@ async fn run(
                         .filter(|n| *n > 0)
                         .map(|total| received as f32 / total as f32)
                         .unwrap_or(0.);
-                    download.status = match total {
-                        Some(total) => format!("{} / {}", bytes(received), bytes(total)),
-                        None => bytes(received),
+                    download.status = match total.filter(|n| *n > 0) {
+                        Some(total) => format!(
+                            "{} / {} · {}%",
+                            bytes(received),
+                            bytes(total),
+                            (received.saturating_mul(100) / total).min(100)
+                        ),
+                        None => format!("{} {}", crate::strings::FILES_DOWNLOADING, bytes(received)),
                     };
                 }
             }
@@ -414,6 +429,7 @@ async fn run(
                             {
                                 let _ = commands.send(Event::Unauthorized(origin));
                             }
+                            download.failed = true;
                             download.status = error_text(&error);
                         }
                     }
@@ -436,6 +452,10 @@ async fn run(
                     };
                     let _ = crate::conversation_view::open_system(path.as_os_str());
                 }
+            }
+            Command::ClearDownloads(deliveries) => {
+                downloads.retain(|d| d.running || d.attachment_id.is_some() != deliveries);
+                download_source = Some(deliveries);
             }
             _ => {}
         }
@@ -496,6 +516,7 @@ fn start_download(
         progress: 0.,
         running: true,
         done: false,
+        failed: false,
         task,
     });
     Ok(())
@@ -659,6 +680,7 @@ fn publish(weak: &slint::Weak<AppWindow>, browser: &Browser, downloads: &[Downlo
         })
         .unwrap_or_default();
     let downloads = download_rows(downloads, false);
+    let clearable = downloads.iter().any(|row| !row.running);
     let truncated = browser
         .listing
         .as_ref()
@@ -679,12 +701,15 @@ fn publish(weak: &slint::Weak<AppWindow>, browser: &Browser, downloads: &[Downlo
         state.set_crumbs(ModelRc::new(VecModel::from(crumbs)));
         state.set_entries(ModelRc::new(VecModel::from(entries)));
         state.set_downloads(ModelRc::new(VecModel::from(downloads)));
+        state.set_downloads_clearable(clearable);
     });
 }
 
+/// O download mais novo fica em cima.
 fn download_rows(downloads: &[Download], deliveries: bool) -> Vec<FilesDownloadRow> {
     downloads
         .iter()
+        .rev()
         .filter(|download| download.attachment_id.is_some() == deliveries)
         .map(|download| FilesDownloadRow {
             id: download.id,
@@ -693,18 +718,24 @@ fn download_rows(downloads: &[Download], deliveries: bool) -> Vec<FilesDownloadR
             progress: download.progress,
             running: download.running,
             done: download.done,
+            failed: download.failed,
         })
         .collect()
 }
 
 fn publish_downloads(weak: &slint::Weak<AppWindow>, downloads: &[Download], deliveries: bool) {
     let rows = download_rows(downloads, deliveries);
+    let clearable = rows.iter().any(|row| !row.running);
     update_ui(weak, move |window| {
         let model = ModelRc::new(VecModel::from(rows));
         if deliveries {
-            window.global::<DeliveriesState>().set_downloads(model);
+            let state = window.global::<DeliveriesState>();
+            state.set_downloads(model);
+            state.set_downloads_clearable(clearable);
         } else {
-            window.global::<FilesState>().set_downloads(model);
+            let state = window.global::<FilesState>();
+            state.set_downloads(model);
+            state.set_downloads_clearable(clearable);
         }
     });
 }
