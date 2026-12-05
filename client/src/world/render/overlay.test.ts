@@ -1,7 +1,11 @@
 // Regras puras da camada de texto do mundo (balões e enquadramento).
 import { describe, expect, it } from 'vitest';
 import { overviewFrame } from '../camera';
-import { providerBadge, rationBubbles, waitBubbleText } from './overlay';
+import { ACTIVITY_COLORS, providerBadge, rationBubbles, waitBubbleText } from './overlay';
+
+it('mostra a cor do estado da sala na faixa da placa', () => {
+  expect(ACTIVITY_COLORS).toEqual({ busy: '#5ee08a', waiting: '#ffa94d', rest: '#8a93a6', empty: '#4a5162' });
+});
 
 it('usa CMD quando a sessão ou a conta pertence ao Command Code', () => {
   expect(providerBadge('commandcode')).toBe('CMD');

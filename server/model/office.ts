@@ -35,6 +35,7 @@ import { nameFromType, uniqueName } from '../../shared/names';
 import { applyPermission } from '../permissions/registry';
 import type { NameStore } from './names';
 import { CastStore, type CastMember } from './cast';
+import { ROOM_NAME_MAX } from './room-aliases';
 import { normalizeCwd, roomDisplayNames, SlotAllocator } from './rooms';
 import { tr } from '../../shared/i18n';
 import type { WorldMeta } from '../../shared/world/api';
@@ -65,6 +66,8 @@ export interface OfficeDeps {
   castLauncher?: () => { state(id: string): 'calling' | 'dismissing' | undefined; isOpened(id: string): boolean; available(): boolean } | undefined;
   /** Nome escolhido pelo usuário para a sala da pasta (model/room-aliases.ts), se houver. */
   roomAlias?: (path: string) => string | undefined;
+  /** Usa o título da sessão quando a sala não tem apelido. */
+  roomTitles?: boolean;
   version: string;
   /** Build do cliente servido (ver OfficeSnapshot.meta.build); ausente no modo dev e nos testes. */
   build?: () => string | undefined;
@@ -431,6 +434,7 @@ export class Office {
     info.tasks = [];
     info.stats = zeroStats();
     delete info.title;
+    if (this.deps.roomTitles) this.recomputeRoomNames();
     this.addActivity(id, { id: `${id}#clear:${++this.seq}`, at: this.now(), ...SPECIAL.cleared() }, true);
     this.markDirty();
   }
@@ -787,7 +791,10 @@ export class Office {
       else info[k] = v;
       changed = true;
     };
-    if (info.kind === 'main') set('title', t.title);
+    if (info.kind === 'main') {
+      set('title', t.title);
+      if (changed && this.deps.roomTitles) this.recomputeRoomNames();
+    }
     set('tasks', t.tasks.map((x) => ({ ...x })));
     set('stats', { ...t.stats });
     set('model', t.model);
@@ -1246,9 +1253,18 @@ export class Office {
     for (const r of this.demoSnap?.rooms ?? []) paths.set(r.id, r.path);
     this.roomNames = roomDisplayNames(paths);
     for (const [id, path] of paths) {
-      const alias = this.deps.roomAlias?.(path);
+      const alias = this.deps.roomAlias?.(path) ?? (this.deps.roomTitles ? this.sessionRoomTitle(id) : undefined);
       if (alias) this.roomNames.set(id, alias);
     }
+  }
+
+  private sessionRoomTitle(roomId: string): string | undefined {
+    for (const { info } of this.agents.values()) {
+      if (info.roomId !== roomId || info.kind !== 'main' || !info.title) continue;
+      const title = info.title.replace(/\s+/g, ' ').trim();
+      if (title) return title.length > ROOM_NAME_MAX ? `${title.slice(0, ROOM_NAME_MAX - 1)}…` : title;
+    }
+    return undefined;
   }
 
   /** Um nome de sala mudou (renomear): recalcula e transmite. */

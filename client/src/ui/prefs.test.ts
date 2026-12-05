@@ -149,3 +149,17 @@ describe('migração do nome antigo (CodeTown)', () => {
     expect(Object.fromEntries(full.data)).toEqual({ 'codetown:prefs': '{}' });
   });
 });
+
+describe('preferência quotaAlerts', () => {
+  it('usa o padrão ligado e valida valores', () => {
+    expect(DEFAULT_PREFS.quotaAlerts).toBe(true);
+    expect(loadPrefs(null).quotaAlerts).toBe(true);
+    expect(sanitizePrefs({ quotaAlerts: 'sim' }).quotaAlerts).toBe(true);
+    expect(sanitizePrefs({ quotaAlerts: false }).quotaAlerts).toBe(false);
+  });
+  it('persiste a escolha', () => {
+    const st = memoryStorage();
+    savePrefs(st, { ...DEFAULT_PREFS, quotaAlerts: false });
+    expect(loadPrefs(st).quotaAlerts).toBe(false);
+  });
+});

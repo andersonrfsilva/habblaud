@@ -3750,4 +3750,12 @@ export const FR: Readonly<Record<string, string>> = {
   "Copiar comando para retomar": "Copier la commande pour reprendre",
   "Comando para retomar a sessão": "Commande pour reprendre la session",
   "não foi possível enviar: {0}": "envoi impossible : {0}",
+  "Avisos de limite de uso": "Alertes de limite d'utilisation",
+  "Avisa uma vez quando uma janela de uso chega a 80% e a 95% (por conta, até reiniciar).": "Alerte une fois quand une fenêtre d'utilisation atteint 80 % et 95 % (par compte, jusqu'à sa réinitialisation).",
+  "⚠️ {0}: {1}% da semana usados (reinicia {2})": "⚠️ {0} : semaine utilisée à {1} % (réinitialisation {2})",
+  "⚠️ {0}: {1}% da sessão de 5 h usados (reinicia {2})": "⚠️ {0} : session de 5 h utilisée à {1} % (réinitialisation {2})",
+  "⚠️ {0}: {1}% de {2} usados (reinicia {3})": "⚠️ {0} : {2} utilisé à {1} % (réinitialisation {3})",
+  "🚨 {0}: perto do limite, {1}% da semana usados (reinicia {2})": "🚨 {0} : près de la limite, semaine utilisée à {1} % (réinitialisation {2})",
+  "🚨 {0}: perto do limite, {1}% da sessão de 5 h usados (reinicia {2})": "🚨 {0} : près de la limite, session de 5 h utilisée à {1} % (réinitialisation {2})",
+  "🚨 {0}: perto do limite, {1}% de {2} usados (reinicia {3})": "🚨 {0} : près de la limite, {2} utilisé à {1} % (réinitialisation {3})",
 };

@@ -10,6 +10,7 @@ import { AccountsService } from './accounts/service';
 import { QuotaCollector } from './accounts/quota';
 import { isTruthy, loadConfig, messagesOffReason, terminalOffReason, worldSocketUrl } from './config';
 import { createApiHandler, sendJson } from './http/app';
+import { createBrandHandler } from './http/brand';
 import { createRequestGuard, isLoopbackHost } from './http/guard';
 import { createRemoteGate, isRemoteRequest, loadSecret, RemoteSessions, startRemoteListener, type RemoteListener } from './http/remote';
 import { Hub } from './http/sse';
@@ -163,6 +164,7 @@ const office = new Office({
   cast,
   castLauncher: () => late.castLauncher,
   roomAlias: (path) => roomAliases.get(path),
+  roomTitles: config.roomTitles,
   version: config.version,
   // No modo dev o Vite serve o cliente direto do código-fonte: não há build para comparar.
   build: config.dev ? undefined : createBuildReader(config.rootDir),
@@ -591,6 +593,8 @@ if (config.dev) {
   const serveStatic = createStaticHandler(join(config.rootDir, 'dist', 'client'));
   fallback = (req, res, url) => serveStatic(req, res, url.pathname);
 }
+const brand = createBrandHandler(config.dataDir);
+
 
 // Host/Origin/Content-Type: barra DNS rebinding e CSRF antes de qualquer rota (inclusive o Vite).
 const guard = createRequestGuard({ allowedHosts: config.allowedHosts, looseLoopbackOrigin: config.dev });
@@ -599,7 +603,7 @@ server.on('request', (req, res) => {
   const url = parseUrl(req);
   try {
     if (guard(req, res)) return;
-    if (!api(req, res, url)) fallback(req, res, url);
+    if (!api(req, res, url) && !brand(req, res, url.pathname)) fallback(req, res, url);
   } catch (err) {
     log.warn(tr('Erro ao responder {0} {1}: {2}', [req.method, url.pathname, errMsg(err)]));
     if (!res.headersSent) sendJson(res, 500, { error: tr('erro interno') });
@@ -634,7 +638,7 @@ if (config.remote && remoteSessions) {
       try {
         if (guard(req, res)) return;
         if (gate(req, res, url)) return;
-        if (!api(req, res, url)) fallback(req, res, url);
+        if (!api(req, res, url) && !brand(req, res, url.pathname)) fallback(req, res, url);
       } catch (err) {
         log.warn(tr('Erro ao responder (remoto) {0} {1}: {2}', [req.method, url.pathname, errMsg(err)]));
         if (!res.headersSent) sendJson(res, 500, { error: tr('erro interno') });

@@ -47,6 +47,8 @@ export interface ServerConfig {
   dev: boolean;
   /** Liga o simulador de demonstração ao iniciar. */
   demo: boolean;
+  /** Usa o título da sessão como nome da sala quando HABBLAUD_ROOM_TITLES está ligado. */
+  roomTitles: boolean;
   /** Rodando dentro de um container (PIDs do registro são do host: não dá para checá-los). */
   inDocker: boolean;
   home: string;
@@ -329,6 +331,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] 
     host,
     dev: argv.includes('--dev'),
     demo: isTruthy(env.HABBLAUD_DEMO) || argv.includes('--demo'),
+    roomTitles: isTruthy(env.HABBLAUD_ROOM_TITLES),
     inDocker,
     home,
     claudeDirs: discoverClaudeDirs(env, home),

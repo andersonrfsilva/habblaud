@@ -9,7 +9,7 @@ import { setQuiet } from '../log';
 import { tempDir } from '../test/fixtures';
 import { NameStore } from './names';
 import { CastStore } from './cast';
-import { DONE_GRACE_MS, Office, OFFLINE_GRACE_MS, REPLIES_LIMIT, SNAPSHOT_RECENT } from './office';
+import { DONE_GRACE_MS, Office, OFFLINE_GRACE_MS, REPLIES_LIMIT, SNAPSHOT_RECENT, type OfficeDeps } from './office';
 import { normalizeCwd, roomDisplayNames, SlotAllocator } from './rooms';
 
 setQuiet(true);
@@ -109,7 +109,7 @@ describe('NameStore: cutover do elenco', () => {
   });
 });
 
-function makeOffice(names = new NameStore(null), cast = new CastStore(null)) {
+function makeOffice(names = new NameStore(null), cast = new CastStore(null), extra: Partial<OfficeDeps> = {}) {
   let clock = 1_000_000;
   const office = new Office({
     names,
@@ -120,6 +120,7 @@ function makeOffice(names = new NameStore(null), cast = new CastStore(null)) {
     sources: () => [],
     accountName: () => 'Conta C',
     now: () => clock,
+    ...extra,
   });
   return { office, names, advance: (ms: number) => (clock += ms), now: () => clock };
 }
@@ -127,6 +128,43 @@ function makeOffice(names = new NameStore(null), cast = new CastStore(null)) {
 const act = (id: string, at: number, kind: Activity['kind'] = 'read'): Activity => ({ id, at, kind, icon: '📖', text: 'Lendo x' });
 
 describe('Office', () => {
+  it('usa títulos somente quando ligado, preservando ids e priorizando apelidos', () => {
+    for (const enabled of [false, true]) {
+      let alias: string | undefined;
+      const { office, now } = makeOffice(undefined, undefined, { roomTitles: enabled, roomAlias: () => alias });
+      office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p/loja/', role: 'x', startedAt: now(), status: 'working' });
+      const title = (value?: string) => office.applyTranscript('acc:1', { title: value, tasks: [], stats: office.get('acc:1')!.stats });
+      expect(office.roomName('/p/loja')).toBe('loja');
+      title('  Carrinho   de compras  ');
+      expect(office.roomName('/p/loja')).toBe(enabled ? 'Carrinho de compras' : 'loja');
+      expect(office.commit().snapshot.rooms[0]).toMatchObject({ id: '/p/loja', path: '/p/loja' });
+      expect(office.get('acc:1')!.roomId).toBe('/p/loja');
+      alias = 'Minha loja';
+      office.refreshRoomNames();
+      expect(office.roomName('/p/loja')).toBe('Minha loja');
+      alias = undefined;
+      office.refreshRoomNames();
+      expect(office.roomName('/p/loja')).toBe(enabled ? 'Carrinho de compras' : 'loja');
+      office.switchSession('acc:1', 's2');
+      expect(office.roomName('/p/loja')).toBe('loja');
+    }
+  });
+
+  it('atualiza títulos ao mover e remover agentes, e limita títulos longos', () => {
+    const { office, now, advance } = makeOffice(undefined, undefined, { roomTitles: true });
+    for (const [id, cwd] of [['a', '/p/a'], ['b', '/p/b']]) {
+      office.addMain({ id, account: 'acc', sessionId: id, cwd, role: 'x', startedAt: now(), status: 'working' });
+      office.applyTranscript(id, { title: id === 'a' ? 'x'.repeat(50) : 'Outro', tasks: [], stats: office.get(id)!.stats });
+    }
+    expect(office.roomName('/p/a')).toBe(`${'x'.repeat(39)}…`);
+    office.moveMain('a', '/p/b');
+    expect(office.roomName('/p/b')).toBe(`${'x'.repeat(39)}…`);
+    office.closeMain('a');
+    advance(OFFLINE_GRACE_MS);
+    office.tick();
+    expect(office.roomName('/p/b')).toBe('Outro');
+  });
+
   function brokenOffice() {
     const flag = { broken: true };
     const clock = 1_000_000;

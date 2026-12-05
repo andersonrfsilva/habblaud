@@ -3733,4 +3733,12 @@ export const EN: Readonly<Record<string, string>> = {
   "Copiar comando para retomar": "Copy resume command",
   "Comando para retomar a sessão": "Command to resume the session",
   "não foi possível enviar: {0}": "couldn't send: {0}",
+  "Avisos de limite de uso": "Usage limit alerts",
+  "Avisa uma vez quando uma janela de uso chega a 80% e a 95% (por conta, até reiniciar).": "Alerts once when a usage window reaches 80% and 95% (per account, until it resets).",
+  "⚠️ {0}: {1}% da semana usados (reinicia {2})": "⚠️ {0}: {1}% of the week used (resets {2})",
+  "⚠️ {0}: {1}% da sessão de 5 h usados (reinicia {2})": "⚠️ {0}: {1}% of the 5 h session used (resets {2})",
+  "⚠️ {0}: {1}% de {2} usados (reinicia {3})": "⚠️ {0}: {1}% of {2} used (resets {3})",
+  "🚨 {0}: perto do limite, {1}% da semana usados (reinicia {2})": "🚨 {0}: near the limit, {1}% of the week used (resets {2})",
+  "🚨 {0}: perto do limite, {1}% da sessão de 5 h usados (reinicia {2})": "🚨 {0}: near the limit, {1}% of the 5 h session used (resets {2})",
+  "🚨 {0}: perto do limite, {1}% de {2} usados (reinicia {3})": "🚨 {0}: near the limit, {1}% of {2} used (resets {3})",
 };

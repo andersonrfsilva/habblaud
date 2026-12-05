@@ -156,6 +156,20 @@ export function shouldRun(pathTiles: number, mode: Mode): boolean {
   return false;
 }
 
+/** Estado dos agentes da sala, por ordem de prioridade. */
+export type RoomActivity = 'waiting' | 'busy' | 'rest' | 'empty';
+
+export function roomActivity(statuses: Iterable<AgentStatus>): RoomActivity {
+  let any = false;
+  let busy = false;
+  for (const status of statuses) {
+    if (status === 'waiting') return 'waiting';
+    if (status === 'working' || status === 'shell') busy = true;
+    if (status !== 'offline') any = true;
+  }
+  return busy ? 'busy' : any ? 'rest' : 'empty';
+}
+
 /** É o último personagem (não saindo) pertencente à sala? */
 export function isLastInRoom(roomId: string, selfId: string, chars: Iterable<{ id: string; roomId: string; leaving: boolean }>): boolean {
   for (const c of chars) if (c.id !== selfId && c.roomId === roomId && !c.leaving) return false;

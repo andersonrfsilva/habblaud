@@ -13,6 +13,13 @@ do meio (0.**3**.0).
 ### Adicionado
 
 - **Histórico:** botão para copiar o comando que retoma a sessão do Claude Code ou do Codex no terminal.
+- **Avisos de limite de uso:** o escritório avisa uma vez por ciclo quando uma janela de uso passa de 80% e de 95%.
+  Desliga em **Configurações**.
+- **Títulos das salas:** com `HABBLAUD_ROOM_TITLES=1`, a sala mostra o título da sessão; o apelido dado à sala
+  continua valendo mais. Desligado por padrão.
+- **Logo da empresa:** `logo.png` (e opcionalmente `signage.png`) na pasta `brand/` dos dados do Habblaud trocam a
+  marca da página e o favicon; sem eles, fica a marca padrão.
+- **Placa da sala:** a faixa da placa mostra o estado da sala, e a sala fica a meia-luz quando ninguém trabalha.
 
 ### Alterado
 

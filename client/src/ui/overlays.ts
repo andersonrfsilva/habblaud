@@ -13,6 +13,7 @@ const DISCONNECTED_BANNER_MS = 8_000;
 function brandMark(size: number): HTMLElement {
   const mark = h('span', { class: 'ui-brand__mark' });
   const img = h('img', { attrs: { src: '/assets/brand/logo-mark@4x.png', alt: '', width: size, height: size, draggable: 'false' } });
+  img.addEventListener('load', () => img.classList.toggle('is-smooth', img.naturalWidth > 128));
   img.addEventListener('error', () => {
     mark.innerHTML = FALLBACK_MARK;
   });

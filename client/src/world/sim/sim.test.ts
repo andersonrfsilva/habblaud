@@ -91,6 +91,27 @@ function newSim(): Sim {
 }
 
 describe('simulação do escritório', () => {
+  it('atualiza estado e meia-luz conforme os agentes da sala', () => {
+    const sim = newSim();
+    const clock = { now: T0 };
+    const rooms = [room('/a', 0), room('/b', 1)];
+    sim.applySnapshot(snap(rooms, [agent('ana', '/a', 'idle'), agent('bia', '/b', 'waiting')]), clock.now);
+    run(sim, clock, 2);
+    const a = sim.rooms.get('/a')!;
+    const b = sim.rooms.get('/b')!;
+    expect(a.activity).toBe('rest');
+    expect(a.light(clock.now)).toBeCloseTo(0.6);
+    expect(b.activity).toBe('waiting');
+    expect(b.light(clock.now)).toBeCloseTo(1);
+
+    sim.applySnapshot(snap(rooms, [agent('ana', '/a', 'working'), agent('bia', '/b', 'waiting')], 2), clock.now);
+    run(sim, clock, 2);
+    expect(a.activity).toBe('busy');
+    expect(a.light(clock.now)).toBeCloseTo(1);
+    a.setLight(false, clock.now);
+    run(sim, clock, 1);
+    expect(a.light(clock.now)).toBe(0);
+  });
   it('reserva senta no lounge e transita por cast sem entrar em agents', () => {
     const sim = newSim();
     const clock = { now: T0 };

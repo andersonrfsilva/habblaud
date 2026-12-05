@@ -8,11 +8,12 @@ import { TILE } from '../../art/api';
 import type { WorldOptions } from '../api';
 import type { Camera } from '../camera';
 import { COL_W, CORRIDOR_Y, SOUTH_Y } from '../constants';
+import type { RoomActivity } from '../sim/behavior';
 import type { Character } from '../sim/character';
 import { shellAgeKey, shellBubbleAlpha, shellBubbleText, STORM_LIFT, unitHash } from '../sim/shell';
 import type { Sim } from '../sim/sim';
 import { buildAnim } from './anim';
-import { drawFxBanner } from './github-fx';
+import { drawFxBanner, reducedMotion } from './github-fx';
 import type { HeadInfo, Renderer } from './renderer';
 import { isNeutralBrand, tr } from '../../../../shared/i18n';
 
@@ -25,6 +26,7 @@ const SAY_FONT = `500 10.5px ${UI_FONT}`;
 const FLOAT_FONT = `800 12px ${UI_FONT}`;
 const CHIP_FONT = `700 8px ${UI_FONT}`;
 const BADGE_FONT = `700 8px ${UI_FONT}`;
+export const ACTIVITY_COLORS: Readonly<Record<RoomActivity, string>> = { busy: '#5ee08a', waiting: '#ffa94d', rest: '#8a93a6', empty: '#4a5162' };
 const ROOM_FONT = `700 12px ${UI_FONT}`;
 const CORE_FONT = `600 11px ${UI_FONT}`;
 const CORE_FONT_SMALL = `600 9.5px ${UI_FONT}`;
@@ -450,7 +452,7 @@ export class Overlay {
       if (room) {
         // endereço antigo de uma mudança: o nome já está na sala nova
         if (!room.present || room.ghost || (anim && anim.walls < 0.6)) continue;
-        this.drawRoomPill(room.info.name, cx, cy, colW - 8, room.accounts, this.countIn(room.id), room.theme.accent, room.lightOn);
+        this.drawRoomPill(room.info.name, cx, cy, colW - 8, room.accounts, this.countIn(room.id), room.activity, room.lightOn, now);
       } else if (CORE_NAMES[vis.id]) {
         this.drawCorePill(CORE_NAMES[vis.id], cx, cy, colW - 8);
       }
@@ -521,7 +523,7 @@ export class Overlay {
     }
   }
 
-  private drawRoomPill(name: string, cx: number, cy: number, maxW: number, accounts: string[], count: number, accent: string, lit: boolean): void {
+  private drawRoomPill(name: string, cx: number, cy: number, maxW: number, accounts: string[], count: number, activity: RoomActivity, lit: boolean, now: number): void {
     const { ctx } = this;
     let dots = accounts.filter((a) => this.sim.accounts.has(a));
     let countText = count > 0 ? String(count) : '';
@@ -556,14 +558,20 @@ export class Overlay {
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, 7);
     ctx.fill();
-    ctx.fillStyle = accent;
+    ctx.save();
+    ctx.fillStyle = ACTIVITY_COLORS[activity];
+    if (!reducedMotion() && (activity === 'waiting' || activity === 'busy')) {
+      const wave = 0.5 + 0.5 * Math.sin(now / (activity === 'waiting' ? 160 : 450));
+      ctx.globalAlpha *= activity === 'waiting' ? 0.45 + 0.55 * wave : 0.75 + 0.25 * wave;
+    }
     ctx.beginPath();
-    ctx.roundRect(x, y, 4, h, [7, 0, 0, 7]);
+    ctx.roundRect(x, y, 5, h, [7, 0, 0, 7]);
     ctx.fill();
+    ctx.restore();
     let dx = x + 10;
     if (!compact) {
       ctx.font = ROOM_FONT;
-      ctx.fillStyle = '#f3f5fa';
+      ctx.fillStyle = activity === 'rest' ? '#aab2c2' : '#f3f5fa';
       ctx.fillText(text, x + 10, y + h / 2 + 1);
       dx = x + 10 + tw + 8;
     }

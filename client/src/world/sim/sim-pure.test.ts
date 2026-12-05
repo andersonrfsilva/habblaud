@@ -12,6 +12,7 @@ import {
   lightLevel,
   modeFor,
   pickIdleActivity,
+  roomActivity,
   screenModeFor,
   shouldRun,
 } from './behavior';
@@ -23,6 +24,14 @@ import { ambientAt } from '../render/daylight';
 function spot(id: string, kind: SpotDef['kind'], extra: Partial<SpotDef> = {}): SpotDef {
   return { id, kind, areaId: 'a', tx: 0, ty: 0, x: 0, y: 0, dir: 'up', ...extra };
 }
+
+it('prioriza espera, trabalho, repouso e sala vazia', () => {
+  expect(roomActivity(['idle', 'working', 'waiting'])).toBe('waiting');
+  expect(roomActivity(['offline', 'shell'])).toBe('busy');
+  expect(roomActivity(['idle', 'done'])).toBe('rest');
+  expect(roomActivity(['offline'])).toBe('empty');
+  expect(roomActivity([])).toBe('empty');
+});
 
 describe('modos de comportamento', () => {
   it('status -> modo', () => {

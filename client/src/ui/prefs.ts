@@ -26,6 +26,8 @@ export interface UiPrefs {
   sounds: SoundSettings;
   /** Notification do navegador para alertas com a aba oculta. */
   browserNotifications: boolean;
+  /** Avisos de limite de uso por ciclo. */
+  quotaAlerts: boolean;
   sidebarOpen: boolean;
   feedOpen: boolean;
   /** Contas ocultas na barra lateral (AccountInfo.id). */
@@ -50,6 +52,7 @@ export const DEFAULT_PREFS: UiPrefs = {
   sound: false,
   sounds: DEFAULT_SOUND_SETTINGS,
   browserNotifications: false,
+  quotaAlerts: true,
   sidebarOpen: true,
   feedOpen: true,
   hiddenAccounts: [],
@@ -81,6 +84,7 @@ export function sanitizePrefs(raw: unknown, defaults: UiPrefs = DEFAULT_PREFS): 
     sound: bool(o.sound, d.sound),
     sounds: sanitizeSoundSettings(o.sounds),
     browserNotifications: bool(o.browserNotifications, d.browserNotifications),
+    quotaAlerts: bool(o.quotaAlerts, d.quotaAlerts),
     sidebarOpen: bool(o.sidebarOpen, d.sidebarOpen),
     feedOpen: bool(o.feedOpen, d.feedOpen),
     hiddenAccounts: Array.isArray(o.hiddenAccounts) ? o.hiddenAccounts.filter((x): x is string => typeof x === 'string').slice(0, 20) : [],

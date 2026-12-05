@@ -61,6 +61,7 @@ export class TopBar implements UiComponent {
     // Marca: usa o logo do projeto se existir; senão, o prédio em pixels.
     const mark = h('span', { class: 'ui-brand__mark' });
     const logo = h('img', { attrs: { src: '/assets/brand/logo-mark.png', srcset: '/assets/brand/logo-mark@4x.png 4x', alt: '', width: 32, height: 32, draggable: 'false' } });
+    logo.addEventListener('load', () => logo.classList.toggle('is-smooth', logo.naturalWidth > 128));
     logo.addEventListener('error', () => {
       mark.innerHTML = FALLBACK_MARK;
     });
