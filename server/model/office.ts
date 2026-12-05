@@ -31,6 +31,7 @@ import { nameKey } from '../../shared/appearance';
 import { DemoSimulator } from '../../shared/demo/simulator';
 import { describeGitHubEvent, githubEventKey, RoomEffects, type GitHubEvent } from '../../shared/github';
 import { hash32 } from '../../shared/hash';
+import { nameFromType, uniqueName } from '../../shared/names';
 import { applyPermission } from '../permissions/registry';
 import type { NameStore } from './names';
 import { CastStore, type CastMember } from './cast';
@@ -377,6 +378,7 @@ export class Office {
     this.ensureRoom(roomId, now);
     const chosen = this.castFor({ id: p.id, session: p.sessionId, explicit: p.cast });
     const person = chosen ?? this.deps.names.assign(p.sessionId, this.takenNames(undefined, p.sessionId));
+    const saved = chosen ? undefined : this.deps.names.appearance(p.sessionId);
     const info: AgentInfo = {
       id: p.id,
       kind: 'main',
@@ -393,13 +395,17 @@ export class Office {
       lastEventAt: p.startedAt,
       statusSince: now,
       stats: zeroStats(),
-      seed: chosen?.seed ?? hash32(p.id),
+      seed: chosen?.seed ?? saved?.seed ?? hash32(p.id),
     };
     if (p.provider && p.provider !== 'claude') info.provider = p.provider;
     if (chosen) {
       info.cast = chosen.id;
       if (chosen.parts) info.parts = { ...chosen.parts };
-    } else keepNewCast(info, p.cast);
+    } else {
+      if (saved?.parts) info.parts = { ...saved.parts };
+      if (!saved) this.deps.names.setAppearance(p.sessionId, { seed: info.seed });
+      keepNewCast(info, p.cast);
+    }
     if (chosen) this.rememberCast(info);
     if (p.status === 'waiting') info.waitingFor = p.waitingFor ?? tr('responder no terminal');
     const rec: AgentRecord = { info, history: [] };
@@ -418,7 +424,7 @@ export class Office {
     const info = rec.info;
     const bound = this.cast.binding(info.sessionId);
     if (bound) this.cast.bind(sessionId, bound);
-    if (!info.cast) this.deps.names.remember(sessionId, { name: info.name, look: info.look });
+    if (!info.cast) this.deps.names.remember(sessionId, { name: info.name, look: info.look }, { seed: info.seed, parts: info.parts });
     info.sessionId = sessionId;
     this.applyCast(info, this.castFor({ id, session: sessionId }));
     this.castFallbackNotice(info);
@@ -685,7 +691,9 @@ export class Office {
       return true;
     }
     const chosen = this.castFor({ id: p.id, session: p.sessionId, role: p.role, agentType: p.agentType, sub: true });
-    const person = chosen ?? this.deps.names.assign(p.id, this.takenNames());
+    const taken = this.takenNames();
+    const typed = p.agentType && p.agentType !== 'workflow-subagent' ? nameFromType(p.agentType) : null;
+    const person = chosen ?? (typed ? { name: uniqueName(typed.name, taken), look: typed.look } : this.deps.names.assign(p.id, taken));
     const info: AgentInfo = {
       id: p.id,
       kind: 'sub',
@@ -980,14 +988,17 @@ export class Office {
   }
 
   private applyCast(info: AgentInfo, member?: CastMember): void {
-    const person = member ?? this.deps.names.assign(info.kind === 'main' ? info.sessionId : info.id, this.takenNames(info.id));
+    const key = info.kind === 'main' ? info.sessionId : info.id;
+    const person = member ?? this.deps.names.assign(key, this.takenNames(info.id));
+    const saved = !member && info.kind === 'main' ? this.deps.names.appearance(key) : undefined;
     info.name = person.name;
     info.look = person.look;
-    info.seed = member?.seed ?? hash32(info.id);
+    info.seed = member?.seed ?? saved?.seed ?? hash32(info.id);
+    if (!member && info.kind === 'main' && !saved) this.deps.names.setAppearance(key, { seed: info.seed });
     if (member) info.cast = member.id;
     // "Novo" segue com o id `novo-…` ao trocar de pasta ou sessão: é ele que o lançador usa para dispensar.
     else if (!info.cast?.startsWith(NEW_CAST_PREFIX)) delete info.cast;
-    if (member?.parts) info.parts = { ...member.parts };
+    if (member?.parts ?? saved?.parts) info.parts = { ...(member?.parts ?? saved?.parts) };
     else delete info.parts;
     if (member && info.kind === 'main') this.rememberCast(info);
   }

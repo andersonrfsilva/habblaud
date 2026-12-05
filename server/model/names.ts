@@ -1,6 +1,7 @@
 // Nomes dos personagens, persistidos por sessão/subagente em <dataDir>/names.json para manter o nome entre reinícios.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { parseAppearanceParts, parseSeed, type AppearanceParts } from '../../shared/appearance';
 import { pickName, type PersonName } from '../../shared/names';
 import { errMsg, log } from '../log';
 import { tr } from '../../shared/i18n';
@@ -8,6 +9,8 @@ import { tr } from '../../shared/i18n';
 interface StoredName {
   name: string;
   look: 'f' | 'm';
+  seed?: number;
+  parts?: AppearanceParts;
   at: number;
 }
 
@@ -40,7 +43,10 @@ export class NameStore {
       const j = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<NamesFile>;
       for (const [key, v] of Object.entries(j.names ?? {})) {
         if (v && typeof v.name === 'string' && (v.look === 'f' || v.look === 'm')) {
-          this.names.set(key, { name: v.name, look: v.look, at: typeof v.at === 'number' ? v.at : 0 });
+          const seed = parseSeed(v.seed);
+          const parts = v.parts === undefined ? undefined : parseAppearanceParts(v.parts);
+          this.names.set(key, { name: v.name, look: v.look, at: typeof v.at === 'number' ? v.at : 0,
+            ...(seed !== null ? { seed, ...(parts && Object.keys(parts).length ? { parts } : {}) } : {}) });
         }
       }
     } catch (err) {
@@ -62,14 +68,24 @@ export class NameStore {
   }
 
   /** Associa `person` a mais uma chave (ex.: a sessão nova depois de um /clear). */
-  remember(key: string, person: PersonName): void {
-    this.names.set(key, { name: person.name, look: person.look, at: this.now() });
+  remember(key: string, person: PersonName, appearance?: { seed: number; parts?: AppearanceParts }): void {
+    this.names.set(key, { name: person.name, look: person.look, at: this.now(), ...(appearance ? { seed: appearance.seed, ...(appearance.parts ? { parts: { ...appearance.parts } } : {}) } : {}) });
     this.scheduleFlush();
   }
 
   get(key: string): PersonName | undefined {
     const s = this.names.get(key);
     return s ? { name: s.name, look: s.look } : undefined;
+  }
+
+  appearance(key: string): { seed: number; parts?: AppearanceParts } | undefined {
+    const stored = this.names.get(key);
+    return stored?.seed === undefined ? undefined : { seed: stored.seed, ...(stored.parts ? { parts: { ...stored.parts } } : {}) };
+  }
+
+  setAppearance(key: string, appearance: { seed: number; parts?: AppearanceParts }): void {
+    const stored = this.names.get(key);
+    if (stored) this.remember(key, stored, appearance);
   }
 
 

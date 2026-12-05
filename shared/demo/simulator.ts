@@ -596,6 +596,7 @@ export class DemoSimulator {
     };
     if (codex) info.provider = 'codex';
     else if (omp) info.provider = 'omp';
+    if (!codex && !omp && warm && k === 0) info.stats.compactions = 2;
     const a: SimAgent = {
       info,
       project,

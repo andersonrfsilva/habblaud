@@ -4,6 +4,7 @@ import {
   calendarDayDiff,
   clampPercent,
   compactDuration,
+  compactionsValue,
   FIVE_HOURS_MS,
   formatCountdown,
   formatDuration,
@@ -113,6 +114,12 @@ describe('números', () => {
     expect(formatUSD(1.234)).toBe('US$ 1,23');
     expect(formatUSD(0)).toBe('US$ 0,00');
     expect(formatInt(12345)).toBe('12.345');
+  });
+  it('mostra compactações positivas e esconde valores ausentes ou inválidos', () => {
+    expect(compactionsValue(1)).toBe('1');
+    expect(compactionsValue(2)).toBe('2');
+    expect(compactionsValue(12_345)).toBe('12.345');
+    for (const n of [undefined, 0, -1, NaN, Infinity]) expect(compactionsValue(n)).toBeNull();
   });
   it('plural', () => {
     expect(plural(1, 'agente', 'agentes')).toBe('1 agente');

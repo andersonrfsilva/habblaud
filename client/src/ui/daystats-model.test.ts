@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getLocale, setLocale } from '../../../shared/i18n';
 import type { AccountDayStats, DayStats, HourDayStats, RoomDayStats, StatusMs, WaitDayStats } from '../../../shared/daystats';
 import {
   accountCards,
@@ -26,6 +27,17 @@ const ms = (p: Partial<StatusMs> = {}): StatusMs => ({ waiting: 0, working: 0, i
 const counts = (p: Partial<DayStats['totals']['counts']> = {}) => ({ prompts: 0, toolCalls: 0, tasksDone: 0, tokensIn: 0, tokensOut: 0, costUSD: 0, ...p });
 const totals = (p: Partial<RoomDayStats> = {}) => ({ ms: ms(), counts: counts(), sessions: 0, subagents: 0, waits: 0, longestWaitMs: 0, ...p });
 const clock = (t: number) => new Date(t).toISOString().slice(11, 16);
+
+it('traduz o rótulo acessível da espera', () => {
+  const previous = getLocale();
+  try {
+    setLocale('en');
+    const rows = waitRows([{ agentId: 'a', agentName: 'Marina', roomId: 'r', roomName: 'shop', account: 'c', start: 0, end: 120_000, ms: 120_000, ongoing: true }], () => '14:00');
+    expect(rows[0].label).toBe('#1: 2 min, Marina in shop, since 14:00, still waiting');
+  } finally {
+    setLocale(previous);
+  }
+});
 
 describe('Meu dia com o Codex', () => {
   const acc = (id: string, p: Partial<AccountDayStats> = {}): AccountDayStats => ({ id, name: id, short: 'X', color: '#000', ...totals(), ...p });

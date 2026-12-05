@@ -11,8 +11,17 @@ export interface ActivityDescription {
   detail?: string;
   finalReply?: boolean;
   questions?: AskQuestion[];
+  questionsHidden?: number;
 }
 
+
+export function askRealCount(raw: unknown): number {
+  if (!Array.isArray(raw)) return 0;
+  return raw.filter((q) => {
+    const text = (q as Record<string, unknown> | null)?.question;
+    return typeof text === 'string' && !!text.trim();
+  }).length;
+}
 /** Perguntas de um AskUserQuestion para exibir no escritório (mascaradas e cortadas, como o resto). */
 function askQuestions(raw: unknown): AskQuestion[] {
   const clean = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? maskedCut(v, n) : '');
@@ -749,7 +758,8 @@ export function describeTool(name: string, rawInput: unknown): ActivityDescripti
     case 'AskUserQuestion': {
       const qs = Array.isArray(input.questions) ? (input.questions as Array<Record<string, unknown>>) : [];
       const questions = askQuestions(qs);
-      return { ...make('ask', '❓', tr('Fazendo uma pergunta a você'), qs[0] ? str(qs[0].question) : undefined), ...(questions.length ? { questions } : {}) };
+      const hidden = Math.max(0, askRealCount(qs) - questions.length);
+      return { ...make('ask', '❓', tr('Fazendo uma pergunta a você'), qs[0] ? str(qs[0].question) : undefined), ...(questions.length ? { questions } : {}), ...(hidden ? { questionsHidden: hidden } : {}) };
     }
     case 'Skill':
       return make('skill', '🧩', tr('Usando a skill {0}', [str(input.skill) || str(input.command)]));

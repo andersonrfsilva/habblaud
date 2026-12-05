@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { notificationOutcome, SHELL_MAX_AGE_MS, ShellTracker, toShellJob, type ShellStart } from './shells';
+import { isLongRunningCommand, notificationOutcome, SHELL_MAX_AGE_MS, ShellTracker, toShellJob, type ShellStart } from './shells';
 
 const T0 = Date.parse('2026-10-07T08:50:00Z');
 
@@ -119,4 +119,19 @@ describe('ShellTracker', () => {
     expect(s.list().map(toShellJob)).toEqual([expect.objectContaining({ id: 'brod', startedAt: T0 + 5 })]);
     expect(s.notify({ taskId: 'brod', status: 'failed', at: T0 + 20 })).toMatchObject({ outcome: 'failed' });
   });
+});
+
+it('identifica servidores e watchers sem confundir comandos finitos', () => {
+  for (const command of ['pnpm dev', 'npm run dev:client', 'npx vite', 'vitest --watch', 'docker compose up', 'python -m http.server 8000']) {
+    expect(isLongRunningCommand(command), command).toBe(true);
+  }
+  for (const command of [undefined, 'pnpm build', 'vite build', 'docker compose up -d', 'npm run devtools-check']) {
+    expect(isLongRunningCommand(command), String(command)).toBe(false);
+  }
+  const shells = new ShellTracker();
+  shells.start('main', bash('server', T0, { command: 'pnpm dev' }));
+  expect(shells.awaitsBackgroundShell(T0 + 1)).toBe(false);
+  shells.start('main', bash('test', T0, { command: 'npm test' }));
+  expect(shells.awaitsBackgroundShell(T0 + 1)).toBe(true);
+  expect(shells.awaitsBackgroundShell(T0 + 10 * 60_000)).toBe(false);
 });

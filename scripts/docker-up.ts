@@ -726,6 +726,10 @@ function down(port: number): void {
   say(tr('Pronto. Os nomes dos personagens continuam guardados no volume habblaud-data.'));
 }
 
+export function accountSummary(account: Pick<DetectedAccount, 'name' | 'id'>, state: string, usage?: string): string {
+  return `  ${account.name} (${account.id}): ${state}${usage ? ` · ${usage}` : ''}`;
+}
+
 /** No Docker Engine no Linux, só um grupo privado pode ler a chave de outro UID. */
 function prepareCodexKey(): { file: string; gid?: number } | undefined {
   const file = join(STATE_DIR, HOOK_KEY_FILE);
@@ -840,7 +844,7 @@ async function up(opts: Options, port: number): Promise<void> {
     if (!src) continue;
     const usage = health.accounts?.find((a) => a.id === acc.id)?.usageStatus;
     const state = src.ok ? plural(src.sessions, tr('sessão aberta'), tr('sessões abertas')) : tr('erro ao ler ({0})', [src.error ?? tr('desconhecido')]);
-    say(tr('  Conta {0} ({1}): {2}{3}', [acc.short, acc.id, state, usage ? ` · ${USAGE_STATUS[usage]}` : '']));
+    say(accountSummary(acc, state, usage ? USAGE_STATUS[usage] : undefined));
   }
   for (const m of codexMounts) {
     const src = health.sources?.find((s) => s.label === m.account.id && s.provider === 'codex');

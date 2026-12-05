@@ -1449,7 +1449,6 @@ export const FR: Readonly<Record<string, string>> = {
   "sessão aberta": "session ouverte",
   "sessões abertas": "sessions ouvertes",
   "erro ao ler ({0})": "erreur de lecture ({0})",
-  "  Conta {0} ({1}): {2}{3}": "  Compte {0} ({1}) : {2}{3}",
   "  Sobrou do CodeTown; depois de conferir o escritório, apague com: {0}": "  Reste de CodeTown ; après avoir vérifié le bureau, supprimez-le avec : {0}",
   "  Logs: npm run docker:logs · Parar: npm run docker:down": "  Journaux : npm run docker:logs · Arrêter : npm run docker:down",
   "não consegui conferir o mod do Habblaud ({0}).": "impossible de vérifier le mod Habblaud ({0}).",
@@ -3741,4 +3740,11 @@ export const FR: Readonly<Record<string, string>> = {
   "mensagem cifrada": "message chiffré",
   "cópias repetidas tiradas em {0}": "copies en double retirées dans {0}",
   "! No Windows o Codex roda os hooks pelo PowerShell, que não roda um caminho entre aspas no começo do comando: os hooks podem falhar. Ponha um Node {0}+ no PATH e rode o codex:install de novo.": "! Sous Windows, Codex exécute les hooks via PowerShell, qui ne peut pas exécuter un chemin entre guillemets au début d'une commande : les hooks peuvent échouer. Mettez Node {0}+ dans le PATH et relancez codex:install.",
+  "filtrado": "filtré",
+  "{0} em {1}": "{0} dans {1}",
+  "{0}º: {1}, {2} em {3}, {4}": "N° {0} : {1}, {2} dans {3}, {4}",
+  "Compactações": "Compactions",
+  "Esta pergunta só se responde no terminal: são {0} perguntas e o escritório mostra {1}.": "Cette question ne peut être répondue que dans le terminal : il y a {0} questions et le bureau en affiche {1}.",
+  "{0} O caminho do hook ({1}) contém $, crase ou %, que o PowerShell ou o cmd podem expandir. Use uma pasta sem esses caracteres.": "{0} Le chemin du hook ({1}) contient $, un accent grave ou %, que PowerShell ou cmd peuvent développer. Utilisez un dossier sans ces caractères.",
+  "{0} O caminho do Node ({1}) contém $, crase ou %, que o PowerShell ou o cmd podem expandir. Use um Node em uma pasta sem esses caracteres.": "{0} Le chemin de Node ({1}) contient $, un accent grave ou %, que PowerShell ou cmd peuvent développer. Utilisez un Node dans un dossier sans ces caractères."
 };

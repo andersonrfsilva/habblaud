@@ -12,6 +12,7 @@ import { OFFLINE_ERROR } from './composer-model';
 import type { UiComponent, UiContext } from './context';
 import { copyText, h, iconButton, KeyedList, setAttr, setHidden, setStyleVar, setText, setTitle, setVariant } from './dom';
 import {
+  compactionsValue,
   formatClock,
   formatDateTime,
   formatDuration,
@@ -78,6 +79,13 @@ import { tr } from '../../../shared/i18n';
 /** Itens da linha do tempo mostrados de início; "Mostrar mais" acrescenta outro tanto. */
 const TIMELINE_STEP = 15;
 const ROOM_FEED_LIMIT = 15;
+
+export function questionAnswerHint(shown: number, hidden: number, mock: boolean, permissionVisible: boolean, answerable: boolean): string | null {
+  if (shown > 0 && hidden > 0 && !mock && !permissionVisible) {
+    return tr('Esta pergunta só se responde no terminal: são {0} perguntas e o escritório mostra {1}.', [hidden + shown, shown]);
+  }
+  return answerable ? tr('Com o plugin habblaud-permissoes (npm run mod:install), dá para responder as perguntas por aqui.') : null;
+}
 
 // ---------------------------------------------------------------- peças
 
@@ -504,6 +512,7 @@ class AgentView {
       ['cost', tr('Custo estimado')],
       ['lines', tr('Linhas'), h('span', { class: 'ui-lines' }, this.linesPlus, this.linesMinus)],
       ['subs', tr('Subagentes disparados')],
+      ['compactions', tr('Compactações')],
       ['model', tr('Modelo'), h('span', { class: 'ui-ctl-model' }, this.modelText, this.modelOrder, this.modelFilter, this.modelSel, this.modelHint)],
       ['thinking', tr('Raciocínio'), h('span', {}, this.thinkText, this.thinkSel)],
       ['branch', 'Branch'],
@@ -719,7 +728,9 @@ class AgentView {
     // e o omp não respondem perguntas pelo escritório.
     const answerable =
       claudeLike && !!asking?.questions?.length && !this.perm.visible && !this.ctx.store.mock && !!this.ctx.store.snapshot?.meta.terminal && access().permissions;
-    setHidden(this.alertAnswerHint, !answerable);
+    const hint = questionAnswerHint(asking?.questions?.length ?? 0, asking?.questionsHidden ?? 0, this.ctx.store.mock, this.perm.visible, answerable);
+    if (hint !== null) setText(this.alertAnswerHint, hint);
+    setHidden(this.alertAnswerHint, hint === null);
 
     // Esperando o shell.
     setHidden(this.shellBox, !wait);
@@ -1009,6 +1020,7 @@ class AgentView {
     setText(this.linesPlus, `+${formatInt(s.linesAdded ?? 0)}`);
     setText(this.linesMinus, `−${formatInt(s.linesRemoved ?? 0)}`);
     st.set('subs', a.kind === 'main' ? formatInt(s.subagents) : null);
+    st.set('compactions', compactionsValue(s.compactions));
     // omp e Command Code com a caixa de mensagem pronta: modelo e raciocínio viram seletores (a extensão/o mod aplica na sessão viva).
     const editable = (provider === 'omp' || provider === 'commandcode') && a.kind === 'main' && this.composerKind === 'ready' && !this.ctx.store.mock && !!this.ctx.agent(a.id);
     this.renderControls(a, editable);
@@ -1031,7 +1043,7 @@ class AgentView {
   }
 }
 
-type StatKey = 'tools' | 'tokensIn' | 'tokensOut' | 'cost' | 'lines' | 'subs' | 'model' | 'thinking' | 'branch' | 'perm' | 'session' | 'start' | 'duration' | 'bg';
+type StatKey = 'tools' | 'tokensIn' | 'tokensOut' | 'cost' | 'lines' | 'subs' | 'compactions' | 'model' | 'thinking' | 'branch' | 'perm' | 'session' | 'start' | 'duration' | 'bg';
 
 /** Lista chave/valor de linhas fixas: cada linha é criada uma vez e só tem o texto/visibilidade atualizados. */
 class KvList<K extends string> {

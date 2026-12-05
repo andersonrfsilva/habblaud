@@ -80,6 +80,19 @@ const ASK_INPUT = {
 
 const askInput = (over: Record<string, unknown> = {}) => hookInput({ tool_name: 'AskUserQuestion', tool_input: ASK_INPUT, permission_suggestions: [], ...over });
 
+
+it('espera usuário que abre depois apenas quando answerLater está ativo', async () => {
+  const { registry, clock, setViewers } = setup({ viewers: 0, answerLater: true, orphanMs: 60 * 60_000 });
+  const id = registered(registry.register(askInput({ timeout_ms: 6 * 60 * 60_000 })));
+  const wait = registry.wait(id, 25_000)!;
+  clock.advance(UNWATCHED_MS * 2);
+  registry.tick();
+  expect(registry.size).toBe(1);
+  setViewers(1);
+  expect(registry.decide(id, { behavior: 'answer', answers: [{ question: 0, options: [0] }, { question: 2, options: [0, 2] }] })).toBe('ok');
+  await expect(wait.result).resolves.toMatchObject({ status: 'decided', behavior: 'answer' });
+  expect(setup({ viewers: 0 }).registry.register(hookInput())).toEqual({ skip: 'no-viewers' });
+});
 describe('PermissionRegistry: registro', () => {
   it('aprovação Codex prevalece sobre pergunta na cópia do snapshot', () => {
     const { registry, office } = setup();

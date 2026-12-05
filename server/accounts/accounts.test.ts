@@ -149,6 +149,12 @@ describe('detecção de contas', () => {
     expect(JSON.stringify(accs)).not.toContain('nao-pode-vazar');
   });
 
+  it('nomeia conta única Claude Code, preservando nome explícito', () => {
+    const dir = join(home, '.claude');
+    expect(detectAccounts([dir], { home, env: {} })[0].name).toBe('Claude Code');
+    expect(detectAccounts([dir], { home, env: { HABBLAUD_ACCOUNTS: JSON.stringify([{ id: '.claude', name: 'Trabalho' }]) } })[0].name).toBe('Trabalho');
+  });
+
   it('HABBLAUD_ACCOUNTS (Docker) sobrepõe metadados casando por id ou mountDir', () => {
     const env = {
       HABBLAUD_ACCOUNTS: JSON.stringify([

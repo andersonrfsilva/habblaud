@@ -1,3 +1,4 @@
+import { nameKey, parseCharacterName } from './appearance';
 import { hash32 } from './hash';
 
 export interface PersonName {
@@ -41,8 +42,21 @@ export function pickName(id: string, used: ReadonlySet<string>): PersonName {
     if (!used.has(cand.name)) return cand;
   }
   const base = NAME_POOL[start];
-  for (let k = 2; ; k++) {
-    const name = `${base.name} ${k}`;
-    if (!used.has(name)) return { name, look: base.look };
+  return { name: uniqueName(base.name, used), look: base.look };
+}
+
+export function uniqueName(base: string, used: ReadonlySet<string>): string {
+  for (let k = 1; ; k++) {
+    const name = k === 1 ? base : `${base} ${k}`;
+    if (!used.has(name)) return name;
   }
+}
+
+export function nameFromType(type: string): PersonName | null {
+  const words = type.normalize('NFC').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (!words.length) return null;
+  const name = words.map((word) => [...word][0].toLocaleUpperCase('pt-BR') + [...word].slice(1).join('')).join(' ');
+  if (parseCharacterName(name) !== name) return null;
+  const key = nameKey(name);
+  return { name, look: (NAME_POOL.find((p) => nameKey(p.name) === key) ?? NAME_POOL[hash32(key) % NAME_POOL.length]).look };
 }

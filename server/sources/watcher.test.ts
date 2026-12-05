@@ -705,7 +705,7 @@ describe('ClaudeWatcher', () => {
     expect(a.role).toBe('Agente frinus');
     const texts = c.notices.map((n) => n.text);
     expect(texts).toContain('🏗️ Nova sala: loja');
-    expect(texts).toContain(`👋 ${a.name} chegou em loja (Conta A)`);
+    expect(texts).toContain(`👋 ${a.name} chegou em loja (Claude Code)`);
   });
 });
 
@@ -754,6 +754,16 @@ describe('ClaudeWatcher — esperando o shell', () => {
       L.system('turn_duration', { durationMs: 3_000 }, { at: at + 1_100 }),
     ];
   }
+
+  it('servidor de desenvolvimento em segundo plano não causa espera', () => {
+    writeLines(c.transcript('sess-dev'), backgroundTurn(c.now() - 10_000, 'dev', 'bdev', { command: 'pnpm dev', run_in_background: true }));
+    c.openSession(706, 'sess-dev', { status: 'shell' });
+    c.watcher.boot();
+    c.poll();
+    expect(c.agent('.claude:706')?.status).toBe('idle');
+    expect(c.agent('.claude:706')?.shells).toHaveLength(1);
+    expect(c.notices.some((n) => n.text.includes('esperando o shell'))).toBe(false);
+  });
 
   it('registro "shell": fica esperando com o job, balão e aviso; a fila encerra com ShellDone e a entrega não tira o ShellDone do balão', () => {
     const t0 = c.now();
@@ -1043,5 +1053,58 @@ describe('ClaudeWatcher — sessão que troca de worktree', () => {
     c.advance(1_000);
     c.poll();
     expect(c.office.commit().snapshot.rooms.map((r) => r.id)).toEqual([NEW]);
+  });
+});
+
+describe('ClaudeWatcher — compactações', () => {
+  const boundary = (trigger?: string) => L.system('compact_boundary', trigger ? { compactMetadata: { trigger } } : {});
+  const reads = (n: number) => Array.from({ length: n }, (_, i) => L.assistant([L.tool(`r${i}`, 'Read', { file_path: `${CWD}/src/arquivo${i}.ts` })]));
+
+  it('conta prefixo, janela e eventos novos sem acumular após substituir transcript', async () => {
+    const c = setup({ tailBytes: 1_500 });
+    try {
+      writeLines(c.transcript('sess-c'), [boundary('auto'), ...reads(30), boundary('manual'), boundary()]);
+      c.openSession(900, 'sess-c');
+      c.watcher.boot();
+      expect(c.agent('.claude:900')!.stats.compactions).toBeLessThan(3);
+      await c.watcher.idle();
+      c.poll();
+      expect(c.agent('.claude:900')!.stats.compactions).toBe(3);
+      appendLines(c.transcript('sess-c'), [boundary('auto')]);
+      c.poll();
+      expect(c.agent('.claude:900')!.stats.compactions).toBe(4);
+      writeLines(c.transcript('sess-c'), [boundary(), ...reads(2), boundary()]);
+      c.poll();
+      await c.watcher.idle();
+      c.poll();
+      expect(c.agent('.claude:900')!.stats.compactions).toBe(2);
+    } finally {
+      c.watcher.stop();
+      c.tmp.cleanup();
+    }
+  });
+
+  it('conta prefixo do subagente sem somá-lo ao principal', async () => {
+    const c = setup({ tailBytes: 600 });
+    try {
+      writeLines(c.transcript('sess-a'), [
+        L.prompt('Mapeia o projeto', { at: c.now() - 5000 }),
+        L.assistant([L.tool('toolu_s', 'Agent', { description: 'Mapear tudo', subagent_type: 'Explore', prompt: 'x' })], { at: c.now() - 4000 }),
+      ]);
+      c.openSession(902, 'sess-a');
+      c.watcher.boot();
+      const work = Array.from({ length: 12 }, (_, i) => L.assistant([L.tool(`g${i}`, 'Grep', { pattern: `padrao${i}` })], { agentId: 'sg1' }));
+      c.subFile('sess-a', 'sg1', { agentType: 'Explore', description: 'Mapear tudo', toolUseId: 'toolu_s', spawnDepth: 1, requestShape: 'foreground' }, [
+        boundary('auto'), boundary(), ...work,
+      ]);
+      c.poll();
+      await c.watcher.idle();
+      c.poll();
+      expect(c.agent('sess-a:sg1')!.stats.compactions).toBe(2);
+      expect(c.agent('.claude:902')!.stats.compactions).toBeUndefined();
+    } finally {
+      c.watcher.stop();
+      c.tmp.cleanup();
+    }
   });
 });

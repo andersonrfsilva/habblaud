@@ -271,3 +271,15 @@ describe('codexApprovalReason', () => {
     expect(codexApprovalReason('mcp__github__create_issue')).toBe('aprovar uma permissão');
   });
 });
+
+it('informa perguntas que não couberam, sem contar entradas inválidas', () => {
+  const q = { question: 'Qual?', options: [{ label: 'Sim' }] };
+  const shown = describeTool('AskUserQuestion', { questions: Array(12).fill(q) });
+  expect(shown.questionsHidden).toBeUndefined();
+  const extra = describeTool('AskUserQuestion', { questions: [...Array(12).fill(q), null, q, q] });
+  expect(extra.questions).toHaveLength(12);
+  expect(extra.questionsHidden).toBe(2);
+  const none = describeTool('AskUserQuestion', { questions: [...Array(12).fill(null), q] });
+  expect(none.questions).toBeUndefined();
+  expect(none.questionsHidden).toBe(1);
+});

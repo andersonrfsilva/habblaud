@@ -464,6 +464,14 @@ export async function run(opts: RunOptions, ctx: RunContext): Promise<number> {
       out(tr('! O shell de login (onde o Codex roda os hooks) tem {0} e não achei um Node {1}+: os hooks podem falhar. Use --node <caminho de um Node {2}+>.', [login, MIN_NODE_MAJOR, MIN_NODE_MAJOR]));
   }
   const platform = ctx.platform ?? process.platform;
+  if (platform === 'win32' && opts.command !== 'uninstall') {
+    const badHook = /[$`%]/.test(ctx.hookPath);
+    const badNode = !!nodeBin && /[$`%]/.test(nodeBin);
+    const mark = opts.command === 'install' ? '✗' : '!';
+    if (badHook) out(tr('{0} O caminho do hook ({1}) contém $, crase ou %, que o PowerShell ou o cmd podem expandir. Use uma pasta sem esses caracteres.', [mark, tildify(ctx.hookPath, home)]));
+    if (badNode) out(tr('{0} O caminho do Node ({1}) contém $, crase ou %, que o PowerShell ou o cmd podem expandir. Use um Node em uma pasta sem esses caracteres.', [mark, tildify(nodeBin!, home)]));
+    if ((badHook || badNode) && opts.command === 'install') return 1;
+  }
   if (nodeBin && platform === 'win32')
     out(tr('! No Windows o Codex roda os hooks pelo PowerShell, que não roda um caminho entre aspas no começo do comando: os hooks podem falhar. Ponha um Node {0}+ no PATH e rode o codex:install de novo.', [MIN_NODE_MAJOR]));
   const command = hookCommand(ctx.hookPath, nodeBin, platform);

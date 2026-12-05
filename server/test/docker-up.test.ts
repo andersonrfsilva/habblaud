@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { DetectedAccount } from '../accounts/detect';
 import { legacyEnvWarning } from '../legacy';
 import {
+  accountSummary,
   accountsPayload,
   CODEX_MOUNTED_SUBDIRS,
   codexAccountsPayload,
@@ -38,6 +39,11 @@ const acc = (id: string, extra: Partial<DetectedAccount> = {}): DetectedAccount 
 const slash = (p: string) => p.replaceAll('\\', '/');
 
 describe('docker-up', () => {
+  it('mostra o nome completo da conta no resumo', () => {
+    expect(accountSummary(acc('.claude', { name: 'Trabalho', short: 'T' }), '1 sessão aberta', 'uso disponível'))
+      .toBe('  Trabalho (.claude): 1 sessão aberta · uso disponível');
+  });
+
   it('Codex respeita .env, monta índice e ignora conta sem sessions', () => {
     expect(codexDisabled({}, 'HABBLAUD_CODEX=0')).toBe(true);
     expect(codexDisabled({ HABBLAUD_CODEX: '' }, 'HABBLAUD_CODEX=0')).toBe(false);

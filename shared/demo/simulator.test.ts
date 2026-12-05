@@ -103,6 +103,16 @@ describe('DemoSimulator: Codex', () => {
       expect(mains.every((a) => a.provider === undefined || a.provider === 'codex' || a.provider === 'omp')).toBe(true);
     }
   });
+  it('abre com duas compactações apenas no primeiro agente Claude', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const agents = new DemoSimulator({ seed }, 1_000).snapshot(1_000).agents;
+      const compactados = agents.filter((a) => a.stats.compactions === 2);
+      expect(compactados).toHaveLength(1);
+      expect(compactados[0].kind).toBe('main');
+      expect(compactados[0].provider).toBeUndefined();
+      for (const a of agents) if (a !== compactados[0]) expect(a.stats.compactions).toBeUndefined();
+    }
+  });
 
   it('determinístico: a mesma semente gera o mesmo escritório', () => {
     const run = () => {

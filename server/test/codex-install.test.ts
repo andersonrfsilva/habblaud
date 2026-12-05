@@ -216,6 +216,25 @@ describe('codex-install.ts (arquivos, HOME falso)', () => {
     expect(read('.codex').hooks.PermissionRequest.at(-1).hooks[0].command).toBe(hookCommand(HOOK_SCRIPT, 'C:\\Program Files\\nodejs\\node.exe', 'win32'));
   });
 
+  it('Windows recusa caminhos que sofrem expansão sem gravar; status avisa e uninstall funciona', async () => {
+    const before = readFileSync(join(home, '.codex', 'hooks.json'), 'utf8');
+    for (const char of ['$', '`', '%']) {
+      for (const target of ['hook', 'node']) {
+        const opts: RunOptions = { command: 'install', dryRun: false, port: 4747, waitS: DEFAULT_WAIT_S, ...(target === 'node' ? { node: `C:\\bad${char}\\node.exe` } : {}) };
+        const ctx = { env: { HOME: home }, home, now: new Date(2026, 9, 9), hookPath: target === 'hook' ? `C:\\bad${char}\\habblaud-codex\\hook.mjs` : HOOK_SCRIPT, out: (l: string) => out.push(l), platform: 'win32' as const, health: async () => undefined };
+        out = [];
+        expect(await run(opts, ctx)).toBe(1);
+        expect(out.join('\n')).toContain(target === 'hook' ? 'caminho do hook' : 'caminho do Node');
+        expect(readFileSync(join(home, '.codex', 'hooks.json'), 'utf8')).toBe(before);
+        expect(existsSync(join(home, '.habblaud', 'codex-hook.json'))).toBe(false);
+        out = [];
+        expect(await run({ ...opts, command: 'status' }, ctx)).toBe(0);
+        expect(out.join('\n')).toContain(target === 'hook' ? 'caminho do hook' : 'caminho do Node');
+        expect(await run({ ...opts, command: 'uninstall' }, ctx)).toBe(0);
+      }
+    }
+  });
+
   it('descobre ~/.codex* do Codex (e CODEX_HOME); HABBLAUD_CODEX_DIRS substitui e recusa pasta do Claude Code', () => {
     expect(discoverCodexHomes({}, home).dirs).toEqual([join(home, '.codex'), join(home, '.codex-trabalho')]);
     const extra = join(tmp.dir, 'outra-conta');

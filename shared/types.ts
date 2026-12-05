@@ -163,6 +163,8 @@ export interface Activity {
   error?: boolean;
   /** Perguntas completas de um AskUserQuestion (kind 'ask'), para o escritório mostrar as opções. */
   questions?: AskQuestion[];
+  /** Perguntas que não couberam na atividade; responder todas exige o terminal. */
+  questionsHidden?: number;
 }
 
 /**

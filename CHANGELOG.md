@@ -21,6 +21,16 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Personagens:** a aparência fica com a sessão ao retomar ou depois de `/clear`. O tipo da chamada do subagente vira
+  o nome do personagem quando não há personagem escolhido.
+- **Shells:** servidores de desenvolvimento e watchers em segundo plano não deixam o agente esperando.
+- **Responder pelo escritório:** o pedido espera quem abre o escritório depois; a gaveta diz quando a pergunta só
+  se responde no terminal.
+- **Contas:** a conta única do Claude Code se chama «Claude Code». O resumo do `docker:up` mostra o nome da conta.
+- **Gaveta:** as estatísticas mostram as compactações.
+- **Interface:** cor malformada não vira NaN; o filtro por conta do feed e outros textos que escapavam da tradução
+  agora são traduzidos; os botões de som e a seção «Controles» da Ajuda ficaram alinhados.
+- **`codex:install`:** no Windows, recusa caminhos do hook ou do Node com `$`, crase ou `%`.
 - **Codex — subagentes:** a história herdada do pai não vira título, número nem atividade do filho. O filho entra
   com a tarefa dada pelo pai e conta uma vez só. Netos aparecem na barra lateral e na gaveta. Um subagente mostra
   um «Concluiu» só, inclusive no feed, e o interrompido pelo Codex não diz «por você».

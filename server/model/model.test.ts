@@ -690,3 +690,44 @@ describe('Office: elenco', () => {
     expect(office.get('adv')?.cast).toBeUndefined();
   });
 });
+
+describe('aparência por sessão e nomes de subagentes', () => {
+  it('preserva visual ao retomar em outro processo e ao trocar sessão', () => {
+    const names = new NameStore(null);
+    const first = makeOffice(names);
+    first.office.addMain({ id: 'one', account: 'acc', sessionId: 's1', cwd: '/p', role: 'x', startedAt: first.now(), status: 'working' });
+    const before = first.office.get('one')!;
+    const second = makeOffice(names);
+    second.office.addMain({ id: 'two', account: 'acc', sessionId: 's1', cwd: '/p', role: 'x', startedAt: second.now(), status: 'working' });
+    expect(second.office.get('two')).toMatchObject({ name: before.name, seed: before.seed });
+    second.office.switchSession('two', 's2');
+    const third = makeOffice(names);
+    third.office.addMain({ id: 'three', account: 'acc', sessionId: 's2', cwd: '/p', role: 'x', startedAt: third.now(), status: 'working' });
+    expect(third.office.get('three')).toMatchObject({ name: before.name, seed: before.seed });
+  });
+
+  it('persiste a aparência e mantém compatibilidade com nomes antigos', () => {
+    const tmp = tempDir();
+    try {
+      const file = join(tmp.dir, 'names.json');
+      const names = new NameStore(file);
+      names.remember('s1', { name: 'Ana', look: 'f' }, { seed: 42, parts: { hairStyle: 'bob' } });
+      names.remember('s2', { name: 'Bia', look: 'f' });
+      names.flush();
+      const loaded = new NameStore(file);
+      loaded.load();
+      expect(loaded.appearance('s1')).toEqual({ seed: 42, parts: { hairStyle: 'bob' } });
+      expect(loaded.appearance('s2')).toBeUndefined();
+    } finally { tmp.cleanup(); }
+  });
+
+  it('usa tipo válido com sufixo e ignora tipo interno', () => {
+    const { office, now } = makeOffice();
+    office.addMain({ id: 'main', account: 'acc', sessionId: 's', cwd: '/p', role: 'x', startedAt: now(), status: 'working' });
+    for (const id of ['a', 'b']) office.addSub({ id, parentId: 'main', sessionId: 's', role: 'x', agentType: 'code-reviewer', background: false, startedAt: now() });
+    expect(office.get('a')?.name).toBe('Code Reviewer');
+    expect(office.get('b')?.name).toBe('Code Reviewer 2');
+    office.addSub({ id: 'c', parentId: 'main', sessionId: 's', role: 'Workflow', agentType: 'workflow-subagent', background: false, startedAt: now() });
+    expect(NAME_POOL.some((p) => p.name === office.get('c')?.name)).toBe(true);
+  });
+});
