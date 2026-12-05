@@ -47,7 +47,10 @@ internal val ComposerState.controlPending: Boolean
 
 /** Comando omp pelo menu (shake, modelo, raciocínio): `kind` diz qual, `status` vai de pending a sent/failed/unknown. */
 data class CommandResult(val kind: String, val status: String)
-data class ComposerState(val key: SessionKey? = null, val draft: MessageDraft = MessageDraft(), val operation: MessageOperation? = null, val control: MessageOperation? = null, val controlError: String? = null, val loading: Boolean = false, val sending: Boolean = false, val error: String? = null, val progress: String? = null, val unavailable: Set<String> = emptySet(), val commandResult: CommandResult? = null)
+data class ComposerState(val key: SessionKey? = null, val draft: MessageDraft = MessageDraft(), val operation: MessageOperation? = null, val control: MessageOperation? = null, val controlError: String? = null, val loading: Boolean = false, val sending: Boolean = false, val error: String? = null, val progress: String? = null, val unavailable: Set<String> = emptySet(), val commandResult: CommandResult? = null) {
+    val needsResendConfirmation: Boolean
+        get() = operation?.status == "unknown" && operation.revision == draft.revision
+}
 
 class MessageController(
     private val request: suspend (String, String?) -> String,
@@ -137,6 +140,7 @@ class MessageController(
     fun edit(text: String = state.value.draft.text, files: List<Attachment> = state.value.draft.attachments) {
         val key = state.value.key ?: return
         if (state.value.loading || text.length > 20000) return
+        if (text == state.value.draft.text && files == state.value.draft.attachments) return
         val draft = MessageDraft(text, state.value.draft.revision + 1, files)
         drafts[key] = draft
         mutable.value = mutable.value.copy(draft = draft, error = null)
@@ -195,7 +199,7 @@ class MessageController(
         val key = current.key ?: return
         val draft = current.draft
         if (!visible || current.loading || key in sending || (draft.text.isBlank() && draft.attachments.isEmpty()) || draft.text.length > 20000 || current.unavailable.isNotEmpty() || !eligible(key, agentId)) return
-        if (current.operation?.status == "unknown" && !confirmed) { mutable.value = current.copy(error = "confirm"); return }
+        if (current.needsResendConfirmation && !confirmed) { mutable.value = current.copy(error = "confirm"); return }
         val delivery = messageDelivery(key.provider, deliverAs)
         sending.add(key)
         mutable.value = current.copy(sending = true, error = null)
@@ -261,7 +265,15 @@ class MessageController(
                 withContext(NonCancellable) {
                     if (marked && (!dispatched || definite)) runCatching { store.updateMessage(key) { it.copy(operation = previous) } }
                 }
-                if (state.value.key == key) mutable.value = state.value.copy(operation = if (dispatched && !definite) MessageOperation(status = "unknown", revision = draft.revision) else previous, error = if (dispatched && !definite) "unknown" else if (preparing) "attachment" else if (e is ApiException && e.attachmentsExpired) "attachments_expired" else "send")
+                if (state.value.key == key) mutable.value = state.value.copy(
+                    operation = if (dispatched && !definite) MessageOperation(status = "unknown", revision = draft.revision) else previous,
+                    error = when {
+                        dispatched && !definite -> null // A própria operação mostra o aviso no rascunho enviado.
+                        preparing -> "attachment"
+                        e is ApiException && e.attachmentsExpired -> "attachments_expired"
+                        else -> "send"
+                    },
+                )
                 if (conflict) {
                     if (state.value.key == key) changed()
                 } else if (e is ApiException && e.status == 401) unauthorized()

@@ -1125,7 +1125,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                         else if (!attachment.persistent) Text(stringResource(Res.string.attachment_temporary), style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                composer.operation?.takeUnless { it.status == "delivered" }?.let { operation -> ChatBanner(stringResource(when (operation.status) {
+                composer.operation?.takeUnless { it.status == "delivered" || (it.status == "unknown" && !composer.needsResendConfirmation) }?.let { operation -> ChatBanner(stringResource(when (operation.status) {
                     "queued" -> Res.string.message_queued
                     "sent" -> Res.string.message_sent
                     "failed" -> Res.string.message_failed
@@ -1137,7 +1137,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     ChatBanner(stringResource(when (result.status) { "pending" -> Res.string.command_pending; "sent" -> Res.string.command_sent; "failed" -> Res.string.command_failed; else -> Res.string.command_unknown }, what))
                 }
                 composer.error?.let { error -> if (error != "confirm") {
-                    Text(stringResource(when (error) { "storage" -> Res.string.storage_error; "unknown" -> Res.string.message_unknown; "attachment" -> Res.string.attachment_error; "attachments_expired" -> Res.string.attachments_expired; else -> Res.string.message_send_error }), color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(when (error) { "storage" -> Res.string.storage_error; "attachment" -> Res.string.attachment_error; "attachments_expired" -> Res.string.attachments_expired; else -> Res.string.message_send_error }), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { stickToEnd(); controller.messages.send(agentId) },
                         enabled = enabled && !composer.loading && !composer.sending && composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())) {
                         Text(stringResource(Res.string.confirm))

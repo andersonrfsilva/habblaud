@@ -37,6 +37,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -509,7 +510,7 @@ class FixtureUiInstrumentedTest {
         for ((status, banner) in statuses) {
             runBlocking {
                 LocalStateStore(context).updateMessage(key) {
-                    it.copy(draft = MessageDraft("rascunho preservado", revision = 1), operation = MessageOperation(status = status))
+                    it.copy(draft = MessageDraft("rascunho preservado", revision = 1), operation = MessageOperation(status = status, revision = 1))
                 }
             }
             scenario = ActivityScenario.launch(MainActivity::class.java)
@@ -677,6 +678,12 @@ class FixtureUiInstrumentedTest {
         compose.waitUntil(15_000) { compose.onAllNodes(hasText(warning)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(warning).assertIsDisplayed()
         assertEquals(before + 1, messagePosts())
+        compose.onNodeWithText(text(R.string.cancel)).performClick()
+        compose.onNodeWithTag("message-input").performTextReplacement("Uma mensagem nova")
+        compose.onAllNodes(unknown).assertCountEquals(0)
+        send.performClick()
+        compose.waitUntil(15_000) { messagePosts() == before + 2 }
+        compose.onNodeWithText(warning).assertDoesNotExist()
     }
 
     @Test fun zeroClawControlsSendStopAndNewKeepSessionDraftsSeparate() {

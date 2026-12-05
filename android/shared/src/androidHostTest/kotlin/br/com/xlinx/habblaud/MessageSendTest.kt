@@ -94,6 +94,7 @@ class MessageSendTest {
             assertEquals(1, server.requestCount); c.stop()
             val restored = controller(this, store, server); open(restored, a)
             assertEquals("pedido", restored.state.value.draft.text)
+            restored.edit(text = "pedido") // Uma edição sem mudança não libera o reenvio.
             restored.send("agent"); assertEquals("confirm", restored.state.value.error)
             assertEquals(1, server.requestCount)
             server.enqueue(MockResponse().setBody("{\"id\":\"m2\",\"status\":\"delivered\"}"))
@@ -140,7 +141,13 @@ class MessageSendTest {
             server.enqueue(MockResponse().setResponseCode(404))
             val c = controller(this, store, server); open(c, a); c.edit(text = "pedido"); c.send("agent")
             waitFor { c.state.value.operation?.status == "unknown" && c.state.value.operation?.id == "m1" }
-            assertEquals(2, server.requestCount); c.stop()
+            assertEquals(2, server.requestCount)
+            c.edit(text = "outro pedido")
+            server.enqueue(MockResponse().setBody("{\"id\":\"m2\",\"status\":\"delivered\"}"))
+            c.send("agent")
+            waitFor { c.state.value.operation?.id == "m2" }
+            assertEquals(3, server.requestCount)
+            c.stop()
         } finally { server.shutdown() }
     }
     @Test fun sessionConflictPreservesDraftAndClosesConversation() = runBlocking {
