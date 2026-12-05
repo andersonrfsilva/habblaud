@@ -31,8 +31,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import br.com.xlinx.habblaud.data.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import io.ktor.http.encodeURLPathPart
 
@@ -82,6 +83,13 @@ internal fun dismissable(open: List<SessionItem>, castIds: Set<String>, jobs: Ma
             (cast.startsWith(NEW_CAST_PREFIX) || cast in castIds) && jobs[cast] !in listOf("queued", "sent", "waiting")
     }
 
+internal suspend fun pollCastJobs(refresh: Channel<Unit>, poll: suspend () -> Boolean?) {
+    while (true) {
+        val pending = poll() ?: return
+        if (pending) withTimeoutOrNull(5_000) { refresh.receive() } else refresh.receive()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Boolean, openSessions: List<SessionItem>, commandCodeAvailable: Boolean, onUnauthorized: () -> Unit, onPermission: () -> Unit, onStarted: (SessionItem) -> Unit = {}, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit, content: @Composable (@Composable () -> Unit, @Composable () -> Unit, @Composable () -> Unit, @Composable (session: SessionItem, close: () -> Unit) -> Unit) -> Unit) {
@@ -102,6 +110,7 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     var result by remember { mutableStateOf("") }
     // Motivo que o servidor mandou ao recusar (por exemplo "só 1 personagem trabalha por vez: dispense o atual…").
     var resultDetail by remember { mutableStateOf<String?>(null) }
+    var pendingSubmission by remember(api) { mutableStateOf(false) }
     var submittedCast by remember { mutableStateOf<String?>(null) }
     // Contato recém-chamado: a conversa dele abre sozinha quando ele entra no escritório.
     var follow by remember(api) { mutableStateOf<String?>(null) }
@@ -110,11 +119,10 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         openSessions.firstOrNull { it.cast == id && !it.sub }?.let { follow = null; onStarted(it) }
     }
     var sending by remember { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(0) }
+    val refresh = remember(api) { Channel<Unit>(Channel.CONFLATED) }
     LaunchedEffect(selected?.key) { result = "" }
-    // O elenco muda pouco: carrega ao conectar, depois de cada pedido e ao abrir a escolha; os pedidos, a cada 5 s.
-    suspend fun loadCast() {
-        catalog = parseCastModelCatalog(api.request("/api/cast/models"))
+    // O elenco e o catálogo são carregados quando uma ação precisa deles.
+    suspend fun loadMembers() {
         characters = wireJson.parseToJsonElement(api.request("/api/cast")).jsonObject.objects("members")
             .filter { it.string("kind") == "main" }.mapNotNull { member ->
                 val id = member.string("id") ?: return@mapNotNull null
@@ -122,13 +130,16 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
                 CastChoice(id, name, parseAvatar(member), member.string("model"))
             }
     }
-    LaunchedEffect(api, connected, refresh, lifecycleOwner) {
+    suspend fun loadModels() {
+        catalog = parseCastModelCatalog(api.request("/api/cast/models"))
+    }
+    LaunchedEffect(api, connected, lifecycleOwner) {
         if (!connected) { availability = "offline"; catalog = CastModelCatalog(null, emptyList(), null); return@LaunchedEffect }
-        var castLoaded = false
         var unauthorized = false
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
         if (unauthorized) return@repeatOnLifecycle
-        while (true) {
+        pollCastJobs(refresh) {
+            val watchedCast = submittedCast.takeIf { pendingSubmission }
             try {
                 val jobResponse = wireJson.parseToJsonElement(api.request("/api/cast/jobs")).jsonObject
                 availability = if (jobResponse.flag("available")) "available" else "unavailable"
@@ -137,17 +148,18 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
                     val status = job.string("status") ?: return@mapNotNull null
                     id to status
                 }.toMap()
-                if (result == "pending") when (jobs[submittedCast]) {
-                    "done" -> result = "done"
-                    "failed" -> { result = "failed"; follow = null }
+                if (watchedCast != null && watchedCast == submittedCast) when (jobs[watchedCast]) {
+                    "done" -> { pendingSubmission = false; if (result == "pending") result = "done" }
+                    "failed" -> { pendingSubmission = false; if (result == "pending") result = "failed"; follow = null }
+                    null -> { pendingSubmission = false; if (result == "pending") result = "unknown" }
                 }
-                if (availability == "available" && !castLoaded) { loadCast(); castLoaded = true }
+                pendingSubmission || jobs.values.any { it in listOf("queued", "sent", "waiting") }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (e is ApiException && e.status == 401) { unauthorized = true; catalog = CastModelCatalog(null, emptyList(), null); characters = emptyList(); onUnauthorized(); return@repeatOnLifecycle }
+                if (e is ApiException && e.status == 401) { unauthorized = true; catalog = CastModelCatalog(null, emptyList(), null); characters = emptyList(); onUnauthorized(); return@pollCastJobs null }
                 availability = if (e is ApiException && e.status == 403) "forbidden" else "offline"
+                pendingSubmission || jobs.values.any { it in listOf("queued", "sent", "waiting") }
             }
-            delay(5_000)
         }
         }
     }
@@ -159,7 +171,8 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
                 val response = wireJson.parseToJsonElement(api.request(path, body)).jsonObject
                 submittedCast = (response["job"] as? JsonObject)?.string("cast")
                 if (followStart) follow = submittedCast
-                result = "pending"; dialog = ""; refresh++
+                pendingSubmission = submittedCast != null
+                result = if (pendingSubmission) "pending" else "unknown"; dialog = ""; refresh.trySend(Unit)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (e is ApiException && e.status == 401) onUnauthorized()
@@ -170,7 +183,7 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
                     e is ApiException && e.status in 400..499 -> "failed"
                     else -> "unknown"
                 }
-                dialog = ""; refresh++
+                dialog = ""; refresh.trySend(Unit)
             } finally { sending = false }
         }
     }
@@ -198,6 +211,14 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     // Qualquer personagem livre pode continuar a conversa omp encerrada; o dono vem primeiro.
     val resumeChoices = free.sortedByDescending { it == current }
     // "Novo" também retoma: o ▶ não depende de haver personagem livre.
+    LaunchedEffect(api, connected, selected?.key) {
+        if (connected && selected != null && selected.agentId == null && supportsSessionControl(selected.key.provider)) {
+            try { loadModels() } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (e is ApiException && e.status == 401) onUnauthorized()
+            }
+        }
+    }
     val resume = canResumeCast(selected, runtime)
     val checkingCast = dialog == "start-check" || dialog == "resume-check"
     LaunchedEffect(api, connected, selected?.key, dialog) {
@@ -205,7 +226,8 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         if (!connected) { dialog = ""; return@LaunchedEffect }
         val starting = dialog == "start-check"
         val castLoaded = try {
-            loadCast()
+            loadModels()
+            loadMembers()
             true
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -234,10 +256,16 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         if (showPermission) PermissionAttentionButton(selected?.permissionQuestion == true) { if (hasPermission) onPermission() }
         if (selected != null) Box {
             val menuLabel = stringResource(Res.string.menu)
-            IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = menuLabel) }
+            IconButton(onClick = { open = true; refresh.trySend(Unit) }) { Icon(Icons.Default.MoreVert, contentDescription = menuLabel) }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                LaunchedEffect(api) {
+                    try { loadMembers() } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        if (e is ApiException && e.status == 401) onUnauthorized()
+                    }
+                }
                 val canDismiss = availability == "available" && dismiss
-                val showDismiss = remember(selected.key) { canDismiss }
+                val showDismiss = dismiss
                 // A tela decide onde o "Dispensar" entra: só na página principal do menu, não nos submenus.
                 menu({ open = false }) {
                     if (showDismiss) DropdownMenuItem(
@@ -289,6 +317,13 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     }
     // Item do menu de cada sessão na lista: dispensar aquele contato sem abrir a conversa.
     val dismissFor: @Composable (session: SessionItem, close: () -> Unit) -> Unit = { session, close ->
+        LaunchedEffect(api, session.key) {
+            refresh.trySend(Unit)
+            try { loadMembers() } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (e is ApiException && e.status == 401) onUnauthorized()
+            }
+        }
         if (availability == "available" && candidates.any { it.key == session.key }) DropdownMenuItem(
             modifier = Modifier.testTag("cast-dismiss-row"),
             text = { Text(stringResource(Res.string.cast_dismiss)) },

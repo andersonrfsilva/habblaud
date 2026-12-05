@@ -104,9 +104,12 @@ export class Hub {
 
   start(): void {
     this.unsubscribe = this.office.onChange(() => this.schedule());
+    let pingAlerts = false;
     this.pinger = setInterval(() => {
       try {
-        this.writeAll(': ping\n\n');
+        if (pingAlerts) this.writeAll(': ping\n\n');
+        else if (this.clients.size > this.alerts.size) this.writeAll(': ping\n\n', 'non-alerts');
+        pingAlerts = !pingAlerts;
       } catch (err) {
         log.warnOnce('sse-ping', tr('Falha ao enviar o ping do stream: {0}', [errMsg(err)]));
       }
@@ -246,7 +249,7 @@ export class Hub {
     this.readers.delete(res);
   }
 
-  private writeAll(chunk: string, view?: 'alerts' | 'reader' | 'full'): void {
+  private writeAll(chunk: string, view?: 'alerts' | 'reader' | 'full' | 'non-alerts'): void {
     for (const c of this.clients) {
       if (c.destroyed || c.writableEnded) {
         this.drop(c);
@@ -257,7 +260,8 @@ export class Hub {
         c.destroy();
         continue;
       }
-      if (view && (this.alerts.has(c) ? 'alerts' : this.readers.has(c) ? 'reader' : 'full') !== view) continue;
+      const clientView = this.alerts.has(c) ? 'alerts' : this.readers.has(c) ? 'reader' : 'full';
+      if (view === 'non-alerts' ? clientView === 'alerts' : view && clientView !== view) continue;
       (this.writers.get(c) ?? ((x: string) => c.write(x)))(chunk);
     }
   }

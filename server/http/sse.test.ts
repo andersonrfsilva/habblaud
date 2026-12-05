@@ -82,6 +82,37 @@ describe('Hub com snapshot que falha', () => {
 });
 
 describe('stream de alertas', () => {
+  it('mantém leitor e legado em 15 s sem atrasar avisos entre os pings de 30 s', () => {
+    vi.useFakeTimers();
+    try {
+      const { office, hub, flag } = setup();
+      flag.broken = false;
+      const channels = (['full', 'reader', 'alerts'] as const).map((view) => {
+        const chunks: string[] = [];
+        const req = Object.assign(new EventEmitter(), { headers: {}, socket: { setTimeout() {}, setNoDelay() {} } });
+        const res = Object.assign(new EventEmitter(), {
+          setHeader() {}, writeHead() {}, write(c: string) { chunks.push(c); return true; }, end() {},
+        });
+        hub.attach(req as unknown as IncomingMessage, res as unknown as ServerResponse, view);
+        return chunks;
+      });
+      const counts = () => channels.map((chunks) => chunks.filter((c) => c === ': ping\n\n').length);
+      hub.start();
+      vi.advanceTimersByTime(15_000);
+      expect(counts()).toEqual([1, 1, 0]);
+      vi.spyOn(office, 'commit').mockReturnValueOnce({
+        snapshot: hub.current(), changed: false, feed: [], notices: [{ kind: 'done', agentId: 'a' }],
+      } as unknown as CommitResult);
+      hub.flush();
+      expect(channels[2].at(-1)).toContain('event: notice');
+      vi.advanceTimersByTime(45_000);
+      expect(counts()).toEqual([4, 4, 2]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
   it('mantém as duas visões, filtra mudanças e ordena snapshot antes dos avisos', () => {
     const { office, hub, flag, now } = setup();
     flag.broken = false;

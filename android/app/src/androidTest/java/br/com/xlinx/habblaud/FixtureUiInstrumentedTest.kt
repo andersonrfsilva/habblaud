@@ -823,7 +823,6 @@ class FixtureUiInstrumentedTest {
         compose.onNodeWithContentDescription(text(R.string.cast_resume)).performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("Zora Fictícia")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Zora Fictícia").performClick()
-        compose.onNodeWithText(text(R.string.cast_confirm)).performClick()
         compose.awaitFixture { fixture("/api/fixture/stats").getJSONArray("castRequests").length() > before.getJSONArray("castRequests").length() }
         val requests = fixture("/api/fixture/stats").getJSONArray("castRequests")
         val request = requests.getJSONObject(requests.length() - 1)
