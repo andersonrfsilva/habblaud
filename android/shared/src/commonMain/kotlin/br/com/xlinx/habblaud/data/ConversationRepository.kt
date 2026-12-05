@@ -13,6 +13,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.io.IOException
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 internal const val FAILURES_BEFORE_NOTICE = 3
 private val handshakeResponse = AttributeKey<MutableStateFlow<HttpResponse?>>("habblaud-sse-handshake-response")
@@ -79,21 +82,32 @@ class ConversationRepository(private val origin: String, private val client: () 
         }
     }
 
-    fun stream(path: String): Flow<StreamEvent> = flow {
+    fun stream(path: String): Flow<StreamEvent> = stream(path, TimeSource.Monotonic)
+
+    internal fun stream(path: String, timeSource: TimeSource): Flow<StreamEvent> = flow {
         var delayMs = 2000L
         var connection = 0
         var failures = 0
         while (true) {
+            var connectedAt: TimeMark? = null
             var failure: StreamEvent.Failure? = null
             try {
                 once(path).collect { event ->
                     when (event) {
-                        is StreamEvent.Connected -> { connection++; failures = 0; delayMs = 2000L; emit(event) }
+                        is StreamEvent.Connected -> {
+                            connectedAt = timeSource.markNow()
+                            connection++
+                            emit(event)
+                        }
                         is StreamEvent.Data -> emit(event.copy(firstConnection = connection == 1))
                         is StreamEvent.Failure -> failure = event
                     }
                 }
             } catch (_: IOException) { failure = StreamEvent.Failure(null) }
+            if (connectedAt?.elapsedNow()?.let { it >= 15.seconds } == true) {
+                delayMs = 2000L
+                failures = 0
+            }
             val terminal = failure?.status in listOf(-1, 401, 403, 404) || failure?.status?.let { it in 300..399 } == true
             // Falha de rede passageira (troca de rede, limite de streams): só avisa depois de 3 seguidas.
             failure?.let { failures++; if (terminal || failures >= FAILURES_BEFORE_NOTICE) emit(it) }

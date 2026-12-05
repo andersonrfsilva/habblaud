@@ -794,7 +794,8 @@ function openStream(base: string, headers: Record<string, string>, path = '/api/
 it('sair fecha o stream remoto, mantém o local e recusa o cookie encerrado', async () => {
   const h = await start();
   const Cookie = await login(h.remoteBase);
-  const remote = await openStream(h.remoteBase, { Cookie });
+  expect((await request(h.remoteBase, '/api/stream?view=alerts')).status).toBe(401);
+  const remote = await openStream(h.remoteBase, { Cookie }, '/api/stream?view=alerts');
   const local = await openStream(h.localBase, { Cookie });
   try {
     expect(remote.status).toBe(200);
@@ -803,7 +804,7 @@ it('sair fecha o stream remoto, mantém o local e recusa o cookie encerrado', as
     const logout = await request(h.remoteBase, '/api/remote/logout', { method: 'POST', headers: { Cookie }, body: {} });
     expect(logout.status).toBe(200);
     await remote.closed;
-    expect((await request(h.remoteBase, '/api/stream', { headers: { Cookie } })).status).toBe(401);
+    expect((await request(h.remoteBase, '/api/stream?view=alerts', { headers: { Cookie } })).status).toBe(401);
     expect(local.res.destroyed).toBe(false);
     expect(h.hub.localSize).toBe(1);
   } finally {

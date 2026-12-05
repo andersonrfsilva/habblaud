@@ -12,12 +12,35 @@ import { tr } from '../../shared/i18n';
 /** Cliente lento demais (buffer acumulado acima disto) é desconectado; o EventSource reconecta. */
 const MAX_BUFFERED = 8 * 1024 * 1024;
 
+function alertSnapshot(snapshot: OfficeSnapshot): string {
+  const rooms = new Map(snapshot.rooms.map((room) => [room.id, room.path ?? room.name]));
+  return frame('snapshot', {
+    agents: snapshot.agents.filter((agent) => agent.kind === 'main' && agent.parentId == null).map((agent) => ({
+      kind: agent.kind,
+      provider: agent.provider,
+      account: agent.account,
+      sessionId: agent.sessionId,
+      id: agent.id,
+      title: agent.title,
+      name: agent.name,
+      status: agent.status,
+      project: rooms.get(agent.roomId),
+      permission: agent.permission && {
+        id: agent.permission.id,
+        ...(agent.permission.questions?.length ? { questions: [{}] } : {}),
+      },
+    })),
+  });
+}
+
 export class Hub {
   private clients = new Set<ServerResponse>();
   /** Escrita de cada cliente (direta ou pelo gzip, ver openSse). */
   private writers = new WeakMap<ServerResponse, (chunk: string) => void>();
   /** Clientes que abriram a página por um Host local (os únicos que podem responder pedidos de permissão). */
   private local = new WeakSet<ServerResponse>();
+  private alerts = new Set<ServerResponse>();
+  private lastAlertSnapshot: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pinger: ReturnType<typeof setInterval> | null = null;
   private lastFlush = 0;
@@ -63,6 +86,7 @@ export class Hub {
     this.pinger = null;
     for (const c of this.clients) c.end();
     this.clients.clear();
+    this.alerts.clear();
   }
 
   get size(): number {
@@ -82,20 +106,26 @@ export class Hub {
     return n;
   }
 
-  /** Conecta um cliente: snapshot completo + últimos 50 itens do feed, depois o fluxo ao vivo. */
-  attach(req: IncomingMessage, res: ServerResponse): void {
+  /** Conecta um cliente, com estado inicial e eventos compatíveis com a visão pedida. */
+  attach(req: IncomingMessage, res: ServerResponse, view: 'alerts' | 'full' = 'full'): void {
     req.socket.setTimeout(0);
     req.socket.setNoDelay(true);
     const write = openSse(req, res);
     const snapshot = this.current();
     write('retry: 2000\n\n');
-    write(frame('snapshot', snapshot));
-    write(frame('feed', this.office.recentFeed(50)));
-    if (this.marks) write(frame('marks', this.marks()));
+    if (view === 'alerts') {
+      this.alerts.add(res);
+      this.lastAlertSnapshot = alertSnapshot(snapshot);
+      write(this.lastAlertSnapshot);
+    } else {
+      write(frame('snapshot', snapshot));
+      write(frame('feed', this.office.recentFeed(50)));
+      if (this.marks) write(frame('marks', this.marks()));
+    }
     this.writers.set(res, write);
     this.clients.add(res);
     if (this.canAnswer(req)) this.local.add(res);
-    const drop = () => this.clients.delete(res);
+    const drop = () => this.drop(res);
     req.on('close', drop);
     res.on('close', drop);
     res.on('error', drop);
@@ -103,7 +133,7 @@ export class Hub {
 
   /** Transmite a lista atual de marcas a todos os clientes (depois de uma mudança). */
   sendMarks(): void {
-    if (this.marks) this.writeAll(frame('marks', this.marks()));
+    if (this.marks) this.writeAll(frame('marks', this.marks()), 'full');
   }
 
   /** Fecha a revisão agora e transmite o que houver. Devolve o snapshot atual. */
@@ -120,7 +150,14 @@ export class Hub {
       throw err;
     }
     if (r.changed) {
-      this.writeAll(frame('snapshot', r.snapshot));
+      if (this.clients.size > this.alerts.size) this.writeAll(frame('snapshot', r.snapshot), 'full');
+      if (this.alerts.size) {
+        const alerts = alertSnapshot(r.snapshot);
+        if (alerts !== this.lastAlertSnapshot) {
+          this.lastAlertSnapshot = alerts;
+          this.writeAll(alerts, 'alerts');
+        }
+      }
       for (const cb of this.snapshotCbs) {
         try {
           cb(r.snapshot);
@@ -129,8 +166,10 @@ export class Hub {
         }
       }
     }
-    if (r.feed.length) this.writeAll(frame('feed', r.feed));
-    for (const n of r.notices) this.writeAll(frame('notice', n));
+    if (r.feed.length) this.writeAll(frame('feed', r.feed), 'full');
+    for (const n of r.notices) {
+      this.writeAll(frame('notice', n), n.kind === 'wait' || n.kind === 'done' ? undefined : 'full');
+    }
     return r.snapshot;
   }
 
@@ -155,17 +194,23 @@ export class Hub {
     this.timer.unref?.();
   }
 
-  private writeAll(chunk: string): void {
+  private drop(res: ServerResponse): void {
+    this.clients.delete(res);
+    this.alerts.delete(res);
+  }
+
+  private writeAll(chunk: string, view?: 'alerts' | 'full'): void {
     for (const c of this.clients) {
       if (c.destroyed || c.writableEnded) {
-        this.clients.delete(c);
+        this.drop(c);
         continue;
       }
       if (c.writableLength > MAX_BUFFERED) {
-        this.clients.delete(c);
+        this.drop(c);
         c.destroy();
         continue;
       }
+      if (view && (this.alerts.has(c) ? 'alerts' : 'full') !== view) continue;
       (this.writers.get(c) ?? ((x: string) => c.write(x)))(chunk);
     }
   }

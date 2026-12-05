@@ -12,7 +12,7 @@ import io.ktor.client.plugins.sse.SSECapability
 import io.ktor.client.plugins.sse.SSESession
 import io.ktor.client.request.HttpResponseData
 import io.ktor.sse.ServerSentEvent
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
@@ -44,26 +44,35 @@ class ConversationStreamTest {
     private fun client() = httpClient().also { clients += it }
     @After fun closeClients() { clients.forEach { it.close() } }
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun successfulConnectionResetsRetryDelay() = runTest {
+    @Test fun onlyStableConnectionResetsRetryDelayAndFailures() = runTest {
         var requests = 0
         val engine = object : MockEngine(MockEngineConfig().apply {
             dispatcher = StandardTestDispatcher(testScheduler)
             addHandler {
-                requests++
-                when (requests) {
-                    1, 2 -> respond("", HttpStatusCode.InternalServerError)
-                    3 -> {
+                val attempt = ++requests
+                when (attempt) {
+                    1, 5, 6 -> respond("", HttpStatusCode.InternalServerError)
+                    2, 3, 4 -> {
+                        val duration = when (attempt) {
+                            2 -> 1_000L
+                            3 -> 14_999L
+                            else -> 15_000L
+                        }
                         val response = respond("", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
                         HttpResponseData(
                             response.statusCode, response.requestTime, response.headers, response.version,
                             object : SSESession {
                                 override val coroutineContext = response.callContext
-                                override val incoming = emptyFlow<ServerSentEvent>()
+                                override val incoming = flow {
+                                    delay(500)
+                                    emit(ServerSentEvent(data = "snapshot-$attempt", event = "snapshot"))
+                                    delay(duration - 500)
+                                }
                             },
                             response.callContext,
                         )
                     }
-                    4 -> respond("", HttpStatusCode.NotFound)
+                    7 -> respond("", HttpStatusCode.NotFound)
                     else -> error("Unexpected stream request $requests")
                 }
             }
@@ -75,21 +84,25 @@ class ConversationStreamTest {
             install(SSE) { maxReconnectionAttempts = 0 }
         }.also { clients += it }
         val repo = ConversationRepository("https://example.test", { client }, {})
-        var connectedAt: Long? = null
-        var lastDelay: Long? = null
-        val failures = mutableListOf<Int?>()
-        repo.stream("/api/stream").collect { event ->
-            // A conexão vazia cai logo depois de abrir: o próximo pedido mede o atraso, que volta a 2 s.
-            if (event is StreamEvent.Connected) connectedAt = currentTime
-            if (event is StreamEvent.Failure) failures += event.status
-            if (event is StreamEvent.Failure && event.status == 404) lastDelay = currentTime - checkNotNull(connectedAt)
+        val events = mutableListOf<Pair<Long, StreamEvent>>()
+        repo.stream("/api/stream", testScheduler.timeSource).collect { event ->
+            events += currentTime to event
         }
-        assertEquals(6_000L, connectedAt)
-        assertEquals(2_000L, lastDelay)
-        assertEquals(8_000L, currentTime)
-        assertEquals(4, requests)
-        // As duas falhas 500 antes da conexão e a queda depois dela não viram aviso; o 404 é definitivo e aparece.
-        assertEquals(listOf<Int?>(404), failures)
+        assertEquals(
+            listOf(
+                2_000L to StreamEvent.Connected,
+                2_500L to StreamEvent.Data("snapshot", "snapshot-2", firstConnection = true),
+                7_000L to StreamEvent.Connected,
+                7_500L to StreamEvent.Data("snapshot", "snapshot-3", firstConnection = false),
+                21_999L to StreamEvent.Failure(null),
+                29_999L to StreamEvent.Connected,
+                30_499L to StreamEvent.Data("snapshot", "snapshot-4", firstConnection = false),
+                50_999L to StreamEvent.Failure(500),
+                58_999L to StreamEvent.Failure(404),
+            ),
+            events,
+        )
+        assertEquals(7, requests)
     }
 
     @Test fun transientFailuresBecomeNoticeOnlyOnTheThirdInARow() = runBlocking {

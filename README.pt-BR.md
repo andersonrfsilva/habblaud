@@ -438,6 +438,8 @@ nas configurações do sistema.
 com uma notificação fixa no Android. Desativar os avisos interrompe o serviço. Se estavam ligados, voltam após
 atualizar o app ou após o primeiro desbloqueio depois de reiniciar o celular; restrições de bateria do fabricante
 podem impedir a retomada.
+Com um servidor atualizado, o serviço recebe apenas o estado necessário aos avisos e seus eventos. Servidores
+anteriores continuam funcionando, mas ainda enviam o estado completo.
 
 O aplicativo não oferece terminal interativo, fila offline de comandos ou atualização automática. As sessões e
 conversas permanecem no servidor.

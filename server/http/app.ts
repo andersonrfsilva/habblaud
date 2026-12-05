@@ -463,7 +463,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
     if (path === '/api/stream') {
       if (method !== 'GET') methodNotAllowed(res, 'GET');
       else {
-        hub.attach(req, res);
+        hub.attach(req, res, url.searchParams.get('view') === 'alerts' ? 'alerts' : 'full');
         watchRemoteStream(req, res);
       }
       return true;

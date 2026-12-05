@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import br.com.xlinx.habblaud.data.AgentEvent
 import br.com.xlinx.habblaud.data.LocalStateStore
+import br.com.xlinx.habblaud.data.SessionKey
+import br.com.xlinx.habblaud.data.WaitKind
 import br.com.xlinx.habblaud.data.initializeStorage
 import br.com.xlinx.habblaud.data.watchAlerts
 import kotlinx.coroutines.runBlocking
@@ -49,11 +51,31 @@ class AlertWatcherInstrumentedTest {
         assertEquals(listOf("Resposta final"), events.map { (it as AgentEvent.TurnDone).excerpt })
     }
 
+    @Test fun compactSnapshotsPreserveQuestionAndWithdrawal() {
+        val agent = """"id":"a","kind":"main","provider":"omp","account":"acct","sessionId":"s","name":"Eva","project":"/p""""
+        val initial = """{"agents":[{$agent,"status":"working"}]}"""
+        val pending = """{"agents":[{$agent,"status":"waiting","permission":{"id":"q","questions":[{}]}}]}"""
+        val question = """{"kind":"wait","wait":"question","agentId":"a","requestId":"q"}"""
+        val withdrawn = mutableListOf<SessionKey>()
+        val response = "event: snapshot\ndata: $initial\n\n" +
+            "event: snapshot\ndata: $pending\n\n" +
+            "event: notice\ndata: $question\n\n" +
+            "event: snapshot\ndata: $initial\n\n"
+        val events = watch(stream(response), withdraw = { withdrawn.add(it) })
+        val alert = events.single() as AgentEvent.Permission
+        assertEquals(WaitKind.Question, alert.wait)
+        assertEquals("q", alert.requestId)
+        assertEquals("omp", alert.session.key.provider)
+        assertEquals("Eva", alert.session.characterName)
+        assertEquals("/p", alert.session.project)
+        assertEquals(listOf(alert.session.key), withdrawn)
+    }
+
     @Test fun unauthorizedStopsWatching() {
         assertTrue(watch().isEmpty())
     }
 
-    private fun watch(vararg responses: MockResponse): List<AgentEvent> = runBlocking {
+    private fun watch(vararg responses: MockResponse, withdraw: (SessionKey) -> Unit = {}): List<AgentEvent> = runBlocking {
         initializeStorage(context)
         val store = LocalStateStore(context)
         store.clear()
@@ -69,10 +91,10 @@ class AlertWatcherInstrumentedTest {
                 store.setNotificationsEnabled(true)
                 store.setNotifyEvents(permission = true, done = true)
                 val events = mutableListOf<AgentEvent>()
-                withTimeout(15_000) { watchAlerts(store, { assertEquals(1, it) }, { events.add(it) }) }
+                withTimeout(15_000) { watchAlerts(store, { assertEquals(1, it) }, { events.add(it) }, withdraw) }
                 assertEquals(responses.size + 1, server.requestCount)
                 repeat(responses.size + 1) {
-                    assertEquals("/api/stream", server.takeRequest(0, TimeUnit.MILLISECONDS)?.path)
+                    assertEquals("/api/stream?view=alerts", server.takeRequest(0, TimeUnit.MILLISECONDS)?.path)
                 }
                 events
             }

@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { OfficeSnapshot } from '../../shared/types';
 import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
-import { Office } from '../model/office';
+import { Office, type CommitResult } from '../model/office';
 import { Hub } from './sse';
 
 setQuiet(true);
@@ -76,5 +78,83 @@ describe('Hub com snapshot que falha', () => {
     flag.broken = false;
     expect(typeof hub.current().rev).toBe('number');
     expect(() => hub.current()).not.toThrow();
+  });
+});
+
+describe('stream de alertas', () => {
+  it('mantém as duas visões, filtra mudanças e ordena snapshot antes dos avisos', () => {
+    const { office, hub, flag, now } = setup();
+    flag.broken = false;
+    const full: string[] = [];
+    const alerts: string[] = [];
+    function attach(chunks: string[], view: 'full' | 'alerts') {
+      const req = Object.assign(new EventEmitter(), {
+        headers: {}, socket: { setTimeout() {}, setNoDelay() {} },
+      }) as unknown as IncomingMessage;
+      const res = Object.assign(new EventEmitter(), {
+        destroyed: false, writableEnded: false, writableLength: 0,
+        setHeader() {}, writeHead() {}, write(chunk: string) { chunks.push(chunk); return true; }, end() {},
+      }) as unknown as ServerResponse;
+      hub.attach(req, res, view);
+      return { req, res };
+    }
+    office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p/loja/', role: 'Agente principal', startedAt: now, status: 'working' });
+    const legacy = attach(full, 'full');
+    const light = attach(alerts, 'alerts');
+    const initial = JSON.parse(alerts.find((s) => s.startsWith('event: snapshot'))!.split('data: ')[1]);
+    expect(initial.agents).toHaveLength(1);
+    expect(initial.agents[0]).toMatchObject({ id: 'acc:1', project: '/p/loja', status: 'working' });
+    expect(initial).not.toHaveProperty('rev');
+    expect(full.join('')).toContain('event: feed');
+    expect(alerts.join('')).not.toContain('event: feed');
+    full.length = 0;
+    alerts.length = 0;
+    office.addActivity('acc:1', { id: 'a1', at: now, kind: 'read', icon: 'x', text: 'irrelevante' }, true);
+    hub.flush();
+    expect(full.join('')).toContain('event: snapshot');
+    expect(alerts.join('')).not.toContain('event: snapshot');
+
+    const base = hub.current();
+    const agent = base.agents[0];
+    const commit = (permission: unknown, notices: unknown[] = [], extra: object = {}) => {
+      vi.spyOn(office, 'commit').mockReturnValueOnce({
+        changed: true,
+        snapshot: { ...base, agents: [{ ...agent, ...extra, permission }] },
+        feed: [{ id: 'private' }],
+        notices,
+      } as unknown as CommitResult);
+      hub.flush();
+    };
+    alerts.length = 0;
+    commit({ id: 'one', questions: [{ question: 'segredo' }] }, [
+      { kind: 'wait', agentId: agent.id }, { kind: 'arrive' },
+    ]);
+    expect(alerts[0]).toContain('event: snapshot');
+    expect(alerts[0]).toContain('"questions":[{}]');
+    expect(alerts[0]).not.toContain('segredo');
+    expect(alerts[1]).toContain('event: notice');
+    expect(alerts.join('')).not.toContain('arrive');
+    alerts.length = 0;
+    commit({ id: 'one' }, [{ kind: 'done', agentId: agent.id }]);
+    expect(alerts[0]).toContain('event: snapshot');
+    expect(alerts[0]).not.toContain('"questions"');
+    expect(alerts[1]).toContain('"kind":"done"');
+    alerts.length = 0;
+    commit({ id: 'one' }, [{ kind: 'done', agentId: agent.id }]);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toContain('event: notice');
+    alerts.length = 0;
+    commit({ id: 'two' });
+    expect(alerts.join('')).toContain('"id":"two"');
+    alerts.length = 0;
+    commit(undefined);
+    expect(alerts.join('')).not.toContain('"permission"');
+    alerts.length = 0;
+    commit(undefined, [], { parentId: 'parent' });
+    expect(alerts.join('')).toContain('"agents":[]');
+    vi.restoreAllMocks();
+    light.req.emit('close');
+    legacy.req.emit('close');
+    expect(hub.size).toBe(0);
   });
 });

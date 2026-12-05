@@ -45,7 +45,8 @@ suspend fun watchAlerts(
                     var fallbackJob: Job? = null
                     while (currentCoroutineContext().isActive) {
                         var unauthorized = false
-                        streams.stream("/api/stream").collect { event -> lock.withLock {
+                        // Servidores antigos ignoram a opção e enviam o snapshot completo no mesmo formato.
+                        streams.stream("/api/stream?view=alerts").collect { event -> lock.withLock {
                             when (event) {
                                 is StreamEvent.Failure -> if (event.status == 401) unauthorized = true else Unit
                                 is StreamEvent.Connected -> {
