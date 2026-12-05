@@ -9,6 +9,7 @@ import { PtyInput } from './ptyinput';
 import { tr } from '../../../shared/i18n';
 
 const RESIZE_DEBOUNCE_MS = 120;
+export type PaneLink = 'live' | 'reconnecting' | 'lost';
 
 export class PtyPane {
   readonly el: HTMLElement;
@@ -17,12 +18,15 @@ export class PtyPane {
   private es: EventSource | null = null;
   private id: string | null = null;
   private exited = false;
-  /** Fila de teclas da ligação atual; cada `attach` cria a sua (ver ptyinput.ts). */
+  private lost = false;
+  private lastNotice = { text: '', at: 0 };
+  /** Filas por pty, inclusive durante trocas de aba com envios pendentes. */
+  private inputs = new Map<string, PtyInput>();
   private input: PtyInput | null = null;
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private ro: ResizeObserver;
 
-  constructor(private onExit: () => void) {
+  constructor(private onExit: () => void, private onLink: (state: PaneLink) => void = () => undefined, private onLeave: () => void = () => undefined) {
     this.el = document.createElement('div');
     this.el.className = 'ui-pty__screen';
     this.term = new Terminal({
@@ -35,6 +39,14 @@ export class PtyPane {
     this.fit = new FitAddon();
     this.term.loadAddon(this.fit);
     this.term.open(this.el);
+    this.term.attachCustomKeyEventHandler((e) => {
+      if (e.key !== 'F6' || e.ctrlKey || e.metaKey || e.altKey) return true;
+      if (e.type === 'keydown') {
+        e.preventDefault();
+        this.onLeave();
+      }
+      return false;
+    });
     this.term.onData((d) => this.send(d));
     this.term.onResize(({ cols, rows }) => this.scheduleResize(cols, rows));
     this.ro = new ResizeObserver(() => this.refit());
@@ -50,18 +62,28 @@ export class PtyPane {
     if (this.id === id && this.es) return;
     this.detach();
     this.id = id;
-    this.input = new PtyInput(id, (ptyId, data) => postPty(`/api/pty/${encodeURIComponent(ptyId)}/input`, { data }));
+    let input = this.inputs.get(id);
+    if (!input) {
+      input = new PtyInput(id, (ptyId, data) => postPty(`/api/pty/${encodeURIComponent(ptyId)}/input`, { data }), (err) => {
+        if (this.id === id) this.notice(tr('não foi possível enviar: {0}', [err.message]));
+      });
+      this.inputs.set(id, input);
+    }
+    this.input = input;
     this.exited = false;
+    this.lost = false;
     this.term.reset();
     const es = new EventSource(`/api/pty/${encodeURIComponent(id)}/stream`);
     this.es = es;
     es.addEventListener('reset', (e) => {
+      this.onLink('live');
       this.term.reset();
       this.term.write(parse(e));
       this.refit(true);
     });
     es.addEventListener('data', (e) => this.term.write(parse(e)));
     es.addEventListener('exit', (e) => {
+      this.inputs.delete(id);
       this.exited = true;
       let code = 0;
       try {
@@ -72,6 +94,15 @@ export class PtyPane {
       this.term.write(`\r\n\x1b[2m[${code ? tr('Claude Code encerrado (código {0})', [code]) : tr('Claude Code encerrado')}]\x1b[0m\r\n`);
       es.close();
       this.onExit();
+    });
+    es.addEventListener('error', () => {
+      if (this.es !== es || this.exited) return;
+      if (es.readyState === EventSource.CLOSED) {
+        this.es = null;
+        this.inputs.delete(id);
+        this.lost = true;
+        this.onLink('lost');
+      } else this.onLink('reconnecting');
     });
   }
 
@@ -102,8 +133,15 @@ export class PtyPane {
   }
 
   private send(data: string): void {
-    if (!this.input || this.exited) return;
+    if (!this.input || this.exited || this.lost) return;
     this.input.push(data);
+  }
+
+  private notice(text: string): void {
+    const now = Date.now();
+    if (text === this.lastNotice.text && now - this.lastNotice.at < 3000) return;
+    this.lastNotice = { text, at: now };
+    this.term.write(`\r\n\x1b[33m[${text}]\x1b[0m\r\n`);
   }
 
   private scheduleResize(cols: number, rows: number): void {

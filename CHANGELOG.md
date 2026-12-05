@@ -10,8 +10,14 @@ do meio (0.**3**.0).
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Histórico:** botão para copiar o comando que retoma a sessão do Claude Code ou do Codex no terminal.
+
 ### Alterado
 
+- **Terminal interativo:** colagens grandes vão em partes, falhas de envio aparecem no terminal e a janela se
+  recupera quando o servidor reinicia. F6 sai do terminal sem capturar o Esc.
 - **Zaplaud (Android, iPad e desktop):** no menu da conversa, «Arquivos» abre duas opções: «Toda a árvore», a
   pasta de trabalho como hoje, e «Entregas desta sessão», que lista só os arquivos entregues na conversa, com
   legenda, hora e manchete da entrega. O item «Entregas» separado saiu do menu.

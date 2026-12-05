@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PtyInput } from './ptyinput';
+import { INPUT_CHUNK, PtyInput } from './ptyinput';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -72,6 +72,27 @@ describe('PtyInput', () => {
     ]);
   });
 
+  it('envia colagem em blocos sem dividir emoji e mantém a ordem', async () => {
+    const calls: string[] = [];
+    const input = new PtyInput('A', async (_id, data) => { calls.push(data); });
+    const text = 'x'.repeat(INPUT_CHUNK - 1) + '😀' + 'y'.repeat(INPUT_CHUNK);
+    input.push(text);
+    await tick();
+    expect(calls.join('')).toBe(text);
+    expect(calls.map((c) => c.length)).toEqual([INPUT_CHUNK - 1, INPUT_CHUNK, 2]);
+  });
+
+  it('avisa erro e ainda envia a próxima entrada', async () => {
+    const errors: string[] = [];
+    let count = 0;
+    const input = new PtyInput('A', async () => { if (count++ === 0) throw new Error('rede'); }, (err) => errors.push(err.message));
+    input.push('a');
+    await tick();
+    input.push('b');
+    await tick();
+    expect(errors).toEqual(['rede']);
+    expect(count).toBe(2);
+  });
   it('entrada vazia não chama post', async () => {
     const f = fakePost();
     new PtyInput('A', f.post).push('');

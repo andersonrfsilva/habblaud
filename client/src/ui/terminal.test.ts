@@ -18,6 +18,7 @@ import {
   splitPreview,
   splitToolTitle,
   TerminalLog,
+  TerminalPanel,
   terminalFooter,
   terminalUrl,
 } from './terminal';
@@ -301,4 +302,18 @@ describe('rodapé do omp', () => {
     expect(footerGlyph('working', 'omp')).toBe(footerGlyph('working', 'claude'));
     expect(footerGlyph('waiting', 'omp')).toBe('✋');
   });
+});
+
+it('ao abrir histórico diretamente avisa para fechar o terminal interativo', () => {
+  const panel = Object.create(TerminalPanel.prototype);
+  let closed = false;
+  Object.assign(panel, {
+    id: null, el: { hidden: true, contains: () => false, classList: { toggle() {} } },
+    ctx: { agent: () => undefined, invalidate() {} }, chat: { close() {} },
+    movable: { restore() {} }, disconnect() {}, clear() {}, connect() {}, render() {}, focusPrompt() {},
+    onShow: () => { closed = true; },
+  });
+  panel.openSession({ account: 'a', sessionId: 's', open: false }, null);
+  expect(closed).toBe(true);
+  expect(panel.el.hidden).toBe(false);
 });

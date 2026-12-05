@@ -8,12 +8,13 @@
 import { access } from '../net/access';
 import type { AgentInfo, CastMember, RecentSession } from '../../../shared/types';
 import type { UiComponent, UiContext } from './context';
-import { h, iconButton, setAttr, setHidden, setText, setTitle } from './dom';
+import { copyText, h, iconButton, setAttr, setHidden, setText, setTitle } from './dom';
 import { favorites, pins, pinnedFirst, sessionKey, splitFavorites } from './favorites';
 import { calendarDayDiff, formatClock, formatDateTime, normalizeSearch, plural, shortPath } from './format';
 import { ICONS } from './icons';
 import { PROVIDER_NAME, providerOf, parseCastModelCatalog, type CastModelCatalog } from './provider';
 import { parseRecentSessions } from './recent-sessions';
+import { resumeCommand } from './resume';
 import { sessionProjectName, TERMINAL_UNAVAILABLE_HINT, type TerminalControl } from './terminal';
 import { createAccountChip, updateAccountChip } from './widgets';
 import { createAvatar } from './avatar';
@@ -352,7 +353,7 @@ export class HistoryPopover implements UiComponent {
     setHidden(this.footEl, !total);
 
     // Refaz o DOM só quando o conteúdo muda (a lista é pequena: no máximo ~150 sessões).
-    const sig = JSON.stringify([pick?.id, this.catalog, this.members, this.ctx.store.snapshot?.agents, favorites.all().map(sessionKey), [...pinKeys], days.map((d) => [d.key, d.label]), [...shownPins, ...shownFavs, ...shownRest].map((s) => [sessionKey(s), s.title, s.lastAt, s.open, s.agentId && !!this.ctx.agent(s.agentId)])]);
+    const sig = JSON.stringify([pick?.id, this.catalog, this.members, this.ctx.store.snapshot?.agents, favorites.all().map(sessionKey), [...pinKeys], days.map((d) => [d.key, d.label]), [...shownPins, ...shownFavs, ...shownRest].map((s) => [sessionKey(s), s.title, s.lastAt, s.open, s.agentId && !!this.ctx.agent(s.agentId), resumeCommand(s, this.ctx.account(s.account)) ?? ''])]);
     if (sig === this.drawn) return;
     const focusedKey = (document.activeElement as HTMLElement | null)?.dataset?.session;
     this.drawn = sig;
@@ -402,8 +403,45 @@ export class HistoryPopover implements UiComponent {
       row.append(resume);
       resume.addEventListener('click', () => this.toggleResumeMenu(row, s));
     }
+    const command = !pick && resumeCommand(s, this.ctx.account(s.account));
+    if (command) row.append(this.copyButton(row, command));
     row.append(pin, star);
     return row;
+  }
+
+  private copyButton(row: HTMLElement, command: string): HTMLButtonElement {
+    const label = tr('Copiar comando para retomar');
+    let timer: number | undefined;
+    const b = iconButton(ICONS.copy, label, async () => {
+      const ok = await copyText(command);
+      window.clearTimeout(timer);
+      b.classList.toggle('is-done', ok);
+      b.innerHTML = ok ? ICONS.check : ICONS.copy;
+      const status = ok ? tr('Copiado!') : tr('Não foi possível copiar');
+      setTitle(b, status);
+      setAttr(b, 'aria-label', status);
+      if (ok) this.ctx.announce(status);
+      else this.showFallback(row, command);
+      timer = window.setTimeout(() => {
+        b.classList.remove('is-done');
+        b.innerHTML = ICONS.copy;
+        setTitle(b, label);
+        setAttr(b, 'aria-label', label);
+      }, 1400);
+    }, 'ui-icon-btn--sm ui-hist__copy');
+    return b;
+  }
+
+  private showFallback(row: HTMLElement, command: string): void {
+    let field = row.querySelector<HTMLInputElement>('.ui-hist__fallback');
+    if (!field) {
+      field = h('input', { class: 'ui-hist__fallback', type: 'text', attrs: { 'aria-label': tr('Comando para retomar a sessão') } });
+      field.readOnly = true;
+      row.append(field);
+    }
+    field.value = command;
+    field.focus();
+    field.select();
   }
 
   private toggleResumeMenu(row: HTMLElement, s: RecentSession): void {

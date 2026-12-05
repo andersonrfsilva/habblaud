@@ -3746,5 +3746,8 @@ export const FR: Readonly<Record<string, string>> = {
   "Compactações": "Compactions",
   "Esta pergunta só se responde no terminal: são {0} perguntas e o escritório mostra {1}.": "Cette question ne peut être répondue que dans le terminal : il y a {0} questions et le bureau en affiche {1}.",
   "{0} O caminho do hook ({1}) contém $, crase ou %, que o PowerShell ou o cmd podem expandir. Use uma pasta sem esses caracteres.": "{0} Le chemin du hook ({1}) contient $, un accent grave ou %, que PowerShell ou cmd peuvent développer. Utilisez un dossier sans ces caractères.",
-  "{0} O caminho do Node ({1}) contém $, crase ou %, que o PowerShell ou o cmd podem expandir. Use um Node em uma pasta sem esses caracteres.": "{0} Le chemin de Node ({1}) contient $, un accent grave ou %, que PowerShell ou cmd peuvent développer. Utilisez un Node dans un dossier sans ces caractères."
+  "{0} O caminho do Node ({1}) contém $, crase ou %, que o PowerShell ou o cmd podem expandir. Use um Node em uma pasta sem esses caracteres.": "{0} Le chemin de Node ({1}) contient $, un accent grave ou %, que PowerShell ou cmd peuvent développer. Utilisez un Node dans un dossier sans ces caractères.",
+  "Copiar comando para retomar": "Copier la commande pour reprendre",
+  "Comando para retomar a sessão": "Commande pour reprendre la session",
+  "não foi possível enviar: {0}": "envoi impossible : {0}",
 };

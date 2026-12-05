@@ -3730,4 +3730,7 @@ export const EN: Readonly<Record<string, string>> = {
   "Esta pergunta só se responde no terminal: são {0} perguntas e o escritório mostra {1}.": "This question can only be answered in the terminal: there are {0} questions and the office shows {1}.",
   "{0} O caminho do hook ({1}) contém $, crase ou %, que o PowerShell ou o cmd podem expandir. Use uma pasta sem esses caracteres.": "{0} The hook path ({1}) contains $, a backtick or %, which PowerShell or cmd may expand. Use a folder without these characters.",
   "{0} O caminho do Node ({1}) contém $, crase ou %, que o PowerShell ou o cmd podem expandir. Use um Node em uma pasta sem esses caracteres.": "{0} The Node path ({1}) contains $, a backtick or %, which PowerShell or cmd may expand. Use a Node in a folder without these characters.",
+  "Copiar comando para retomar": "Copy resume command",
+  "Comando para retomar a sessão": "Command to resume the session",
+  "não foi possível enviar: {0}": "couldn't send: {0}",
 };
