@@ -673,6 +673,9 @@ describe('porta remota', () => {
     expect(loginPage.headers['x-frame-options']).toBe('DENY');
     expect((await request(h.remoteBase, '/api/snapshot')).status).toBe(401);
     expect((await request(h.remoteBase, '/api/stream')).status).toBe(401);
+    expect((await request(h.remoteBase, '/api/stream?view=reader')).status).toBe(401);
+    expect((await request(h.remoteBase, '/api/snapshot?view=settings')).status).toBe(401);
+    expect((await request(h.remoteBase, '/api/model-catalog')).status).toBe(401);
     const decision = await request(h.remoteBase, '/api/permissions/p1/decision', { method: 'POST', body: { behavior: 'allow' } });
     expect(decision.status).toBe(401);
     expect(h.permissionCalls).toEqual([]);
@@ -698,6 +701,27 @@ describe('porta remota', () => {
     const page = await request(h.remoteBase, '/', { headers: { Cookie: cookie } });
     expect(page.status).toBe(200);
     expect((await request(h.remoteBase, '/login', { headers: { Cookie: cookie } })).headers.location).toBe('/');
+  });
+
+  it('expõe catálogos por agente e união com o token das configurações', async () => {
+    const h = await start(['permissions'], { history: true });
+    const cookie = await login(h.remoteBase);
+    const snapshot = h.hub.current();
+    const agent = { ...snapshot.agents[0], models: ['z', 'a'], modelPrices: { a: { input: 1, output: 2 } } };
+    vi.spyOn(h.hub, 'current').mockReturnValue({ ...snapshot, agents: [agent, { ...agent, id: 'other', models: ['a', 'b'] }] });
+    try {
+      const get = async (path: string) => request(h.remoteBase, path, { headers: { Cookie: cookie } });
+      const catalog = JSON.parse((await get('/api/model-catalog?agent=agent')).body);
+      expect(catalog).toMatchObject({ models: ['z', 'a'], modelPrices: agent.modelPrices });
+      expect(typeof catalog.version).toBe('string');
+      const union = JSON.parse((await get('/api/model-catalog')).body);
+      expect(union.models).toEqual(['a', 'b', 'z']);
+      const settings = JSON.parse((await get('/api/snapshot?view=settings')).body);
+      expect(settings).toEqual({ accounts: snapshot.accounts, modelCatalog: union.version });
+      expect((await get('/api/model-catalog?agent=missing')).status).toBe(404);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('logado: aprova permissões (o padrão) e o health diz o que vale nesta porta', async () => {
@@ -810,6 +834,19 @@ it('sair fecha o stream remoto, mantém o local e recusa o cookie encerrado', as
   } finally {
     remote.close();
     local.close();
+  }
+});
+
+it('sair fecha o stream reader remoto', async () => {
+  const h = await start();
+  const Cookie = await login(h.remoteBase);
+  const reader = await openStream(h.remoteBase, { Cookie }, '/api/stream?view=reader');
+  try {
+    expect(reader.status).toBe(200);
+    expect((await request(h.remoteBase, '/api/remote/logout', { method: 'POST', headers: { Cookie }, body: {} })).status).toBe(200);
+    await reader.closed;
+  } finally {
+    reader.close();
   }
 });
 

@@ -26,6 +26,23 @@ fun snapshotModels(snapshot: String): List<String> =
         (agent["models"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
     }.distinct().sorted()
 
+data class ModelCatalog(
+    val version: String,
+    val models: List<String>,
+    val prices: Map<String, ModelPrice>,
+    val intelligence: Map<String, Int>,
+)
+
+fun parseModelCatalog(body: String): ModelCatalog {
+    val root = wireJson.parseToJsonElement(body).jsonObject
+    return ModelCatalog(
+        requireNotNull(root.string("version")),
+        (root["models"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty(),
+        parseModelPrices(root["modelPrices"]),
+        parseModelIntelligence(root["modelIntelligence"]),
+    )
+}
+
 private val PROVIDER_LABELS = mapOf(
     "anthropic" to "Anthropic",
     "commandcode" to "Command Code",

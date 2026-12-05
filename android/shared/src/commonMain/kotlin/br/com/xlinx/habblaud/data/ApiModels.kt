@@ -39,6 +39,7 @@ data class SessionItem(val key: SessionKey, val agentId: String?, val title: Str
     val contextParts: ContextParts? = null,
     val transcriptSize: Long? = null,
     val predictions: List<String> = emptyList(),
+    val modelCatalog: String? = null,
 )
 
 data class ContextParts(
@@ -117,6 +118,7 @@ class ConversationState {
     var reduced = false; private set
     /** Cópia: a tela memoriza pelas entradas publicadas; a lista viva nunca mudaria de identidade e o cache ficaria velho. */
     fun snapshot(): List<TerminalEntry> = entries.toList()
+    internal fun resumeAnchor(): TerminalEntry? = entries.lastOrNull { it.at != null }
     fun init(items: List<TerminalEntry>, truncated: Boolean) {
         require(items.sumOf { it.bytes.toLong() } <= MAX_BYTES && items.all { it.bytes <= MAX_BYTES }) { "event-too-large" }
         entries.clear(); ids.clear(); bytes = 0; reduced = false; this.truncated = truncated; append(items)

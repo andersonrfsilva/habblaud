@@ -380,7 +380,7 @@ describe('terminal: transporte', () => {
       expect(s.headers['cache-control']).toBe('no-cache, no-transform');
       await waitFor(() => expect(inits(s)).toHaveLength(1));
       expect(s.raw).toMatch(/^retry: 2000\n\nevent: init\ndata: \{/);
-      expect(inits(s)[0]).toEqual({ agentId: MAIN, entries: [user('a'), user('b')], truncated: false });
+      expect(inits(s)[0]).toEqual({ agentId: MAIN, session: { account: 'acc', provider: 'claude', sessionId: 's1' }, entries: [user('a'), user('b')], truncated: false });
       // Linha parcial só conta quando termina; uma linha que derruba o parser é pulada.
       appendFileSync(file, `${line('c')}\nboom\n${line('d').slice(0, 5)}`);
       await waitFor(() => expect(appendIds(s)).toEqual(['c']));
@@ -390,6 +390,31 @@ describe('terminal: transporte', () => {
       expect(inits(s)).toHaveLength(1);
       s.close();
       await waitFor(() => expect(env.terminals.size).toBe(0));
+    } finally {
+      await env.close();
+    }
+  });
+
+  it('vincula identidade ao transcript mesmo com id reciclado e reset', async () => {
+    const env = await serve();
+    try {
+      const oldPath = join(env.dir, 'old.jsonl');
+      const newPath = join(env.dir, 'new.jsonl');
+      writeLines(oldPath, [line('old')]);
+      writeLines(newPath, [line('new')]);
+      env.paths.set(MAIN, oldPath);
+      const s = await open(env.base, route(MAIN));
+      await waitFor(() => expect(inits(s)).toHaveLength(1));
+      env.office.get(MAIN)!.sessionId = 's2';
+      const replacement = join(env.dir, 'replacement.jsonl');
+      writeLines(replacement, [line('reset')]);
+      renameSync(replacement, oldPath);
+      await waitFor(() => expect(inits(s)).toHaveLength(2));
+      expect(inits(s)[1]).toMatchObject({ session: { sessionId: 's1' }, entries: [user('reset')] });
+      env.paths.set(MAIN, newPath);
+      await waitFor(() => expect(inits(s)).toHaveLength(3));
+      expect(inits(s)[2]).toMatchObject({ session: { sessionId: 's2' }, entries: [user('new')] });
+      s.close();
     } finally {
       await env.close();
     }
@@ -416,7 +441,7 @@ describe('terminal: transporte', () => {
       const before = inits(s).length;
       renameSync(tmp, file);
       await waitFor(() => expect(inits(s).length).toBe(before + 1));
-      expect(inits(s).at(-1)).toEqual({ agentId: MAIN, entries: ['y', 'z', 'w', 'v'].map((id) => user(id)), truncated: false });
+      expect(inits(s).at(-1)).toEqual({ agentId: MAIN, session: { account: 'acc', provider: 'claude', sessionId: 's1' }, entries: ['y', 'z', 'w', 'v'].map((id) => user(id)), truncated: false });
       s.close();
     } finally {
       await env.close();
@@ -443,7 +468,7 @@ describe('terminal: transporte', () => {
       env.paths.set(MAIN, small);
       const t = await open(env.base, route(MAIN));
       await waitFor(() => expect(inits(t)).toHaveLength(1));
-      expect(inits(t)[0]).toEqual({ agentId: MAIN, entries: ['c2', 'c3', 'c4'].map((id) => user(id)), truncated: true });
+      expect(inits(t)[0]).toEqual({ agentId: MAIN, session: { account: 'acc', provider: 'claude', sessionId: 's1' }, entries: ['c2', 'c3', 'c4'].map((id) => user(id)), truncated: true });
       t.close();
     } finally {
       await env.close();
@@ -457,7 +482,7 @@ describe('terminal: transporte', () => {
       env.paths.set(MAIN, file);
       const s = await open(env.base, route(MAIN));
       await waitFor(() => expect(inits(s)).toHaveLength(1));
-      expect(inits(s)[0]).toEqual({ agentId: MAIN, entries: [], truncated: false });
+      expect(inits(s)[0]).toEqual({ agentId: MAIN, session: { account: 'acc', provider: 'claude', sessionId: 's1' }, entries: [], truncated: false });
       await sleep(60);
       writeLines(file, [line('a')]);
       await waitFor(() => expect(view(s)).toEqual(['a']));

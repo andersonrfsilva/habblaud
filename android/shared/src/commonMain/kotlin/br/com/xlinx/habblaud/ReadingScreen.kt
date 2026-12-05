@@ -109,6 +109,7 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
+import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -305,6 +306,31 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
         pickerKey = null
     }
     val selected = state.selected
+    val catalogCache = remember(apis) { mutableStateMapOf<Pair<String, String>, ModelCatalog>() }
+    val catalogKey = selected?.modelCatalog?.let { selected.key.origin to it }
+    val catalog = catalogKey?.let { catalogCache[it] }
+    var catalogMenu by remember(selected?.key) { mutableStateOf(false) }
+    var catalogRetry by remember(selected?.key, selected?.modelCatalog) { mutableIntStateOf(0) }
+    var catalogError by remember(selected?.key, selected?.modelCatalog) { mutableStateOf(false) }
+    val catalogNeeded = !settingsOpen && state.connection == "connected" && selected?.agentId != null && selected.modelCatalog != null &&
+        (catalogMenu || (modelShortcuts.any { it != null } && ompTools(selected.key.provider) && sessionControlsAvailable(selected, state)))
+    LaunchedEffect(api, selected?.key, selected?.agentId, selected?.modelCatalog, catalogNeeded, catalogRetry) {
+        val item = selected ?: return@LaunchedEffect
+        val key = catalogKey ?: return@LaunchedEffect
+        if (!catalogNeeded || catalogCache.containsKey(key)) return@LaunchedEffect
+        catalogError = false
+        try {
+            val result = parseModelCatalog(api.request("/api/model-catalog?agent=${item.agentId!!.encodeURLParameter()}"))
+            if (result.version == key.second) catalogCache[key] = result else catalogError = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            catalogError = true
+        }
+    }
+    val availableModels = catalog?.models ?: selected?.models.orEmpty()
+    val availablePrices = catalog?.prices ?: selected?.modelPrices.orEmpty()
+    val availableIntelligence = catalog?.intelligence ?: selected?.modelIntelligence.orEmpty()
     var previousAgent by remember(selected?.key) { mutableStateOf(selected?.agentId) }
     LaunchedEffect(selected?.key, selected?.agentId) {
         val item = selected
@@ -419,6 +445,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
         // Só a disponibilidade das ações muda ao vivo; o alvo de toque não muda sob o dedo.
         val liveSession = selected
         val selected = remember(liveSession?.key) { liveSession }
+        DisposableEffect(selected?.key) { onDispose { catalogMenu = false } }
         val menuView = remember(selected?.key) { view }
         val menuDelivery = remember(selected?.key) { deliverMode }
         var page by remember(selected?.key) { mutableStateOf("") }
@@ -429,17 +456,17 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
         val controls = if (agentId != null && selected?.sub == false) controlKinds(selected.key.provider) else emptySet()
         val canControl = liveSession?.agentId == agentId && sessionControlsAvailable(liveSession, state)
         val canChangeModel = canControl && !composer.controlPending
-        @Composable fun Back() = DropdownMenuItem(text = { Text(stringResource(Res.string.back), style = MaterialTheme.typography.labelLarge) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp)) }, onClick = { modelQuery = ""; page = "" })
+        @Composable fun Back() = DropdownMenuItem(text = { Text(stringResource(Res.string.back), style = MaterialTheme.typography.labelLarge) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp)) }, onClick = { modelQuery = ""; page = ""; catalogMenu = false })
         @Composable fun Group(label: StringResource, value: String?, target: String, enabled: Boolean = true, modifier: Modifier = Modifier) = DropdownMenuItem(
             text = { Column { Text(stringResource(label)); value?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) } } },
-            modifier = modifier, trailingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }, enabled = enabled, onClick = { page = target })
+            modifier = modifier, trailingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }, enabled = enabled, onClick = { page = target; if (target == "model") { catalogMenu = true; if (catalogError) catalogRetry++ } })
         @Composable fun Choice(label: String, checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
             DropdownMenuItem(text = { Text(label) }, modifier = modifier, leadingIcon = { RadioButton(selected = checked, onClick = null, enabled = enabled) }, enabled = enabled, onClick = onClick)
         val viewLabels = listOf("all" to Res.string.view_all, "prompts" to Res.string.view_prompts, "no_tools" to Res.string.view_no_tools)
         val deliverLabels = listOf("aside" to Res.string.deliver_aside, "followUp" to Res.string.deliver_follow_up, "steer" to Res.string.deliver_steer)
             .filter { it.first in deliveryModes(selected?.key?.provider) }
         // O modelo da sessão pode vir sem o provedor: o da lista que bate com ele, com o provedor.
-        val currentModel = selected?.let { menuCurrentModel(it.model, it.models) }
+        val currentModel = selected?.let { menuCurrentModel(it.model, availableModels) }
         when (page) {
             "view" -> { Back(); viewLabels.forEach { (value, label) -> Choice(stringResource(label), view == value) {
                 selected?.key?.let { key -> viewFor = key to value; scope.launch { store.setSessionView(key, value) } }
@@ -451,6 +478,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
             } } }
             "model" -> {
                 Back()
+                if (catalogError) DropdownMenuItem(text = { Text(stringResource(Res.string.network_error)) }, onClick = { catalogRetry++ })
                 OutlinedTextField(
                     modelQuery, { modelQuery = it },
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -459,15 +487,15 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 )
                 // Como no seletor dos papéis: por provedor/fabricante, a versão mais nova primeiro, sem variantes ocultas nem cópias datadas.
                 var expandedProvider by remember { mutableStateOf<String?>(null) }
-                val groups = remember(selected!!.models, currentModel, modelQuery) { modelPickerGroups(selected.models, currentModel, modelQuery) }
+                val groups = remember(availableModels, currentModel, modelQuery) { modelPickerGroups(availableModels, currentModel, modelQuery) }
                 fun chooseModel(model: String) {
                     controller.messages.setModel(agentId!!, model)
                     modelQuery = ""
                     close()
                 }
-                val prices = selected.modelPrices
+                val prices = availablePrices
                 val free = stringResource(Res.string.price_free)
-                val intelligence = selected.modelIntelligence
+                val intelligence = availableIntelligence
                 if (prices.isNotEmpty()) {
                     Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(modifier = Modifier.testTag("model-order:provider"), selected = !modelOrderByPrice, onClick = { scope.launch { store.setModelOrderByPrice(false) } }, label = { Text(stringResource(Res.string.models_order_provider)) })
@@ -481,7 +509,10 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     ).joinToString("\n")
                     Text(hint, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
                 }
-                if (groups.isEmpty()) Text(stringResource(Res.string.models_no_results), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+                if (groups.isEmpty() && !catalogError) Text(
+                    stringResource(if (selected?.modelCatalog != null && catalog == null) Res.string.files_loading else Res.string.models_no_results),
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
+                )
                 // Preço: lista única sem cabeçalhos, o mesmo recorte (busca e variantes ocultas) da ordem por provedor.
                 if (modelOrderByPrice && prices.isNotEmpty()) modelsByPrice(groups.flatMap { it.latest + it.older }, prices, currentModel).forEach { model ->
                     Choice(modelLabel(model) + modelPriceSuffix(prices[model], free, intelligence[model]), model == currentModel, enabled = canChangeModel) { chooseModel(model) }
@@ -524,8 +555,8 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                         onClick = { confirmNew = true; close() })
                 }
                 if ("model" in controls) {
-                    if (selected!!.models.isNotEmpty()) Group(Res.string.model_menu, (currentModel ?: selected.model)?.let(::modelLabel), "model", canChangeModel)
-                    Group(Res.string.thinking_menu, selected.thinking?.let { thinkingLabel(it) }, "thinking", canChangeModel)
+                    if (liveSession?.modelCatalog != null || availableModels.isNotEmpty()) Group(Res.string.model_menu, (currentModel ?: selected!!.model)?.let(::modelLabel), "model", canChangeModel)
+                    Group(Res.string.thinking_menu, selected?.thinking?.let { thinkingLabel(it) }, "thinking", canChangeModel)
                 }
                 if ("compact" in controls) DropdownMenuItem(modifier = Modifier.testTag("session-compact"), text = { Text(stringResource(Res.string.compact)) }, enabled = canChangeModel, onClick = { controller.messages.compact(agentId!!); close() })
                 if (omp) {
@@ -597,9 +628,10 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 actions = { castActions() }
             )
             val agentId = selected.agentId
+            val awaitingCatalog = catalogKey != null && catalog == null && !catalogError
             val choices = modelShortcutChoices(modelShortcuts,
                 ompTools(selected.key.provider) && sessionControlsAvailable(selected, state),
-                selected.model, selected.thinking, selected.models, composer.controlPending)
+                selected.model, selected.thinking, availableModels, composer.controlPending || awaitingCatalog)
             if (agentId != null) {
                 if (choices.isNotEmpty()) Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -612,7 +644,10 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                         FilterChip(
                             selected = choice.selected,
                             enabled = choice.enabled,
-                            onClick = { if (!choice.selected) controller.messages.setModel(agentId, choice.model, choice.thinking) },
+                            onClick = {
+                                if (catalogError) catalogRetry++
+                                else if (!choice.selected) controller.messages.setModel(agentId, choice.model, choice.thinking)
+                            },
                             modifier = Modifier.semantics { contentDescription = description },
                             label = { Text(label, Modifier.widthIn(max = 200.dp).clearAndSetSemantics {}, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )

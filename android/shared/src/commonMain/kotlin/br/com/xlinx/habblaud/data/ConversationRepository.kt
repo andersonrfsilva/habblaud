@@ -82,9 +82,11 @@ class ConversationRepository(private val origin: String, private val client: () 
         }
     }
 
-    fun stream(path: String): Flow<StreamEvent> = stream(path, TimeSource.Monotonic)
+    fun stream(path: String): Flow<StreamEvent> = stream({ path }, TimeSource.Monotonic)
+    fun stream(path: () -> String): Flow<StreamEvent> = stream(path, TimeSource.Monotonic)
 
-    internal fun stream(path: String, timeSource: TimeSource): Flow<StreamEvent> = flow {
+    internal fun stream(path: String, timeSource: TimeSource): Flow<StreamEvent> = stream({ path }, timeSource)
+    internal fun stream(path: () -> String, timeSource: TimeSource): Flow<StreamEvent> = flow {
         var delayMs = 2000L
         var connection = 0
         var failures = 0
@@ -92,7 +94,7 @@ class ConversationRepository(private val origin: String, private val client: () 
             var connectedAt: TimeMark? = null
             var failure: StreamEvent.Failure? = null
             try {
-                once(path).collect { event ->
+                once(path()).collect { event ->
                     when (event) {
                         is StreamEvent.Connected -> {
                             connectedAt = timeSource.markNow()

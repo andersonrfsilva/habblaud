@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
+import io.ktor.http.fullPath
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.client.plugins.sse.SSE
@@ -103,6 +104,35 @@ class ConversationStreamTest {
             events,
         )
         assertEquals(7, requests)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun resolvesPathAgainAfterEachConnection() = runTest {
+        val paths = mutableListOf<String>()
+        val engine = object : MockEngine(MockEngineConfig().apply {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { request ->
+                paths += request.url.fullPath
+                if (paths.size == 3) respond("", HttpStatusCode.NotFound)
+                else {
+                    val response = respond("", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
+                    HttpResponseData(response.statusCode, response.requestTime, response.headers, response.version,
+                        object : SSESession {
+                            override val coroutineContext = response.callContext
+                            override val incoming = flow { emit(ServerSentEvent(data = paths.size.toString(), event = "append")) }
+                        }, response.callContext)
+                }
+            }
+        }) {
+            override val supportedCapabilities = super.supportedCapabilities + SSECapability
+        }
+        val client = HttpClient(engine) { install(SSE) { maxReconnectionAttempts = 0 } }.also { clients += it }
+        val repo = ConversationRepository("https://example.test", { client }, {})
+        var cursor = "cached"
+        repo.stream({ "/api/agents/a/terminal?after=$cursor&at=1" }, testScheduler.timeSource).collect {
+            if (it is StreamEvent.Data) cursor = it.data
+        }
+        assertEquals(listOf("/api/agents/a/terminal?after=cached&at=1", "/api/agents/a/terminal?after=1&at=1", "/api/agents/a/terminal?after=2&at=1"), paths)
     }
 
     @Test fun transientFailuresBecomeNoticeOnlyOnTheThirdInARow() = runBlocking {

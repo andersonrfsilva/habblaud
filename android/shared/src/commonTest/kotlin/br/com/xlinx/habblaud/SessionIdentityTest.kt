@@ -10,6 +10,7 @@ import br.com.xlinx.habblaud.data.castOwner
 import br.com.xlinx.habblaud.data.SessionItem
 import br.com.xlinx.habblaud.data.initKeepsSession
 import br.com.xlinx.habblaud.data.snapshotMatchesSession
+import br.com.xlinx.habblaud.data.terminalInitMatchesSession
 import br.com.xlinx.habblaud.data.liveOrClosed
 import br.com.xlinx.habblaud.data.objects
 import br.com.xlinx.habblaud.data.wireJson
@@ -17,6 +18,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlin.test.*
 
 class SessionIdentityTest {
+    @Test fun sessionParsesCatalogVersionAndLegacyModels() {
+        val modern = wireJson.parseToJsonElement("""{"account":"ac","sessionId":"s","modelCatalog":"v1"}""").jsonObject
+        val legacy = wireJson.parseToJsonElement("""{"account":"ac","sessionId":"s","models":["openai/gpt"]}""").jsonObject
+        assertEquals("v1", assertNotNull(parseSessionItem(modern, "https://example.test", null, 0)).modelCatalog)
+        val item = assertNotNull(parseSessionItem(legacy, "https://example.test", null, 0))
+        assertNull(item.modelCatalog)
+        assertEquals(listOf("openai/gpt"), item.models)
+    }
+
     @Test fun closedSummaryDecodesMetadataUsageContextAndTasks() {
         val summary = parseSessionSummary("""
             {
@@ -67,6 +77,16 @@ class SessionIdentityTest {
         assertFalse(snapshotMatchesSession(snapshot("old", "claude"), key, "agent"))
         assertFalse(snapshotMatchesSession(snapshot("old"), key, "other"))
         assertFalse(snapshotMatchesSession("""{"agents":[]}""", key, "agent"))
+    }
+    @Test fun terminalInitChecksIdentityAndLeavesLegacyForSnapshot() {
+        val key = SessionKey("https://example.test", "omp", "account", "old")
+        fun init(agent: String, session: String) = wireJson.parseToJsonElement(
+            """{"agentId":"$agent","session":{"account":"account","provider":"omp","sessionId":"$session"}}"""
+        ).jsonObject
+        assertTrue(terminalInitMatchesSession(init("agent", "old"), key, "agent") == true)
+        assertFalse(terminalInitMatchesSession(init("agent", "new"), key, "agent") == true)
+        assertFalse(terminalInitMatchesSession(init("other", "old"), key, "agent") == true)
+        assertNull(terminalInitMatchesSession(wireJson.parseToJsonElement("""{"agentId":"agent"}""").jsonObject, key, "agent"))
     }
     @Test fun repeatedInitOfTheSameSessionKeepsItButAMovedAgentLeaves() {
         // O /shake reescreve o arquivo e o servidor manda um segundo init da MESMA sessão: a tela continua.

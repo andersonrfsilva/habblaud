@@ -721,6 +721,8 @@ export type TerminalEntry =
  */
 export interface TerminalInit {
   agentId: string;
+  /** Identidade da sessão do agente principal cujo transcript foi lido. */
+  session?: { account: string; provider: Provider; sessionId: string };
   /** Da mais antiga para a mais recente. */
   entries: TerminalEntry[];
   /** Há conversa anterior que não foi carregada (o transcript é maior do que a janela lida). */

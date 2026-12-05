@@ -520,8 +520,8 @@ printf 'um exemplo fictício de linha longa para testar a rolagem horizontal no 
       } else if (command === 'omp-model-prices') {
         // Catálogo com preços fora da ordem alfabética: ordenar por preço muda a lista.
         const agent = office.get('fixture:omp');
-        if (!agent || agentId) throw new Error('Expected omp-model-prices');
-        const modelPrices = { 'anthropic/claude-caro': { input: 15, output: 75 }, 'google/gemini-barato': { input: 0.1, output: 0.4 }, 'openai/gpt-medio': { input: 2, output: 8 } };
+        if (!agent || (agentId && agentId !== 'clear')) throw new Error('Expected omp-model-prices [clear]');
+        const modelPrices = agentId === 'clear' ? {} : { 'anthropic/claude-caro': { input: 15, output: 75 }, 'google/gemini-barato': { input: 0.1, output: 0.4 }, 'openai/gpt-medio': { input: 2, output: 8 } };
         office.applyTranscript(agent.id, { ...agent, models: Object.keys(modelPrices), modelPrices } as Parameters<typeof office.applyTranscript>[1]);
         result = { ok: true, models: Object.keys(modelPrices) };
       } else if (command === 'end-stream') {

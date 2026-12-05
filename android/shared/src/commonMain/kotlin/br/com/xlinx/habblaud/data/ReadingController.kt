@@ -108,6 +108,13 @@ internal fun snapshotMatchesSession(snapshot: String, key: SessionKey, agentId: 
     }
 }
 
+internal fun terminalInitMatchesSession(init: JsonObject, key: SessionKey, agentId: String): Boolean? {
+    if (init["session"] == null) return null
+    val session = init["session"] as? JsonObject
+    return init.string("agentId") == agentId && session?.string("account") == key.account &&
+        session?.string("provider") == key.provider && session?.string("sessionId") == key.sessionId
+}
+
 /**
  * Decide, a cada `init` da conversa de um agente aberto, se a tela continua na sessão. Vale igual para o primeiro
  * `init` e para os repetidos (reconexão, /shake, arquivo reescrito): só sai se o servidor mostra o agente noutra sessão.
@@ -269,7 +276,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                     }
                 }
                 if (seen == null) seen = store.seenReplies(api.origin)
-                streams.stream("/api/stream").collect { event ->
+                streams.stream("/api/stream?view=reader").collect { event ->
                     when (event) {
                         is StreamEvent.Connected -> mutable.update {
                             it.copy(connection = "connected", error = it.error.takeUnless { error -> error == "network" }, snapshotReady = false)
@@ -482,27 +489,28 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
             val loadedReading = cached?.reading ?: ConversationReading()
             reading = loadedReading
             mutable.update { it.copy(reading = loadedReading, readingLoaded = true) }
-            val last = cached?.entries?.lastOrNull { it.at != null }
             if (cached != null && cached.entries.isNotEmpty()) {
                 conversation.init(cached.entries, cached.truncated)
                 summaries.putAll(cached.summaries)
                 cachedKey = item.key
                 publishConversation()
             }
-            val path = if (last == null) base else "$base?after=${encode(last.id)}&at=${last.at}"
             var initialized = false
-            streams.stream(path).collect { event ->
+            streams.stream({
+                val last = if (cachedKey == item.key || initialized) conversation.resumeAnchor() else null
+                if (last == null) base else "$base?after=${encode(last.id)}&at=${last.at}"
+            }).collect { event ->
                 if (token != generation) return@collect
                 when (event) {
                     is StreamEvent.Connected -> mutable.update { it.conversationConnected() }
                     is StreamEvent.Failure -> failure(event, conversation = true)
                     is StreamEvent.Data -> try {
                         if (event.type == "init") {
-                            // Reenvio da conversa (reconexão, /shake ou arquivo reescrito) não é troca de sessão: a
-                            // conferência abaixo pergunta ao servidor e só fecha se o agente estiver em outra sessão.
+                            val obj = wireJson.parseToJsonElement(event.data).jsonObject
+                            // Reenvio da conversa não é troca de sessão. Servidores antigos não identificam a sessão no init.
                             if (item.agentId != null && !item.sub) {
                                 // A conferência da sessão também tolera falha passageira: até 3 tentativas antes de desistir.
-                                var matches: Boolean? = null
+                                var matches = terminalInitMatchesSession(obj, item.key, item.agentId)
                                 var attempt = 0
                                 while (matches == null) {
                                     try { matches = snapshotMatchesSession(api.request("/api/snapshot"), item.key, item.agentId) } catch (e: Exception) {
@@ -522,10 +530,10 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                                     changed(); return@collect
                                 }
                             }
-                            val obj = wireJson.parseToJsonElement(event.data).jsonObject
                             val items = obj.objects("entries").mapNotNull(TerminalEntry::parse)
                             // `after` = o servidor achou a última entrada guardada e mandou só o resto: soma ao que já está na tela.
-                            if (obj["after"] != null && cachedKey == item.key) conversation.append(items)
+                            if (obj.string("after") != null && (cachedKey == item.key || initialized) &&
+                                conversation.resumeAnchor()?.id == obj.string("after")) conversation.append(items)
                             else conversation.init(items, obj.flag("truncated"))
                             if (!item.sub) cachedKey = item.key
                             initialized = true

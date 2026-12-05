@@ -2,6 +2,7 @@
 // Eventos nomeados: snapshot | feed | notice (o `data` é o JSON do protocolo em shared/types.ts).
 // Snapshots saem com throttle (~200 ms); feed e avisos vão em lote logo depois do snapshot.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createHash } from 'node:crypto';
 import { constants, createGzip } from 'node:zlib';
 import type { OfficeSnapshot } from '../../shared/types';
 import type { CommitResult, Office } from '../model/office';
@@ -11,6 +12,41 @@ import { tr } from '../../shared/i18n';
 
 /** Cliente lento demais (buffer acumulado acima disto) é desconectado; o EventSource reconecta. */
 const MAX_BUFFERED = 8 * 1024 * 1024;
+
+type Catalog = { version: string; models: string[]; modelPrices?: OfficeSnapshot['agents'][number]['modelPrices']; modelIntelligence?: OfficeSnapshot['agents'][number]['modelIntelligence'] };
+
+const catalogs = new WeakMap<string[], Catalog>();
+const versionOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+export function agentCatalog(agent: OfficeSnapshot['agents'][number]): Catalog {
+  const models = agent.models ?? [];
+  const cached = catalogs.get(models);
+  if (cached && cached.modelPrices === agent.modelPrices && cached.modelIntelligence === agent.modelIntelligence) return cached;
+  const data = { models, ...(agent.modelPrices ? { modelPrices: agent.modelPrices } : {}), ...(agent.modelIntelligence ? { modelIntelligence: agent.modelIntelligence } : {}) };
+  const catalog = { version: versionOf(data), ...data };
+  catalogs.set(models, catalog);
+  return catalog;
+}
+
+let unionCache: { refs: (string[] | undefined)[]; catalog: { version: string; models: string[] } } | undefined;
+export function unionCatalog(snapshot: OfficeSnapshot): { version: string; models: string[] } {
+  const refs = snapshot.agents.map((agent) => agent.models);
+  if (unionCache && refs.length === unionCache.refs.length && refs.every((ref, i) => ref === unionCache!.refs[i])) return unionCache.catalog;
+  const models = [...new Set(refs.flatMap((ref) => ref ?? []))].sort();
+  const catalog = { version: versionOf({ models }), models };
+  unionCache = { refs, catalog };
+  return catalog;
+}
+
+function readerSnapshot(snapshot: OfficeSnapshot): string {
+  return frame('snapshot', {
+    ...snapshot,
+    agents: snapshot.agents.map((agent) => {
+      const { models, modelPrices, modelIntelligence, ...rest } = agent;
+      return models?.length ? { ...rest, modelCatalog: agentCatalog(agent).version } : rest;
+    }),
+  });
+}
 
 function alertSnapshot(snapshot: OfficeSnapshot): string {
   const rooms = new Map(snapshot.rooms.map((room) => [room.id, room.path ?? room.name]));
@@ -40,6 +76,7 @@ export class Hub {
   /** Clientes que abriram a página por um Host local (os únicos que podem responder pedidos de permissão). */
   private local = new WeakSet<ServerResponse>();
   private alerts = new Set<ServerResponse>();
+  private readers = new Set<ServerResponse>();
   private lastAlertSnapshot: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pinger: ReturnType<typeof setInterval> | null = null;
@@ -87,6 +124,7 @@ export class Hub {
     for (const c of this.clients) c.end();
     this.clients.clear();
     this.alerts.clear();
+    this.readers.clear();
   }
 
   get size(): number {
@@ -107,7 +145,7 @@ export class Hub {
   }
 
   /** Conecta um cliente, com estado inicial e eventos compatíveis com a visão pedida. */
-  attach(req: IncomingMessage, res: ServerResponse, view: 'alerts' | 'full' = 'full'): void {
+  attach(req: IncomingMessage, res: ServerResponse, view: 'alerts' | 'reader' | 'full' = 'full'): void {
     req.socket.setTimeout(0);
     req.socket.setNoDelay(true);
     const write = openSse(req, res);
@@ -118,8 +156,9 @@ export class Hub {
       this.lastAlertSnapshot = alertSnapshot(snapshot);
       write(this.lastAlertSnapshot);
     } else {
-      write(frame('snapshot', snapshot));
-      write(frame('feed', this.office.recentFeed(50)));
+      if (view === 'reader') this.readers.add(res);
+      write(view === 'reader' ? readerSnapshot(snapshot) : frame('snapshot', snapshot));
+      if (view === 'full') write(frame('feed', this.office.recentFeed(50)));
       if (this.marks) write(frame('marks', this.marks()));
     }
     this.writers.set(res, write);
@@ -133,7 +172,11 @@ export class Hub {
 
   /** Transmite a lista atual de marcas a todos os clientes (depois de uma mudança). */
   sendMarks(): void {
-    if (this.marks) this.writeAll(frame('marks', this.marks()), 'full');
+    if (this.marks) {
+      const marks = frame('marks', this.marks());
+      this.writeAll(marks, 'full');
+      this.writeAll(marks, 'reader');
+    }
   }
 
   /** Fecha a revisão agora e transmite o que houver. Devolve o snapshot atual. */
@@ -150,7 +193,8 @@ export class Hub {
       throw err;
     }
     if (r.changed) {
-      if (this.clients.size > this.alerts.size) this.writeAll(frame('snapshot', r.snapshot), 'full');
+      if (this.clients.size > this.alerts.size + this.readers.size) this.writeAll(frame('snapshot', r.snapshot), 'full');
+      if (this.readers.size) this.writeAll(readerSnapshot(r.snapshot), 'reader');
       if (this.alerts.size) {
         const alerts = alertSnapshot(r.snapshot);
         if (alerts !== this.lastAlertSnapshot) {
@@ -168,7 +212,9 @@ export class Hub {
     }
     if (r.feed.length) this.writeAll(frame('feed', r.feed), 'full');
     for (const n of r.notices) {
-      this.writeAll(frame('notice', n), n.kind === 'wait' || n.kind === 'done' ? undefined : 'full');
+      const notice = frame('notice', n);
+      this.writeAll(notice, 'full');
+      if (n.kind === 'wait' || n.kind === 'done') this.writeAll(notice, 'alerts');
     }
     return r.snapshot;
   }
@@ -197,9 +243,10 @@ export class Hub {
   private drop(res: ServerResponse): void {
     this.clients.delete(res);
     this.alerts.delete(res);
+    this.readers.delete(res);
   }
 
-  private writeAll(chunk: string, view?: 'alerts' | 'full'): void {
+  private writeAll(chunk: string, view?: 'alerts' | 'reader' | 'full'): void {
     for (const c of this.clients) {
       if (c.destroyed || c.writableEnded) {
         this.drop(c);
@@ -210,7 +257,7 @@ export class Hub {
         c.destroy();
         continue;
       }
-      if (view && (this.alerts.has(c) ? 'alerts' : 'full') !== view) continue;
+      if (view && (this.alerts.has(c) ? 'alerts' : this.readers.has(c) ? 'reader' : 'full') !== view) continue;
       (this.writers.get(c) ?? ((x: string) => c.write(x)))(chunk);
     }
   }

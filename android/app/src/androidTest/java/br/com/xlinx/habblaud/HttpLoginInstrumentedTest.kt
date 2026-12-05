@@ -210,7 +210,7 @@ class HttpLoginInstrumentedTest {
                     "/api/access" -> MockResponse().setBody("""{"terminal":true}""")
                     "/api/sessions/recent" -> MockResponse().setBody("""{"sessions":[]}""")
                     "/api/cast" -> MockResponse().setBody("""{"members":[]}""")
-                    "/api/stream" -> MockResponse().setHeader("Content-Type", "text/event-stream")
+                    "/api/stream?view=reader" -> MockResponse().setHeader("Content-Type", "text/event-stream")
                         .setBody("event: snapshot\ndata: " +
                             """{"agents":[{"id":"agent","kind":"main","account":"account","sessionId":"session","title":"$sessionTitle"}]}""" +
                             "\n\n")

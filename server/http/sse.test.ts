@@ -30,7 +30,7 @@ function setup() {
       return new Map();
     },
   });
-  hub = new Hub(office, { throttleMs: 5, retryMs: 20 });
+  hub = new Hub(office, { throttleMs: 5, retryMs: 20, marks: () => [{ sessionId: 'marked' }] });
   return { office, hub, flag, now };
 }
 
@@ -157,4 +157,43 @@ describe('stream de alertas', () => {
     legacy.req.emit('close');
     expect(hub.size).toBe(0);
   });
+});
+
+it('reader recebe marcas e versões de catálogo sem alterar full nem alertas', () => {
+  const { office, hub, flag, now } = setup();
+  flag.broken = false;
+  office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p', role: 'principal', startedAt: now, status: 'working' });
+  const base = hub.current();
+  const agent = { ...base.agents[0], models: ['a'], modelPrices: { a: { input: 1, output: 2 } } };
+  let snapshot = { ...base, agents: [agent] };
+  vi.spyOn(office, 'commit').mockImplementation(() => ({ changed: true, snapshot, feed: [], notices: [] }));
+  const chunks: Record<string, string[]> = { full: [], reader: [], alerts: [] };
+  const connections: EventEmitter[] = [];
+  for (const view of ['full', 'reader', 'alerts'] as const) {
+    const req = Object.assign(new EventEmitter(), { headers: {}, socket: { setTimeout() {}, setNoDelay() {} } }) as unknown as IncomingMessage;
+    const res = Object.assign(new EventEmitter(), {
+      destroyed: false, writableEnded: false, writableLength: 0,
+      setHeader() {}, writeHead() {}, write(chunk: string) { chunks[view].push(chunk); return true; }, end() {},
+    }) as unknown as ServerResponse;
+    hub.attach(req, res, view);
+    connections.push(req);
+  }
+  const data = (view: string) => JSON.parse(chunks[view].filter((s) => s.startsWith('event: snapshot')).at(-1)!.split('data: ')[1]);
+  const reader = data('reader').agents[0];
+  expect(reader).not.toHaveProperty('models');
+  expect(reader).not.toHaveProperty('modelPrices');
+  expect(reader).not.toHaveProperty('modelIntelligence');
+  expect(typeof reader.modelCatalog).toBe('string');
+  expect(data('full').agents[0].models).toEqual(['a']);
+  expect(data('alerts').agents[0]).not.toHaveProperty('modelCatalog');
+  expect(chunks.reader.join('')).toContain('event: marks');
+  expect(chunks.alerts.join('')).not.toContain('event: marks');
+  chunks.reader.length = 0;
+  hub.sendMarks();
+  expect(chunks.reader.join('')).toContain('event: marks');
+  snapshot = { ...snapshot, agents: [{ ...agent, modelPrices: { a: { input: 3, output: 2 } } }] };
+  hub.flush();
+  expect(data('reader').agents[0].modelCatalog).not.toBe(reader.modelCatalog);
+  for (const req of connections) req.emit('close');
+  vi.restoreAllMocks();
 });

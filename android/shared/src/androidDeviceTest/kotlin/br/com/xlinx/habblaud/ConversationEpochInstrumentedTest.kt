@@ -189,7 +189,7 @@ class ConversationEpochInstrumentedTest {
                     "/api/access" -> MockResponse().setBody("""{"terminal":true}""")
                     "/api/sessions/recent" -> MockResponse().setBody("""{"sessions":[]}""")
                     "/api/cast" -> MockResponse().setBody("""{"members":[]}""")
-                    "/api/stream" -> MockResponse().setHeader("Content-Type", "text/event-stream")
+                    "/api/stream?view=reader" -> MockResponse().setHeader("Content-Type", "text/event-stream")
                         .setBody("event: snapshot\ndata: {\"agents\":[{\"kind\":\"main\",\"account\":\"account\",\"sessionId\":\"session\"}]}\n\n")
                     else -> MockResponse().setResponseCode(404)
                 }

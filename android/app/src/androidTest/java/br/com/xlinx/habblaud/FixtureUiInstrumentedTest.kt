@@ -71,7 +71,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class FixtureUiInstrumentedTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val origin = "http://127.0.0.1:14748"
+    private val origin = InstrumentationRegistry.getArguments().getString("fixtureOrigin") ?: "http://127.0.0.1:14748"
     private val key = SessionKey(origin, "claude", ".claude", "00000000-0000-4000-8000-000000000001")
     private var scenario: ActivityScenario<MainActivity>? = null
     private var prepared = false
@@ -80,7 +80,7 @@ class FixtureUiInstrumentedTest {
     private val zeroClawKey = SessionKey(origin, "zeroclaw", "zeroclaw", "00000000-0000-4000-8000-000000000008")
     private fun fixture(path: String, body: JSONObject? = null): JSONObject {
         val port = requireNotNull(InstrumentationRegistry.getArguments().getString("fixtureLocalPort")?.toIntOrNull())
-        val connection = URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection
+        val connection = URL("http://${URL(origin).host}:$port$path").openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 5_000; connection.readTimeout = 10_000
             if (body != null) {
@@ -416,6 +416,27 @@ class FixtureUiInstrumentedTest {
         compose.onNodeWithText("Acrescentar agora").assertDoesNotExist()
         compose.onNodeWithText("Limites da entrega").assertDoesNotExist()
         compose.onNodeWithText(text(R.string.window_truncated)).assertDoesNotExist()
+    }
+
+    @Test fun sessionModelPickerLoadsPricesOnlyWhenOpened() {
+        fixtureCommand("omp-model-prices")
+        try {
+            runBlocking {
+                LocalStateStore(context).setLastSession(SessionKey(origin, "omp", ".omp", "00000000-0000-4000-8000-000000000002"))
+            }
+            fun catalogGets() = fixture("/api/fixture/stats").getJSONObject("gets").optInt("/api/model-catalog")
+            val before = catalogGets()
+            scenario = ActivityScenario.launch(MainActivity::class.java)
+            await(R.string.message_text)
+            compose.onNode(hasContentDescription(text(R.string.menu)) and !hasTestTag("list-menu")).performClick()
+            assertEquals(before, catalogGets())
+            compose.onNode(hasText(text(R.string.model_menu), substring = true) and isEnabled()).performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("model-order:price").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("model-order:price").assertIsDisplayed().assertIsEnabled()
+            assertEquals(before + 1, catalogGets())
+        } finally {
+            fixtureCommand("omp-model-prices clear")
+        }
     }
 
     @Test fun longPressOnContextRingAsksBeforeShake() {

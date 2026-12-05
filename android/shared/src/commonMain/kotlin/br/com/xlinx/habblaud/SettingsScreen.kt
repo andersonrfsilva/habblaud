@@ -44,6 +44,7 @@ import br.com.xlinx.habblaud.data.modelOptionLabel
 import br.com.xlinx.habblaud.data.modelPickerGroups
 import br.com.xlinx.habblaud.data.providerLabel
 import br.com.xlinx.habblaud.data.snapshotModels
+import br.com.xlinx.habblaud.data.parseModelCatalog
 import br.com.xlinx.habblaud.data.splitRole
 import br.com.xlinx.habblaud.data.string
 import br.com.xlinx.habblaud.data.wireJson
@@ -139,6 +140,7 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
     var quotaError by remember(origin) { mutableStateOf(false) }
     // Modelos que os agentes omp abertos anunciam: são as opções do seletor dos papéis.
     var models by remember(origin) { mutableStateOf(emptyList<String>()) }
+    var modelsVersion by remember(api) { mutableStateOf<String?>(null) }
     var runtime by remember(api) { mutableStateOf<String?>(null) }
     var summaryHttp by remember(api) { mutableStateOf(false) }
     var authenticated by remember(api) { mutableStateOf(true) }
@@ -188,7 +190,24 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
         if (unauthorized) return@repeatOnLifecycle
         if (!authenticated) return@repeatOnLifecycle
         while (true) {
-            try { val snapshot = api.request("/api/snapshot"); quotas = parseAccounts(snapshot); models = snapshotModels(snapshot); quotaError = false }
+            try {
+                val snapshot = api.request("/api/snapshot?view=settings")
+                quotas = parseAccounts(snapshot)
+                val version = wireJson.parseToJsonElement(snapshot).jsonObject.string("modelCatalog")
+                if (version == null) {
+                    models = snapshotModels(snapshot)
+                    modelsVersion = null
+                } else if (version != modelsVersion) {
+                    models = emptyList()
+                    modelsVersion = null
+                    val catalog = parseModelCatalog(api.request("/api/model-catalog"))
+                    if (catalog.version == version) {
+                        models = catalog.models
+                        modelsVersion = version
+                    }
+                }
+                quotaError = false
+            }
             catch (e: Exception) { if (e is CancellationException) throw e; if (e is ApiException && e.status == 401) { unauthorized = true; authenticated = false; runtime = null; summaryHttp = false; quotas = null; models = emptyList(); return@repeatOnLifecycle }; quotaError = true }
             delay(60_000)
         }

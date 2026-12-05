@@ -102,14 +102,18 @@ class TranscriptSource implements ConversationSource {
   private parser!: TerminalParser;
   /** Arquivo companheiro do parser (TerminalParser.companion), lido do início a cada load(). */
   private side?: FileTail;
+  private session?: TerminalInit['session'];
+
 
   constructor(
     private readonly agentId: string,
     path: string,
     private readonly o: Required<Pick<TerminalOptions, 'transcriptPathOf' | 'createParser' | 'initTailBytes' | 'initEntries'>>,
     readonly intervalMs: number,
+    private readonly sessionOf?: () => TerminalInit['session'],
   ) {
     this.tail = new FileTail(path);
+    this.session = this.sessionOf?.();
   }
 
   load(): TerminalInit {
@@ -134,7 +138,7 @@ class TranscriptSource implements ConversationSource {
       entries = entries.slice(-keep);
       dropped = true;
     }
-    return { agentId: this.agentId, entries, truncated: offset > 0 || dropped };
+    return { agentId: this.agentId, entries, truncated: offset > 0 || dropped, ...(this.session && { session: this.session }) };
   }
 
   poll(): PollResult {
@@ -142,6 +146,7 @@ class TranscriptSource implements ConversationSource {
     const path = this.o.transcriptPathOf(this.agentId);
     if (path && path !== this.tail.path) {
       this.tail = new FileTail(path);
+      this.session = this.sessionOf?.();
       return { init: this.load() };
     }
     const fresh: TerminalEntry[] = [];
@@ -299,13 +304,19 @@ export class TerminalStreams {
   /** Fonte da conversa do agente, ou a mensagem do 404. */
   private sourceFor(agentId: string): ConversationSource | string {
     const office = this.opts.office;
-    if (office.has(agentId)) {
+    if (office.get(agentId)) {
       const path = this.opts.transcriptPathOf(agentId);
       if (!path) return tr('transcript do agente não encontrado');
       const parserFor = this.opts.parserFor;
       const createParser = parserFor ? () => parserFor(agentId) ?? this.createParser() : this.createParser;
       const o = { transcriptPathOf: this.opts.transcriptPathOf, createParser, initTailBytes: this.initTailBytes, initEntries: this.initEntries };
-      return new TranscriptSource(agentId, path, o, this.pollMs);
+      const sessionOf = (): TerminalInit['session'] => {
+        const agent = office.get(agentId);
+        return agent?.kind === 'main' && agent.account && agent.sessionId
+          ? { account: agent.account, provider: agent.provider ?? 'claude', sessionId: agent.sessionId }
+          : undefined;
+      };
+      return new TranscriptSource(agentId, path, o, this.pollMs, sessionOf);
     }
     // Os agentes do demo não estão entre os reais do Office, mas office.detail os encontra.
     if (agentId.startsWith(DEMO_PREFIX) && office.detail(agentId)) {

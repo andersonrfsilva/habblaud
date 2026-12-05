@@ -11,6 +11,7 @@ import br.com.xlinx.habblaud.data.modelPriceSuffix
 import br.com.xlinx.habblaud.data.modelsByPrice
 import br.com.xlinx.habblaud.data.parseModelPrices
 import br.com.xlinx.habblaud.data.parseModelIntelligence
+import br.com.xlinx.habblaud.data.parseModelCatalog
 import br.com.xlinx.habblaud.data.modelPickerGroups
 import br.com.xlinx.habblaud.data.providerLabel
 import br.com.xlinx.habblaud.data.roleModelGroups
@@ -20,6 +21,15 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlin.test.*
 
 class RolesTest {
+    @Test fun catalogReadsVersionAndOptionalMetadata() {
+        val catalog = parseModelCatalog("""{"version":"v1","models":["openai/gpt"],"modelPrices":{"openai/gpt":{"input":1,"output":2}},"modelIntelligence":{"openai/gpt":42}}""")
+        assertEquals("v1", catalog.version)
+        assertEquals(listOf("openai/gpt"), catalog.models)
+        assertEquals(ModelPrice(1.0, 2.0), catalog.prices["openai/gpt"])
+        assertEquals(42, catalog.intelligence["openai/gpt"])
+        assertTrue(parseModelCatalog("""{"version":"v2","models":[]}""").prices.isEmpty())
+    }
+
     @Test fun modelShortcutsKeepSlotOrderAndSendOnlyExplicitThinking() {
         val model = "anthropic/claude-sonnet"
         val unavailable = "openai/gpt-5"

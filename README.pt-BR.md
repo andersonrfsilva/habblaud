@@ -421,6 +421,10 @@ Para usar todos os recursos, rode o servidor deste repositório.
 Recentes cobre até 150 sessões dos últimos 7 dias. A conversa começa com até 500 entradas dos aproximadamente 4 MiB
 finais; pode haver conteúdo anterior não carregado. A janela local também é limitada. Sessões encerradas ficam somente
 para leitura até serem retomadas por um contato elegível. Não há paginação de histórico nem sincronização offline de conversas.
+Ao reconectar, o app pede a conversa a partir da última entrada recebida. Se o servidor não encontrar essa entrada,
+envia novamente a janela recente. Com servidor atualizado, o catálogo de modelos é carregado quando necessário,
+em vez de acompanhar cada atualização da lista de sessões.
+
 Rascunhos são locais por sessão; o app não reenvia mensagens automaticamente após perda de conexão. Se o envio não for
 confirmado, confira a conversa antes de tentar novamente: a primeira tentativa pode ter sido aceita.
 

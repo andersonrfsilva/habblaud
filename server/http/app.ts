@@ -20,7 +20,7 @@ import type { SessionLookup } from '../sources/source';
 import { isJsonContentType, isLoopbackHost } from './guard';
 import { remoteTokenOf, type RemoteFeature, type RemoteSessions } from './remote';
 import { handleSessionsRoute } from './sessions';
-import type { Hub } from './sse';
+import { agentCatalog, unionCatalog, type Hub } from './sse';
 import { handleStatsRoute } from './stats';
 import type { TerminalStreams } from './terminal';
 import { isNeutralBrand, tr } from '../../shared/i18n';
@@ -463,14 +463,31 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
     if (path === '/api/stream') {
       if (method !== 'GET') methodNotAllowed(res, 'GET');
       else {
-        hub.attach(req, res, url.searchParams.get('view') === 'alerts' ? 'alerts' : 'full');
+        const view = url.searchParams.get('view');
+        hub.attach(req, res, view === 'alerts' || view === 'reader' ? view : 'full');
         watchRemoteStream(req, res);
       }
       return true;
     }
     if (path === '/api/snapshot') {
       if (!isRead) methodNotAllowed(res, 'GET');
-      else sendJson(res, 200, hub.current());
+      else {
+        const snapshot = hub.current();
+        sendJson(res, 200, url.searchParams.get('view') === 'settings'
+          ? { accounts: snapshot.accounts, modelCatalog: unionCatalog(snapshot).version }
+          : snapshot);
+      }
+      return true;
+    }
+    if (path === '/api/model-catalog') {
+      if (!isRead) methodNotAllowed(res, 'GET');
+      else {
+        const snapshot = hub.current();
+        const id = url.searchParams.get('agent');
+        const agent = id === null ? undefined : snapshot.agents.find((item) => item.id === id);
+        if (id !== null && !agent) sendJson(res, 404, { error: tr('agente não encontrado') });
+        else sendJson(res, 200, agent ? agentCatalog(agent) : unionCatalog(snapshot));
+      }
       return true;
     }
     if (path === '/api/health') {
