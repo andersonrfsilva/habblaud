@@ -822,7 +822,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                                     else lastReply ?: session.lastAt
                                 lastInteraction?.let {
                                     Text(
-                                        if (closed) remember(it) { platformDeadline(it) } else relativeTime(it, short = true),
+                                        if (closed) remember(it) { platformRecentTime(it, uiNowMillis()) } else relativeTime(it, short = true),
                                         modifier = Modifier.padding(top = 4.dp),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (unread != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,

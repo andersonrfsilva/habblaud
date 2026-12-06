@@ -43,9 +43,9 @@ pub fn agent_events(
 
 pub fn notice_event(notice: Notice, sessions: &[SessionItem]) -> Option<AgentEvent> {
     let agent_id = notice.agent_id.as_deref()?;
-    let session = sessions.iter().find(|session| {
-        !session.sub && session.agent_id.as_deref() == Some(agent_id)
-    })?;
+    let session = sessions
+        .iter()
+        .find(|session| !session.sub && session.agent_id.as_deref() == Some(agent_id))?;
     match notice.kind.as_deref() {
         Some("wait") => {
             let wait = notice.wait?;
@@ -59,11 +59,20 @@ pub fn notice_event(notice: Notice, sessions: &[SessionItem]) -> Option<AgentEve
                 }
                 WaitKind::Terminal => None,
             };
-            Some(AgentEvent::NoticeWait(session.clone(), wait, notice.reason, request_id))
+            Some(AgentEvent::NoticeWait(
+                session.clone(),
+                wait,
+                notice.reason,
+                request_id,
+            ))
         }
         Some("done") if !notice.interrupted && session.status.as_deref() == Some("idle") => {
             let excerpt = notice.excerpt.filter(|text| !text.trim().is_empty())?;
-            Some(AgentEvent::NoticeDone(session.clone(), notice.duration_ms, excerpt))
+            Some(AgentEvent::NoticeDone(
+                session.clone(),
+                notice.duration_ms,
+                excerpt,
+            ))
         }
         _ => None,
     }
@@ -84,9 +93,11 @@ impl AlertPreferences {
             && if event.is_wait() {
                 self.wait
             } else {
-                self.done && !(self.min_turn && matches!(
-                    event, AgentEvent::NoticeDone(_, Some(ms), ..) if *ms < 30_000
-                ))
+                self.done
+                    && !(self.min_turn
+                        && matches!(
+                            event, AgentEvent::NoticeDone(_, Some(ms), ..) if *ms < 30_000
+                        ))
             }
     }
 }
@@ -108,15 +119,16 @@ pub fn alert_reason(event: &AgentEvent) -> Option<String> {
         None => reason.to_owned(),
     })
 }
-pub fn alert_text(
-    event: &AgentEvent,
-    localize: impl FnOnce(&'static str) -> &'static str,
-) -> &str {
+pub fn alert_text(event: &AgentEvent, localize: impl FnOnce(&'static str) -> &'static str) -> &str {
     let key = match event {
         AgentEvent::Permission(session) if session.permission_question => "notify_question",
         AgentEvent::NoticeWait(_, WaitKind::Question, ..) => "notify_question",
-        AgentEvent::Permission(_) | AgentEvent::NoticeWait(_, WaitKind::Permission, ..) => "notify_permission",
-        AgentEvent::TerminalWait(_) | AgentEvent::NoticeWait(_, WaitKind::Terminal, ..) => "notify_waiting",
+        AgentEvent::Permission(_) | AgentEvent::NoticeWait(_, WaitKind::Permission, ..) => {
+            "notify_permission"
+        }
+        AgentEvent::TerminalWait(_) | AgentEvent::NoticeWait(_, WaitKind::Terminal, ..) => {
+            "notify_waiting"
+        }
         AgentEvent::NoticeDone(_, _, excerpt) => return excerpt.trim(),
     };
     localize(key)

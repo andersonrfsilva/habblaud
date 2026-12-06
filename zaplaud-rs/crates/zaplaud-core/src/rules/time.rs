@@ -21,6 +21,48 @@ where
         .to_string(),
     )
 }
+pub fn platform_recent_time(at: i64, now: i64) -> Option<String> {
+    recent_time_in(at, now, &Local)
+}
+pub fn recent_time_in<T: TimeZone>(at: i64, now: i64, zone: &T) -> Option<String>
+where
+    T::Offset: std::fmt::Display,
+{
+    use chrono::Datelike;
+    let at = zone.timestamp_millis_opt(at).single()?;
+    let now = zone.timestamp_millis_opt(now).single()?;
+    Some(
+        at.format(if at.year() == now.year() {
+            "%d/%m %H:%M"
+        } else {
+            "%d/%m/%Y %H:%M"
+        })
+        .to_string(),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn recent_time_uses_local_year_and_always_shows_date() {
+    let zone = chrono::FixedOffset::west_opt(3 * 3600).unwrap();
+    let now = chrono::DateTime::parse_from_rfc3339("2027-01-01T02:00:00Z")
+        .unwrap()
+        .timestamp_millis();
+    let same_year = chrono::DateTime::parse_from_rfc3339("2026-12-31T23:30:00Z")
+        .unwrap()
+        .timestamp_millis();
+    let other_year = chrono::DateTime::parse_from_rfc3339("2027-01-01T04:00:00Z")
+        .unwrap()
+        .timestamp_millis();
+    assert_eq!(
+        recent_time_in(same_year, now, &zone).as_deref(),
+        Some("31/12 20:30")
+    );
+    assert_eq!(
+        recent_time_in(other_year, now, &zone).as_deref(),
+        Some("01/01/2027 01:00")
+    );
+}
 pub fn platform_deadline(at: i64) -> Option<String> {
     deadline_in(at, &Local)
 }

@@ -166,6 +166,9 @@ fn relative_time(at: i64, now: i64) -> String {
         None => strings::TIME_NOW.into(),
     }
 }
+fn last_interaction(item: &SessionItem) -> Option<i64> {
+    item.replies.last().copied().max(item.last_at)
+}
 fn activity(item: &SessionItem, now: i64) -> String {
     if item.agent_id.is_none() || item.status.as_deref() != Some("working") {
         return String::new();
@@ -263,7 +266,11 @@ pub fn publish(state: &AppState, weak: &slint::Weak<AppWindow>) {
                     .get(&session.key)
                     .filter(|_| !is_sub)
                     .map(|hit| {
-                        let key = if hit.role == "user" { "search_hit_prompt" } else { "search_hit_reply" };
+                        let key = if hit.role == "user" {
+                            "search_hit_prompt"
+                        } else {
+                            "search_hit_reply"
+                        };
                         formatted(key, &[&hit.snippet])
                     })
                     .unwrap_or_default(),
@@ -278,13 +285,19 @@ pub fn publish(state: &AppState, weak: &slint::Weak<AppWindow>) {
                 } else {
                     activity(&session, now)
                 },
-                time: session
-                    .replies
-                    .last()
-                    .copied()
-                    .or(session.last_at)
-                    .map(|at| relative_time(at, now))
-                    .unwrap_or_default(),
+                time: if session.agent_id.is_none() {
+                    last_interaction(&session)
+                        .and_then(|at| zaplaud_core::rules::time::platform_recent_time(at, now))
+                        .unwrap_or_default()
+                } else {
+                    session
+                        .replies
+                        .last()
+                        .copied()
+                        .or(session.last_at)
+                        .map(|at| relative_time(at, now))
+                        .unwrap_or_default()
+                },
                 item: session,
             });
         }
@@ -354,8 +367,8 @@ pub fn publish(state: &AppState, weak: &slint::Weak<AppWindow>) {
         .unwrap_or_default();
     let loading_more = state.recent_paging.loading();
     let failed_more = state.recent_paging.failed;
-    let show_footer =
-        state.recent && (footer.days.is_some() || footer.can_load_more || failed_more || loading_more);
+    let show_footer = state.recent
+        && (footer.days.is_some() || footer.can_load_more || failed_more || loading_more);
     update_ui(weak, move |window| {
         let list = window.global::<ListState>();
         list.set_connection(connection.into());
@@ -564,6 +577,20 @@ pub fn apply_avatar(window: &AppWindow, key: &str, cache_key: String, rgba: Vec<
 mod tests {
     use super::activity_text;
     use super::order_marked_sessions;
+
+    #[test]
+    fn closed_session_uses_latest_reply_or_last_event() {
+        let mut item = SessionItem {
+            last_at: Some(2000),
+            replies: vec![1000],
+            ..Default::default()
+        };
+        assert_eq!(super::last_interaction(&item), Some(2000));
+        item.replies.push(3000);
+        assert_eq!(super::last_interaction(&item), Some(3000));
+        item.last_at = None;
+        assert_eq!(super::last_interaction(&item), Some(3000));
+    }
     use zaplaud_core::{model::SessionItem, rules::list::visible_sessions};
     #[test]
     fn short_model_drops_provider_and_vendor() {

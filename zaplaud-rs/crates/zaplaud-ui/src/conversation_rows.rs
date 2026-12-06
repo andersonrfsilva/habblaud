@@ -53,7 +53,12 @@ impl FindSource<'_> {
         let mut push = |piece, block, cell, text: slint::SharedString| {
             if !text.is_empty() {
                 let normalized = conversation::FindText::new(&text);
-                runs.push(FindRun { piece, block, cell, normalized });
+                runs.push(FindRun {
+                    piece,
+                    block,
+                    cell,
+                    normalized,
+                });
             }
         };
         for (piece, fragment) in transcript_pieces(self.source).into_iter().enumerate() {
@@ -393,8 +398,10 @@ impl RenderRow {
     pub fn into_ui(self) -> ConversationRow {
         let row = self;
         let blocks = if row.summarized && !row.expanded
-            || matches!(row.kind.as_str(), "tool" | "thinking" | "advisor" | "system")
-        {
+            || matches!(
+                row.kind.as_str(),
+                "tool" | "thinking" | "advisor" | "system"
+            ) {
             ModelRc::default()
         } else {
             row.markdown_source.model(&row.display, row.range)
@@ -531,7 +538,10 @@ mod tests {
         let reply = rows[0].find_source().unwrap();
         assert!(reply.collapsed);
         let runs = reply.runs();
-        let matches = |term: &str| runs.iter().any(|run| run.normalized.occurrences(term).next().is_some());
+        let matches = |term: &str| {
+            runs.iter()
+                .any(|run| run.normalized.occurrences(term).next().is_some())
+        };
         assert!(matches("uma acao em linha."));
         assert!(matches("let cafe = 1;"));
         assert!(!matches("destino.test") && !matches("resumo gerado"));

@@ -424,7 +424,10 @@ fn kotlin_notification_text_cases() {
     assert_eq!(alert_text(&event, |key| key), "notify_permission");
     assert_eq!(
         alert_text(
-            &AgentEvent::Permission(SessionItem { permission_question: true, ..s.clone() }),
+            &AgentEvent::Permission(SessionItem {
+                permission_question: true,
+                ..s.clone()
+            }),
             |key| key,
         ),
         "notify_question"
@@ -945,7 +948,9 @@ fn kotlin_fixture_notification_golden() {
             let (kind, s) = match event {
                 AgentEvent::Permission(s) => ("permission", s),
                 AgentEvent::TerminalWait(s) => ("waiting", s),
-                AgentEvent::NoticeWait(..) | AgentEvent::NoticeDone(..) => unreachable!("diff sem notice"),
+                AgentEvent::NoticeWait(..) | AgentEvent::NoticeDone(..) => {
+                    unreachable!("diff sem notice")
+                }
             };
             json!({"kind":kind,"key":s.key.serialize().unwrap(),"permissionId":s.permission_id})
         })

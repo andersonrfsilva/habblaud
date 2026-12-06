@@ -464,7 +464,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       if (method !== 'GET') methodNotAllowed(res, 'GET');
       else {
         const view = url.searchParams.get('view');
-        hub.attach(req, res, view === 'alerts' || view === 'reader' ? view : 'full');
+        hub.attach(req, res, view === 'alerts' || view === 'reader' || view === 'desktop' ? view : 'full');
         watchRemoteStream(req, res);
       }
       return true;

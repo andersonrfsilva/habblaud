@@ -1,5 +1,7 @@
 use crate::controller::alerts::AlertController;
-use crate::model::{ReadingState, SessionCollection, SessionItem, SessionKey, Snapshot, sub_session};
+use crate::model::{
+    ReadingState, SessionCollection, SessionItem, SessionKey, Snapshot, sub_session,
+};
 use crate::rules::list::{unread_count, updated_seen};
 use std::collections::HashMap;
 
@@ -45,7 +47,8 @@ impl ReadingController {
             StreamEvent::Data {
                 event_type, data, ..
             } if event_type == "notice" => {
-                self.alerts.notice(serde_json::from_str(&data)?, &self.state.sessions);
+                self.alerts
+                    .notice(serde_json::from_str(&data)?, &self.state.sessions);
             }
             // Feed e notificações de backoff não alteram ReadingState no Kotlin.
             _ => {}

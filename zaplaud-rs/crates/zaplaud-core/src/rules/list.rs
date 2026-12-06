@@ -1,5 +1,6 @@
 use crate::model::{
-    AccountQuota, ReadingState, RecentWindow, SEVEN_DAYS_MS, SessionItem, SessionKey, SessionSearchHit,
+    AccountQuota, ReadingState, RecentWindow, SEVEN_DAYS_MS, SessionItem, SessionKey,
+    SessionSearchHit,
 };
 use std::collections::HashMap;
 
@@ -204,7 +205,9 @@ pub fn weekly_quotas<'a>(accounts: impl IntoIterator<Item = &'a AccountQuota>) -
                 .filter(|limit| limit.window_ms == Some(SEVEN_DAYS_MS))
                 .filter_map(|limit| Some((limit, limit.utilization?)))
                 .max_by(|a, b| a.1.total_cmp(&b.1));
-            let Some((limit, utilization)) = worst else { continue };
+            let Some((limit, utilization)) = worst else {
+                continue;
+            };
             let quota = WeeklyQuota {
                 label,
                 utilization,
@@ -405,7 +408,12 @@ mod tests {
         let closed = all[1].key.clone();
         let hits = HashMap::from([(
             closed.clone(),
-            SessionSearchHit { key: closed, role: "user".into(), snippet: "x".into(), count: 1 },
+            SessionSearchHit {
+                key: closed,
+                role: "user".into(),
+                snippet: "x".into(),
+                count: 1,
+            },
         )]);
         assert_eq!(visible_sessions(&all, true, "relatório", &hits).len(), 1);
         assert!(visible_sessions(&all, false, "relatório", &hits).is_empty());
@@ -434,10 +442,19 @@ mod tests {
                 "usage": {"ompProvider": "xlinx", "fiveHour": {"utilization": 5}, "sevenDay": {"utilization": 61}}}))
             .unwrap()
         };
-        let accounts = [omp("a", 30.0), omp("b", 80.0), claude, tenant("z1"), tenant("z2")];
+        let accounts = [
+            omp("a", 30.0),
+            omp("b", 80.0),
+            claude,
+            tenant("z1"),
+            tenant("z2"),
+        ];
         let quotas = weekly_quotas(&accounts);
         assert_eq!(
-            quotas.iter().map(|q| (q.label.as_str(), q.utilization)).collect::<Vec<_>>(),
+            quotas
+                .iter()
+                .map(|q| (q.label.as_str(), q.utilization))
+                .collect::<Vec<_>>(),
             [("Anthropic", 80.0), ("Claude Max", 42.0), ("XLinx", 61.0)]
         );
         assert_eq!(quotas[0].resets_at, Some(1_000));

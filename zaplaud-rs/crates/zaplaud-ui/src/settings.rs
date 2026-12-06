@@ -90,7 +90,7 @@ enum Command {
     Saved(String, Result<(), zaplaud_core::Error>),
     ZdrSaved(String, bool, Result<bool, zaplaud_core::Error>),
 }
-type SnapshotData = (Vec<String>, Vec<AccountQuota>);
+type SnapshotData = (Vec<String>, Vec<AccountQuota>, Option<String>);
 enum Loaded {
     Snapshot(Result<SnapshotData, zaplaud_core::Error>),
     Runtime(Result<Option<String>, zaplaud_core::Error>),
@@ -109,6 +109,7 @@ struct State {
     runtime: Option<String>,
     summary_http: bool,
     models: Vec<String>,
+    models_version: Option<String>,
     quotas: Option<Vec<AccountQuota>>,
     quota_error: bool,
     access: Option<Result<ServerAccess, ()>>,
@@ -205,6 +206,7 @@ impl State {
         self.quotas = None;
         self.quota_error = false;
         self.models.clear();
+        self.models_version = None;
         self.snapshot_at = None;
         self.commandcode_zdr = None;
         self.zdr_saving = false;
@@ -227,9 +229,13 @@ impl State {
             Loaded::Snapshot(result) => {
                 self.snapshot_at = Some(tokio::time::Instant::now());
                 self.quota_error = result.is_err();
-                if let Ok((models, quotas)) = result {
+                if let Ok((models, quotas, version)) = result {
                     self.models = models;
                     self.quotas = Some(quotas);
+                    self.models_version = version;
+                } else {
+                    self.models.clear();
+                    self.models_version = None;
                 }
             }
             Loaded::Runtime(Ok(runtime)) => {
@@ -542,11 +548,14 @@ impl State {
                             rows.push(row(
                                 "hint",
                                 "",
-                                &[Some(provider_label(provider).as_str()), group.plan.as_deref()]
-                                    .into_iter()
-                                    .flatten()
-                                    .collect::<Vec<_>>()
-                                    .join(" · "),
+                                &[
+                                    Some(provider_label(provider).as_str()),
+                                    group.plan.as_deref(),
+                                ]
+                                .into_iter()
+                                .flatten()
+                                .collect::<Vec<_>>()
+                                .join(" · "),
                             ));
                         }
                         for limit in &group.limits {
@@ -729,7 +738,10 @@ impl State {
 
     fn save_shortcut(&mut self, store: &LocalStateStore, index: usize, value: String) -> bool {
         let previous = std::mem::replace(&mut self.preferences.model_shortcuts[index], value);
-        if store.set_model_shortcuts(&self.preferences.model_shortcuts).is_err() {
+        if store
+            .set_model_shortcuts(&self.preferences.model_shortcuts)
+            .is_err()
+        {
             self.preferences.model_shortcuts[index] = previous;
             self.error = Some(strings::STORAGE_ERROR);
             return false;
@@ -761,13 +773,32 @@ fn refresh(
     let snapshot_due = state
         .snapshot_at
         .is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
+    let cached_models = state.models.clone();
+    let cached_version = state.models_version.clone();
     Some(runtime.spawn(async move {
         let snapshot = async {
             if snapshot_due {
                 let result = async {
-                    let data = api.request("/api/snapshot", None).await?;
+                    let data = api.request("/api/snapshot?view=settings", None).await?;
                     let value: serde_json::Value = serde_json::from_str(&data)?;
-                    let models = snapshot_models(&data)?;
+                    let version = value
+                        .get("modelCatalog")
+                        .and_then(serde_json::Value::as_str);
+                    let models = if let Some(version) = version {
+                        if cached_version.as_deref() == Some(version) {
+                            cached_models
+                        } else {
+                            let catalog = api.model_catalog(None).await?;
+                            if catalog.version != version {
+                                return Err(zaplaud_core::Error::InvalidResponse(
+                                    "model catalog version",
+                                ));
+                            }
+                            catalog.models
+                        }
+                    } else {
+                        snapshot_models(&data)?
+                    };
                     let quotas = value
                         .get("accounts")
                         .and_then(serde_json::Value::as_array)
@@ -775,7 +806,7 @@ fn refresh(
                         .flatten()
                         .filter_map(AccountQuota::parse)
                         .collect();
-                    Ok((models, quotas))
+                    Ok((models, quotas, version.map(str::to_owned)))
                 }
                 .await;
                 let _ = send.send(Command::Loaded(generation, Loaded::Snapshot(result)));
@@ -783,20 +814,31 @@ fn refresh(
         };
         let roles = async {
             if roles_due {
-                let _ = send.send(Command::Loaded(generation, Loaded::Roles(api.roles().await)));
+                let _ = send.send(Command::Loaded(
+                    generation,
+                    Loaded::Roles(api.roles().await),
+                ));
             }
         };
         let runtime = async {
             let result = api.cast_runtime().await;
             let load_roles = !roles_due
-                && result.as_ref().is_ok_and(|runtime| runtime.as_deref() == Some("omp"));
+                && result
+                    .as_ref()
+                    .is_ok_and(|runtime| runtime.as_deref() == Some("omp"));
             let _ = send.send(Command::Loaded(generation, Loaded::Runtime(result)));
             if load_roles {
-                let _ = send.send(Command::Loaded(generation, Loaded::Roles(api.roles().await)));
+                let _ = send.send(Command::Loaded(
+                    generation,
+                    Loaded::Roles(api.roles().await),
+                ));
             }
         };
         let summary = async {
-            let _ = send.send(Command::Loaded(generation, Loaded::Summary(api.summary_http().await)));
+            let _ = send.send(Command::Loaded(
+                generation,
+                Loaded::Summary(api.summary_http().await),
+            ));
         };
         let access = async {
             if access_due {
@@ -1183,7 +1225,7 @@ mod tests {
         }))));
         state.editing = "tiny".into();
         assert!(state.quota_error && state.summary_http && state.roles.available);
-        assert!(!state.apply_loaded(Loaded::Snapshot(Ok((vec!["p/model".into()], vec![])))));
+        assert!(!state.apply_loaded(Loaded::Snapshot(Ok((vec!["p/model".into()], vec![], None)))));
         assert!(!state.apply_loaded(Loaded::Runtime(Err(failure()))));
         assert!(!state.apply_loaded(Loaded::Summary(Err(failure()))));
         assert!(!state.apply_loaded(Loaded::Roles(Err(failure()))));
@@ -1287,7 +1329,12 @@ mod tests {
         assert!(!summary.enabled);
         assert!(!summary.checked);
         state.runtime = Some("omp".into());
-        assert!(state.rows().iter().any(|r| r.text == strings::SETTINGS_SUMMARIZE_NEEDS_TINY));
+        assert!(
+            state
+                .rows()
+                .iter()
+                .any(|r| r.text == strings::SETTINGS_SUMMARIZE_NEEDS_TINY)
+        );
         state.roles.roles = Some(BTreeMap::from([("tiny".into(), "p/model".into())]));
         let rows = state.rows();
         let summary = rows.iter().find(|r| r.key == "summarize").unwrap();

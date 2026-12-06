@@ -91,6 +91,15 @@ actual fun platformEntryTime(at: Long, now: Long): String {
     formatter.dateFormat = if (NSCalendar.currentCalendar.isDate(date(at), inSameDayAsDate = date(now))) "HH:mm" else "dd/MM HH:mm"
     return formatter.stringFromDate(date(at))
 }
+actual fun platformRecentTime(at: Long, now: Long): String {
+    val formatter = NSDateFormatter()
+    formatter.locale = NSLocale.localeWithLocaleIdentifier("pt_BR")
+    val time = date(at)
+    formatter.dateFormat = "yyyy"
+    val sameYear = formatter.stringFromDate(time) == formatter.stringFromDate(date(now))
+    formatter.dateFormat = if (sameYear) "dd/MM HH:mm" else "dd/MM/yyyy HH:mm"
+    return formatter.stringFromDate(time)
+}
 actual fun platformDeadline(at: Long): String {
     val formatter = NSDateFormatter()
     formatter.locale = NSLocale.localeWithLocaleIdentifier("pt_BR")

@@ -33,11 +33,13 @@ pub struct AppSnapshot {
     pub servers: Vec<ServerSnapshot>,
     pub selected: Option<SessionItem>,
     pub filter: Option<String>,
+    pub recent: bool,
 }
 impl AppSnapshot {
     pub fn from_state(state: &AppState) -> Self {
         Self {
             filter: state.filter.clone(),
+            recent: state.recent,
             servers: state
                 .servers
                 .iter()

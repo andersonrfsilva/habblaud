@@ -410,7 +410,9 @@ async fn run(
                             bytes(total),
                             (received.saturating_mul(100) / total).min(100)
                         ),
-                        None => format!("{} {}", crate::strings::FILES_DOWNLOADING, bytes(received)),
+                        None => {
+                            format!("{} {}", crate::strings::FILES_DOWNLOADING, bytes(received))
+                        }
                     };
                 }
             }

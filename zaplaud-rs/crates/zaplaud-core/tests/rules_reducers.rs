@@ -305,6 +305,12 @@ fn kotlin_ambiguous_restart_never_replays_without_confirmation() {
         "unknown"
     );
     assert_eq!(h.state.composer.draft.text, "pedido");
+    assert_eq!(h.state.composer.error, None);
+    assert!(h.state.composer.needs_resend_confirmation());
+    let revision = h.state.composer.draft.revision;
+    h.edit("pedido");
+    assert_eq!(h.state.composer.draft.revision, revision);
+    assert!(h.state.composer.needs_resend_confirmation());
     h.event(c::Event::Stop);
     let effects = h.event(c::Event::Start);
     assert!(
@@ -354,6 +360,11 @@ fn kotlin_missing_status_unknown_and_session_conflict_preserves_draft() {
         h.state.composer.operation.as_ref().unwrap().id.as_deref(),
         Some("m1")
     );
+    h.edit("outro pedido");
+    assert!(!h.state.composer.needs_resend_confirmation());
+    let (token, body) = h.send(false);
+    assert_eq!(body["text"], "outro pedido");
+    h.accept(token, "m2", "delivered");
     let mut h = Harness::default();
     h.open(key("one"));
     h.edit("pedido");

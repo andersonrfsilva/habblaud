@@ -10,14 +10,16 @@ use std::{
     borrow::Borrow,
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
-    rc::Rc,
     ops::Range,
+    rc::Rc,
     time::{Duration, SystemTime},
 };
 use tokio::sync::mpsc;
 use zaplaud_core::{
-    api::{HabblaudApi, retry_after},
-    controller::conversation::{ConversationController, snapshot_matches_session},
+    api::{HabblaudApi, conversation_path, retry_after},
+    controller::conversation::{
+        ConversationController, snapshot_matches_session, terminal_init_matches_session,
+    },
     model::{AgentTask, SessionItem, SessionKey, SessionSummary, StreamEvent, TaskStatus},
     rules::conversation::{self, SummaryEffect, SummaryEvent, SummaryState},
     rules::tasks::{TaskProgress, task_phases, task_progress},
@@ -36,11 +38,15 @@ enum Command {
     Metadata(Box<SessionItem>),
     Preferences,
     ModelQuery,
+    CatalogOpen,
+    CatalogClose,
+    CatalogResult(SessionKey, String, Result<(), zaplaud_core::Error>),
 }
 impl Command {
     fn matches_reading_generation(&self, active: i32) -> bool {
         match self {
-            Self::Position(generation, _) | Self::Anchor(generation, ..)
+            Self::Position(generation, _)
+            | Self::Anchor(generation, ..)
             | Self::ExpandForFind(generation, _) => *generation == active,
             _ => true,
         }
@@ -110,7 +116,8 @@ impl FindState {
             }
             message.last = index;
         }
-        self.messages.retain(|_, message| message.revision == revision);
+        self.messages
+            .retain(|_, message| message.revision == revision);
     }
 
     fn current_hit(&self) -> Option<&FindHit> {
@@ -122,7 +129,13 @@ impl FindState {
         message.first + hit.piece.min(message.last - message.first)
     }
 
-    fn refresh(&mut self, state: &ConversationViewState, paint: &MarkdownFind, top: i32, edited: bool) {
+    fn refresh(
+        &mut self,
+        state: &ConversationViewState,
+        paint: &MarkdownFind,
+        top: i32,
+        edited: bool,
+    ) {
         let old = self.current_hit().cloned();
         self.matches.clear();
         self.marks.clear();
@@ -131,37 +144,52 @@ impl FindState {
             messages.sort_unstable_by_key(|(_, message)| message.first);
             for (entry, message) in messages {
                 for run in &message.runs {
-                    let marks: Vec<_> = run.normalized.occurrences(&self.term).map(|range| {
-                        let mark = FindMark {
-                            start: range.start as i32,
-                            end: range.end as i32,
-                            index: self.matches.len() as i32,
-                        };
-                        self.matches.push(FindHit {
-                            entry: entry.clone(),
-                            piece: run.piece,
-                            block: run.block,
-                            cell: run.cell,
-                            range,
-                        });
-                        mark
-                    }).collect();
+                    let marks: Vec<_> = run
+                        .normalized
+                        .occurrences(&self.term)
+                        .map(|range| {
+                            let mark = FindMark {
+                                start: range.start as i32,
+                                end: range.end as i32,
+                                index: self.matches.len() as i32,
+                            };
+                            self.matches.push(FindHit {
+                                entry: entry.clone(),
+                                piece: run.piece,
+                                block: run.block,
+                                cell: run.cell,
+                                range,
+                            });
+                            mark
+                        })
+                        .collect();
                     if !marks.is_empty() {
-                        self.marks.entry(find_row_id(entry, run.piece)).or_default()
+                        self.marks
+                            .entry(find_row_id(entry, run.piece))
+                            .or_default()
                             .insert((run.block, run.cell), ModelRc::new(VecModel::from(marks)));
                     }
                 }
             }
         }
-        let top = if edited { top.max(0) as usize } else { self.pick_top.unwrap_or(top.max(0) as usize) };
+        let top = if edited {
+            top.max(0) as usize
+        } else {
+            self.pick_top.unwrap_or(top.max(0) as usize)
+        };
         self.current = if edited || self.pick_top.is_some() {
             None
         } else {
-            old.as_ref().and_then(|hit| self.matches.iter().position(|candidate| candidate == hit))
+            old.as_ref()
+                .and_then(|hit| self.matches.iter().position(|candidate| candidate == hit))
         }
         .or_else(|| conversation::find_initial(&self.matches, top, |hit| self.visual_row(hit)));
         self.paint_revision = self.paint_revision.wrapping_add(1).max(1);
-        paint.set_revision(if self.marks.is_empty() { 0 } else { self.paint_revision });
+        paint.set_revision(if self.marks.is_empty() {
+            0
+        } else {
+            self.paint_revision
+        });
         if (edited || self.pick_top.is_some())
             && let Some(hit) = self.current_hit()
             && self.visual_row(hit) == top
@@ -179,11 +207,15 @@ impl FindState {
     }
 
     fn picked(&mut self, state: &ConversationViewState, paint: &MarkdownFind, index: i32) {
-        let Some(top) = self.pick_top.take() else { return };
+        let Some(top) = self.pick_top.take() else {
+            return;
+        };
         if index >= 0 {
             self.current = Some(index as usize);
         } else if !self.matches.is_empty() {
-            let after = self.matches.partition_point(|hit| self.visual_row(hit) <= top);
+            let after = self
+                .matches
+                .partition_point(|hit| self.visual_row(hit) <= top);
             self.current = Some(after.min(self.matches.len() - 1));
         }
         self.present(state, paint, true);
@@ -343,18 +375,26 @@ fn code_mark_rows(text: &str, marks: impl IntoIterator<Item = FindMark>) -> Vec<
     for mark in marks {
         let start = mark.start as usize;
         let end = (mark.end as usize).min(text.len());
-        let Some(between) = text.get(scanned..start) else { continue };
+        let Some(between) = text.get(scanned..start) else {
+            continue;
+        };
         line += between.bytes().filter(|&ch| ch == b'\n').count() as i32;
         if let Some(last) = between.rfind('\n') {
             line_start = scanned + last + 1;
         }
         scanned = start;
-        let Some(matched) = text.get(start..end) else { continue };
+        let Some(matched) = text.get(start..end) else {
+            continue;
+        };
         for (offset, part) in matched.split('\n').enumerate() {
             if !part.is_empty() {
                 result.push(FindCodeMark {
                     line: line + offset as i32,
-                    prefix: if offset == 0 { text[line_start..start].into() } else { "".into() },
+                    prefix: if offset == 0 {
+                        text[line_start..start].into()
+                    } else {
+                        "".into()
+                    },
                     text: part.into(),
                     index: mark.index,
                     first: offset == 0,
@@ -366,7 +406,10 @@ fn code_mark_rows(text: &str, marks: impl IntoIterator<Item = FindMark>) -> Vec<
 }
 
 fn diagram_source(text: &str, marks: &ModelRc<FindMark>, current: i32) -> FindCodePreview {
-    let Some(hit) = marks.iter().find(|mark| mark.index == current).or_else(|| marks.row_data(0))
+    let Some(hit) = marks
+        .iter()
+        .find(|mark| mark.index == current)
+        .or_else(|| marks.row_data(0))
     else {
         return FindCodePreview::default();
     };
@@ -375,8 +418,12 @@ fn diagram_source(text: &str, marks: &ModelRc<FindMark>, current: i32) -> FindCo
     let hit_end = hit.end as usize;
     let start = text.floor_char_boundary(hit_start.saturating_sub(192));
     let end = text.floor_char_boundary(text.len().min(hit_end + 192).min(start + 768));
-    let start = text[start..hit_start].find('\n').map_or(start, |offset| start + offset + 1);
-    let end = text[hit_end.min(end)..end].rfind('\n').map_or(end, |offset| hit_end + offset);
+    let start = text[start..hit_start]
+        .find('\n')
+        .map_or(start, |offset| start + offset + 1);
+    let end = text[hit_end.min(end)..end]
+        .rfind('\n')
+        .map_or(end, |offset| hit_end + offset);
     let preview = &text[start..end];
     let marks = marks.iter().filter_map(|mark| {
         let low = start.max(mark.start as usize);
@@ -414,11 +461,20 @@ fn paint_text(
         let mut args = Vec::new();
         let mut offset = 0;
         let mut marks = marks.iter().peekable();
-        let plain = MdSpan { text: text.clone(), ..Default::default() };
-        let spans = spans.iter().chain((spans.row_count() == 0).then_some(plain));
+        let plain = MdSpan {
+            text: text.clone(),
+            ..Default::default()
+        };
+        let spans = spans
+            .iter()
+            .chain((spans.row_count() == 0).then_some(plain));
         for span in spans {
-            if offset >= limit { break; }
-            let Some(source) = span.text.get(..(limit - offset).min(span.text.len())) else { break };
+            if offset >= limit {
+                break;
+            }
+            let Some(source) = span.text.get(..(limit - offset).min(span.text.len())) else {
+                break;
+            };
             let end = offset + source.len();
             let mut subformat = String::new();
             let mut subargs = Vec::new();
@@ -433,15 +489,21 @@ fn paint_text(
                     || next_mark.map_or(end, |mark| end.min(mark.start as usize)),
                     |mark| end.min(mark.end as usize),
                 );
-                let Some(piece) = source.get(at - offset..next - offset) else { break };
+                let Some(piece) = source.get(at - offset..next - offset) else {
+                    break;
+                };
                 if let Some(mark) = matched {
                     let chosen = mark.index == current;
                     let color = if chosen { active_ink } else { ink };
                     let (r, g, b) = (color.red(), color.green(), color.blue());
                     subformat.push_str(&format!("<u><font color=\"#{r:02x}{g:02x}{b:02x}\">"));
-                    if chosen && !bold && !span.bold { subformat.push_str("**"); }
+                    if chosen && !bold && !span.bold {
+                        subformat.push_str("**");
+                    }
                     subformat.push_str(ARG);
-                    if chosen && !bold && !span.bold { subformat.push_str("**"); }
+                    if chosen && !bold && !span.bold {
+                        subformat.push_str("**");
+                    }
                     subformat.push_str("</font></u>");
                 } else {
                     subformat.push_str(ARG);
@@ -452,15 +514,31 @@ fn paint_text(
             if !subargs.is_empty() {
                 let sub = parse_markdown(&subformat, &subargs);
                 let mut wrapper = ARG.to_owned();
-                if span.code { wrapper = format!("`{wrapper}`"); }
-                if span.strike { wrapper = format!("~~{wrapper}~~"); }
-                if italic || span.italic { wrapper = format!("_{wrapper}_"); }
-                if bold || span.bold { wrapper = format!("**{wrapper}**"); }
+                if span.code {
+                    wrapper = format!("`{wrapper}`");
+                }
+                if span.strike {
+                    wrapper = format!("~~{wrapper}~~");
+                }
+                if italic || span.italic {
+                    wrapper = format!("_{wrapper}_");
+                }
+                if bold || span.bold {
+                    wrapper = format!("**{wrapper}**");
+                }
                 if !span.link.is_empty() {
-                    let link = span.link.replace('\\', "%5C").replace('<', "%3C").replace('>', "%3E");
+                    let link = span
+                        .link
+                        .replace('\\', "%5C")
+                        .replace('<', "%3C")
+                        .replace('>', "%3E");
                     wrapper = format!("[{wrapper}](<{link}>)");
                 }
-                args.push(if wrapper == ARG { sub } else { parse_markdown(&wrapper, &[sub]) });
+                args.push(if wrapper == ARG {
+                    sub
+                } else {
+                    parse_markdown(&wrapper, &[sub])
+                });
                 format.push_str(ARG);
             }
             offset = end;
@@ -469,10 +547,16 @@ fn paint_text(
     };
     let painted = paint(text.len());
     // A reconstrução nunca substitui o texto original por uma versão truncada.
-    let rich = if get_raw_text(&painted).as_ref() == text.as_str() { painted } else { rich };
+    let rich = if get_raw_text(&painted).as_ref() == text.as_str() {
+        painted
+    } else {
+        rich
+    };
     FindPaint {
         rich,
-        prefix: active.as_ref().map_or_else(StyledText::default, |mark| paint(mark.end as usize)),
+        prefix: active
+            .as_ref()
+            .map_or_else(StyledText::default, |mark| paint(mark.end as usize)),
         active: active.is_some(),
     }
 }
@@ -480,14 +564,18 @@ fn paint_text(
 fn setup_find_paint(paint: &MarkdownFind) {
     paint.on_marks(|row, block, cell, _| {
         FIND.with(|find| {
-            find.borrow().marks.get(&row)
+            find.borrow()
+                .marks
+                .get(&row)
                 .and_then(|blocks| blocks.get(&(block, cell)).cloned())
                 .unwrap_or_default()
         })
     });
-    paint.on_paint(|rich, text, spans, marks, current, ink, active, bold, italic| {
-        paint_text(rich, text, spans, marks, current, ink, active, bold, italic)
-    });
+    paint.on_paint(
+        |rich, text, spans, marks, current, ink, active, bold, italic| {
+            paint_text(rich, text, spans, marks, current, ink, active, bold, italic)
+        },
+    );
     paint.on_code_marks(|text, marks| code_marks(&text, &marks));
     paint.on_diagram_source(|text, marks, current| diagram_source(&text, &marks, current));
     paint.on_prefix(|text, end| text.get(..end as usize).unwrap_or_default().into());
@@ -1045,7 +1133,8 @@ fn info_rows(
             ),
             info_row(
                 strings::INFO_SIZE,
-                summary.and_then(|s| s.size)
+                summary
+                    .and_then(|s| s.size)
                     .or(item.transcript_size)
                     .filter(|_| closed)
                     .map(transcript_bytes)
@@ -1088,8 +1177,15 @@ fn publish_info_details(
         || state.get_tasks(),
         |tasks| ModelRc::new(VecModel::from(task_rows(tasks))),
     ));
-    state.set_info(ModelRc::new(VecModel::from(info_rows(item, loaded, summary, progress))));
-    state.set_info_title(summary.and_then(|s| s.title.as_deref()).unwrap_or_default().into());
+    state.set_info(ModelRc::new(VecModel::from(info_rows(
+        item, loaded, summary, progress,
+    ))));
+    state.set_info_title(
+        summary
+            .and_then(|s| s.title.as_deref())
+            .unwrap_or_default()
+            .into(),
+    );
 }
 
 fn open_info(window: &AppWindow, runtime: &tokio::runtime::Handle) {
@@ -1100,9 +1196,17 @@ fn open_info(window: &AppWindow, runtime: &tokio::runtime::Handle) {
     let selected = window.global::<ConversationState>().get_key();
     let request = CLOSED_INFO.with(|closed| {
         let mut closed = closed.borrow_mut();
-        let ClosedInfo { api, item, loaded, summary, request } = &mut *closed;
+        let ClosedInfo {
+            api,
+            item,
+            loaded,
+            summary,
+            request,
+        } = &mut *closed;
         let item = item.as_ref()?;
-        let key = SessionKey::deserialize(&selected).ok().filter(|key| key == &item.key)?;
+        let key = SessionKey::deserialize(&selected)
+            .ok()
+            .filter(|key| key == &item.key)?;
         *request = request.wrapping_add(1);
         *summary = None;
         publish_info_details(&state, item, loaded, None, task_progress(&item.tasks));
@@ -1112,15 +1216,21 @@ fn open_info(window: &AppWindow, runtime: &tokio::runtime::Handle) {
     if let Some((api, key, request)) = request {
         let weak = window.as_weak();
         runtime.spawn(async move {
-            let Ok(result) = api.session_summary(&key).await else { return };
+            let Ok(result) = api.session_summary(&key).await else {
+                return;
+            };
             update_ui(&weak, move |window| {
                 let state = window.global::<ConversationViewState>();
-                if !state.get_info_open() || window.global::<ConversationState>().get_key() != selected {
+                if !state.get_info_open()
+                    || window.global::<ConversationState>().get_key() != selected
+                {
                     return;
                 }
                 CLOSED_INFO.with(|closed| {
                     let mut closed = closed.borrow_mut();
-                    let Some(item) = closed.item.as_ref() else { return };
+                    let Some(item) = closed.item.as_ref() else {
+                        return;
+                    };
                     if closed.request == request && item.key == key {
                         publish_info_details(
                             &state,
@@ -1143,6 +1253,18 @@ fn publish_info(
     entries: &[zaplaud_core::model::TerminalEntry],
     partial: bool,
 ) {
+    let mut hydrated;
+    let item = if let Some(catalog) = item
+        .model_catalog
+        .as_deref()
+        .and_then(|version| crate::composer::cached_catalog(&item.key.origin, version))
+    {
+        hydrated = item.clone();
+        catalog.apply(&mut hydrated);
+        &hydrated
+    } else {
+        item
+    };
     let state = window.global::<ConversationViewState>();
     let progress = task_progress(&item.tasks);
     let (tasks_title, progress_label) = task_labels(progress);
@@ -1169,7 +1291,7 @@ fn publish_info(
     });
     let current_model = crate::composer::current_model(item);
     let all_groups = zaplaud_core::rules::composer::role_model_groups(&item.models, current_model);
-    let has_models = !all_groups.is_empty();
+    let has_models = !all_groups.is_empty() || item.model_catalog.is_some();
     let query = state.get_model_query();
     let groups = if query.is_empty() {
         all_groups
@@ -1466,6 +1588,7 @@ async fn run_session(
                             update_ui(&weak,move |window| { if let Some(item) = item { publish_info(&window,&item,&entries,partial); } });
                         }
                     }
+                    Some(Command::CatalogOpen | Command::CatalogClose | Command::CatalogResult(..)) => {}
                     Some(Command::ModelQuery) => {
                         let item = run.controller.selected.clone();
                         let entries = run.controller.entries();
@@ -1481,8 +1604,17 @@ async fn run_session(
             }
             event = stream.next_event() => {
                 let Some(event) = event else { break };
-                if matches!(&event,StreamEvent::Data { event_type,.. } if event_type == "init") && item.agent_id.is_some() && !item.sub {
-                    match confirm(&api,&item).await {
+                if matches!(event, StreamEvent::Reconnecting { .. }) {
+                    stream.set_path(conversation_path(&item, &run.controller.entries()));
+                }
+                if let StreamEvent::Data { event_type, data, .. } = &event
+                    && event_type == "init" && item.agent_id.is_some() && !item.sub {
+                    let confirmed = match terminal_init_matches_session(data, &item) {
+                        Ok(Some(matches)) => Ok(matches),
+                        Ok(None) => confirm(&api, &item).await,
+                        Err(error) => Err(error.into()),
+                    };
+                    match confirmed {
                         Ok(true) => {},
                         Ok(false) => { let _ = commands.send(Event::Close); break; },
                         Err(error) => { if unauthorized(&error) { let _ = commands.send(Event::Unauthorized(item.key.origin.clone())); } else { let _ = commands.send(Event::Close); } break; }
@@ -1596,7 +1728,11 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     state.on_find_changed(move || {
         if let Some(window) = weak.upgrade() {
             let state = window.global::<ConversationViewState>();
-            find_changed(&state, &window.global::<MarkdownFind>(), find_viewport_top(&state));
+            find_changed(
+                &state,
+                &window.global::<MarkdownFind>(),
+                find_viewport_top(&state),
+            );
         }
     });
     let weak = window.as_weak();
@@ -1711,6 +1847,14 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let _ = send.send(Command::ModelQuery);
     });
     let send = sender.clone();
+    state.on_model_open(move || {
+        let _ = send.send(Command::CatalogOpen);
+    });
+    let send = sender.clone();
+    state.on_model_close(move || {
+        let _ = send.send(Command::CatalogClose);
+    });
+    let send = sender.clone();
     state.on_model_order_changed(move |price| {
         if let Ok(store) = LocalStateStore::new() {
             let _ = store.set_model_order_price(price);
@@ -1738,8 +1882,9 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     });
     let weak = window.as_weak();
     let commands = context.commands.clone();
+    let position_sender = sender.clone();
     state.on_position(move |generation, following| {
-        let _ = sender.send(Command::Position(generation, following));
+        let _ = position_sender.send(Command::Position(generation, following));
         if let Some(window) = weak.upgrade()
             && let Ok(key) = zaplaud_core::model::SessionKey::deserialize(
                 &window.global::<ConversationState>().get_key(),
@@ -1778,6 +1923,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     let mut snapshots = context.snapshots.subscribe();
     let weak = window.as_weak();
     let context = context.clone();
+    let catalog_sender = sender.clone();
     context.runtime.clone().spawn(async move {
         let mut selected = None;
         let mut was_live = false;
@@ -1786,13 +1932,26 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let mut current:Option<mpsc::UnboundedSender<Command>> = None;
         // Item mostrado: sem tarefa da sessão (fluxo encerrado ou terminal bloqueado), o seletor de modelos é republicado daqui.
         let mut shown: Option<SessionItem> = None;
+        let mut shown_api: Option<HabblaudApi> = None;
+        let mut catalog_open = false;
         loop {
             tokio::select! {
                 snapshot = snapshots.recv() => {
                     let snapshot = match snapshot { Ok(snapshot) => snapshot,Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,Err(_) => break };
                     let item = snapshot.selected.as_ref();
+                    if catalog_open {
+                        match (shown.as_ref(), item) {
+                            (Some(old), Some(new)) if old.key == new.key => {
+                                if old.model_catalog != new.model_catalog && new.model_catalog.is_some() {
+                                    let _ = catalog_sender.send(Command::CatalogOpen);
+                                }
+                            }
+                            _ => catalog_open = false,
+                        }
+                    }
                     shown = snapshot.selected.clone();
                     let server = item.and_then(|item| snapshot.servers.iter().find(|server| server.api.origin() == item.key.origin));
+                    shown_api = server.filter(|server| !server.needs_login).map(|server| server.api.clone());
                     let key = item.map(|item| {
                         (item.key.clone(), server.is_some_and(|s| s.reading.terminal_allowed), server.is_some_and(|s| s.needs_login))
                     });
@@ -1840,6 +1999,36 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 command = receiver.recv() => {
                     let Some(command) = command else { break };
                     if !command.matches_reading_generation(reading_generation) { continue; }
+                    if matches!(command, Command::CatalogClose) {
+                        catalog_open = false;
+                        continue;
+                    }
+                    if matches!(command, Command::CatalogOpen) {
+                        catalog_open = true;
+                        if let (Some(item), Some(api)) = (shown.as_ref(), shown_api.as_ref())
+                            && let (Some(agent), Some(version)) = (&item.agent_id, &item.model_catalog)
+                        {
+                            let key = item.key.clone();
+                            let agent = agent.clone();
+                            let version = version.clone();
+                            let api = api.clone();
+                            let send = catalog_sender.clone();
+                            update_ui(&weak, |w| w.global::<ConversationViewState>().set_models_no_results(strings::FILES_LOADING.into()));
+                            tokio::spawn(async move {
+                                let result = crate::composer::catalog(&api, &agent, &version).await.map(|_| ());
+                                let _ = send.send(Command::CatalogResult(key, version, result));
+                            });
+                        }
+                        continue;
+                    }
+                    let command = if let Command::CatalogResult(key, version, result) = command {
+                        if !shown.as_ref().is_some_and(|item| item.key == key && item.model_catalog.as_deref() == Some(version.as_str())) { continue; }
+                        if result.as_ref().err().is_some_and(unauthorized) {
+                            let _ = context.commands.send(Event::Unauthorized(key.origin));
+                        }
+                        update_ui(&weak, move |w| w.global::<ConversationViewState>().set_models_no_results(if result.is_ok() { strings::MODELS_NO_RESULTS } else { strings::NETWORK_ERROR }.into()));
+                        Command::ModelQuery
+                    } else { command };
                     let command = match &current {
                         Some(sender) => match sender.send(command) { Ok(()) => continue, Err(error) => { current = None; error.0 } },
                         None => command,
@@ -1888,8 +2077,9 @@ mod tests {
     #[test]
     fn find_reveals_code_line_and_paragraph_at_end_of_tall_answer() {
         use slint::platform::{
-            Platform, WindowAdapter, update_timers_and_animations,
+            Platform, WindowAdapter,
             software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+            update_timers_and_animations,
         };
         struct Headless(Rc<MinimalSoftwareWindow>);
         impl Platform for Headless {
@@ -1910,10 +2100,21 @@ mod tests {
         let reply = zaplaud_core::model::TerminalEntry {
             id: "long-reply".into(),
             kind: "assistant".into(),
-            text: format!("```text\n{} localizador\n```\n\n**Outro localizador.**", "linha\n".repeat(140)),
+            text: format!(
+                "```text\n{} localizador\n```\n\n**Outro localizador.**",
+                "linha\n".repeat(140)
+            ),
             ..Default::default()
         };
-        let rows = build_rows(&[reply], "all", &HashSet::new(), &BTreeMap::new(), true, false, 0);
+        let rows = build_rows(
+            &[reply],
+            "all",
+            &HashSet::new(),
+            &BTreeMap::new(),
+            true,
+            false,
+            0,
+        );
         assert!(rows.len() > 2);
         FIND.with(|find| find.borrow_mut().index(&rows));
         state.set_rows(ModelRc::new(VecModel::from(rows).map(RenderRow::into_ui)));
@@ -1923,7 +2124,9 @@ mod tests {
         let mut frame = || {
             update_timers_and_animations();
             window.request_redraw();
-            window.draw_if_needed(|renderer| { renderer.render(&mut pixels, 800); });
+            window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 800);
+            });
         };
         frame();
         FIND.with(|find| {
@@ -1943,7 +2146,9 @@ mod tests {
             }
             for _ in 0..110 {
                 frame();
-                if !state.get_restore_pending() { break; }
+                if !state.get_restore_pending() {
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(17));
             }
             // A última medida anterior ao fim da rolagem pode ser de um frame antigo.
@@ -1954,9 +2159,12 @@ mod tests {
             let y = paint.get_measured_y();
             let height = paint.get_measured_height();
             assert!(
-                y >= probe.invoke_viewport_top() - 1. && y + height <= probe.invoke_viewport_bottom() + 1.,
+                y >= probe.invoke_viewport_top() - 1.
+                    && y + height <= probe.invoke_viewport_bottom() + 1.,
                 "ocorrência {index} em {y}..{}, viewport {}..{}",
-                y + height, probe.invoke_viewport_top(), probe.invoke_viewport_bottom(),
+                y + height,
+                probe.invoke_viewport_top(),
+                probe.invoke_viewport_bottom(),
             );
         }
         reset_find(&state, &paint);
@@ -1965,17 +2173,31 @@ mod tests {
             let probe = weak.unwrap();
             FIND.with(|find| {
                 find.borrow_mut().picked(
-                    &probe.global::<ConversationViewState>(), &probe.global::<MarkdownFind>(), index,
+                    &probe.global::<ConversationViewState>(),
+                    &probe.global::<MarkdownFind>(),
+                    index,
                 );
             });
         });
         let reply = zaplaud_core::model::TerminalEntry {
             id: "same-piece".into(),
             kind: "assistant".into(),
-            text: format!("```text\nalvo\n{}alvo\n{}alvo\n```\n", "x\n".repeat(42), "x\n".repeat(22)),
+            text: format!(
+                "```text\nalvo\n{}alvo\n{}alvo\n```\n",
+                "x\n".repeat(42),
+                "x\n".repeat(22)
+            ),
             ..Default::default()
         };
-        let rows = build_rows(&[reply], "all", &HashSet::new(), &BTreeMap::new(), true, false, 0);
+        let rows = build_rows(
+            &[reply],
+            "all",
+            &HashSet::new(),
+            &BTreeMap::new(),
+            true,
+            false,
+            0,
+        );
         assert_eq!(rows.len(), 1);
         FIND.with(|find| find.borrow_mut().index(&rows));
         state.set_rows(ModelRc::new(VecModel::from(rows).map(RenderRow::into_ui)));
@@ -1992,9 +2214,15 @@ mod tests {
         for _ in 0..30 {
             std::thread::sleep(Duration::from_millis(17));
             frame();
-            if paint.get_current() >= 0 { break; }
+            if paint.get_current() >= 0 {
+                break;
+            }
         }
-        assert_eq!(paint.get_current(), 1, "deve pular a ocorrência acima da viewport");
+        assert_eq!(
+            paint.get_current(),
+            1,
+            "deve pular a ocorrência acima da viewport"
+        );
         reset_find(&state, &paint);
     }
 
@@ -2003,18 +2231,42 @@ mod tests {
         let plain = "uma ação";
         let initial = StyledText::from_markdown("**uma** [ação](<https://example.test>)").unwrap();
         let spans = [
-            MdSpan { text: "uma".into(), bold: true, ..Default::default() },
-            MdSpan { text: " ".into(), ..Default::default() },
-            MdSpan { text: "ação".into(), link: "https://example.test".into(), ..Default::default() },
+            MdSpan {
+                text: "uma".into(),
+                bold: true,
+                ..Default::default()
+            },
+            MdSpan {
+                text: " ".into(),
+                ..Default::default()
+            },
+            MdSpan {
+                text: "ação".into(),
+                link: "https://example.test".into(),
+                ..Default::default()
+            },
         ];
-        let marks = [FindMark { start: 2, end: plain.len() as i32, index: 0 }];
+        let marks = [FindMark {
+            start: 2,
+            end: plain.len() as i32,
+            index: 0,
+        }];
         let painted = paint_text(
-            initial.clone(), plain.into(), ModelRc::new(VecModel::from(spans.to_vec())),
-            ModelRc::new(VecModel::from(marks.to_vec())), 0, Color::from_rgb_u8(40, 60, 80),
-            Color::from_rgb_u8(60, 40, 80), false, false,
+            initial.clone(),
+            plain.into(),
+            ModelRc::new(VecModel::from(spans.to_vec())),
+            ModelRc::new(VecModel::from(marks.to_vec())),
+            0,
+            Color::from_rgb_u8(40, 60, 80),
+            Color::from_rgb_u8(60, 40, 80),
+            false,
+            false,
         );
         assert!(painted.active);
-        assert_eq!(i_slint_core::styled_text::get_raw_text(&painted.rich), plain);
+        assert_eq!(
+            i_slint_core::styled_text::get_raw_text(&painted.rich),
+            plain
+        );
         assert_ne!(painted.rich, initial);
     }
 
@@ -2029,17 +2281,35 @@ mod tests {
         };
         let mut entries = vec![entry];
         let rows = |entries: &[TerminalEntry]| {
-            build_rows(entries, "all", &HashSet::new(), &BTreeMap::new(), true, false, 0)
+            build_rows(
+                entries,
+                "all",
+                &HashSet::new(),
+                &BTreeMap::new(),
+                true,
+                false,
+                0,
+            )
         };
         let mut find = FindState::default();
         find.index(rows(&entries));
         assert_eq!(find.messages.len(), 1);
         assert!(find.messages["reply"].last > 0);
-        assert_eq!(find.messages["reply"].runs.iter().map(|run| run.normalized.occurrences("codigo").count()).sum::<usize>(), 100);
+        assert_eq!(
+            find.messages["reply"]
+                .runs
+                .iter()
+                .map(|run| run.normalized.occurrences("codigo").count())
+                .sum::<usize>(),
+            100
+        );
         entries[0].text.push_str("\n\n**Resultado final.**");
         find.index(rows(&entries));
         assert!(find.messages["reply"].runs.iter().any(|run| {
-            run.normalized.occurrences("resultado final.").next().is_some()
+            run.normalized
+                .occurrences("resultado final.")
+                .next()
+                .is_some()
         }));
         find.index(rows(&[]));
         assert!(find.messages.is_empty());
@@ -2239,13 +2509,17 @@ mod tests {
             .unwrap();
         assert_eq!(SessionKey::deserialize(&link.parent_key).unwrap(), parent);
         assert!(rows.iter().any(|row| row.elapsed && row.value == "1000"));
-        assert!(rows.iter().any(|row| row.elapsed
-            && row.label == strings::INFO_DURATION
-            && row.value == "500"));
+        assert!(
+            rows.iter().any(|row| row.elapsed
+                && row.label == strings::INFO_DURATION
+                && row.value == "500")
+        );
         assert!(rows.iter().any(|row| row.label == strings::INFO_STARTED));
-        assert!(rows.iter().any(|row| row.label == strings::INFO_BRANCH
-            && row.value == "review"
-            && row.copyable));
+        assert!(
+            rows.iter().any(|row| row.label == strings::INFO_BRANCH
+                && row.value == "review"
+                && row.copyable)
+        );
         for (label, value) in [
             (strings::INFO_CONTEXT, "120 k / 200 k · 60%"),
             (strings::INFO_TOKENS_IN, "120 k"),
@@ -2253,10 +2527,17 @@ mod tests {
             (strings::INFO_COST, "US$ 1,25"),
             (strings::INFO_LINES, "+12 −3"),
         ] {
-            assert!(rows.iter().any(|row| row.label == label && row.value == value));
+            assert!(
+                rows.iter()
+                    .any(|row| row.label == label && row.value == value)
+            );
         }
-        assert!(!rows.iter().any(|row| row.label == strings::INFO_SUBAGENTS_SPAWNED
-            || row.label == strings::INFO_TOOL_CALLS));
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.label == strings::INFO_SUBAGENTS_SPAWNED
+                    || row.label == strings::INFO_TOOL_CALLS)
+        );
         assert!(!rows.iter().any(|row| row.label == strings::INFO_PROJECT));
         let missing = info_rows(
             &SessionItem {
@@ -2270,7 +2551,11 @@ mod tests {
         assert!(!missing.iter().any(|row| row.label == strings::INFO_SESSION
             || row.label == strings::INFO_CONTEXT_SECTION
             || row.label == strings::INFO_MODEL_SECTION));
-        assert!(!missing.iter().any(|row| row.label == strings::INFO_USAGE_SECTION));
+        assert!(
+            !missing
+                .iter()
+                .any(|row| row.label == strings::INFO_USAGE_SECTION)
+        );
 
         let mut main = SessionItem {
             stats: Some(zaplaud_core::model::AgentStats {
@@ -2282,13 +2567,17 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert!(!info_rows(&main, &loaded_entries(&[], false), None, None)
-            .iter()
-            .any(|row| row.label == strings::INFO_USAGE_SECTION));
+        assert!(
+            !info_rows(&main, &loaded_entries(&[], false), None, None)
+                .iter()
+                .any(|row| row.label == strings::INFO_USAGE_SECTION)
+        );
         main.stats.as_mut().unwrap().subagents = Some(2);
-        assert!(info_rows(&main, &loaded_entries(&[], false), None, None)
-            .iter()
-            .any(|row| row.label == strings::INFO_SUBAGENTS_SPAWNED && row.value == "2"));
+        assert!(
+            info_rows(&main, &loaded_entries(&[], false), None, None)
+                .iter()
+                .any(|row| row.label == strings::INFO_SUBAGENTS_SPAWNED && row.value == "2")
+        );
     }
 
     #[test]
@@ -2311,13 +2600,17 @@ mod tests {
             (strings::INFO_SIZE, "15,5 MB"),
         ] {
             assert!(rows.iter().any(|row| row.label == label
-                && row.value == value && !row.elapsed && !row.context_bar));
+                && row.value == value
+                && !row.elapsed
+                && !row.context_bar));
         }
         assert!(rows.iter().any(|row| row.label == strings::INFO_ENDED));
         summary.context_window = Some(20_000);
-        assert!(info_rows(&item, "", Some(&summary), None)
-            .iter()
-            .any(|row| row.label == strings::INFO_CONTEXT && row.context_bar));
+        assert!(
+            info_rows(&item, "", Some(&summary), None)
+                .iter()
+                .any(|row| row.label == strings::INFO_CONTEXT && row.context_bar)
+        );
     }
     #[test]
     fn links_allow_only_web_origins() {

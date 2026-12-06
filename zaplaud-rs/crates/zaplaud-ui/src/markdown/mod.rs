@@ -782,7 +782,11 @@ mod tests {
             "ftp://ex.com/f HTTPS://ex.com/x pre_https://ex.com/y \\https://ex.com/z.\n\n",
             "```\nhttps://ex.com/bloco\n```"
         ));
-        let links: Vec<_> = blocks[0].links.iter().map(|link| link.to_string()).collect();
+        let links: Vec<_> = blocks[0]
+            .links
+            .iter()
+            .map(|link| link.to_string())
+            .collect();
         assert_eq!(
             links,
             [
@@ -809,7 +813,10 @@ mod tests {
     fn bare_image_url_keeps_the_link_and_the_remote_load_gate() {
         let blocks = parse("Veja https://ex.com/arte.PNG?v=2.");
         assert_eq!(blocks[0].text, "Veja https://ex.com/arte.PNG?v=2.");
-        assert_eq!(blocks[0].links.row_data(0).unwrap(), "https://ex.com/arte.PNG?v=2");
+        assert_eq!(
+            blocks[0].links.row_data(0).unwrap(),
+            "https://ex.com/arte.PNG?v=2"
+        );
         assert_eq!(blocks[1].kind, "image");
         assert_eq!(blocks[1].language, "remote");
         assert_eq!(blocks[1].text, "https://ex.com/arte.PNG?v=2");

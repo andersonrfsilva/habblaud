@@ -1,6 +1,7 @@
 use crate::{
-    AppWindow, LoginState, error_message, formatted, list,
+    AppWindow, LoginState, error_message,
     feature::AlertInput,
+    formatted, list,
     state::{AppState, Event, ServerState, now_millis},
     strings, update_ui,
 };
@@ -52,10 +53,16 @@ fn restart_search(
     let send = sender.clone();
     *task = Some(tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let results =
-            futures_util::future::join_all(apis.iter().map(|api| api.search_sessions(&query, step))).await;
+        let results = futures_util::future::join_all(
+            apis.iter().map(|api| api.search_sessions(&query, step)),
+        )
+        .await;
         // Servidor antigo (404) ou sem terminal (403) não acha nada; os outros continuam valendo.
-        let hits = results.into_iter().filter_map(Result::ok).flatten().collect();
+        let hits = results
+            .into_iter()
+            .filter_map(Result::ok)
+            .flatten()
+            .collect();
         let _ = send.send(Event::SearchFinished { query, hits });
     }));
 }
@@ -110,7 +117,11 @@ impl LatestSnapshots {
             return None;
         }
         let (origin, (_, data)) = pending.remove_entry(origin)?;
-        Some(Event::SnapshotData { origin, generation, data })
+        Some(Event::SnapshotData {
+            origin,
+            generation,
+            data,
+        })
     }
 
     async fn next_after_commands(&self, receiver: &mut UnboundedReceiver<Event>) -> Option<Event> {
@@ -181,7 +192,7 @@ async fn stream(
             }
         }
     }
-    let mut stream = match api.resilient_stream("/api/stream") {
+    let mut stream = match api.resilient_stream("/api/stream?view=desktop") {
         Ok(stream) => stream,
         Err(error) => {
             let _ = sender.send(Event::Connection {
@@ -212,7 +223,14 @@ async fn stream(
                 event_type, data, ..
             } if event_type == "snapshot" => {
                 if std::mem::take(&mut first_snapshot) {
-                    if sender.send(Event::SnapshotData { origin: origin.clone(), generation, data }).is_err() {
+                    if sender
+                        .send(Event::SnapshotData {
+                            origin: origin.clone(),
+                            generation,
+                            data,
+                        })
+                        .is_err()
+                    {
                         return;
                     }
                     continue;
@@ -220,16 +238,26 @@ async fn stream(
                 latest.replace(origin.clone(), generation, data);
                 None
             }
-            StreamEvent::Data { event_type, data, first_connection } if event_type == "notice" => {
-                Some(Event::NoticeData {
-                    origin: origin.clone(),
-                    generation,
-                    event: StreamEvent::Data { event_type, data, first_connection },
-                })
-            }
-            StreamEvent::Data { event_type, data, .. } if event_type == "marks" => {
-                Some(Event::MarksData { origin: origin.clone(), generation, data })
-            }
+            StreamEvent::Data {
+                event_type,
+                data,
+                first_connection,
+            } if event_type == "notice" => Some(Event::NoticeData {
+                origin: origin.clone(),
+                generation,
+                event: StreamEvent::Data {
+                    event_type,
+                    data,
+                    first_connection,
+                },
+            }),
+            StreamEvent::Data {
+                event_type, data, ..
+            } if event_type == "marks" => Some(Event::MarksData {
+                origin: origin.clone(),
+                generation,
+                data,
+            }),
             _ => None,
         };
         // O servidor publica o snapshot que identifica a sessão antes dos notices.
@@ -550,12 +578,14 @@ pub async fn run(
                     }
                 }
             }
-            Event::NoticeData { origin, generation, event } => {
-                if let Some(server) = state
-                    .servers
-                    .iter_mut()
-                    .find(|s| s.api.origin() == origin && s.generation == generation && !s.reading.needs_login)
-                {
+            Event::NoticeData {
+                origin,
+                generation,
+                event,
+            } => {
+                if let Some(server) = state.servers.iter_mut().find(|s| {
+                    s.api.origin() == origin && s.generation == generation && !s.reading.needs_login
+                }) {
                     let _ = server.reading.apply_stream_event(event, now_millis());
                     for update in server.reading.alerts.take_updates() {
                         let _ = alerts.send(AlertInput::Update(update));
@@ -613,7 +643,10 @@ pub async fn run(
                 let step = state.recent_paging.step();
                 let mut any_success = false;
                 for (generation, result) in results {
-                    if let Some(server) = state.servers.iter_mut().find(|s| s.generation == generation)
+                    if let Some(server) = state
+                        .servers
+                        .iter_mut()
+                        .find(|s| s.generation == generation)
                     {
                         any_success |= apply_recent(server, step, result);
                     }
@@ -629,7 +662,8 @@ pub async fn run(
                 search_task = None;
                 if query == state.query.trim() {
                     state.search_query = query;
-                    state.search_hits = hits.into_iter().map(|hit| (hit.key.clone(), hit)).collect();
+                    state.search_hits =
+                        hits.into_iter().map(|hit| (hit.key.clone(), hit)).collect();
                 }
             }
             Event::Connection {
@@ -685,7 +719,11 @@ pub async fn run(
                 };
                 toggle_mark(&state, key, pin, &sender);
             }
-            Event::MarksData { origin, generation, data } => {
+            Event::MarksData {
+                origin,
+                generation,
+                data,
+            } => {
                 if let Some(server) = state
                     .servers
                     .iter_mut()
@@ -696,8 +734,16 @@ pub async fn run(
                     upload_local_marks(server, &sender);
                 }
             }
-            Event::MarksSent { key, pinned, favorite, toggled, result } => {
-                if let Err(message) = marks_sent(&mut state, key, (pinned, favorite), toggled, result).await {
+            Event::MarksSent {
+                key,
+                pinned,
+                favorite,
+                toggled,
+                result,
+            } => {
+                if let Err(message) =
+                    marks_sent(&mut state, key, (pinned, favorite), toggled, result).await
+                {
                     update_ui(&weak, move |window| {
                         window
                             .global::<crate::ShellState>()
@@ -877,7 +923,9 @@ pub async fn run(
             .iter()
             .find_map(|server| server.reading.state.selected.as_ref().map(|item| &item.key));
         let origins = || {
-            state.servers.iter()
+            state
+                .servers
+                .iter()
                 .filter(|server| !server.reading.needs_login)
                 .map(|server| server.api.origin())
         };
@@ -893,7 +941,10 @@ pub async fn run(
         }
         for update in state.servers.iter_mut().flat_map(|server| {
             let updates = server.reading.alerts.take_updates();
-            (!server.reading.needs_login).then_some(updates).into_iter().flatten()
+            (!server.reading.needs_login)
+                .then_some(updates)
+                .into_iter()
+                .flatten()
         }) {
             let _ = alerts.send(AlertInput::Update(update));
         }
@@ -982,7 +1033,13 @@ fn send_marks(
             .set_marks(&key, pinned, favorite)
             .await
             .map_err(|error| status(&error));
-        let _ = sender.send(Event::MarksSent { key, pinned, favorite, toggled, result });
+        let _ = sender.send(Event::MarksSent {
+            key,
+            pinned,
+            favorite,
+            toggled,
+            result,
+        });
     });
 }
 

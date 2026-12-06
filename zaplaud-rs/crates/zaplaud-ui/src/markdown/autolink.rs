@@ -4,7 +4,9 @@ use zaplaud_core::api::UrlPolicy;
 // O pulldown-cmark não reconhece URLs soltas. Reserve o trecho antes de interpretar
 // a pontuação Markdown dentro do caminho e recupere o destino original pelo offset.
 const PLACEHOLDER: &str = "<https:zaplaud>";
-const TRAILING: [char; 13] = ['.', ',', ':', ';', '!', '?', '"', '\'', '*', '_', '~', ']', '`'];
+const TRAILING: [char; 13] = [
+    '.', ',', ':', ';', '!', '?', '"', '\'', '*', '_', '~', ']', '`',
+];
 
 pub(super) fn mark(source: &str, options: Options) -> Option<(String, Vec<(usize, &str)>)> {
     if !source.contains("http://") && !source.contains("https://") {
@@ -16,13 +18,18 @@ pub(super) fn mark(source: &str, options: Options) -> Option<(String, Vec<(usize
     let mut protected = 0;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         match event {
-            Event::Start(Tag::Link { .. } | Tag::Image { .. } | Tag::CodeBlock(_)) => protected += 1,
+            Event::Start(Tag::Link { .. } | Tag::Image { .. } | Tag::CodeBlock(_)) => {
+                protected += 1
+            }
             Event::End(TagEnd::Link | TagEnd::Image | TagEnd::CodeBlock) => protected -= 1,
             Event::Text(_) if protected == 0 && range.end > end => {
                 let start = range.start.max(end);
                 for (offset, _) in source[start..range.end].match_indices("http") {
                     let start = start + offset;
-                    if start < end || source[..start].trim_end_matches('_').ends_with(alphanumeric)
+                    if start < end
+                        || source[..start]
+                            .trim_end_matches('_')
+                            .ends_with(alphanumeric)
                     {
                         continue;
                     }

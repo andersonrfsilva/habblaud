@@ -1,5 +1,6 @@
 use crate::{
-    AppWindow, ComposerAttachment, ComposerPrediction, ComposerState, ConversationState, ModelShortcut,
+    AppWindow, ComposerAttachment, ComposerPrediction, ComposerState, ConversationState,
+    ModelShortcut,
     feature::{AppSnapshot, FeatureContext},
     state, strings, update_ui,
 };
@@ -20,6 +21,44 @@ use zaplaud_store::LocalStateStore;
 
 static COMPOSER_ACTIONS: std::sync::OnceLock<mpsc::UnboundedSender<Action>> =
     std::sync::OnceLock::new();
+
+type CatalogCache = std::sync::Mutex<
+    std::collections::HashMap<(String, String), Arc<tokio::sync::OnceCell<Arc<ModelCatalog>>>>,
+>;
+static CATALOGS: std::sync::LazyLock<CatalogCache> = std::sync::LazyLock::new(Default::default);
+
+pub(crate) fn cached_catalog(origin: &str, version: &str) -> Option<Arc<ModelCatalog>> {
+    CATALOGS
+        .lock()
+        .unwrap()
+        .get(&(origin.to_owned(), version.to_owned()))?
+        .get()
+        .cloned()
+}
+
+pub(crate) async fn catalog(
+    api: &HabblaudApi,
+    agent: &str,
+    version: &str,
+) -> Result<Arc<ModelCatalog>, zaplaud_core::Error> {
+    let cell = CATALOGS
+        .lock()
+        .unwrap()
+        .entry((api.origin().to_owned(), version.to_owned()))
+        .or_default()
+        .clone();
+    cell.get_or_try_init(|| async {
+        let catalog = api.model_catalog(Some(agent)).await?;
+        if catalog.version != version {
+            return Err(zaplaud_core::Error::InvalidResponse(
+                "model catalog version",
+            ));
+        }
+        Ok(Arc::new(catalog))
+    })
+    .await
+    .cloned()
+}
 
 pub async fn flush() -> Result<(), String> {
     let Some(actions) = COMPOSER_ACTIONS.get() else {
@@ -237,6 +276,11 @@ enum Action {
     Command(String, String),
     Shortcut(String, i32),
     ShortcutsChanged,
+    CatalogLoaded(
+        SessionKey,
+        String,
+        Result<Arc<ModelCatalog>, zaplaud_core::Error>,
+    ),
     Remove(String),
     Attach,
     DropFiles(SessionKey, Vec<std::path::PathBuf>),
@@ -334,15 +378,19 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     }
     {
         let actions = actions.clone();
-        window.global::<ConversationState>().on_model_shortcut(move |key, index| {
-            let _ = actions.send(Action::Shortcut(key.into(), index));
-        });
+        window
+            .global::<ConversationState>()
+            .on_model_shortcut(move |key, index| {
+                let _ = actions.send(Action::Shortcut(key.into(), index));
+            });
     }
     {
         let actions = actions.clone();
-        window.global::<crate::SettingsState>().on_model_shortcuts_changed(move || {
-            let _ = actions.send(Action::ShortcutsChanged);
-        });
+        window
+            .global::<crate::SettingsState>()
+            .on_model_shortcuts_changed(move || {
+                let _ = actions.send(Action::ShortcutsChanged);
+            });
     }
     {
         let actions = actions.clone();
@@ -360,6 +408,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     let mut app_visible = global.get_app_visible();
     let mut snapshots = context.snapshots.subscribe();
     let context = context.clone();
+    let catalog_actions = actions.clone();
     context.runtime.clone().spawn(async move {
         let store = match tokio::task::spawn_blocking(LocalStateStore::new).await { Ok(Ok(store)) => store, _ => { update_ui(&weak, |w| w.global::<ComposerState>().set_error(strings::STORAGE_ERROR.into())); return; } };
         let mut shortcuts = store.model_shortcuts().unwrap_or_default();
@@ -371,6 +420,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let mut last_command = None;
         let mut picker = None::<tokio::task::JoinHandle<()>>;
         let mut new_target: Option<(SessionKey, String)> = None;
+        let mut catalog_inflight: Option<(SessionKey, String)> = None;
         if app_visible { let _ = controller.events.send(Event::Start); }
         loop {
             tokio::select! {
@@ -385,7 +435,12 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             let _ = context.commands.send(state::Event::Open(target.key.serialize().unwrap_or_default()));
                             new_target = None;
                         }
-                        let next = value.selected.clone().filter(|s| s.agent_id.is_some() && !s.sub);
+                        let mut next = value.selected.clone().filter(|s| s.agent_id.is_some() && !s.sub);
+                        if let Some(item) = next.as_mut()
+                            && let Some(catalog) = item.model_catalog.as_deref().and_then(|version| cached_catalog(&item.key.origin, version))
+                        {
+                            catalog.apply(item);
+                        }
                         if next.as_ref().map(|s| &s.key) != selected.as_ref().map(|s| &s.key) {
                             let _ = controller.events.send(Event::Stop);
                             let _ = controller.events.send(Event::Close);
@@ -408,6 +463,25 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             }
                         }
                         selected = next;
+                        if let Some(item) = selected.as_ref()
+                            && shortcuts.iter().any(|slot| !slot.is_empty())
+                            && item.key.provider == "omp"
+                            && item.models.is_empty()
+                            && let (Some(agent), Some(version)) = (&item.agent_id, &item.model_catalog)
+                            && catalog_inflight.as_ref() != Some(&(item.key.clone(), version.clone()))
+                            && let Some(server) = value.servers.iter().find(|server| server.api.origin() == item.key.origin && !server.needs_login)
+                        {
+                            let key = item.key.clone();
+                            let version = version.clone();
+                            let agent = agent.clone();
+                            let api = server.api.clone();
+                            let send = catalog_actions.clone();
+                            catalog_inflight = Some((key.clone(), version.clone()));
+                            tokio::spawn(async move {
+                                let result = catalog(&api, &agent, &version).await;
+                                let _ = send.send(Action::CatalogLoaded(key, version, result));
+                            });
+                        }
                         if let Ok(mut current) = snapshot.write() { *current = Some(value); }
                         publish(&weak, &controller.states.borrow(), selected.as_ref(), backend.as_ref(), Some(&shortcuts));
                     }
@@ -434,6 +508,22 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 action = receiver.recv() => {
                     let Some(action) = action else { break; };
                     let action = match action {
+                        Action::CatalogLoaded(key, version, result) => {
+                            if catalog_inflight.as_ref() == Some(&(key.clone(), version.clone())) {
+                                catalog_inflight = None;
+                            }
+                            if selected.as_ref().is_some_and(|item| item.key == key && item.model_catalog.as_deref() == Some(version.as_str()))
+                                && matches!(&result, Err(zaplaud_core::Error::Unauthorized | zaplaud_core::Error::SessionEnded | zaplaud_core::Error::Api { status: 401, .. })) {
+                                let _ = context.commands.send(state::Event::Unauthorized(key.origin.clone()));
+                            }
+                            if let (Some(item), Ok(catalog)) = (selected.as_mut(), result)
+                                && item.key == key && item.model_catalog.as_deref() == Some(version.as_str())
+                            {
+                                catalog.apply(item);
+                                publish(&weak, &controller.states.borrow(), selected.as_ref(), backend.as_ref(), Some(&shortcuts));
+                            }
+                            continue;
+                        }
                         Action::Flush(reply) => {
                             let _ = reply.send(controller.flush_handle().flush().await);
                             continue;
@@ -441,6 +531,23 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                         Action::ShortcutsChanged => {
                             if let Ok(slots) = store.model_shortcuts() {
                                 shortcuts = slots;
+                                if let Some(item) = selected.as_ref()
+                                    && shortcuts.iter().any(|slot| !slot.is_empty())
+                                    && item.key.provider == "omp" && item.models.is_empty()
+                                    && let (Some(agent), Some(version)) = (&item.agent_id, &item.model_catalog)
+                                    && catalog_inflight.as_ref() != Some(&(item.key.clone(), version.clone()))
+                                    && let Some(api) = snapshot.read().ok().and_then(|current| current.as_ref().and_then(|snapshot| snapshot.servers.iter().find(|server| server.api.origin() == item.key.origin && !server.needs_login).map(|server| server.api.clone())))
+                                {
+                                    let key = item.key.clone();
+                                    let version = version.clone();
+                                    let agent = agent.clone();
+                                    let send = catalog_actions.clone();
+                                    catalog_inflight = Some((key.clone(), version.clone()));
+                                    tokio::spawn(async move {
+                                        let result = catalog(&api, &agent, &version).await;
+                                        let _ = send.send(Action::CatalogLoaded(key, version, result));
+                                    });
+                                }
                                 publish(&weak, &controller.states.borrow(), selected.as_ref(), backend.as_ref(), Some(&shortcuts));
                             }
                             continue;
@@ -459,7 +566,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     let eligible = backend.eligible(&item.key, &agent_id);
                     let event = match action {
                         Action::Edit(text) => Some(Event::Edit { text, attachments: state.composer.draft.attachments.clone() }),
-                        Action::Flush(_) | Action::ShortcutsChanged => unreachable!(),
+                        Action::Flush(_) | Action::ShortcutsChanged | Action::CatalogLoaded(..) => unreachable!(),
                         Action::Send(confirmed) => Some(Event::Send { agent_id, confirmed, eligible }),
                         Action::Stop(confirmed) => Some(Event::Interrupt { agent_id, confirmed, eligible }),
                         Action::Command(kind, _) if kind == "new" && eligible && composer::deliver_modes_available(item) && composer::supports_new_session(&item.key.provider)
@@ -696,7 +803,10 @@ pub(crate) fn current_model(item: &SessionItem) -> Option<&str> {
     item.models
         .iter()
         .find(|model| {
-            model.as_str() == current || model.split_once('/').is_some_and(|(_, name)| name == current)
+            model.as_str() == current
+                || model
+                    .split_once('/')
+                    .is_some_and(|(_, name)| name == current)
         })
         .map(String::as_str)
 }
@@ -708,7 +818,11 @@ struct Shortcut<'a> {
     available: bool,
 }
 
-fn shortcut_for<'a>(item: &SessionItem, current: Option<&str>, slot: &'a str) -> Option<Shortcut<'a>> {
+fn shortcut_for<'a>(
+    item: &SessionItem,
+    current: Option<&str>,
+    slot: &'a str,
+) -> Option<Shortcut<'a>> {
     if slot.is_empty() {
         return None;
     }
@@ -718,11 +832,16 @@ fn shortcut_for<'a>(item: &SessionItem, current: Option<&str>, slot: &'a str) ->
         thinking,
         selected: current == Some(model)
             && thinking.is_none_or(|level| item.thinking.as_deref() == Some(level)),
-        available: item.models.is_empty() || item.models.iter().any(|value| value == model),
+        available: (item.model_catalog.is_none() && item.models.is_empty())
+            || item.models.iter().any(|value| value == model),
     })
 }
 
-fn model_shortcuts(item: &SessionItem, slots: &[String; 5], can_control: bool) -> Vec<ModelShortcut> {
+fn model_shortcuts(
+    item: &SessionItem,
+    slots: &[String; 5],
+    can_control: bool,
+) -> Vec<ModelShortcut> {
     if !can_control {
         return Vec::new();
     }
@@ -773,7 +892,9 @@ fn publish(
         && !composer.loading
         && !composer.sending
         && !state.command_pending()
-        && selected.as_ref().is_some_and(|item| composer.key.as_ref() == Some(&item.key));
+        && selected
+            .as_ref()
+            .is_some_and(|item| composer.key.as_ref() == Some(&item.key));
     let shortcut_update = shortcuts.map(|slots| {
         let rows = selected.as_ref().map_or_else(Vec::new, |item| {
             model_shortcuts(item, slots, can_control && provider == "omp")
@@ -949,7 +1070,10 @@ fn publish(
         let status = composer
             .operation
             .as_ref()
-            .filter(|op| op.status != "delivered")
+            .filter(|op| {
+                op.status != "delivered"
+                    && (op.status != "unknown" || composer.needs_resend_confirmation())
+            })
             .map(|op| match op.status.as_str() {
                 "queued" => strings::MESSAGE_QUEUED,
                 "sent" => strings::MESSAGE_SENT,
@@ -986,7 +1110,6 @@ fn publish(
                 .map(|error| match error {
                     "confirm" => "",
                     "storage" => strings::STORAGE_ERROR,
-                    "unknown" => strings::MESSAGE_UNKNOWN,
                     "attachment" => strings::ATTACHMENT_ERROR,
                     "attachments_expired" => strings::ATTACHMENTS_EXPIRED,
                     _ => strings::MESSAGE_SEND_ERROR,
@@ -1078,8 +1201,14 @@ mod tests {
             models: vec!["p/claude-opus".into(), "p/other".into()],
             ..Default::default()
         };
-        let slots = ["", "p/claude-opus", "p/claude-opus:high", "p/claude-opus:low", "p/missing"]
-            .map(str::to_owned);
+        let slots = [
+            "",
+            "p/claude-opus",
+            "p/claude-opus:high",
+            "p/claude-opus:low",
+            "p/missing",
+        ]
+        .map(str::to_owned);
         let rows = |item: &SessionItem, can_control| {
             model_shortcuts(item, &slots, can_control)
                 .into_iter()
@@ -1088,15 +1217,53 @@ mod tests {
         };
         assert_eq!(
             rows(&item, true),
-            [(1, true, true), (2, true, true), (3, false, true), (4, false, false)]
+            [
+                (1, true, true),
+                (2, true, true),
+                (3, false, true),
+                (4, false, false)
+            ]
         );
         assert!(rows(&item, false).is_empty());
         item.models.clear();
         item.model = Some("p/claude-opus".into());
         assert_eq!(
             rows(&item, true),
-            [(1, true, true), (2, true, true), (3, false, true), (4, false, true)]
+            [
+                (1, true, true),
+                (2, true, true),
+                (3, false, true),
+                (4, false, true)
+            ]
         );
+        item.model_catalog = Some("v1".into());
+        assert_eq!(
+            rows(&item, true),
+            [
+                (1, true, false),
+                (2, true, false),
+                (3, false, false),
+                (4, false, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn catalog_cache_is_scoped_by_origin_and_version() {
+        let cell = Arc::new(tokio::sync::OnceCell::new());
+        cell.set(Arc::new(ModelCatalog {
+            version: "v1".into(),
+            models: vec!["p/a".into()],
+            ..Default::default()
+        }))
+        .unwrap();
+        CATALOGS
+            .lock()
+            .unwrap()
+            .insert(("test-origin".into(), "v1".into()), cell);
+        assert_eq!(cached_catalog("test-origin", "v1").unwrap().models, ["p/a"]);
+        assert!(cached_catalog("test-origin", "v2").is_none());
+        assert!(cached_catalog("other-origin", "v1").is_none());
     }
 
     #[test]

@@ -77,6 +77,7 @@ export class Hub {
   private local = new WeakSet<ServerResponse>();
   private alerts = new Set<ServerResponse>();
   private readers = new Set<ServerResponse>();
+  private desktops = new Set<ServerResponse>();
   private lastAlertSnapshot: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pinger: ReturnType<typeof setInterval> | null = null;
@@ -128,6 +129,7 @@ export class Hub {
     this.clients.clear();
     this.alerts.clear();
     this.readers.clear();
+    this.desktops.clear();
   }
 
   get size(): number {
@@ -148,7 +150,7 @@ export class Hub {
   }
 
   /** Conecta um cliente, com estado inicial e eventos compatíveis com a visão pedida. */
-  attach(req: IncomingMessage, res: ServerResponse, view: 'alerts' | 'reader' | 'full' = 'full'): void {
+  attach(req: IncomingMessage, res: ServerResponse, view: 'alerts' | 'reader' | 'desktop' | 'full' = 'full'): void {
     req.socket.setTimeout(0);
     req.socket.setNoDelay(true);
     const write = openSse(req, res);
@@ -159,8 +161,9 @@ export class Hub {
       this.lastAlertSnapshot = alertSnapshot(snapshot);
       write(this.lastAlertSnapshot);
     } else {
-      if (view === 'reader') this.readers.add(res);
-      write(view === 'reader' ? readerSnapshot(snapshot) : frame('snapshot', snapshot));
+      if (view === 'reader' || view === 'desktop') this.readers.add(res);
+      if (view === 'desktop') this.desktops.add(res);
+      write(view === 'reader' || view === 'desktop' ? readerSnapshot(snapshot) : frame('snapshot', snapshot));
       if (view === 'full') write(frame('feed', this.office.recentFeed(50)));
       if (this.marks) write(frame('marks', this.marks()));
     }
@@ -217,6 +220,7 @@ export class Hub {
     for (const n of r.notices) {
       const notice = frame('notice', n);
       this.writeAll(notice, 'full');
+      this.writeAll(notice, 'desktop');
       if (n.kind === 'wait' || n.kind === 'done') this.writeAll(notice, 'alerts');
     }
     return r.snapshot;
@@ -247,9 +251,10 @@ export class Hub {
     this.clients.delete(res);
     this.alerts.delete(res);
     this.readers.delete(res);
+    this.desktops.delete(res);
   }
 
-  private writeAll(chunk: string, view?: 'alerts' | 'reader' | 'full' | 'non-alerts'): void {
+  private writeAll(chunk: string, view?: 'alerts' | 'reader' | 'desktop' | 'full' | 'non-alerts'): void {
     for (const c of this.clients) {
       if (c.destroyed || c.writableEnded) {
         this.drop(c);
@@ -261,7 +266,7 @@ export class Hub {
         continue;
       }
       const clientView = this.alerts.has(c) ? 'alerts' : this.readers.has(c) ? 'reader' : 'full';
-      if (view === 'non-alerts' ? clientView === 'alerts' : view && clientView !== view) continue;
+      if (view === 'desktop' ? !this.desktops.has(c) : view === 'non-alerts' ? clientView === 'alerts' : view && clientView !== view) continue;
       (this.writers.get(c) ?? ((x: string) => c.write(x)))(chunk);
     }
   }

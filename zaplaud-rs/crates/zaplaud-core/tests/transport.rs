@@ -10,7 +10,7 @@ use zaplaud_core::{
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 async fn server(
-    responses: Vec<String>,
+    responses: Vec<impl AsRef<[u8]> + Send + 'static>,
 ) -> Result<(String, tokio::task::JoinHandle<Vec<String>>), std::io::Error> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let origin = format!("http://{}", listener.local_addr()?);
@@ -40,7 +40,7 @@ async fn server(
             requests.push(request);
             socket
                 .get_mut()
-                .write_all(response.as_bytes())
+                .write_all(response.as_ref())
                 .await
                 .expect("resposta de teste");
         }
@@ -53,6 +53,50 @@ fn response(status: u16, headers: &str, body: &str) -> String {
         "HTTP/1.1 {status} Test\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}",
         body.len()
     )
+}
+
+#[tokio::test]
+async fn desktop_stream_negotiates_and_decodes_gzip() -> TestResult {
+    // gzip of `event: snapshot\ndata: {"agents":[]}\n\n`.
+    let body = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\x4b\x2d\x4b\xcd\x2b\xb1\x52\x28\xce\x4b\x2c\x28\xce\xc8\x2f\xe1\x4a\x49\x2c\x49\xb4\x52\xa8\x56\x4a\x4c\x07\x8a\x17\x2b\x59\x45\xc7\xd6\x72\x71\x01\x00\x09\xe0\xe6\x65\x25\x00\x00\x00";
+    let mut reply = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    reply.extend_from_slice(body);
+    let (origin, task) = server(vec![reply]).await?;
+    let api = HabblaudApi::new(&origin)?;
+    let mut stream = api.resilient_stream("/api/stream?view=desktop")?;
+    assert_eq!(stream.next_event().await, Some(StreamEvent::Connected));
+    assert!(matches!(
+        stream.next_event().await,
+        Some(StreamEvent::Data { event_type, data, .. })
+            if event_type == "snapshot" && data == r#"{"agents":[]}"#
+    ));
+    assert!(
+        task.await?[0]
+            .to_ascii_lowercase()
+            .contains("accept-encoding: gzip")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn model_catalog_encodes_agent_and_preserves_metadata() -> TestResult {
+    let body = r#"{"version":"v1","models":["p/a"],"modelPrices":{"p/a":{"input":1,"output":2}},"modelIntelligence":{"p/a":51.6}}"#;
+    let (origin, task) = server(vec![response(200, "", body), response(200, "", body)]).await?;
+    let api = HabblaudApi::new(&origin)?;
+    let catalog = api.model_catalog(Some("agent/á ?")).await?;
+    assert_eq!(catalog.version, "v1");
+    assert_eq!(catalog.models, ["p/a"]);
+    assert_eq!(catalog.prices["p/a"].output, 2.0);
+    assert_eq!(catalog.intelligence["p/a"], 52);
+    assert_eq!(api.model_catalog(None).await?.version, "v1");
+    let requests = task.await?;
+    assert!(requests[0].starts_with("GET /api/model-catalog?agent=agent%2F%C3%A1%20%3F "));
+    assert!(requests[1].starts_with("GET /api/model-catalog "));
+    Ok(())
 }
 
 fn truncated_response(status: u16) -> String {
@@ -372,7 +416,7 @@ async fn backoff_warn_retry_after_and_terminal_status() -> TestResult {
     Ok(())
 }
 #[tokio::test]
-async fn connected_resets_failures_and_first_connection() -> TestResult {
+async fn short_connections_keep_backoff_and_first_connection() -> TestResult {
     let sse = response(200, "Content-Type: text/event-stream\r\n", "data: yes\n\n");
     let (origin, task) = server(vec![
         response(500, "", "{}"),
@@ -395,19 +439,27 @@ async fn connected_resets_failures_and_first_connection() -> TestResult {
         tokio::time::advance(Duration::from_secs(seconds)).await;
         tokio::time::resume();
     }
-    for first_connection in [true, false] {
+    for (first_connection, seconds) in [(true, 8), (false, 16)] {
         assert_eq!(stream.next_event().await, Some(StreamEvent::Connected));
         assert!(
             matches!(stream.next_event().await,Some(StreamEvent::Data{first_connection: actual,..}) if actual == first_connection)
         );
+        assert!(matches!(
+            stream.next_event().await,
+            Some(StreamEvent::Failure { status: None, .. })
+        ));
+        assert!(matches!(
+            stream.next_event().await,
+            Some(StreamEvent::Warn { status: None })
+        ));
         assert_eq!(
             stream.next_event().await,
             Some(StreamEvent::Reconnecting {
-                delay: Duration::from_secs(2)
+                delay: Duration::from_secs(seconds)
             })
         );
         tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(2)).await;
+        tokio::time::advance(Duration::from_secs(seconds)).await;
         tokio::time::resume();
     }
     assert!(matches!(
@@ -417,6 +469,39 @@ async fn connected_resets_failures_and_first_connection() -> TestResult {
             ..
         })
     ));
+    task.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stable_connection_resets_backoff() -> TestResult {
+    let sse = response(200, "Content-Type: text/event-stream\r\n", "data: yes\n\n");
+    let (origin, task) = server(vec![response(500, "", "{}"), sse]).await?;
+    let api = HabblaudApi::new(&origin)?;
+    let mut stream = api.resilient_stream("/api/stream")?;
+    assert_eq!(
+        stream.next_event().await,
+        Some(StreamEvent::Reconnecting {
+            delay: Duration::from_secs(2)
+        })
+    );
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(2)).await;
+    tokio::time::resume();
+    assert_eq!(stream.next_event().await, Some(StreamEvent::Connected));
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(15)).await;
+    tokio::time::resume();
+    assert!(matches!(
+        stream.next_event().await,
+        Some(StreamEvent::Data { .. })
+    ));
+    assert_eq!(
+        stream.next_event().await,
+        Some(StreamEvent::Reconnecting {
+            delay: Duration::from_secs(2)
+        })
+    );
     task.await?;
     Ok(())
 }

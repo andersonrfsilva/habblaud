@@ -17,7 +17,7 @@ use zaplaud_core::{
 enum Command {
     Start,
     NewCommandCode,
-    Resume(SessionKey),
+    Resume { key: SessionKey, from_list: bool },
     Dismiss { key: SessionKey, from_list: bool },
     Choose(String),
     Confirm(SessionKey),
@@ -84,6 +84,38 @@ fn dismissible(state: &State, session: &SessionItem) -> bool {
             .is_some_and(|id| state.active_job(id))
 }
 
+enum ResumeRuntime {
+    Ready(Option<String>),
+    RetryAt(tokio::time::Instant),
+}
+
+impl ResumeRuntime {
+    fn from_result(result: Result<Option<String>, Error>, now: tokio::time::Instant) -> Self {
+        match result {
+            Ok(runtime) => Self::Ready(runtime),
+            Err(
+                Error::Network(_)
+                | Error::Api {
+                    status: 408 | 429 | 500..=599,
+                    ..
+                },
+            ) => Self::RetryAt(now + Duration::from_secs(15)),
+            Err(_) => Self::Ready(None),
+        }
+    }
+
+    fn retry_at(&self) -> Option<tokio::time::Instant> {
+        match self {
+            Self::Ready(_) => None,
+            Self::RetryAt(at) => Some(*at),
+        }
+    }
+
+    fn due(&self, now: tokio::time::Instant) -> bool {
+        self.retry_at().is_some_and(|at| at <= now)
+    }
+}
+
 pub fn setup(window: &AppWindow, context: &FeatureContext) {
     let global = window.global::<CastState>();
     global.set_resume_label(strings::CAST_RESUME.into());
@@ -120,7 +152,19 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
             }
         }
     };
-    global.on_resume(selected_command(Command::Resume));
+    global.on_resume(selected_command(|key| Command::Resume {
+        key,
+        from_list: false,
+    }));
+    let s = send.clone();
+    window.global::<ListState>().on_resume(move |key| {
+        if let Ok(key) = SessionKey::deserialize(key.as_str()) {
+            let _ = s.send(Command::Resume {
+                key,
+                from_list: true,
+            });
+        }
+    });
     global.on_dismiss(selected_command(|key| Command::Dismiss {
         key,
         from_list: false,
@@ -175,6 +219,9 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let mut next_poll = tokio::time::Instant::now();
         let mut loaded = false;
         let mut avatar_keys = std::collections::HashSet::new();
+        let mut resume_runtimes = std::collections::HashMap::<String, ResumeRuntime>::new();
+        let mut next_resume_retry: Option<tokio::time::Instant> = None;
+        let mut published_resumable = Vec::new();
         // Contato recém-chamado: a conversa dele abre sozinha quando ele entra no escritório.
         let mut follow: Option<String> = None;
         loop {
@@ -183,9 +230,14 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 biased;
                 value = snapshots.recv() => {
                     let value = match value { Ok(value) => value, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue, Err(_) => break };
-                    let next_origin = value.selected.as_ref().map(|s| s.key.origin.as_str()).or(value.filter.as_deref()).or_else(|| (value.servers.len() == 1).then(|| value.servers[0].api.origin())).unwrap_or_default();
+                    let next_origin = dialog.target.as_ref().filter(|_| dialog.from_list).map(|s| s.key.origin.as_str()).or_else(|| value.selected.as_ref().map(|s| s.key.origin.as_str())).or(value.filter.as_deref()).or_else(|| value.servers.first().map(|s| s.api.origin())).unwrap_or_default();
                     if next_origin != origin { origin = next_origin.into(); state = State::default(); dialog = Dialog::default(); refresh = true; loaded = false; avatar_keys.clear(); follow = None; commandcode = false; }
-                    if snapshot.as_ref().and_then(|s| s.selected.as_ref()).map(|s| &s.key) != value.selected.as_ref().map(|s| &s.key) { state.result.clear(); dialog = Dialog::default(); }
+                    if value.servers.iter().find(|s| s.api.origin() == origin).is_some_and(|s| !s.needs_login && s.reading.connection == "connected")
+                        && snapshot.as_ref().and_then(|old| old.servers.iter().find(|s| s.api.origin() == origin)).is_none_or(|s| s.needs_login || s.reading.connection != "connected")
+                    {
+                        refresh = true;
+                    }
+                    if snapshot.as_ref().and_then(|s| s.selected.as_ref()).map(|s| &s.key) != value.selected.as_ref().map(|s| &s.key) { state.result.clear(); if !dialog.from_list { dialog = Dialog::default(); } }
                     if dialog.target.is_some()
                         && (snapshot.as_ref().is_some_and(|old| old.filter != value.filter)
                             || dialog.current_target(&value, &origin).is_none())
@@ -195,41 +247,61 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     snapshot = Some(value);
                 }
                 changed = visibility.changed() => { if changed.is_err() { break; } refresh = *visibility.borrow(); }
-                _ = tokio::time::sleep_until(next_poll), if !origin.is_empty() && *visibility.borrow() => { refresh = true; }
+                _ = tokio::time::sleep_until(next_resume_retry.unwrap_or(next_poll)), if next_resume_retry.is_some() => {}
+                _ = tokio::time::sleep_until(next_poll), if !origin.is_empty() && *visibility.borrow() && state.should_poll() => { refresh = true; }
                 command = receive.recv() => {
                     let Some(command) = command else { break }; let Some(snap) = &snapshot else { continue };
+                    if let Command::Resume { key, from_list: true } = &command
+                        && key.origin != origin
+                    {
+                        origin = key.origin.clone(); state = State::default(); dialog = Dialog::default(); loaded = false; avatar_keys.clear(); follow = None; commandcode = false;
+                    }
                     let Some(server) = snap.servers.iter().find(|s| s.api.origin() == origin) else { continue };
                     let selected = snap.selected.as_ref();
-                    if !matches!(command, Command::Close) && (server.needs_login || server.reading.connection != "connected" || state.availability != "available") { continue; }
+                    if !matches!(command, Command::Close)
+                        && (server.needs_login || server.reading.connection != "connected"
+                            || (state.availability != "available" && !matches!(command, Command::Resume { from_list: true, .. })))
+                    {
+                        continue;
+                    }
                     match command {
                         // No desktop a lista fica ao lado da conversa: chamar um personagem não depende de seleção.
-                        request @ (Command::Start | Command::Resume(_)) => {
-                            let target = if let Command::Resume(key) = request {
-                                let Some(target) = selected.filter(|s| s.key == key && state.can_resume(s)) else { continue };
-                                Some(target)
+                        request @ (Command::Start | Command::Resume { .. }) => {
+                            if let Err(error) = state.refresh(&server.api, false).await {
+                                unauthorized(&commands, &origin, &error); continue;
+                            }
+                            if state.availability != "available" { continue; }
+                            if let Err(error) = state.load(&server.api).await {
+                                unauthorized(&commands, &origin, &error); continue;
+                            }
+                            let (target, from_list) = if let Command::Resume { key, from_list } = request {
+                                let target = if from_list { list_target(snap, &origin, &key) } else { selected.filter(|s| s.key == key) };
+                                let Some(target) = target.filter(|s| state.can_resume(s)) else { continue };
+                                (Some(target), from_list)
                             } else {
-                                None
+                                (None, false)
                             };
-                            let cast_loaded = match state.load(&server.api).await {
-                                Ok(()) => true,
-                                Err(error) => { unauthorized(&commands, &origin, &error); false }
-                            };
-                            if cast_loaded && state.free(&server.reading.sessions, target).is_empty() {
+                            if target.is_none() && state.free(&server.reading.sessions, target).is_empty() {
                                 match state.submit(&server.api, "", target, None, None).await {
                                     Ok(()) if target.is_none() => follow = state.submitted_cast.clone(),
                                     Ok(()) => {}
                                     Err(error) => unauthorized(&commands, &origin, &error),
                                 }
-                                dialog = Dialog::default(); refresh = true; loaded = false;
+                                dialog = Dialog::default(); refresh = true;
                             } else {
                                 dialog = Dialog {
                                     mode: if target.is_some() { "resume" } else { "start" }.into(),
                                     target: target.cloned(),
+                                    from_list,
                                     ..Dialog::default()
                                 };
                             }
                         }
                         Command::Dismiss { key, from_list } => {
+                            if let Err(error) = state.refresh(&server.api, false).await {
+                                unauthorized(&commands, &origin, &error); continue;
+                            }
+                            if state.availability != "available" { continue; }
                             let target = if from_list { list_target(snap, &origin, &key) } else { selected.filter(|s| s.key == key) };
                             if let Some(target) = target.filter(|s| dismissible(&state, s)) {
                                 dialog = Dialog { mode: "dismiss".into(), target: Some(target.clone()), from_list, ..Dialog::default() };
@@ -247,13 +319,13 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                                     global.set_visible(false);
                                     global.set_resume_sending(false);
                                 });
-                                dialog = Dialog::default(); refresh = true; loaded = false;
+                                dialog = Dialog::default(); refresh = true;
                             }
                         }
                         Command::NewCommandCode => {
                             if commandcode && !state.sending {
                                 match state.submit_new_commandcode(&server.api).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
-                                dialog = Dialog::default(); refresh = true; loaded = false;
+                                dialog = Dialog::default(); refresh = true;
                             }
                         }
                         Command::Choose(id) if dialog.mode == "start" => {
@@ -261,13 +333,13 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                                 dialog.choice = if id.is_empty() { Some(CastChoice { id, name: strings::CAST_NEW.into(), avatar: None, model: None }) } else { state.free(&server.reading.sessions, dialog.target.as_ref()).into_iter().find(|c| c.id == id) };
                                 if !state.picks_model() && let Some(choice) = &dialog.choice {
                                     match state.submit(&server.api, &choice.id, None, None, None).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
-                                    dialog = Dialog::default(); refresh = true; loaded = false;
+                                    dialog = Dialog::default(); refresh = true;
                                 }
                             } else if dialog.picking_model(&state)
                                 && state.catalog.models.iter().any(|m| m.alias == id)
                                 && let Some(choice) = &dialog.choice {
                                 match state.submit(&server.api, &choice.id, None, None, Some(&id)).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
-                                dialog = Dialog::default(); refresh = true; loaded = false;
+                                dialog = Dialog::default(); refresh = true;
                             }
                         }
                         Command::Confirm(key) if dialog.mode == "dismiss" => {
@@ -277,13 +349,62 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             {
                                 unauthorized(&commands, &origin, &error);
                             }
-                            dialog = Dialog::default(); refresh = true; loaded = false;
+                            dialog = Dialog::default(); refresh = true;
                         }
                         _ => {}
                     }
                 }
             }
+            next_resume_retry = None;
             if let Some(snap) = &snapshot {
+                let mut resumable_keys = Vec::new();
+                if snap.recent && *visibility.borrow() {
+                    for server in &snap.servers {
+                        let host = server.api.origin();
+                        if server.needs_login || server.reading.connection != "connected" || !server.reading.terminal_allowed {
+                            resume_runtimes.remove(host);
+                            continue;
+                        }
+                        if snap.filter.as_deref().is_some_and(|filter| filter != host) {
+                            continue;
+                        }
+                        let candidates = server.reading.sessions.iter().filter(|session| {
+                            zaplaud_core::rules::composer::can_resume_cast(session, Some(&session.key.provider))
+                        });
+                        if candidates.clone().next().is_none() {
+                            continue;
+                        }
+                        let cached = resume_runtimes.get(host);
+                        if cached.is_none_or(|value| value.due(tokio::time::Instant::now())) {
+                            let result = if host == origin && state.runtime.is_some() {
+                                Ok(state.runtime.clone())
+                            } else {
+                                server.api.cast_catalog().await.map(|catalog| catalog.runtime)
+                            };
+                            if let Err(error) = &result {
+                                unauthorized(&commands, host, error);
+                            }
+                            resume_runtimes.insert(host.to_owned(), ResumeRuntime::from_result(result, tokio::time::Instant::now()));
+                        }
+                        match &resume_runtimes[host] {
+                            ResumeRuntime::Ready(Some(runtime)) => resumable_keys.extend(candidates
+                                .filter(|session| runtime == &session.key.provider)
+                                .filter_map(|session| session.key.serialize().ok().map(slint::SharedString::from))),
+                            ResumeRuntime::Ready(None) => {}
+                            ResumeRuntime::RetryAt(at) => {
+                                next_resume_retry = Some(next_resume_retry.map_or(*at, |next| next.min(*at)));
+                            }
+                        }
+                    }
+                } else {
+                    resume_runtimes.clear();
+                }
+                if published_resumable != resumable_keys {
+                    published_resumable.clone_from(&resumable_keys);
+                    update_ui(&weak, move |window| {
+                        window.global::<ListState>().set_resumable_keys(ModelRc::new(VecModel::from(resumable_keys)));
+                    });
+                }
                 if let Some(server) = snap.servers.iter().find(|s| s.api.origin() == origin) {
                     if *visibility.borrow() && !server.needs_login && server.reading.connection == "connected" && (server.reading.terminal_allowed || snap.selected.as_ref().is_some_and(|s| s.permission)) {
                         if refresh { if !loaded {
@@ -505,6 +626,31 @@ mod tests {
     use zaplaud_core::model::CastCatalog;
 
     #[test]
+    fn transient_catalog_error_retries_but_success_without_runtime_does_not() {
+        let now = tokio::time::Instant::now();
+        let failed = ResumeRuntime::from_result(
+            Err(Error::Api {
+                status: 503,
+                retry_after: None,
+                code: None,
+                attachments_expired: false,
+                detail: String::new(),
+            }),
+            now,
+        );
+        let retry_at = failed.retry_at().expect("falha transitória deve reagendar");
+        assert_eq!(retry_at.duration_since(now), Duration::from_secs(15));
+        assert!(!failed.due(retry_at - Duration::from_millis(1)));
+        assert!(failed.due(retry_at));
+        let recovered = ResumeRuntime::from_result(Ok(Some("omp".into())), retry_at);
+        assert!(matches!(recovered, ResumeRuntime::Ready(Some(runtime)) if runtime == "omp"));
+        assert_eq!(
+            ResumeRuntime::from_result(Ok(None), retry_at).retry_at(),
+            None
+        );
+    }
+
+    #[test]
     fn list_dismisses_only_open_cast_or_new_main_sessions_without_jobs() {
         let mut state = State {
             characters: vec![CastChoice {
@@ -558,6 +704,7 @@ mod tests {
         let mut snapshot = AppSnapshot {
             selected: Some(selected),
             filter: None,
+            recent: false,
             servers: vec![ServerSnapshot {
                 api: HabblaudApi::new(origin).unwrap(),
                 reading: ReadingState {

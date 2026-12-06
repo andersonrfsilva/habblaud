@@ -127,6 +127,14 @@ impl HabblaudApi {
         ServerAccess::parse(&self.json("/api/access", None).await?)
             .ok_or(Error::InvalidResponse("acesso do servidor"))
     }
+    pub async fn model_catalog(&self, agent_id: Option<&str>) -> Result<ModelCatalog, Error> {
+        let path = agent_id.map_or_else(
+            || "/api/model-catalog".to_owned(),
+            |id| format!("/api/model-catalog?agent={}", encode_name(id)),
+        );
+        ModelCatalog::parse(&self.json(&path, None).await?)
+            .ok_or(Error::InvalidResponse("model catalog"))
+    }
     pub async fn snapshot(&self) -> Result<Snapshot, Error> {
         Ok(Snapshot::parse(
             self.origin(),
@@ -149,7 +157,11 @@ impl HabblaudApi {
             .collect())
     }
     /// Busca nos prompts e respostas das sessões da janela de Recentes do degrau `step`.
-    pub async fn search_sessions(&self, query: &str, step: u8) -> Result<Vec<SessionSearchHit>, Error> {
+    pub async fn search_sessions(
+        &self,
+        query: &str,
+        step: u8,
+    ) -> Result<Vec<SessionSearchHit>, Error> {
         let query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
         let step = step.clamp(1, crate::rules::list::RECENT_MAX_STEP);
         let path = if step == 1 {
@@ -157,7 +169,10 @@ impl HabblaudApi {
         } else {
             format!("/api/sessions/search?q={query}&step={step}")
         };
-        Ok(model::parse_session_search(self.origin(), &self.request(&path, None).await?)?)
+        Ok(model::parse_session_search(
+            self.origin(),
+            &self.request(&path, None).await?,
+        )?)
     }
     pub async fn session_summary(&self, key: &SessionKey) -> Result<SessionSummary, Error> {
         let path = format!(
