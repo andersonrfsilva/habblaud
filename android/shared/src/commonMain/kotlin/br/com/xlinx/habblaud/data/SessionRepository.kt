@@ -188,14 +188,17 @@ internal data class SessionSummary(
 internal suspend fun HabblaudApi.sessionSummary(key: SessionKey): SessionSummary =
     parseSessionSummary(request("/api/sessions/${key.account.encodeURLPathPart()}/${key.sessionId.encodeURLPathPart()}/summary"))
 
+private fun JsonObject.timestamp(name: String): Long? =
+    string(name)?.toDoubleOrNull()?.takeIf { it >= 1 && it < Long.MAX_VALUE.toDouble() }?.toLong()
+
 internal fun parseSessionSummary(body: String): SessionSummary {
     val o = wireJson.parseToJsonElement(body).jsonObject
     val context = o["context"] as? JsonObject
     return SessionSummary(
         title = o.string("title")?.takeIf { it.isNotBlank() },
         project = o.string("project")?.takeIf { it.isNotBlank() },
-        firstAt = o.string("firstAt")?.toLongOrNull()?.takeIf { it > 0 },
-        lastAt = o.string("lastAt")?.toLongOrNull()?.takeIf { it > 0 },
+        firstAt = o.timestamp("firstAt"),
+        lastAt = o.timestamp("lastAt"),
         size = o.string("size")?.toLongOrNull()?.takeIf { it >= 0 },
         model = o.string("model")?.takeIf { it.isNotBlank() },
         thinking = o.string("thinking")?.takeIf { it.isNotBlank() },
@@ -216,7 +219,8 @@ internal fun parseSessionItem(o: JsonObject, origin: String, project: String?, s
     val permission = o["permission"] as? JsonObject
     val context = o["context"] as? JsonObject
     val contextTokens = context.contextTokens()
-    return SessionItem(key, agent, o.string("title") ?: o.string("name") ?: id, project ?: o.string("project"), o.string("status"), activity, permission != null, o.string("name"), o.flag("canMessage"), permission?.string("id"), (o.string("lastEventAt") ?: o.string("lastAt"))?.toLongOrNull(), parseAvatar(o), o.string("cast"), o.flag("castOpened"), permission?.objects("questions")?.isNotEmpty() == true, o.string("name")?.takeIf { o.string("kind") == "main" },
+    val lastAt = o.timestamp("lastEventAt") ?: o.timestamp("lastAt")
+    return SessionItem(key, agent, o.string("title") ?: o.string("name") ?: id, project ?: o.string("project"), o.string("status"), activity, permission != null, o.string("name"), o.flag("canMessage"), permission?.string("id"), lastAt, parseAvatar(o), o.string("cast"), o.flag("castOpened"), permission?.objects("questions")?.isNotEmpty() == true, o.string("name")?.takeIf { o.string("kind") == "main" },
         contextTokens = contextTokens, contextWindow = context.contextWindow(),
         model = o.string("model"), thinking = o.string("thinking"),
         models = (o["models"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty(),

@@ -54,10 +54,10 @@ class SessionIdentityTest {
     }
 
     @Test fun recentSessionKeepsStartEndAndSizeWithoutSummary() {
-        val recent = wireJson.parseToJsonElement("""{"account":"ac","sessionId":"session","firstAt":1000,"lastAt":62000,"size":0}""").jsonObject
+        val recent = wireJson.parseToJsonElement("""{"provider":"omp","account":"ac","sessionId":"session","firstAt":1000,"lastAt":1796563200123.75,"size":0}""").jsonObject
         val item = assertNotNull(parseSessionItem(recent, "https://example.test", null, serverTime = 50000))
         assertEquals(1_000L, item.startedAt)
-        assertEquals(62_000L, item.lastAt)
+        assertEquals(1_796_563_200_123L, item.lastAt)
         assertEquals(0L, item.transcriptSize)
     }
 
