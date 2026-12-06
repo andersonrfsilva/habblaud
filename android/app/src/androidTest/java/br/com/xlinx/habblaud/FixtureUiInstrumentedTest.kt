@@ -30,7 +30,6 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -204,9 +203,7 @@ class FixtureUiInstrumentedTest {
         compose.onNodeWithTag("server-filter:all", useUnmergedTree = true).assertIsSelected()
         compose.onNodeWithText("127.0.0.1:14748").assertIsDisplayed()
         compose.onNodeWithText("localhost:14748").assertIsDisplayed()
-        compose.onNode(hasScrollToNodeAction()).performTouchInput {
-            swipeDown(startY = top + 20f, endY = bottom - 20f, durationMillis = 600)
-        }
+        compose.onNodeWithTag("session-search-toggle").performClick()
         compose.onNodeWithTag("session-search").performTextInput("Ana Fictícia")
         compose.hideIme(compose.onNodeWithTag("session-search"))
         val rowTag = "session-row:${key.provider}:${key.sessionId}"
@@ -226,21 +223,23 @@ class FixtureUiInstrumentedTest {
         }
     }
 
-    @Test fun searchRevealsOnlyAfterLongPullAndStaysPinned() {
+    @Test fun pullReloadsSessionsAndSearchStaysOnTheToolbar() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         await(R.string.message_text)
         compose.onNodeWithContentDescription(text(R.string.back_sessions)).performClick()
         await(R.string.open_sessions)
         compose.onAllNodesWithTag("session-search").assertCountEquals(0)
-        compose.onNode(hasScrollToNodeAction()).performTouchInput {
-            swipeDown(startY = top + 20f, endY = top + 20f + 40.dp.toPx(), durationMillis = 400)
-        }
-        compose.onAllNodesWithTag("session-search").assertCountEquals(0)
+        val before = fixture("/api/fixture/stats").getJSONObject("gets")
         compose.onNode(hasScrollToNodeAction()).performTouchInput {
             swipeDown(startY = top + 20f, endY = bottom - 20f, durationMillis = 600)
         }
-        compose.waitUntil(15_000) { compose.onAllNodesWithTag("session-search").fetchSemanticsNodes().size == 1 }
-        // O teclado abre ao revelar o campo; aqui o gesto deve chegar à lista.
+        compose.awaitFixture {
+            val gets = fixture("/api/fixture/stats").getJSONObject("gets")
+            gets.optInt("/api/snapshot") > before.optInt("/api/snapshot") &&
+                gets.optInt("/api/sessions/recent") > before.optInt("/api/sessions/recent")
+        }
+        compose.onAllNodesWithTag("session-search").assertCountEquals(0)
+        compose.onNodeWithTag("session-search-toggle").performClick()
         dismissSearchKeyboard()
         compose.onNodeWithTag("session-search").assertIsDisplayed()
         compose.onNode(hasScrollToNodeAction()).performTouchInput { swipeUp() }
@@ -254,10 +253,7 @@ class FixtureUiInstrumentedTest {
         await(R.string.message_text)
         compose.onNodeWithContentDescription(text(R.string.back_sessions)).performClick()
         await(R.string.open_sessions)
-        compose.onNode(hasScrollToNodeAction()).performTouchInput {
-            swipeDown(startY = top + 20f, endY = bottom - 20f, durationMillis = 600)
-        }
-        compose.waitUntil(15_000) { compose.onAllNodesWithTag("session-search").fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithTag("session-search-toggle").performClick()
         compose.onNodeWithTag("session-search").performTextInput("busca-impossivel")
         dismissSearchKeyboard()
         compose.onNodeWithText(text(R.string.search_no_match)).assertIsDisplayed()
@@ -835,9 +831,13 @@ class FixtureUiInstrumentedTest {
         val dateAndTime = hasAnyAncestor(row) and
             androidx.compose.ui.test.SemanticsMatcher("data e hora da última interação") { node ->
                 node.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }
-                    .any { Regex("""\d{1,2}/\d{1,2}/\d{2,4},?\s+\d{1,2}:\d{2}""").matches(it.text) }
+                    .any { Regex("""\d{2}/\d{2} \d{2}:\d{2}""").matches(it.text) }
             }
         compose.onNode(dateAndTime, useUnmergedTree = true).assertIsDisplayed()
+        val zone = java.time.ZoneId.systemDefault()
+        val previousYear = java.time.LocalDateTime.of(2025, 12, 31, 23, 59).atZone(zone)
+        val currentYear = previousYear.plusMinutes(1)
+        assertEquals("31/12/2025 23:59", platformRecentTime(previousYear.toInstant().toEpochMilli(), currentYear.toInstant().toEpochMilli()))
         compose.onNode(play).performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("Zora Fictícia")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Zora Fictícia").performClick()

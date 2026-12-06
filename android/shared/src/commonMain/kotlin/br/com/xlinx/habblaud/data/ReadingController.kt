@@ -130,6 +130,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     private var stateJob: Job? = null
     private var recentJob: Job? = null
     private val recentLock = Mutex()
+    private var snapshotRevision = 0L
     private var conversationJob: Job? = null
     private var generation = 0
     private var active = false
@@ -283,10 +284,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                         }
                         is StreamEvent.Failure -> failure(event, conversation = false)
                         is StreamEvent.Data -> if (event.type == "snapshot") {
-                            val snapshot = wireJson.parseToJsonElement(event.data).jsonObject
-                            val sessions = repository.snapshot(snapshot)
-                            val accounts = parseAccounts(snapshot)
-                            reconcileSessions(sessions, accounts)
+                            applySnapshot(event.data)
                             if (repository.recentStale && !recentLoad.value.loading && recentJob?.isActive != true) {
                                 recentJob = scope.launch { refreshRecent(manual = false) }
                             }
@@ -312,6 +310,31 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         reconcileSessions(repository.sessions())
         if (mutable.value.recentRefreshFailed) mutable.update { it.copy(recentRefreshFailed = false) }
         loaded
+    }
+
+    internal suspend fun reloadSessions() {
+        if (!active) return
+        val job = stateJob
+        refreshRecent(manual = true)
+        if (!active || stateJob != job) return
+        val revision = snapshotRevision
+        try {
+            val data = api.request("/api/snapshot")
+            // Um snapshot recebido pelo SSE durante o pedido já atualizou a lista.
+            if (active && stateJob == job && revision == snapshotRevision) applySnapshot(data)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (!active || stateJob != job) return
+            if (e is ApiException && e.status == 401) unauthorized()
+            else if (revision == snapshotRevision) mutable.update { it.copy(recentRefreshFailed = true) }
+        }
+    }
+
+    private fun applySnapshot(data: String) {
+        val snapshot = wireJson.parseToJsonElement(data).jsonObject
+        val sessions = repository.snapshot(snapshot)
+        snapshotRevision++
+        reconcileSessions(sessions, parseAccounts(snapshot))
     }
 
     private fun reconcileSessions(sessions: List<SessionItem>, accounts: List<AccountQuota>? = null) {

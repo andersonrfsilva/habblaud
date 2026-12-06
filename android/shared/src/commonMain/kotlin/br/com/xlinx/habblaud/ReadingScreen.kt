@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -80,7 +81,6 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -367,6 +367,19 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     // Estado fora do `if`: voltar de uma conversa mantém a aba, a busca fixa acima da lista e a posição.
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+    var reloadingSessions by remember { mutableStateOf(false) }
+    fun reloadSessions() {
+        if (reloadingSessions || recentLoad.value.loading) return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            reloadingSessions = true
+            try {
+                controllers.filterKeys { it !in needsLogin && (filter == null || filter == it) }
+                    .values.map { async { it.reloadSessions() } }.awaitAll()
+            } finally {
+                reloadingSessions = false
+            }
+        }
+    }
     var recent by remember { mutableStateOf(false) }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
     // Busca nos prompts e respostas (servidor): começa 300 ms depois da última tecla, na janela de Recentes de cada
@@ -593,10 +606,21 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 }
             },
             actions = {
+                IconButton(onClick = {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) query = ""
+                }, modifier = Modifier.testTag("session-search-toggle")) {
+                    Icon(Icons.Default.Search, contentDescription = stringResource(Res.string.search_sessions))
+                }
                 Box {
                     val menuLabel = stringResource(Res.string.menu)
                     IconButton(onClick = { menuExpanded = true }, modifier = Modifier.testTag("list-menu").semantics { contentDescription = menuLabel }) { Icon(Icons.Default.MoreVert, contentDescription = null) }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.deliveries_refresh)) },
+                            enabled = !reloadingSessions && !recentPage.loading,
+                            onClick = { menuExpanded = false; reloadSessions() },
+                        )
                         DropdownMenuItem(modifier = Modifier.testTag("files-menu"), text = { Text(stringResource(Res.string.files_title)) }, onClick = { menuExpanded = false; filesOpen = true })
                         DropdownMenuItem(text = { Text(stringResource(Res.string.settings)) }, onClick = { menuExpanded = false; settingsOpen = true })
                         DropdownMenuItem(modifier = Modifier.testTag("add-server"), text = { Text(stringResource(Res.string.add_server)) }, onClick = { menuExpanded = false; onLogin(null) })
@@ -755,23 +779,9 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     colors = pillFieldColors(),
                 )
             }
-            val revealPx = with(LocalDensity.current) { REVEAL_PULL.toPx() }
             val haptics = LocalHapticFeedback.current
-            val reveal = remember(revealPx) {
-                object : NestedScrollConnection {
-                    var pulled = 0f
-                    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                        // Só sobra rolagem para baixo quando a lista já está no topo: é a "puxada" além do começo.
-                        if (source == NestedScrollSource.UserInput && available.y > 0f && !searchOpen) {
-                            pulled += available.y
-                            if (pulled >= revealPx) { pulled = 0f; searchOpen = true; haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
-                        } else if (available.y < 0f || consumed.y != 0f) pulled = 0f
-                        return Offset.Zero
-                    }
-                    override suspend fun onPreFling(available: Velocity): Velocity { pulled = 0f; return Velocity.Zero }
-                }
-            }
-            LazyColumn(state = sessionsList, modifier = Modifier.fillMaxSize().nestedScroll(reveal), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PullToRefreshBox(isRefreshing = reloadingSessions, onRefresh = ::reloadSessions, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(state = sessionsList, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (items.isEmpty()) item(key = "empty") {
                     Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (query.isNotBlank()) {
@@ -873,12 +883,13 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                             color = MaterialTheme.colorScheme.error,
                         )
                         if (recentPage.loading || recentFooter.canLoadMore) {
-                            TextButton(onClick = ::loadMoreRecent, enabled = !recentPage.loading, modifier = Modifier.testTag("recent-load-more")) {
+                            TextButton(onClick = ::loadMoreRecent, enabled = !recentPage.loading && !reloadingSessions, modifier = Modifier.testTag("recent-load-more")) {
                                 Text(stringResource(if (recentPage.loading) Res.string.recent_loading_more else Res.string.recent_load_more))
                             }
                         }
                     }
                 }
+            }
             }
     }
     val conversationContent: @Composable ColumnScope.(SessionItem, ReadingState) -> Unit = { selected, state ->
@@ -1500,8 +1511,6 @@ private fun ConversationFindBar(query: String, onQuery: (String) -> Unit, hasTer
 
 /** O servidor guarda até 99 respostas por agente (REPLIES_LIMIT): daí para cima o balão mostra "99+". */
 private const val REPLIES_SHOWN = 99
-/** Quanto puxar além do topo da lista para revelar a busca: grande o bastante para não acontecer por acidente. */
-private val REVEAL_PULL = 120.dp
 /** Respostas até este tamanho já cabem em poucas frases: ficam inteiras, sem pedir resumo. */
 private const val SUMMARY_MIN_CHARS = 500
 /** O servidor aceita até 32 Ki caracteres; o resumo de uma resposta maior olha só o começo dela. */
