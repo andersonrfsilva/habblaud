@@ -56,6 +56,12 @@ actual fun platformEntryTime(at: Long, now: Long): String {
     val time = Instant.ofEpochMilli(at).atZone(zone)
     return time.format(DateTimeFormatter.ofPattern(if (time.toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()) "HH:mm" else "dd/MM HH:mm"))
 }
+actual fun platformRecentTime(at: Long, now: Long): String {
+    val zone = ZoneId.systemDefault()
+    val time = Instant.ofEpochMilli(at).atZone(zone)
+    val pattern = if (time.year == Instant.ofEpochMilli(now).atZone(zone).year) "dd/MM HH:mm" else "dd/MM/yyyy HH:mm"
+    return time.format(DateTimeFormatter.ofPattern(pattern))
+}
 actual fun platformDeadline(at: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.forLanguageTag("pt-BR")).format(Date(at))
 actual fun retryAfterDeadline(value: String?, now: Long): Long {
     val maximum = now + 86_400_000L

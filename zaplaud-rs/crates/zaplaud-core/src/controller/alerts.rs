@@ -44,21 +44,26 @@ impl AlertController {
                 }) {
                     self.updates.push(AlertUpdate::Withdraw(key.clone()));
                 } else if before.status.as_deref() == Some("idle")
-                    && current.get(key).is_some_and(|after| after.status.as_deref() != Some("idle"))
+                    && current
+                        .get(key)
+                        .is_some_and(|after| after.status.as_deref() != Some("idle"))
                 {
                     self.updates.push(AlertUpdate::WithdrawDone(key.clone()));
                 }
             }
             if !self.seen_kind || self.first_snapshot {
                 self.updates.extend(
-                    agent_events(previous, sessions).into_iter().map(AlertUpdate::Fallback),
+                    agent_events(previous, sessions)
+                        .into_iter()
+                        .map(AlertUpdate::Fallback),
                 );
             } else {
                 // Quando a cabeça muda, um pedido já anunciado passa a aceitar aprovação.
                 self.updates.extend(sessions.iter().filter_map(|session| {
                     let before = previous.get(&session.key)?.permission_id.as_ref()?;
                     let after = current.get(&session.key)?.permission_id.as_ref()?;
-                    (before != after).then(|| AlertUpdate::Fallback(AgentEvent::Permission(session.clone())))
+                    (before != after)
+                        .then(|| AlertUpdate::Fallback(AgentEvent::Permission(session.clone())))
                 }));
             }
         }
@@ -92,9 +97,15 @@ mod tests {
         ));
         let working = item("working", None);
         c.snapshot(std::slice::from_ref(&working));
-        assert!(matches!(c.take_updates().as_slice(), [AlertUpdate::Withdraw(_)]));
+        assert!(matches!(
+            c.take_updates().as_slice(),
+            [AlertUpdate::Withdraw(_)]
+        ));
         let notice = |json| serde_json::from_str(json).unwrap();
-        c.notice(notice(r#"{"kind":"arrive"}"#), std::slice::from_ref(&working));
+        c.notice(
+            notice(r#"{"kind":"arrive"}"#),
+            std::slice::from_ref(&working),
+        );
         c.snapshot(&[item("idle", None)]);
         assert!(c.take_updates().is_empty());
         c.snapshot(std::slice::from_ref(&working));
@@ -104,19 +115,28 @@ mod tests {
         c.snapshot(&[item("idle", None)]);
         assert!(c.take_updates().is_empty());
         c.snapshot(std::slice::from_ref(&working));
-        assert!(matches!(c.take_updates().as_slice(), [AlertUpdate::Withdraw(_)]));
+        assert!(matches!(
+            c.take_updates().as_slice(),
+            [AlertUpdate::Withdraw(_)]
+        ));
         c.snapshot(&[item("waiting", None)]);
         assert!(matches!(
             c.take_updates().as_slice(),
             [AlertUpdate::Fallback(AgentEvent::TerminalWait(_))]
         ));
-        c.notice(notice(r#"{"kind":"arrive"}"#), std::slice::from_ref(&working));
+        c.notice(
+            notice(r#"{"kind":"arrive"}"#),
+            std::slice::from_ref(&working),
+        );
         c.snapshot(&[item("idle", None)]);
         assert!(c.take_updates().is_empty());
         c.snapshot(&[item("idle", Some("p"))]);
         assert!(c.take_updates().is_empty());
         c.snapshot(&[item("idle", None)]);
-        assert!(matches!(c.take_updates().as_slice(), [AlertUpdate::Withdraw(_)]));
+        assert!(matches!(
+            c.take_updates().as_slice(),
+            [AlertUpdate::Withdraw(_)]
+        ));
     }
 
     #[test]
@@ -125,23 +145,32 @@ mod tests {
         let first = item("waiting", Some("first"));
         let second = item("waiting", Some("second"));
         c.snapshot(std::slice::from_ref(&first));
-        let notice = || serde_json::from_str(
-            r#"{"kind":"wait","wait":"permission","agentId":"agent","requestId":"second"}"#,
-        ).unwrap();
+        let notice = || {
+            serde_json::from_str(
+                r#"{"kind":"wait","wait":"permission","agentId":"agent","requestId":"second"}"#,
+            )
+            .unwrap()
+        };
         c.notice(notice(), std::slice::from_ref(&first));
         let updates = c.take_updates();
-        let [AlertUpdate::Notice(event)] = updates.as_slice() else { panic!("{updates:?}") };
+        let [AlertUpdate::Notice(event)] = updates.as_slice() else {
+            panic!("{updates:?}")
+        };
         assert_eq!(event.permission_id(), Some("second"));
         assert_eq!(event.session().permission_id.as_deref(), Some("first"));
         c.snapshot(std::slice::from_ref(&second));
         let updates = c.take_updates();
-        let [AlertUpdate::Fallback(AgentEvent::Permission(event))] = updates.as_slice()
-        else { panic!("{updates:?}") };
+        let [AlertUpdate::Fallback(AgentEvent::Permission(event))] = updates.as_slice() else {
+            panic!("{updates:?}")
+        };
         assert_eq!(event.permission_id.as_deref(), Some("second"));
         let cleared = item("waiting", None);
         c.snapshot(std::slice::from_ref(&cleared));
         c.notice(notice(), &[cleared]);
-        assert!(matches!(c.take_updates().as_slice(), [AlertUpdate::Withdraw(_)]));
+        assert!(matches!(
+            c.take_updates().as_slice(),
+            [AlertUpdate::Withdraw(_)]
+        ));
     }
 
     #[test]
@@ -153,15 +182,28 @@ mod tests {
         let wait = notice_event(
             parse(r#"{"kind":"wait","agentId":"agent","wait":"question","reason":"Pode?"}"#),
             sessions,
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(alert_text(&wait, |key| key), "notify_question");
         assert_eq!(alert_reason(&wait).as_deref(), Some("Pode?"));
         assert!(notice_event(parse(r#"{"agentId":"agent"}"#), sessions).is_none());
         assert!(matches!(
-            notice_event(parse(r#"{"kind":"wait","agentId":"agent","wait":"terminal","repeat":true}"#), sessions),
-            Some(AgentEvent::NoticeWait(_, crate::model::WaitKind::Terminal, ..))
+            notice_event(
+                parse(r#"{"kind":"wait","agentId":"agent","wait":"terminal","repeat":true}"#),
+                sessions
+            ),
+            Some(AgentEvent::NoticeWait(
+                _,
+                crate::model::WaitKind::Terminal,
+                ..
+            ))
         ));
-        let prefs = AlertPreferences { enabled: true, wait: true, done: true, min_turn: true };
+        let prefs = AlertPreferences {
+            enabled: true,
+            wait: true,
+            done: true,
+            min_turn: true,
+        };
         assert!(prefs.allows(&wait, None));
         assert!(!prefs.allows(&wait, Some(&item.key)));
         let mut other = item.key.clone();
@@ -184,10 +226,13 @@ mod tests {
         let mut sub = idle.clone();
         sub.sub = true;
         assert!(notice_event(parse(valid), &[sub]).is_none());
-        assert!(notice_event(
-            parse(r#"{"kind":"done","agentId":"other","excerpt":"Pronto."}"#),
-            sessions,
-        ).is_none());
+        assert!(
+            notice_event(
+                parse(r#"{"kind":"done","agentId":"other","excerpt":"Pronto."}"#),
+                sessions,
+            )
+            .is_none()
+        );
         for json in [
             r#"{"kind":"done","agentId":"agent"}"#,
             r#"{"kind":"done","agentId":"agent","excerpt":" \n "}"#,
@@ -196,7 +241,12 @@ mod tests {
         ] {
             assert!(notice_event(parse(json), sessions).is_none(), "{json}");
         }
-        let prefs = AlertPreferences { enabled: true, done: true, min_turn: true, ..Default::default() };
+        let prefs = AlertPreferences {
+            enabled: true,
+            done: true,
+            min_turn: true,
+            ..Default::default()
+        };
         for (duration, allowed) in [(None, true), (Some(29_999), false), (Some(30_000), true)] {
             let done = notice_event(
                 serde_json::from_value(serde_json::json!({
@@ -204,9 +254,18 @@ mod tests {
                 })).unwrap(),
                 sessions,
             ).unwrap();
-            assert_eq!(alert_text(&done, |_| unreachable!("excerpt não é chave")), "Pronto.");
+            assert_eq!(
+                alert_text(&done, |_| unreachable!("excerpt não é chave")),
+                "Pronto."
+            );
             assert_eq!(prefs.allows(&done, None), allowed);
-            assert!((AlertPreferences { min_turn: false, ..prefs }).allows(&done, None));
+            assert!(
+                (AlertPreferences {
+                    min_turn: false,
+                    ..prefs
+                })
+                .allows(&done, None)
+            );
         }
     }
 
@@ -216,11 +275,18 @@ mod tests {
         let idle = item("idle", None);
         let sessions = std::slice::from_ref(&idle);
         c.snapshot(sessions);
-        c.notice(serde_json::from_str(
-            r#"{"kind":"done","agentId":"agent","excerpt":"Pronto."}"#,
-        ).unwrap(), sessions);
-        assert!(matches!(c.take_updates().as_slice(), [AlertUpdate::Notice(AgentEvent::NoticeDone(..))]));
+        c.notice(
+            serde_json::from_str(r#"{"kind":"done","agentId":"agent","excerpt":"Pronto."}"#)
+                .unwrap(),
+            sessions,
+        );
+        assert!(matches!(
+            c.take_updates().as_slice(),
+            [AlertUpdate::Notice(AgentEvent::NoticeDone(..))]
+        ));
         c.snapshot(&[item("waiting", None)]);
-        assert!(matches!(c.take_updates().as_slice(), [AlertUpdate::WithdrawDone(key)] if *key == idle.key));
+        assert!(
+            matches!(c.take_updates().as_slice(), [AlertUpdate::WithdrawDone(key)] if *key == idle.key)
+        );
     }
 }

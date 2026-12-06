@@ -28,6 +28,7 @@ pub struct State {
     /// Motivo que o servidor mandou ao recusar o pedido (4xx), para mostrar no lugar do texto genérico.
     pub result_detail: String,
     pub submitted_cast: Option<String>,
+    pub pending_submission: bool,
     pub sending: bool,
 }
 impl State {
@@ -40,14 +41,20 @@ impl State {
                     "unavailable"
                 }
                 .into();
-                if self.result == "pending"
-                    && let Some(status) = self
+                if self.pending_submission {
+                    let status = self
                         .submitted_cast
                         .as_ref()
-                        .and_then(|id| jobs.jobs.get(id))
-                    && matches!(status.as_str(), "done" | "failed")
-                {
-                    self.result = status.clone();
+                        .and_then(|id| jobs.jobs.get(id));
+                    match status.map(String::as_str) {
+                        Some("done" | "failed") | None => {
+                            self.pending_submission = false;
+                            if self.result == "pending" {
+                                self.result = status.cloned().unwrap_or_else(|| "unknown".into());
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 self.jobs = jobs;
                 if self.jobs.available && load_cast {
@@ -85,6 +92,9 @@ impl State {
             .jobs
             .get(id)
             .is_some_and(|s| matches!(s.as_str(), "queued" | "sent" | "waiting"))
+    }
+    pub fn should_poll(&self) -> bool {
+        self.pending_submission || self.jobs.jobs.keys().any(|id| self.active_job(id))
     }
     pub fn free(
         &self,
@@ -185,7 +195,13 @@ impl State {
         match result {
             Ok(submission) => {
                 self.submitted_cast = submission.cast;
-                self.result = "pending".into();
+                self.pending_submission = self.submitted_cast.is_some();
+                self.result = if self.pending_submission {
+                    "pending"
+                } else {
+                    "unknown"
+                }
+                .into();
                 Ok(())
             }
             Err(error) => {
@@ -213,6 +229,17 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn poll_only_while_a_cast_job_is_active_or_awaiting_status() {
+        let mut state = State::default();
+        assert!(!state.should_poll());
+        state.jobs.jobs.insert("cast".into(), "waiting".into());
+        assert!(state.should_poll());
+        state.jobs.jobs.insert("cast".into(), "done".into());
+        assert!(!state.should_poll());
+        state.pending_submission = true;
+        assert!(state.should_poll());
+    }
     #[test]
     fn resume_requires_matching_runtime_absolute_project_and_valid_id() {
         let mut item = SessionItem::default();

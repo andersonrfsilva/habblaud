@@ -460,6 +460,7 @@ mod tests {
         };
         let snapshot = AppSnapshot {
             filter: None,
+            recent: false,
             selected: Some(selected.clone()),
             servers: vec![ServerSnapshot {
                 api: HabblaudApi::new(origin).unwrap(),

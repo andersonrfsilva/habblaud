@@ -377,8 +377,14 @@ fn model_price_suffix_formats_usd_per_million() {
     assert_eq!(s(0.0376, 1.23456), " · $0.038 / $1.235");
     assert_eq!(s(0.0, 0.0), " · grátis");
     assert_eq!(model_price_suffix(None, "grátis", None), "");
-    let p = ModelPrice { input: 2.0, output: 10.0 };
-    assert_eq!(model_price_suffix(Some(&p), "grátis", Some(55)), " · $2 / $10 · IA 55");
+    let p = ModelPrice {
+        input: 2.0,
+        output: 10.0,
+    };
+    assert_eq!(
+        model_price_suffix(Some(&p), "grátis", Some(55)),
+        " · $2 / $10 · IA 55"
+    );
     assert_eq!(model_price_suffix(None, "grátis", Some(55)), " · IA 55");
 }
 
@@ -1050,18 +1056,20 @@ fn fail_send(state: &mut State, token: u64, failure: Failure, effects: &mut Vec<
         let same_session = state.composer.key.as_ref() == Some(&send.key);
         if same_session {
             state.composer.operation = op;
-            state.composer.error = Some(
-                if unknown {
-                    "unknown"
-                } else if matches!(send.stage, SendStage::CheckingUpload | SendStage::Uploading) {
-                    "attachment"
-                } else if failure.attachments_expired {
-                    "attachments_expired"
-                } else {
-                    "send"
-                }
-                .into(),
-            );
+            state.composer.error = if unknown {
+                None
+            } else {
+                Some(
+                    if matches!(send.stage, SendStage::CheckingUpload | SendStage::Uploading) {
+                        "attachment"
+                    } else if failure.attachments_expired {
+                        "attachments_expired"
+                    } else {
+                        "send"
+                    }
+                    .into(),
+                )
+            };
         }
         callbacks(&failure, same_session, effects);
     }
@@ -1242,6 +1250,8 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
         Event::Edit { text, attachments } => {
             if !state.composer.loading
                 && utf16_len(&text) <= 20_000
+                && (text != state.composer.draft.text
+                    || attachments != state.composer.draft.attachments)
                 && let Some(key) = state.composer.key.clone()
             {
                 let draft = MessageDraft {
@@ -1341,13 +1351,7 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                     && utf16_len(&draft.text) <= 20_000
                     && state.composer.unavailable.is_empty()
                 {
-                    if state
-                        .composer
-                        .operation
-                        .as_ref()
-                        .is_some_and(|op| op.status == "unknown")
-                        && !confirmed
-                    {
+                    if state.composer.needs_resend_confirmation() && !confirmed {
                         state.composer.error = Some("confirm".into());
                     } else {
                         let token = state.token();

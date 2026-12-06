@@ -30,6 +30,7 @@ expect fun platformSendsOnEnter(): Boolean
 @Composable expect fun appVersion(): String
 expect fun uiNowMillis(): Long
 expect fun platformEntryTime(at: Long, now: Long): String
+expect fun platformRecentTime(at: Long, now: Long): String
 expect fun platformDeadline(at: Long): String
 expect fun retryAfterDeadline(value: String?, now: Long): Long
 internal class UiStrings(private val values: Map<StringResource, String>) {

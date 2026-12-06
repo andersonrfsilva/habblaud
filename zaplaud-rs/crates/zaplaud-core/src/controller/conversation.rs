@@ -95,7 +95,24 @@ impl ConversationController {
                     .unwrap_or_default();
                 let result = match ServerEvent::parse(origin, &event_type, &data) {
                     Ok(ServerEvent::ConversationInit(init)) => {
-                        let result = if init.after_present && self.cached {
+                        let after = serde_json::from_str::<serde_json::Value>(&data)
+                            .ok()
+                            .and_then(|value| {
+                                value
+                                    .get("after")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_owned)
+                            });
+                        let anchor = self
+                            .conversation
+                            .snapshot()
+                            .filter(|entry| entry.at.is_some())
+                            .last();
+                        let result = if (self.cached || self.initialized)
+                            && after
+                                .as_deref()
+                                .is_some_and(|id| anchor.is_some_and(|entry| entry.id == id))
+                        {
                             self.conversation.append(init.entries)
                         } else {
                             self.conversation.init(init.entries, init.truncated)
@@ -121,6 +138,22 @@ impl ConversationController {
         }
         Ok(false)
     }
+}
+
+pub fn terminal_init_matches_session(
+    data: &str,
+    item: &SessionItem,
+) -> Result<Option<bool>, serde_json::Error> {
+    let value: serde_json::Value = serde_json::from_str(data)?;
+    let Some(session) = value.get("session") else {
+        return Ok(None);
+    };
+    Ok(Some(
+        value.get("agentId").and_then(|v| v.as_str()) == item.agent_id.as_deref()
+            && session.get("account").and_then(|v| v.as_str()) == Some(&item.key.account)
+            && session.get("provider").and_then(|v| v.as_str()) == Some(&item.key.provider)
+            && session.get("sessionId").and_then(|v| v.as_str()) == Some(&item.key.session_id),
+    ))
 }
 
 /// Confirma cada init sem confundir uma reescrita do transcript com outra sessão.
@@ -162,6 +195,62 @@ mod tests {
         }
     }
     #[test]
+    fn init_identity_and_resume_anchor_are_checked() {
+        let item = item("one");
+        assert_eq!(
+            terminal_init_matches_session(
+                r#"{"agentId":"one","session":{"account":"a","provider":"omp","sessionId":"one"}}"#,
+                &item
+            )
+            .unwrap(),
+            Some(true)
+        );
+        assert_eq!(terminal_init_matches_session(r#"{"agentId":"one","session":{"account":"a","provider":"omp","sessionId":"other"}}"#, &item).unwrap(), Some(false));
+        assert_eq!(
+            terminal_init_matches_session(r#"{"entries":[]}"#, &item).unwrap(),
+            None
+        );
+        let mut controller = ConversationController::default();
+        let (generation, _) = controller.open(item, None).unwrap();
+        controller
+            .apply(
+                generation,
+                data("init", json!({"entries":[{"id":"a","at":1}]})),
+            )
+            .unwrap();
+        controller
+            .apply(
+                generation,
+                data(
+                    "init",
+                    json!({"after":"wrong","entries":[{"id":"b","at":2}]}),
+                ),
+            )
+            .unwrap();
+        assert_eq!(
+            controller
+                .entries()
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["b"]
+        );
+        controller
+            .apply(
+                generation,
+                data("init", json!({"after":"b","entries":[{"id":"c","at":3}]})),
+            )
+            .unwrap();
+        assert_eq!(
+            controller
+                .entries()
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "c"]
+        );
+    }
+    #[test]
     fn resume_deduplicates_and_replacement_resets_truncation() {
         let mut controller = ConversationController::default();
         let cache = CachedConversation {
@@ -186,7 +275,7 @@ mod tests {
                 generation,
                 data(
                     "init",
-                    json!({"after":null,"entries":[{"id":"b","kind":"user"}]}),
+                    json!({"after":"a /?","entries":[{"id":"b","kind":"user"}]}),
                 ),
             )
             .unwrap();

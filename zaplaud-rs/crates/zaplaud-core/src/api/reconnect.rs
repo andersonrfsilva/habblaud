@@ -43,6 +43,7 @@ pub struct ResilientStream {
     pending: VecDeque<StreamEvent>,
     sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
     ended: bool,
+    connected_at: Option<tokio::time::Instant>,
     cancellation: tokio::sync::watch::Receiver<u64>,
 }
 impl HabblaudApi {
@@ -58,11 +59,11 @@ impl HabblaudApi {
             pending: VecDeque::new(),
             sleep: None,
             ended: false,
+            connected_at: None,
             cancellation: self.cancellation.subscribe(),
         })
     }
 }
-/// A âncora é calculada uma vez; reconexões reutilizam a mesma URL, como ReadingController.
 pub fn conversation_path(session: &SessionItem, cached: &[TerminalEntry]) -> String {
     let mut path = match &session.agent_id {
         Some(id) => format!("/api/agents/{}/terminal", encode_segment(id)),
@@ -72,8 +73,7 @@ pub fn conversation_path(session: &SessionItem, cached: &[TerminalEntry]) -> Str
             encode_segment(&session.key.session_id)
         ),
     };
-    if !session.sub
-        && let Some(entry) = cached.iter().rev().find(|entry| entry.at.is_some())
+    if let Some(entry) = cached.iter().rev().find(|entry| entry.at.is_some())
         && let Some(at) = entry.at
     {
         path.push_str(&format!("?after={}&at={at}", encode_segment(&entry.id)));
@@ -81,6 +81,10 @@ pub fn conversation_path(session: &SessionItem, cached: &[TerminalEntry]) -> Str
     path
 }
 impl ResilientStream {
+    pub fn set_path(&mut self, path: String) {
+        self.path = path;
+    }
+
     /// Sem tarefa de fundo: descartar o fluxo cancela inclusive o handshake e o backoff.
     pub async fn next_event(&mut self) -> Option<StreamEvent> {
         loop {
@@ -120,8 +124,7 @@ impl ResilientStream {
                     Ok(stream) => {
                         self.current = Some(stream);
                         self.connections += 1;
-                        self.failures = 0;
-                        self.backoff = Duration::from_secs(2);
+                        self.connected_at = Some(tokio::time::Instant::now());
                         return Some(StreamEvent::Connected);
                     }
                     Err(Error::SessionEnded) => {
@@ -132,6 +135,14 @@ impl ResilientStream {
                 }
             };
             self.current = None;
+            if self
+                .connected_at
+                .take()
+                .is_some_and(|at| at.elapsed() >= Duration::from_secs(15))
+            {
+                self.failures = 0;
+                self.backoff = Duration::from_secs(2);
+            }
             let (status, retry_after_header) = result;
             self.failures += 1;
             let terminal = terminal_stream_status(status);

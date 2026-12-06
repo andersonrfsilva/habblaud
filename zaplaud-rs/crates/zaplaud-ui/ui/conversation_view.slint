@@ -119,6 +119,8 @@ export global ConversationViewState {
     callback open-parent(string);
     in property <string> copy-label;
     callback model-query-changed(string);
+    callback model-open();
+    callback model-close();
     in property <string> find-label;
     in property <string> find-placeholder;
     in property <string> find-previous;
@@ -727,11 +729,11 @@ component MenuAction inherits TextButton {
     if root.group: Image { x: parent.width - 36px; y: (parent.height - 24px) / 2; width: 24px; height: 24px; source: MaterialIcons.keyboard-arrow-right; colorize: Theme.on-surface-variant; }
 }
 export component ConversationMenu inherits Rectangle {
-    function dismiss() { ConversationViewState.menu-open = false; ConversationViewState.menu-page = ""; }
+    function dismiss() { ConversationViewState.model-close(); ConversationViewState.menu-open = false; ConversationViewState.menu-page = ""; }
     init => { menu-keys.focus(); }
     forward-focus: menu-keys;
     private property <string> menu-page: ConversationViewState.menu-page;
-    changed menu-page => { menu-keys.focus(); }
+    changed menu-page => { if root.menu-page != "model" { ConversationViewState.model-close(); } menu-keys.focus(); }
     menu-keys := FocusScope {
         key-released(event) => { if event.text == Key.Escape { root.dismiss(); return accept; } return reject; }
         TouchArea { clicked => { root.dismiss(); } }
@@ -761,7 +763,7 @@ export component ConversationMenu inherits Rectangle {
             }
             if ComposerState.model-tools && ConversationViewState.has-models: MenuAction {
                 label: ConversationViewState.model-label; detail: ConversationViewState.model-detail; group: true; enabled: ComposerState.can-shake;
-                clicked => { ConversationViewState.menu-page = "model"; }
+                clicked => { ConversationViewState.menu-page = "model"; ConversationViewState.model-open(); }
             }
             if ComposerState.model-tools: MenuAction {
                 label: ConversationViewState.thinking-label; group: true; enabled: ComposerState.can-shake;
@@ -862,7 +864,7 @@ export component ConversationMenu inherits Rectangle {
                 }
                 if !choice.header && !choice.more && (!choice.older || ConversationViewState.model-more-group == choice.group): MenuAction {
                     label: (choice.older ? "      " : "") + (choice.value == ConversationViewState.model ? "◉  " : "○  ") + choice.label;
-                    clicked => { if ConversationViewState.model-query != "" { ConversationViewState.model-query = ""; ConversationViewState.model-query-changed(""); } ComposerState.command("model", choice.value); ConversationViewState.menu-open = false; ConversationViewState.menu-page = ""; }
+                    clicked => { if ConversationViewState.model-query != "" { ConversationViewState.model-query = ""; ConversationViewState.model-query-changed(""); } ComposerState.command("model", choice.value); ConversationViewState.model-close(); ConversationViewState.menu-open = false; ConversationViewState.menu-page = ""; }
                 }
             }
         }

@@ -6,14 +6,14 @@ use crate::{
 };
 use notify_rust::Notification;
 use slint::{ComponentHandle, winit_030::WinitWindowAccessor};
+#[cfg(not(target_os = "macos"))]
+use std::collections::HashSet;
 use std::{
     cell::RefCell,
     collections::HashMap,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
-#[cfg(not(target_os = "macos"))]
-use std::collections::HashSet;
 use tokio::{
     sync::{Notify, mpsc},
     time::Instant,
@@ -274,11 +274,21 @@ impl Shown {
 #[cfg(not(target_os = "macos"))]
 impl Native {
     fn new(weak: slint::Weak<AppWindow>, commands: AppCommands) -> Self {
-        Self { sessions: HashMap::new(), summary: None, summary_members: HashSet::new(), weak, commands }
+        Self {
+            sessions: HashMap::new(),
+            summary: None,
+            summary_members: HashSet::new(),
+            weak,
+            commands,
+        }
     }
 
     fn forget_dismissed_summary(&mut self) {
-        if self.summary.as_ref().is_some_and(|shown| shown.listener.is_finished()) {
+        if self
+            .summary
+            .as_ref()
+            .is_some_and(|shown| shown.listener.is_finished())
+        {
             self.summary = None;
             self.summary_members.clear();
         }
@@ -291,7 +301,12 @@ impl Native {
             }
         } else {
             let click = open(self.weak.clone(), self.commands.clone(), None);
-            self.show(summary_notification(self.summary_members.len()), None, click).await;
+            self.show(
+                summary_notification(self.summary_members.len()),
+                None,
+                click,
+            )
+            .await;
         }
     }
 
@@ -306,14 +321,16 @@ impl Native {
     }
 
     async fn retain_origins(&mut self, origins: &[String]) {
-        for (_, shown) in self.sessions.extract_if(|key, shown| {
-            !origins.contains(&key.origin) || shown.listener.is_finished()
-        }) {
+        for (_, shown) in self
+            .sessions
+            .extract_if(|key, shown| !origins.contains(&key.origin) || shown.listener.is_finished())
+        {
             shown.close().await;
         }
         self.forget_dismissed_summary();
         let before = self.summary_members.len();
-        self.summary_members.retain(|key| origins.contains(&key.origin));
+        self.summary_members
+            .retain(|key| origins.contains(&key.origin));
         if self.summary_members.len() != before {
             self.refresh_summary().await;
         }
@@ -349,10 +366,14 @@ impl Native {
         key: Option<SessionKey>,
         click: impl FnOnce() + Send + 'static,
     ) {
-        self.sessions.retain(|_, shown| !shown.listener.is_finished());
+        self.sessions
+            .retain(|_, shown| !shown.listener.is_finished());
         let previous = match &key {
             Some(key) => self.sessions.get(key),
-            None => self.summary.as_ref().filter(|shown| !shown.listener.is_finished()),
+            None => self
+                .summary
+                .as_ref()
+                .filter(|shown| !shown.listener.is_finished()),
         };
         if let Some(previous) = previous {
             // O daemon XDG pode atribuir outro ID na primeira entrega.
@@ -366,13 +387,15 @@ impl Native {
                 let listener_handle = handle.clone();
                 let listener = tokio::spawn(async move {
                     use notify_rust::NotificationResponse::{Action, Default};
-                    listener_handle.wait_for_action_async(|response| {
-                        if matches!(response, Default)
-                            || matches!(response, Action(action) if action == "default")
-                        {
-                            click();
-                        }
-                    }).await;
+                    listener_handle
+                        .wait_for_action_async(|response| {
+                            if matches!(response, Default)
+                                || matches!(response, Action(action) if action == "default")
+                            {
+                                click();
+                            }
+                        })
+                        .await;
                 });
                 let shown = Shown { handle, listener };
                 let previous = match key {
@@ -421,11 +444,7 @@ impl Native {
         self.show(notification, click);
     }
 
-    fn show(
-        &mut self,
-        mut notification: Notification,
-        click: impl FnOnce() + Send + 'static,
-    ) {
+    fn show(&mut self, mut notification: Notification, click: impl FnOnce() + Send + 'static) {
         static WAITERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
         let Ok(slot) = WAITERS.try_acquire() else {
             // O Drop de NotificationHandle entrega sem bloquear pelo clique.
@@ -434,16 +453,18 @@ impl Native {
         };
         notification.action("open", strings::FILES_OPEN);
         // Cocoa entrega o clique pela sua thread principal já ativa.
-        let _ = std::thread::Builder::new().name("zaplaud-notification".into()).spawn(move || {
-            let _slot = slot;
-            match notification.show() {
-                Ok(handle) => handle.wait_for_action(|action| {
-                    if action == "open" || action == "default" {
-                        click();
-                    }
-                }),
-                Err(error) => eprintln!("notificação: {error}"),
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("zaplaud-notification".into())
+            .spawn(move || {
+                let _slot = slot;
+                match notification.show() {
+                    Ok(handle) => handle.wait_for_action(|action| {
+                        if action == "open" || action == "default" {
+                            click();
+                        }
+                    }),
+                    Err(error) => eprintln!("notificação: {error}"),
+                }
+            });
     }
 }

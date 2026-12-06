@@ -198,9 +198,9 @@ it('reader recebe marcas e versões de catálogo sem alterar full nem alertas', 
   const agent = { ...base.agents[0], models: ['a'], modelPrices: { a: { input: 1, output: 2 } } };
   let snapshot = { ...base, agents: [agent] };
   vi.spyOn(office, 'commit').mockImplementation(() => ({ changed: true, snapshot, feed: [], notices: [] }));
-  const chunks: Record<string, string[]> = { full: [], reader: [], alerts: [] };
+  const chunks: Record<string, string[]> = { full: [], reader: [], desktop: [], alerts: [] };
   const connections: EventEmitter[] = [];
-  for (const view of ['full', 'reader', 'alerts'] as const) {
+  for (const view of ['full', 'reader', 'desktop', 'alerts'] as const) {
     const req = Object.assign(new EventEmitter(), { headers: {}, socket: { setTimeout() {}, setNoDelay() {} } }) as unknown as IncomingMessage;
     const res = Object.assign(new EventEmitter(), {
       destroyed: false, writableEnded: false, writableLength: 0,
@@ -215,6 +215,7 @@ it('reader recebe marcas e versões de catálogo sem alterar full nem alertas', 
   expect(reader).not.toHaveProperty('modelPrices');
   expect(reader).not.toHaveProperty('modelIntelligence');
   expect(typeof reader.modelCatalog).toBe('string');
+  expect(data('desktop').agents[0]).toEqual(reader);
   expect(data('full').agents[0].models).toEqual(['a']);
   expect(data('alerts').agents[0]).not.toHaveProperty('modelCatalog');
   expect(chunks.reader.join('')).toContain('event: marks');
@@ -225,6 +226,16 @@ it('reader recebe marcas e versões de catálogo sem alterar full nem alertas', 
   snapshot = { ...snapshot, agents: [{ ...agent, modelPrices: { a: { input: 3, output: 2 } } }] };
   hub.flush();
   expect(data('reader').agents[0].modelCatalog).not.toBe(reader.modelCatalog);
+  vi.spyOn(office, 'commit').mockReturnValueOnce({
+    changed: false, snapshot, feed: [], notices: [{ kind: 'wait', agentId: agent.id }, { kind: 'arrive', agentId: agent.id }],
+  } as unknown as CommitResult);
+  for (const view of Object.keys(chunks)) chunks[view].length = 0;
+  hub.flush();
+  expect(chunks.desktop.join('')).toContain('"kind":"wait"');
+  expect(chunks.desktop.join('')).toContain('"kind":"arrive"');
+  expect(chunks.reader.join('')).not.toContain('event: notice');
+  expect(chunks.alerts.join('')).toContain('"kind":"wait"');
+  expect(chunks.alerts.join('')).not.toContain('"kind":"arrive"');
   for (const req of connections) req.emit('close');
   vi.restoreAllMocks();
 });

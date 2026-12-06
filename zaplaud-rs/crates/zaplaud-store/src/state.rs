@@ -685,7 +685,10 @@ impl LocalStateStore {
         Ok(boolean(&self.setting("notifications", json!(false))?).unwrap_or(false))
     }
     pub fn notifications_choice(&self) -> Result<Option<bool>> {
-        self.settings(|d| Ok(d.get("notifications").map(|v| boolean(v).unwrap_or(false))), false)
+        self.settings(
+            |d| Ok(d.get("notifications").map(|v| boolean(v).unwrap_or(false))),
+            false,
+        )
     }
 
     pub fn notify_min_turn(&self) -> Result<bool> {

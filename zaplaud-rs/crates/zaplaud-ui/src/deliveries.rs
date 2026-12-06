@@ -203,17 +203,22 @@ fn delivery_rows(items: Vec<Delivery>) -> Vec<DeliveryFileRow> {
     items
         .into_iter()
         .flat_map(|item| {
-            let detail = [entry_time(item.finished_at, now).unwrap_or_default(), item.headline]
+            let detail = [
+                entry_time(item.finished_at, now).unwrap_or_default(),
+                item.headline,
+            ]
+            .into_iter()
+            .filter(|part| !part.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+            item.attachments
                 .into_iter()
-                .filter(|part| !part.trim().is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
-            item.attachments.into_iter().map(move |attachment| DeliveryFileRow {
-                id: attachment.id.into(),
-                name: attachment.name.into(),
-                caption: attachment.caption.unwrap_or_default().into(),
-                detail: detail.as_str().into(),
-            })
+                .map(move |attachment| DeliveryFileRow {
+                    id: attachment.id.into(),
+                    name: attachment.name.into(),
+                    caption: attachment.caption.unwrap_or_default().into(),
+                    detail: detail.as_str().into(),
+                })
         })
         .collect()
 }

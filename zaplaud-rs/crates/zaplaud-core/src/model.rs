@@ -128,7 +128,10 @@ pub struct SessionSearchHit {
     pub count: i64,
 }
 
-pub fn parse_session_search(origin: &str, data: &str) -> Result<Vec<SessionSearchHit>, serde_json::Error> {
+pub fn parse_session_search(
+    origin: &str,
+    data: &str,
+) -> Result<Vec<SessionSearchHit>, serde_json::Error> {
     let value = root(data)?;
     Ok(objects(&value, "hits")
         .filter_map(|hit| {
@@ -171,6 +174,10 @@ fn primitive(value: &Value) -> Option<String> {
 }
 pub(crate) fn integer(o: &Value, name: &str) -> Option<i64> {
     string(o, name)?.parse().ok()
+}
+fn timestamp(o: &Value, name: &str) -> Option<i64> {
+    let value = string(o, name)?.parse::<f64>().ok()?;
+    (value >= 1.0 && value < i64::MAX as f64).then_some(value as i64)
 }
 pub(crate) fn flag(o: &Value, name: &str) -> bool {
     matches!(o.get(name), Some(Value::Bool(true)))
@@ -223,6 +230,29 @@ fn model_intelligence(o: &Value) -> BTreeMap<String, u8> {
         })
         .collect()
 }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelCatalog {
+    pub version: String,
+    pub models: Vec<String>,
+    pub prices: BTreeMap<String, ModelPrice>,
+    pub intelligence: BTreeMap<String, u8>,
+}
+impl ModelCatalog {
+    pub fn parse(value: &Value) -> Option<Self> {
+        Some(Self {
+            version: string(value, "version")?,
+            models: strings(value, "models"),
+            prices: model_prices(value),
+            intelligence: model_intelligence(value),
+        })
+    }
+    pub fn apply(&self, item: &mut SessionItem) {
+        item.models.clone_from(&self.models);
+        item.model_prices.clone_from(&self.prices);
+        item.model_intelligence.clone_from(&self.intelligence);
+    }
+}
+
 fn strings(o: &Value, name: &str) -> Vec<String> {
     o.get(name)
         .and_then(Value::as_array)
@@ -401,7 +431,13 @@ pub struct ContextParts {
 
 impl ContextParts {
     pub fn values(self) -> [i64; 5] {
-        [self.system, self.user, self.assistant, self.thinking, self.tools]
+        [
+            self.system,
+            self.user,
+            self.assistant,
+            self.thinking,
+            self.tools,
+        ]
     }
 
     fn parse(context: &Value, tokens: i64) -> Option<Self> {
@@ -420,7 +456,10 @@ impl ContextParts {
             thinking: count("thinking")?,
             tools: count("tools")?,
         };
-        let total = parts.values().into_iter().try_fold(0_i64, i64::checked_add)?;
+        let total = parts
+            .values()
+            .into_iter()
+            .try_fold(0_i64, i64::checked_add)?;
         (total == tokens).then_some(parts)
     }
 }
@@ -459,8 +498,8 @@ impl SessionSummary {
         Some(Self {
             title: string(value, "title"),
             project: string(value, "project"),
-            first_at: integer(value, "firstAt").filter(|n| *n > 0),
-            last_at: integer(value, "lastAt").filter(|n| *n > 0),
+            first_at: timestamp(value, "firstAt"),
+            last_at: timestamp(value, "lastAt"),
             size: transcript_size(value),
             model: string(value, "model"),
             thinking: string(value, "thinking"),
@@ -498,6 +537,7 @@ pub struct SessionItem {
     pub context_parts: Option<ContextParts>,
     pub model: Option<String>,
     pub thinking: Option<String>,
+    pub model_catalog: Option<String>,
     pub models: Vec<String>,
     /// Preço (US$ por 1M tokens) de modelos de `models`, informado pelo mod do omp ou do Command Code.
     pub model_prices: BTreeMap<String, ModelPrice>,
@@ -554,9 +594,7 @@ impl SessionItem {
             agent_name: string(o, "name"),
             can_message: flag(o, "canMessage"),
             permission_id: permission.and_then(|v| string(v, "id")),
-            last_at: string(o, "lastEventAt")
-                .or_else(|| string(o, "lastAt"))
-                .and_then(|v| v.parse().ok()),
+            last_at: timestamp(o, "lastEventAt").or_else(|| timestamp(o, "lastAt")),
             transcript_size: transcript_size(o),
             avatar: Avatar::parse(o),
             cast: string(o, "cast"),
@@ -573,6 +611,7 @@ impl SessionItem {
             context_parts: context.and_then(|v| ContextParts::parse(v, context_tokens?)),
             model: string(o, "model"),
             thinking: string(o, "thinking"),
+            model_catalog: string(o, "modelCatalog"),
             models: strings(o, "models"),
             model_prices: model_prices(o),
             model_intelligence: model_intelligence(o),
@@ -596,7 +635,7 @@ impl SessionItem {
             started_at: integer(o, "startedAt")
                 .filter(|n| *n > 0)
                 .map(|n| local_time(n, server_now, now))
-                .or_else(|| integer(o, "firstAt").filter(|n| *n > 0)),
+                .or_else(|| timestamp(o, "firstAt")),
             stats: AgentStats::parse(o),
             git_branch: string(o, "gitBranch"),
             ..Self::default()
@@ -1203,6 +1242,13 @@ pub struct ComposerState {
     pub unavailable: HashSet<String>,
     pub command_result: Option<CommandResult>,
 }
+impl ComposerState {
+    pub fn needs_resend_confirmation(&self) -> bool {
+        self.operation
+            .as_ref()
+            .is_some_and(|op| op.status == "unknown" && op.revision == self.draft.revision)
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SendMode {
     #[default]
@@ -1301,7 +1347,10 @@ impl AgentEvent {
     }
 
     pub fn is_wait(&self) -> bool {
-        matches!(self, Self::Permission(_) | Self::NoticeWait(..) | Self::TerminalWait(_))
+        matches!(
+            self,
+            Self::Permission(_) | Self::NoticeWait(..) | Self::TerminalWait(_)
+        )
     }
 
     pub fn permission_id(&self) -> Option<&str> {
@@ -1710,6 +1759,20 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn timestamps_accept_fractional_milliseconds_and_fallback() {
+        let value = json!({"account":"a","sessionId":"s","firstAt":1000.75,"lastEventAt":"invalid","lastAt":"3000.99"});
+        let summary = SessionSummary::parse(&value).unwrap();
+        let item = SessionItem::parse("https://test", &value, None, 0, 0).unwrap();
+        assert_eq!(
+            (summary.first_at, summary.last_at),
+            (Some(1000), Some(3000))
+        );
+        assert_eq!((item.started_at, item.last_at), (Some(1000), Some(3000)));
+        assert_eq!(timestamp(&json!({"at":"NaN"}), "at"), None);
+        assert_eq!(timestamp(&json!({"at":"9223372036854775808"}), "at"), None);
+    }
+
+    #[test]
     fn session_search_hits_default_to_claude_and_skip_hits_without_account() {
         let hits = parse_session_search(
             "https://test",
@@ -1717,7 +1780,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            hits.iter().map(|h| (h.key.provider.as_str(), h.key.session_id.as_str(), h.role.as_str(), h.count)).collect::<Vec<_>>(),
+            hits.iter()
+                .map(|h| (
+                    h.key.provider.as_str(),
+                    h.key.session_id.as_str(),
+                    h.role.as_str(),
+                    h.count
+                ))
+                .collect::<Vec<_>>(),
             [("omp", "s", "user", 2), ("claude", "c", "assistant", 1)]
         );
         assert_eq!(hits[0].snippet, "o relatório");
@@ -1728,7 +1798,14 @@ mod tests {
         let value = json!({"account": "a", "sessionId": "s", "prediction": ["roda os testes", "faz o commit"]});
         let item = SessionItem::parse("https://test", &value, None, 0, 0).unwrap();
         assert_eq!(item.predictions, ["roda os testes", "faz o commit"]);
-        let without = SessionItem::parse("https://test", &json!({"account": "a", "sessionId": "s"}), None, 0, 0).unwrap();
+        let without = SessionItem::parse(
+            "https://test",
+            &json!({"account": "a", "sessionId": "s"}),
+            None,
+            0,
+            0,
+        )
+        .unwrap();
         assert!(without.predictions.is_empty());
     }
 
@@ -1768,7 +1845,10 @@ mod tests {
             (summary.first_at, summary.last_at, summary.size)
         );
         assert!(SessionSummary::parse(&Value::Null).is_none());
-        assert_eq!(SessionSummary::parse(&json!({})), Some(SessionSummary::default()));
+        assert_eq!(
+            SessionSummary::parse(&json!({})),
+            Some(SessionSummary::default())
+        );
     }
 
     #[test]
