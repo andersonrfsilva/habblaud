@@ -827,7 +827,18 @@ class FixtureUiInstrumentedTest {
         val before = fixture("/api/fixture/stats")
         scenario = ActivityScenario.launch(MainActivity::class.java)
         awaitDescription(R.string.cast_resume)
-        compose.onNodeWithContentDescription(text(R.string.cast_resume)).performClick()
+        compose.onNodeWithContentDescription(text(R.string.back_sessions)).performClick()
+        compose.onNodeWithText("Recentes").performClick()
+        val row = hasTestTag("session-row:zeroclaw:${closed.sessionId}")
+        val play = hasAnyAncestor(row) and hasContentDescription(text(R.string.cast_resume) + ":", substring = true)
+        compose.waitUntil(15_000) { compose.onAllNodes(play).fetchSemanticsNodes().isNotEmpty() }
+        val dateAndTime = hasAnyAncestor(row) and
+            androidx.compose.ui.test.SemanticsMatcher("data e hora da última interação") { node ->
+                node.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }
+                    .any { Regex("""\d{1,2}/\d{1,2}/\d{2,4},?\s+\d{1,2}:\d{2}""").matches(it.text) }
+            }
+        compose.onNode(dateAndTime, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNode(play).performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("Zora Fictícia")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Zora Fictícia").performClick()
         compose.awaitFixture { fixture("/api/fixture/stats").getJSONArray("castRequests").length() > before.getJSONArray("castRequests").length() }

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.PushPin
@@ -227,7 +228,9 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     var savedFilter by rememberSaveable { mutableStateOf<String?>(null) }
     val filter = savedFilter?.takeIf { it in apis }
     LaunchedEffect(apis.keys) { if (savedFilter !in apis) savedFilter = null }
+    var resumeRequest by remember { mutableStateOf<SessionKey?>(null) }
     fun open(item: SessionItem) {
+        resumeRequest = null
         controllers.filterKeys { it != item.key.origin }.values.forEach { if (it.state.value.selected != null) it.close() }
         controllers.getValue(item.key.origin).open(item)
     }
@@ -440,7 +443,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     PlatformBackHandler(enabled = selected == null && searchOpen) { query = ""; searchOpen = false }
     val actionState = states.getValue(actionOrigin)
     val commandCodeAvailable = actionState.snapshotReady && actionState.accounts.any { it.provider == "commandcode" }
-    CastActions(api, selected, actionsAvailable(actionState, actionOrigin in needsLogin, selected?.permission == true) && (selected != null || filter != null || apis.size == 1), state.sessions.filter { it.agentId != null && it.key.origin == api.origin }, commandCodeAvailable, { onUnauthorized(api.origin) }, { permissionSession = selected }, onStarted = { open(it) }, menu = { close, dismissItem ->
+    CastActions(api, selected, actionsAvailable(actionState, actionOrigin in needsLogin, selected?.permission == true) && (selected != null || filter != null || apis.size == 1), state.sessions.filter { it.agentId != null && it.key.origin == api.origin }, commandCodeAvailable, { onUnauthorized(api.origin) }, { permissionSession = selected }, resumeRequested = resumeRequest != null && resumeRequest == selected?.key, onResumeHandled = { resumeRequest = null }, onStarted = { open(it) }, menu = { close, dismissItem ->
         // Menu em páginas: a principal lista os grupos; tocar num grupo troca o conteúdo pela lista dele, com "‹ Voltar".
         // Só a disponibilidade das ações muda ao vivo; o alvo de toque não muda sob o dedo.
         val liveSession = selected
@@ -700,6 +703,23 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
             if (!state.terminalAllowed) Text(stringResource(Res.string.terminal_blocked))
             // Como num chat: a conversa com a resposta mais nova no topo.
             val items = markedSessions(state.sessions, state.marks, recent, query, favoritesOnly, visibleHits.keys)
+            val resumeRuntimes = buildMap {
+                if (recent) for ((origin, server) in apis) {
+                    if ((filter == null || filter == origin) && actionsAvailable(states.getValue(origin), origin in needsLogin, false) &&
+                        items.any { it.key.origin == origin && canResumeCast(it, it.key.provider) }) {
+                        val runtime = key(server) {
+                            produceState<String?>(null) {
+                                try { value = catalogRuntime(server.request("/api/cast/models")) }
+                                catch (e: Exception) {
+                                    if (e is CancellationException) throw e
+                                    if (e is ApiException && e.status == 401) onUnauthorized(origin)
+                                }
+                            }
+                        }
+                        put(origin, runtime.value)
+                    }
+                }
+            }
             // Outra conversa subiu para o topo com a lista no topo: sem isto, a lista segura a que estava em cima (pela
             // chave) e a nova fica escondida acima dela.
             val top = items.firstOrNull()?.key?.serialize()
@@ -770,14 +790,34 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     // Fixar, favoritar e dispensar ficam no toque longo, como no Telegram: a linha usa a largura toda.
                     Box {
                     Row(Modifier.fillMaxWidth().testTag("session-row:${session.key.provider}:${session.key.sessionId}").then(if (highlight && selected?.key == session.key) Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp)) else Modifier).combinedClickable(onLongClickLabel = stringResource(Res.string.menu), onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); marksMenu = true }) { open(session) }.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CharacterAvatar(apis.getValue(session.key.origin), session, 48.dp)
+                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            CharacterAvatar(apis.getValue(session.key.origin), session, 48.dp)
+                            if (recent && canResumeCast(session, resumeRuntimes[session.key.origin])) {
+                                IconButton(onClick = { open(session); resumeRequest = session.key }, modifier = Modifier.fillMaxSize()) {
+                                    Icon(Icons.Default.PlayArrow, stringResource(Res.string.cast_resume) + ": " + session.title,
+                                        Modifier.size(30.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape).padding(3.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                }
+                            }
+                        }
                         Column(Modifier.weight(1f)) {
                             // Não lida: título, personagem e linha de status em negrito, como num chat.
                             val unread = state.unread[session.key]
                             val weight = if (unread != null) FontWeight.Bold else null
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(session.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = weight, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                (session.replies.lastOrNull() ?: session.lastAt)?.let { Text(relativeTime(it, short = true), modifier = Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = if (unread != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
+                                val closed = recent && session.agentId == null
+                                val lastReply = session.replies.lastOrNull()
+                                val lastInteraction = if (closed) maxOf(session.lastAt ?: 0L, lastReply ?: 0L).takeIf { it > 0 }
+                                    else lastReply ?: session.lastAt
+                                lastInteraction?.let {
+                                    Text(
+                                        if (closed) remember(it) { platformDeadline(it) } else relativeTime(it, short = true),
+                                        modifier = Modifier.padding(top = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (unread != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (marks.pinned) Icon(Icons.Default.PushPin, contentDescription = stringResource(Res.string.pinned_sessions), modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)

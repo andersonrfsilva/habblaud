@@ -92,7 +92,7 @@ internal suspend fun pollCastJobs(refresh: Channel<Unit>, poll: suspend () -> Bo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Boolean, openSessions: List<SessionItem>, commandCodeAvailable: Boolean, onUnauthorized: () -> Unit, onPermission: () -> Unit, onStarted: (SessionItem) -> Unit = {}, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit, content: @Composable (@Composable () -> Unit, @Composable () -> Unit, @Composable () -> Unit, @Composable (session: SessionItem, close: () -> Unit) -> Unit) -> Unit) {
+internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Boolean, openSessions: List<SessionItem>, commandCodeAvailable: Boolean, onUnauthorized: () -> Unit, onPermission: () -> Unit, resumeRequested: Boolean, onResumeHandled: () -> Unit, onStarted: (SessionItem) -> Unit = {}, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit, content: @Composable (@Composable () -> Unit, @Composable () -> Unit, @Composable () -> Unit, @Composable (session: SessionItem, close: () -> Unit) -> Unit) -> Unit) {
     val openCast = openSessions.mapNotNull { it.cast }.toSet()
     val latestOpenCast by rememberUpdatedState(openCast)
     val latestSelection by rememberUpdatedState(selected)
@@ -211,8 +211,13 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     // Qualquer personagem livre pode continuar a conversa omp encerrada; o dono vem primeiro.
     val resumeChoices = free.sortedByDescending { it == current }
     // "Novo" também retoma: o ▶ não depende de haver personagem livre.
+    LaunchedEffect(resumeRequested, connected, availability) {
+        if (!resumeRequested || (connected && availability == "loading")) return@LaunchedEffect
+        if (connected && availability == "available" && !sending) dialog = "resume-check"
+        onResumeHandled()
+    }
     LaunchedEffect(api, connected, selected?.key) {
-        if (connected && selected != null && selected.agentId == null && supportsSessionControl(selected.key.provider)) {
+        if (!resumeRequested && connected && selected != null && selected.agentId == null && supportsSessionControl(selected.key.provider)) {
             try { loadModels() } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (e is ApiException && e.status == 401) onUnauthorized()
