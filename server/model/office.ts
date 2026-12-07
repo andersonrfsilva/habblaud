@@ -696,7 +696,7 @@ export class Office {
     }
     const chosen = this.castFor({ id: p.id, session: p.sessionId, role: p.role, agentType: p.agentType, sub: true });
     const taken = this.takenNames();
-    const typed = p.agentType && p.agentType !== 'workflow-subagent' ? nameFromType(p.agentType) : null;
+    const typed = parent.info.provider !== 'omp' && p.agentType && p.agentType !== 'workflow-subagent' ? nameFromType(p.agentType) : null;
     const person = chosen ?? (typed ? { name: uniqueName(typed.name, taken), look: typed.look } : this.deps.names.assign(p.id, taken));
     const info: AgentInfo = {
       id: p.id,

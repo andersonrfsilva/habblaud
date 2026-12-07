@@ -759,6 +759,24 @@ describe('aparência por sessão e nomes de subagentes', () => {
     } finally { tmp.cleanup(); }
   });
 
+  it('envia nomes de avatar persistido ou sorteado para subagentes OMP, preservando o tipo para o elenco', () => {
+    const names = new NameStore(null);
+    names.remember('saved', { name: 'Zuleica', look: 'f' });
+    const { office, now } = makeOffice(names);
+    office.addMain({ id: 'main', provider: 'omp', account: 'acc', sessionId: 's', cwd: '/p', role: 'x', startedAt: now(), status: 'working' });
+    office.addSub({ id: 'saved', parentId: 'main', sessionId: 's1', role: 'Busca', agentType: 'scout', background: false, startedAt: now() });
+    office.addSub({ id: 'new', parentId: 'main', sessionId: 's2', role: 'Trabalho', agentType: 'task', background: false, startedAt: now() });
+    const agents = office.commit().snapshot.agents;
+    expect(agents.find((a) => a.id === 'saved')).toMatchObject({ name: 'Zuleica', look: 'f', agentType: 'scout' });
+    const drawn = agents.find((a) => a.id === 'new')!;
+    expect(drawn.agentType).toBe('task');
+    expect(NAME_POOL.some((p) => p.name === drawn.name)).toBe(true);
+    expect(names.get('new')).toMatchObject({ name: drawn.name, look: drawn.look });
+    office.cast.put({ id: 'scout', name: 'Lia', look: 'f', seed: 5, kind: 'sub', match: ['scout'] });
+    office.addSub({ id: 'cast', parentId: 'main', sessionId: 's3', role: 'Busca', agentType: 'scout', background: false, startedAt: now() });
+    expect(office.commit().snapshot.agents.find((a) => a.id === 'cast')).toMatchObject({ name: 'Lia', cast: 'scout', agentType: 'scout' });
+  });
+
   it('usa tipo válido com sufixo e ignora tipo interno', () => {
     const { office, now } = makeOffice();
     office.addMain({ id: 'main', account: 'acc', sessionId: 's', cwd: '/p', role: 'x', startedAt: now(), status: 'working' });
