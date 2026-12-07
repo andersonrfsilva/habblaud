@@ -253,10 +253,28 @@ export class CastScreen {
       binding.append(option);
     }
     binding.value = member?.agent ?? '';
-    const match = h('input', { class: 'ui-rename__input', type: 'text', attrs: { list: 'ui-cast-types' } });
+    const match = h('input', { class: 'ui-rename__input', type: 'text' });
     match.value = member?.match?.join(', ') ?? '';
-    const suggestions = h('datalist', { attrs: { id: 'ui-cast-types' } });
-    for (const type of this.recentTypes) suggestions.append(h('option', { attrs: { value: type } }));
+    const choices = h('fieldset', {}, h('legend', { text: tr('Escolha um ou mais tipos') }));
+    const types = new Set(['scout', 'task', 'reviewer', 'security-reviewer', 'seance', 'sonic', 'explore', ...this.recentTypes, ...(member?.match ?? [])]);
+    const checks: HTMLInputElement[] = [];
+    const selectedTypes = () => match.value.split(',').map((value) => value.trim()).filter(Boolean);
+    const syncChecks = () => {
+      const selected = selectedTypes();
+      for (const check of checks) check.checked = selected.includes(check.value);
+    };
+    for (const type of types) {
+      const check = h('input', { type: 'checkbox', attrs: { value: type } });
+      checks.push(check);
+      check.addEventListener('change', () => {
+        const selected = selectedTypes().filter((value) => value !== type);
+        if (check.checked) selected.push(type);
+        match.value = selected.join(', ');
+      });
+      choices.append(h('label', { style: 'display: block' }, check, ` ${type}`));
+    }
+    match.addEventListener('input', syncChecks);
+    syncChecks();
     // Com a lista de modelos do omp: seletor agrupado como o da gaveta; sem ela (nenhuma sessão com a extensão), texto.
     const current = member?.model ?? '';
     const known = [...this.knownModels];
@@ -333,7 +351,7 @@ export class CastScreen {
         }
         return;
       }
-      const types = match.value.split(',').map((v) => v.trim()).filter(Boolean);
+      const types = selectedTypes();
       const problem = validateCast(name.value, types);
       if (problem || !fields.value) { error.textContent = problem ?? tr('Aparência inválida.'); return; }
       const bound = zeroclaw && binding.value;
@@ -383,7 +401,7 @@ export class CastScreen {
     };
     binding.addEventListener('change', syncBinding);
     syncBinding();
-    const sub = group(tr('Subagente'), field(tr('Tipos de subagente (separados por vírgula; vazio = qualquer)'), match), suggestions);
+    const sub = group(tr('Subagente'), choices, field(tr('Tipos de subagente (separados por vírgula; vazio = qualquer)'), match));
     const syncKind = () => {
       execution.hidden = kind.value !== 'main';
       sub.hidden = kind.value !== 'sub';

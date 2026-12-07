@@ -3648,6 +3648,7 @@ export const FR: Readonly<Record<string, string>> = {
   "Masculino": "Masculin",
   "Aparência inválida.": "Apparence invalide.",
   "Tipos de subagente (separados por vírgula; vazio = qualquer)": "Types de sous-agent (séparés par des virgules ; vide = n'importe lequel)",
+  "Escolha um ou mais tipos": "Choisissez un ou plusieurs types",
   "Vestir personagem": "Attribuer un personnage",
   "Criar a partir deste agente": "Créer à partir de cet agent",
   "Ocupado": "Occupé",

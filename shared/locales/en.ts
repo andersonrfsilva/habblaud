@@ -3631,6 +3631,7 @@ export const EN: Readonly<Record<string, string>> = {
   "Masculino": "Male",
   "Aparência inválida.": "Invalid appearance.",
   "Tipos de subagente (separados por vírgula; vazio = qualquer)": "Subagent types (comma-separated; empty = any)",
+  "Escolha um ou mais tipos": "Choose one or more types",
   "Vestir personagem": "Dress character",
   "Criar a partir deste agente": "Create from this agent",
   "Ocupado": "Busy",
