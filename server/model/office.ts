@@ -100,6 +100,8 @@ export interface OfficeDeps {
 /** O que o transcript sabe sobre o agente (aplicado de uma vez). */
 export interface TranscriptSummary {
   title?: string;
+  cwd?: string;
+  projectBinding?: AgentInfo['projectBinding'];
   tasks: TaskItem[];
   stats: AgentStats;
   model?: string;
@@ -792,6 +794,10 @@ export class Office {
       changed = true;
     };
     if (info.kind === 'main') {
+      if (info.provider === 'omp') {
+        set('cwd', t.cwd);
+        set('projectBinding', t.projectBinding);
+      }
       set('title', t.title);
       if (changed && this.deps.roomTitles) this.recomputeRoomNames();
     }

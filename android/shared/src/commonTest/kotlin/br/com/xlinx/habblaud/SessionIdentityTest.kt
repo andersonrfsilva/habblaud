@@ -18,6 +18,34 @@ import kotlinx.serialization.json.jsonObject
 import kotlin.test.*
 
 class SessionIdentityTest {
+    @Test fun projectBindingSeparatesDisplayFromResumeFolder() {
+        fun parse(body: String, room: String? = "/display") = assertNotNull(
+            parseSessionItem(wireJson.parseToJsonElement(body).jsonObject, "https://example.test", room, 0)
+        )
+        val prefix = """"provider":"omp","account":"ac","sessionId":"abcde123-1234""""
+        val bound = parse("""{$prefix,"cwd":"/cwd","projectBinding":{"state":"bound","root":"/project"}}""")
+        assertEquals("/project", bound.project)
+        assertEquals("/cwd", bound.resumeProject)
+        val recent = parse("""{$prefix,"project":"/cwd","projectBinding":{"state":"bound","root":"/project"}}""", null)
+        assertEquals("/project", recent.project)
+        assertEquals("/cwd", recent.resumeProject)
+        val missing = parse("""{$prefix,"projectBinding":{"state":"pending"}}""")
+        assertEquals("/display", missing.project)
+        assertNull(missing.resumeProject)
+        assertFalse(canResumeCast(missing, "omp"))
+        val ambiguous = parse("""{$prefix,"cwd":"/cwd","projectBinding":{"state":"ambiguous"}}""", "/cwd")
+        assertEquals("/cwd", ambiguous.project)
+        assertEquals("/cwd", ambiguous.resumeProject)
+        val legacy = parse("""{$prefix}""")
+        assertEquals("/display", legacy.resumeProject)
+        val other = parse("""{"provider":"zeroclaw","account":"ac","sessionId":"abcde123-1234","cwd":"/cwd","projectBinding":{"state":"bound","root":"/project"}}""")
+        assertEquals("/display", other.project)
+        assertEquals("/display", other.resumeProject)
+        assertNotEquals(bound.key, bound.key.copy(origin = "https://other.test"))
+        assertNotEquals(bound.key, bound.key.copy(account = "other"))
+        assertNotEquals(bound.key, bound.key.copy(sessionId = "abcde123-9999"))
+    }
+
     @Test fun sessionParsesCatalogVersionAndLegacyModels() {
         val modern = wireJson.parseToJsonElement("""{"account":"ac","sessionId":"s","modelCatalog":"v1"}""").jsonObject
         val legacy = wireJson.parseToJsonElement("""{"account":"ac","sessionId":"s","models":["openai/gpt"]}""").jsonObject

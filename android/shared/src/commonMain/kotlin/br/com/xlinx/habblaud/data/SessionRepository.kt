@@ -143,7 +143,7 @@ class SessionRepository(private val api: HabblaudApi) {
         val subs = activeSubagents(agents, serverTime)
         val next = agents.filter { it.string("kind") == "main" && it.string("parentId") == null }.mapNotNull { agent ->
             parseSessionItem(agent, api.origin, rooms[agent.string("roomId")], serverTime)
-                ?.let { it.copy(subagents = it.agentId?.let(subs::get).orEmpty()) }?.let(::liveOrClosed)
+                ?.let { it.copy(subagents = it.agentId?.let(subs::get).orEmpty(), resumeProject = if (it.key.provider == "omp") agent.string("cwd") else it.resumeProject) }?.let(::liveOrClosed)
         }
         if (recentIsStale(open, next, recent)) recentStale = true
         open = next
@@ -158,6 +158,7 @@ class SessionRepository(private val api: HabblaudApi) {
             val closed = item.agentId == null
             item.copy(
                 project = item.project ?: previous?.project,
+                resumeProject = item.resumeProject ?: previous?.resumeProject,
                 lastAt = if (closed) previous?.lastAt ?: item.lastAt else item.lastAt ?: previous?.lastAt,
                 title = if (item.title == item.characterName) previous?.title ?: item.title else item.title,
                 startedAt = if (closed) previous?.startedAt ?: item.startedAt else item.startedAt,
@@ -219,9 +220,17 @@ internal fun parseSessionItem(o: JsonObject, origin: String, project: String?, s
     val permission = o["permission"] as? JsonObject
     val context = o["context"] as? JsonObject
     val contextTokens = context.contextTokens()
+    val hasBinding = key.provider == "omp" && o.containsKey("projectBinding")
+    val binding = if (hasBinding) o["projectBinding"] as? JsonObject else null
+    val boundRoot = binding?.takeIf { it.string("state") == "bound" }?.string("root")?.takeIf { it.startsWith('/') }
+    val displayProject = boundRoot ?: project ?: o.string("project")
+    val resumeProject = if (hasBinding) o.string("cwd") ?: o.string("project")
+        else if (key.provider == "omp") o.string("cwd") ?: project ?: o.string("project")
+        else project ?: o.string("project")
     val lastAt = o.timestamp("lastEventAt") ?: o.timestamp("lastAt")
-    return SessionItem(key, agent, o.string("title") ?: o.string("name") ?: id, project ?: o.string("project"), o.string("status"), activity, permission != null, o.string("name"), o.flag("canMessage"), permission?.string("id"), lastAt, parseAvatar(o), o.string("cast"), o.flag("castOpened"), permission?.objects("questions")?.isNotEmpty() == true, o.string("name")?.takeIf { o.string("kind") == "main" },
+    return SessionItem(key, agent, o.string("title") ?: o.string("name") ?: id, displayProject, o.string("status"), activity, permission != null, o.string("name"), o.flag("canMessage"), permission?.string("id"), lastAt, parseAvatar(o), o.string("cast"), o.flag("castOpened"), permission?.objects("questions")?.isNotEmpty() == true, o.string("name")?.takeIf { o.string("kind") == "main" },
         contextTokens = contextTokens, contextWindow = context.contextWindow(),
+        resumeProject = resumeProject, hasProjectBinding = hasBinding,
         model = o.string("model"), thinking = o.string("thinking"),
         models = (o["models"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty(),
         modelPrices = parseModelPrices(o["modelPrices"]),

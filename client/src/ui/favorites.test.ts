@@ -39,6 +39,14 @@ describe('favoritas', () => {
     ]);
   });
 
+  it('retrato OMP sem histórico exato não oferece pasta de retomada antiga', () => {
+    const saved = session({ provider: 'omp', account: '.omp', sessionId: 'abc', project: '/sala-antiga', lastAt: 1 });
+    expect(splitFavorites([saved], []).favorites[0].project).toBeUndefined();
+    expect(splitFavorites([saved], [{ ...saved, project: '/cwd-real' }]).favorites[0].project).toBe('/cwd-real');
+    expect(splitFavorites([saved], [{ ...saved, account: '.outra', project: '/outro-cwd' }]).favorites[0].project).toBeUndefined();
+  });
+
+
   it('preserva identidades ZeroClaw e OMP com a mesma conta e sessão no armazenamento e na junção', () => {
     const zero = session({ provider: 'zeroclaw', account: 'tenant', sessionId: '12345678-abcd', project: '/project', lastAt: 1 });
     const omp = { ...zero, provider: 'omp' as const, title: 'Outra conversa' };
@@ -98,6 +106,13 @@ describe('agentSession (estrela da gaveta)', () => {
       open: false,
     });
     expect(sessionKey(agentSession(agent(), room, false)!)).toBe(JSON.stringify(['claude', '.claude', 's1']));
+  });
+
+  it('usa cwd do snapshot OMP em vez do caminho da sala', () => {
+    const s = agentSession(agent({ provider: 'omp', cwd: '/cwd', projectBinding: { state: 'bound', root: '/projeto' } }), room, false)!;
+    expect(s.project).toBe('/cwd');
+    expect(s.projectBinding).toEqual({ state: 'bound', root: '/projeto' });
+    expect(agentSession(agent({ provider: 'omp' }), room, false)?.project).toBeUndefined();
   });
 
   it('provider codex/omp vai no retrato; claude fica sem; sem sala nem título, só o essencial', () => {

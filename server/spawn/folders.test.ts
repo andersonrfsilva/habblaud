@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { projectFolder, recentFolders } from './folders';
+import { accessRooms, projectFolder, recentFolders } from './folders';
+import type { AgentInfo, RoomInfo } from '../../shared/types';
 
 describe('pastas sugeridas no Novo agente', () => {
+  it('raiz de exibição vinculada não autoriza arquivos nem aparece como pasta sugerida', () => {
+    const rooms = [{ id: 'b', path: '/display/project', name: 'Project' }] as RoomInfo[];
+    const agents = [{ kind: 'main', provider: 'omp', roomId: 'b', cwd: '/execution', projectBinding: { state: 'bound', root: '/display/project' } }] as AgentInfo[];
+    const roots = accessRooms(rooms, agents);
+    expect(roots.map((r) => r.path)).toEqual(['/execution']);
+    expect(recentFolders([{ project: '/execution', lastAt: 1 }], roots).map((r) => r.path)).toEqual(['/execution']);
+  });
+
   it('worktree de agente vira o projeto; temporária e relativa ficam de fora', () => {
     expect(projectFolder('/Users/a/Coding/morgana/.claude/worktrees/read-outcome-4c9d08')).toBe('/Users/a/Coding/morgana');
     expect(projectFolder('/Users/a/proj/.codex/worktrees/x/sub')).toBe('/Users/a/proj');

@@ -162,6 +162,7 @@ export interface OmpContext {
     getSessionId(): string;
     getSessionFile?(): string | undefined;
     getCwd?(): string;
+    getProjectBinding?(): OmpEvent['projectBinding'];
     getLeafId?(): string | null;
     getBranch?(fromId?: string): readonly Rec[];
   };
@@ -1102,6 +1103,8 @@ export function create(pi: OmpApi, deps: Deps): void {
       if (file) out.sessionFile = file;
       const cwd = ctx?.sessionManager.getCwd?.() ?? ctx?.cwd;
       if (cwd) out.cwd = cwd;
+      const projectBinding = ctx?.sessionManager.getProjectBinding?.();
+      if (projectBinding) out.projectBinding = projectBinding;
     } catch {
       // contexto já descartado: só o id
     }

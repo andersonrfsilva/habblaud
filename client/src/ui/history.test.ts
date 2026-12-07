@@ -30,6 +30,20 @@ describe('sessões do Codex no histórico', () => {
   });
 });
 
+it('busca vínculo sem trocar cwd para retomada', () => {
+  const original = session({ provider: 'omp', account: '.omp', sessionId: 'abc', lastAt: 1, project: '/execucao', projectBinding: { state: 'bound', root: '/projetos/especial' } });
+  const [parsed] = parseRecentSessions({ sessions: [original] });
+  expect(filterSessions([parsed], 'especial')).toEqual([original]);
+  expect(parsed.project).toBe('/execucao');
+});
+
+it('retoma OMP na pasta original, com conta e sessão originais', async () => {
+  const original = session({ provider: 'omp', account: '.omp2', sessionId: '01a20000-0000-7000-8000-000000000001', lastAt: 1, project: '/cwd', projectBinding: { state: 'bound', root: '/projeto' } });
+  const startCast = vi.fn().mockResolvedValue(undefined);
+  await resumeHistoryCast(original, 'member', { startCast }, { openSession: vi.fn() });
+  expect(startCast).toHaveBeenCalledWith('member', 'resume', '', { room: '/cwd', session: original.sessionId, account: '.omp2' });
+});
+
 describe('retomar sessão do omp', () => {
   it('canResume: só sessão do omp encerrada e que não é a atual do agente', () => {
     const omp = session({ sessionId: 's1', lastAt: 1, provider: 'omp' });

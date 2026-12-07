@@ -1,5 +1,6 @@
 // Validação da resposta de /api/sessions/recent (e dos retratos guardados no navegador): pura, sem DOM.
 import type { RecentSession } from '../../../shared/types';
+import { parseProjectBinding } from '../../../shared/omp-events';
 
 function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v : undefined;
@@ -28,6 +29,8 @@ export function parseRecentSessions(raw: unknown): RecentSession[] {
     const agentId = str(o.agentId);
     // Ausente = Claude Code (nunca grava 'claude').
     if (o.provider === 'codex' || o.provider === 'omp' || o.provider === 'zeroclaw' || o.provider === 'commandcode') s.provider = o.provider;
+    const binding = parseProjectBinding(o.projectBinding);
+    if (binding) s.projectBinding = binding;
     if (project) s.project = project;
     if (title) s.title = title;
     if (firstAt !== undefined) s.firstAt = firstAt;

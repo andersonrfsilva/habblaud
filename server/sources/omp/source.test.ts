@@ -362,6 +362,38 @@ describe('fonte do omp: presença pelo arquivo', () => {
 });
 
 describe('fonte do omp: eventos da extensão', () => {
+  it('vínculo muda a sala, mantém cwd e ignora heartbeat antigo após conflito', () => {
+    const c = setup({ source: { roomByProject: () => true } });
+    c.event({ event: 'session_start', projectBinding: { state: 'pending' } });
+    expect(c.agent()).toMatchObject({ cwd: CWD, roomId: normalizeCwd(CWD), projectBinding: { state: 'pending' } });
+    c.advance(10);
+    const old = c.now();
+    c.event({ event: 'heartbeat', projectBinding: { state: 'bound', root: '/outro/projeto' } });
+    expect(c.agent()).toMatchObject({ cwd: CWD, roomId: normalizeCwd('/outro/projeto'), projectBinding: { state: 'bound', root: '/outro/projeto' } });
+    c.advance(10);
+    c.event({ event: 'heartbeat', projectBinding: { state: 'ambiguous' } });
+    c.event({ event: 'heartbeat', at: old, projectBinding: { state: 'bound', root: '/outro/projeto' } });
+    expect(c.agent()).toMatchObject({ cwd: CWD, roomId: normalizeCwd(CWD), projectBinding: { state: 'ambiguous' } });
+    c.event({ event: 'session_shutdown' });
+    expect(c.agent()).toMatchObject({ cwd: CWD, projectBinding: { state: 'ambiguous' }, status: 'offline' });
+  });
+  it('cabeçalho ambíguo prevalece sobre heartbeat bound atrasado', () => {
+    const c = setup({ source: { roomByProject: () => true } });
+    const path = c.path();
+    writeFileSync(path, `${JSON.stringify({ type: 'title', title: '' })}\n${JSON.stringify({ type: 'session', id: SID, cwd: CWD, projectBinding: { state: 'ambiguous' } })}\n`);
+    c.source.boot();
+    c.event({ event: 'heartbeat', sessionFile: path, projectBinding: { state: 'bound', root: '/projeto' } });
+    expect(c.agent()).toMatchObject({ cwd: CWD, roomId: normalizeCwd(CWD), projectBinding: { state: 'ambiguous' } });
+  });
+  it('evento de outra conta com UUID igual não sobrescreve o vínculo nem cwd', () => {
+    const c = setup({ agents: 2 });
+    c.event({ event: 'session_start', sessionFile: c.path(SID, 0), projectBinding: { state: 'bound', root: '/primeiro' } });
+    c.event({ event: 'heartbeat', sessionFile: c.path(SID, 1), cwd: '/segundo-cwd', projectBinding: { state: 'bound', root: '/segundo' } });
+    c.event({ event: 'heartbeat', cwd: '/sem-conta', projectBinding: { state: 'ambiguous' } });
+    expect(c.agent()).toMatchObject({ account: '.omp', cwd: CWD, roomId: normalizeCwd('/primeiro'), projectBinding: { state: 'bound', root: '/primeiro' } });
+  });
+
+
   it('session_start cria o agente sem arquivo; o arquivo que surge passa a dar atividade', () => {
     const c = setup();
     expect(c.event({ event: 'session_start', sessionFile: c.path() })).toBe(true);

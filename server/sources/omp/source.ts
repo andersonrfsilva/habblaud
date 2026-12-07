@@ -122,6 +122,8 @@ interface Tracker {
   inOffice: boolean;
   /** Projeto dado por um evento (sessões sem arquivo ou ainda sem cabeçalho). */
   eventCwd?: string;
+  projectBinding?: OmpEvent['projectBinding'];
+  bindingAt?: number;
   cast?: string;
   status: AgentStatus;
   /** Quando o status foi decidido (linha do arquivo ou evento): informação mais velha não o muda. */
@@ -465,6 +467,7 @@ export class OmpSource implements AgentSource, OmpLive {
    */
   private cwdOf(t: Tracker): string | undefined {
     const cwd = t.head?.header?.cwd ?? t.eventCwd;
+    if (t.kind === 'main' && t.projectBinding) return t.projectBinding.state === 'bound' ? t.projectBinding.root : cwd;
     if (!cwd || t.kind !== 'main' || !this.opts.roomByProject?.() || existsSync(join(cwd, '.git'))) return cwd;
     return projectDir(cwd, t.state.paths);
   }
@@ -597,6 +600,7 @@ export class OmpSource implements AgentSource, OmpLive {
     if (!head.header) return;
     t.head = head;
     t.path = path;
+    this.updateBinding(t, head.header.projectBinding);
     t.state = createOmpState(head);
     t.backlog = [];
     const tail = new FileTail(path);
@@ -698,6 +702,10 @@ export class OmpSource implements AgentSource, OmpLive {
     if (!t.inOffice) return;
     const s = t.state;
     const summary: TranscriptSummary = { tasks: s.tasks, stats: { ...s.stats } };
+    if (t.kind === 'main') {
+      summary.cwd = t.head?.header?.cwd ?? t.eventCwd;
+      summary.projectBinding = t.projectBinding;
+    }
     if (s.title) summary.title = s.title;
     const model = shortModel(s.model);
     if (model) summary.model = model;
@@ -712,6 +720,15 @@ export class OmpSource implements AgentSource, OmpLive {
   }
 
   // ---------------------------------------------------------------- eventos da extensão (OmpLive)
+
+  private updateBinding(t: Tracker, binding: OmpEvent['projectBinding'], at?: number): void {
+    if (!binding || (at !== undefined && t.bindingAt !== undefined && at < t.bindingAt)) return;
+    const current = t.projectBinding;
+    if (current?.state === 'ambiguous' || (current?.state === 'bound' && binding.state === 'pending')) return;
+    t.projectBinding = current?.state === 'bound' && binding.state === 'bound' && current.root !== binding.root
+      ? { state: 'ambiguous' } : binding;
+    if (at !== undefined) t.bindingAt = at;
+  }
 
   applyEvent(ev: OmpEvent): boolean {
     try {
@@ -752,6 +769,9 @@ export class OmpSource implements AgentSource, OmpLive {
     const sessionId = ev.sessionId.toLowerCase();
     const key = mainKey(sessionId);
     let t = this.trackers.get(key);
+    const fileAccount = ev.sessionFile && this.accs.find((a) =>
+      normalizeSessionPath(ev.sessionFile!).startsWith(`${normalizeSessionPath(join(a.dir, OMP_SESSIONS_DIR))}/`));
+    if (fileAccount && t && fileAccount !== t.acc) return false;
     if (ev.event === 'heartbeat' && t?.closeReason === 'shutdown') return true; // batimento atrasado de quem já saiu
     if (ev.event === 'prediction' && !t?.inOffice) return false; // sugestão sem sessão no escritório: nada a mostrar
     if (!t) {
@@ -761,8 +781,13 @@ export class OmpSource implements AgentSource, OmpLive {
       t = this.newTracker(acc, 'main', sessionId);
       this.trackers.set(key, t);
     }
-    if (ev.cwd) t.eventCwd = ev.cwd;
-    if (ev.sessionFile && !t.tail) t.path = ev.sessionFile;
+    const metadataAccount = fileAccount ?? (!ev.sessionFile && this.accs.length === 1 ? this.accs[0] : undefined);
+    if (metadataAccount === t.acc) {
+      if (ev.cwd) t.eventCwd = ev.cwd;
+      this.updateBinding(t, ev.projectBinding, ev.at);
+    }
+    if (ev.sessionFile && !t.tail && fileAccount === t.acc) t.path = ev.sessionFile;
+    if (t.path && !t.tail) this.pump(t, now, true);
     if (!this.cwdOf(t)) {
       // Sem o projeto no evento: o arquivo da sessão diz (já existindo).
       const f = this.fileOf(t);
@@ -841,6 +866,7 @@ export class OmpSource implements AgentSource, OmpLive {
         this.leave(t);
         return true;
     }
+    this.applySummary(t);
     this.reconcile(t, now);
     return true;
   }

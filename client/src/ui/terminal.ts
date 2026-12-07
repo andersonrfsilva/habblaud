@@ -119,8 +119,8 @@ export function sessionKey(account: string, sessionId: string): string {
 }
 
 /** Nome curto do projeto de uma sessão: a última pasta do cwd (ou o nome codificado da pasta em projects/). */
-export function sessionProjectName(s: Pick<RecentSession, 'project' | 'projectDir'>): string {
-  const path = s.project?.replace(/[\\/]+$/, '');
+export function sessionProjectName(s: Pick<RecentSession, 'project' | 'projectDir' | 'projectBinding'>): string {
+  const path = (s.projectBinding?.state === 'bound' ? s.projectBinding.root : s.project)?.replace(/[\\/]+$/, '');
   if (path) return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1) || path;
   return s.projectDir;
 }
