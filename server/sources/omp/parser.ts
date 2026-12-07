@@ -16,6 +16,9 @@ import { describePrompt, describeShellJob, describeTool, maskSecrets, SPECIAL, t
 import { tr } from '../../../shared/i18n';
 import type { ParsedActivity } from '../transcript';
 
+import { parseProjectBinding } from '../../../shared/omp-events';
+import type { ProjectBinding } from '../../../shared/types';
+
 type Rec = Record<string, unknown>;
 
 const TITLE_MAX = 90;
@@ -93,6 +96,7 @@ export interface OmpHeader {
   /** Id da sessão (uuidv7). */
   id: string;
   cwd: string;
+  projectBinding?: ProjectBinding;
   /** Subagente: caminho do arquivo da sessão que o criou. */
   parentSession?: string;
   startedAt?: number;
@@ -117,6 +121,8 @@ export function headerFromLine(raw: string): OmpHeader | undefined {
     const cwd = str(j.cwd);
     if (!id || !cwd) return undefined;
     const header: OmpHeader = { id, cwd };
+    const binding = parseProjectBinding(j.projectBinding);
+    if (j.projectBinding !== undefined) header.projectBinding = binding ?? { state: 'pending' };
     const parent = str(j.parentSession);
     const at = toMs(j.timestamp);
     if (parent) header.parentSession = parent;

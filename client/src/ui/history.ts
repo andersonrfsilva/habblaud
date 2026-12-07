@@ -36,7 +36,7 @@ export function filterSessions(list: readonly RecentSession[], query: string, ac
   const terms = normalizeSearch(query).split(/\s+/).filter(Boolean);
   if (!terms.length) return list.slice();
   return list.filter((s) => {
-    const hay = normalizeSearch([s.title ?? '', s.project ?? '', s.projectDir, accountLabel(s.account), providerOf(s) === 'claude' ? '' : PROVIDER_NAME[providerOf(s)]].join(' '));
+    const hay = normalizeSearch([s.title ?? '', s.projectBinding?.state === 'bound' ? s.projectBinding.root : s.project ?? '', s.projectDir, accountLabel(s.account), providerOf(s) === 'claude' ? '' : PROVIDER_NAME[providerOf(s)]].join(' '));
     return terms.every((t) => hay.includes(t));
   });
 }
@@ -503,7 +503,7 @@ export class HistoryPopover implements UiComponent {
     const when = s.firstAt !== undefined && calendarDayDiff(s.firstAt, s.lastAt) !== 0 ? `${formatDateTime(s.firstAt)} → ${formatDateTime(s.lastAt)}` : s.firstAt !== undefined ? `${formatDateTime(s.firstAt)} → ${formatClock(s.lastAt, false)}` : formatDateTime(s.lastAt);
     setTitle(
       btn,
-      [title, shortPath(s.project ?? s.projectDir), `${account?.name ?? s.account}${tool ? ` (${tool})` : ''} · ${when} · ${formatSize(s.size)}`, live ? tr('Ainda aberta: abre o terminal ao vivo do agente') : tr('Encerrada: abre a conversa no terminal')].join('\n'),
+      [title, shortPath(s.projectBinding?.state === 'bound' ? s.projectBinding.root : s.project ?? s.projectDir), `${account?.name ?? s.account}${tool ? ` (${tool})` : ''} · ${when} · ${formatSize(s.size)}`, live ? tr('Ainda aberta: abre o terminal ao vivo do agente') : tr('Encerrada: abre a conversa no terminal')].join('\n'),
     );
     setAttr(btn, 'aria-label', `${title}, ${project}, ${account?.name ?? s.account}${tool ? `, ${tool}` : ''}, ${live ? tr('aberta') : tr('última atividade {0} às {1}', [dayLabel(s.lastAt, now).toLowerCase(), formatClock(s.lastAt, false)])}`);
     btn.addEventListener('click', () => {

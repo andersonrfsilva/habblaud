@@ -57,6 +57,21 @@ describe('histórico do omp', () => {
     expect(list[1]).toMatchObject({ title: 'arrume o checkout' });
   });
 
+  it('preserva cwd de retomada e apresenta vínculo do cabeçalho', async () => {
+    const { history, session } = setup();
+    const path = session(A, { cwd: '/execucao' });
+    writeFileSync(path, `${JSON.stringify({ type: 'title', title: '' })}\n${JSON.stringify({ type: 'session', id: A, cwd: '/execucao', projectBinding: { state: 'bound', root: '/projeto' } })}\n`);
+    expect((await history.list())[0]).toMatchObject({ sessionId: A, account: '.omp', project: '/execucao', projectBinding: { state: 'bound', root: '/projeto' } });
+  });
+
+  it('cabeçalho com vínculo inválido mantém a sessão legível sem ativar heurística legada', async () => {
+    const { history, session } = setup();
+    const path = session(A, { cwd: '/execucao' });
+    writeFileSync(path, `${JSON.stringify({ type: 'title', title: '' })}\n${JSON.stringify({ type: 'session', id: A, cwd: '/execucao', projectBinding: { state: 'bound', root: 'relativo' } })}\n`);
+    expect((await history.list())[0]).toMatchObject({ sessionId: A, project: '/execucao', projectBinding: { state: 'pending' } });
+    expect(history.resolve('.omp', A)).toMatchObject({ path });
+  });
+
   it('fora da lista: arquivo sem cabeçalho ainda e cabeçalho de subagente', async () => {
     const { dir, history, session } = setup();
     session(A, { parent: '/x/pai.jsonl' });

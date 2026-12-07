@@ -40,6 +40,8 @@ data class SessionItem(val key: SessionKey, val agentId: String?, val title: Str
     val transcriptSize: Long? = null,
     val predictions: List<String> = emptyList(),
     val modelCatalog: String? = null,
+    val resumeProject: String? = project,
+    val hasProjectBinding: Boolean = false,
 )
 
 data class ContextParts(

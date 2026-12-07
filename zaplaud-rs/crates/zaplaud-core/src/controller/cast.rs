@@ -155,7 +155,7 @@ impl State {
             return Err(Error::InvalidResponse("runtime da sessão"));
         }
         let resume = resume.map(|s| ResumeSession {
-            room: s.project.as_deref().unwrap_or_default(),
+            room: s.resume_project().unwrap_or_default(),
             session: &s.key.session_id,
             account: &s.key.account,
         });

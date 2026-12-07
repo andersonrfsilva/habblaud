@@ -20,6 +20,7 @@ import { Hub } from './sse';
 import { createStaticHandler, IMMUTABLE, PAGE_CSP, REVALIDATE } from './static';
 import { SUMMARY_INPUT_MAX, Summarizer } from '../summaries/summarizer';
 import { MARKS_MAX, SessionMarksStore } from '../marks/store';
+import { accessRooms } from '../spawn/folders';
 
 setQuiet(true);
 
@@ -784,6 +785,22 @@ describe('arquivos (/api/files)', () => {
     const r = await fetch(`${env.base}/api/files`);
     expect(r.status).toBe(200);
     expect(((await r.json()) as { roots: { label: string }[] }).roots).toMatchObject([{ label: 'proj', path: proj }]);
+  });
+
+  it('sala vinculada não concede leitura da pasta de exibição', async () => {
+    const display = join(realpathSync(files.dir), 'display');
+    mkdirSync(display);
+    writeFileSync(join(display, 'secret.txt'), 'segredo');
+    const rooms = [{ id: 'bound', path: display, name: 'bound' }] as OfficeSnapshot['rooms'];
+    const agents = [{ kind: 'main', provider: 'omp', roomId: 'bound', cwd: proj, projectBinding: { state: 'bound', root: display } }] as AgentInfo[];
+    const other = await start({ browse: { roots: () => accessRooms(rooms, agents) } });
+    try {
+      expect((await fetch(`${other.base}/api/files/raw?path=${encodeURIComponent(join(proj, 'a.txt'))}`)).status).toBe(200);
+      expect((await fetch(`${other.base}/api/files/raw?path=${encodeURIComponent(join(display, 'secret.txt'))}`)).status).toBe(404);
+    } finally {
+      await other.close();
+      other.cleanup();
+    }
   });
 
   it('GET /api/files/list lista a pasta sem ocultos', async () => {

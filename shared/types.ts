@@ -214,6 +214,8 @@ export interface ContextUsage {
   parts?: { system: number; user: number; assistant: number; thinking: number; tools: number };
 }
 
+export type ProjectBinding = { state: 'pending' } | { state: 'bound'; root: string } | { state: 'ambiguous' };
+
 export interface AgentInfo {
   /**
    * Estável enquanto o agente existir. Claude Code: principal "<conta>:<pid>", sub "<sessionId>:<agentId>".
@@ -226,6 +228,9 @@ export interface AgentInfo {
   /** Para subagentes: id do agente que o disparou. */
   parentId?: string;
   roomId: string;
+  /** Pasta real de execução OMP, distinta da sala de exibição. */
+  cwd?: string;
+  projectBinding?: ProjectBinding;
   /** Nome humano único no escritório. Ex.: "Marina". */
   name: string;
   /** Dica de apresentação do nome (usada pela arte para variar o visual). */
@@ -753,6 +758,7 @@ export interface RecentSession {
   sessionId: string;
   /** Caminho do projeto (o `cwd` das primeiras linhas do transcript); ausente se não deu para descobrir. */
   project?: string;
+  projectBinding?: ProjectBinding;
   /** Nome da pasta do projeto em `projects/` (o cwd codificado), para quando `project` falta. */
   projectDir: string;
   /** Título como o do agente: /rename > nome do agente > título automático > último prompt (ou o primeiro). */

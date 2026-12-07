@@ -1088,9 +1088,11 @@ fn info_rows(
         vec![
             technical(
                 strings::INFO_PROJECT,
-                summary
-                    .and_then(|s| s.project.as_deref())
-                    .or(item.project.as_deref())
+                (if item.has_project_binding {
+                    item.project.as_deref().or_else(|| summary.and_then(|s| s.project.as_deref()))
+                } else {
+                    summary.and_then(|s| s.project.as_deref()).or(item.project.as_deref())
+                })
                     .unwrap_or_default()
                     .into(),
             ),

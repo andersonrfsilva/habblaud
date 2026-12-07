@@ -40,7 +40,13 @@ function capFavorites(list: RecentSession[]): RecentSession[] {
 export function splitFavorites(saved: readonly RecentSession[], sessions: readonly RecentSession[]): { favorites: RecentSession[]; rest: RecentSession[]; updated: RecentSession[] } {
   const server = new Map(sessions.map((s) => [sessionKey(s), s]));
   const favKeys = new Set(saved.map(sessionKey));
-  const favorites = saved.map((f) => server.get(sessionKey(f)) ?? snapshotOf(f)).sort((a, b) => b.lastAt - a.lastAt);
+  const favorites = saved.map((f) => {
+    const live = server.get(sessionKey(f));
+    if (live) return live;
+    const snapshot = snapshotOf(f);
+    if (snapshot.provider === 'omp') delete snapshot.project;
+    return snapshot;
+  }).sort((a, b) => b.lastAt - a.lastAt);
   const rest = sessions.filter((s) => !favKeys.has(sessionKey(s)));
   const updated = capFavorites(saved.map((f) => { const live = server.get(sessionKey(f)); return live ? snapshotOf(live) : f; }));
   return { favorites, rest, updated };
@@ -69,14 +75,17 @@ export function agentSession(agent: AgentInfo, room: Pick<RoomInfo, 'path'> | un
     account: agent.account,
     sessionId: agent.sessionId,
     // Cwd do projeto codificado como o servidor faz (todo caractere não alfanumérico vira "-").
-    projectDir: room?.path ? room.path.replace(/[^a-zA-Z0-9]/g, '-') : '',
+    projectDir: (agent.provider === 'omp' ? agent.cwd : room?.path)?.replace(/[^a-zA-Z0-9]/g, '-') ?? '',
     lastAt: agent.lastEventAt || agent.startedAt,
     firstAt: agent.startedAt,
     size: 0,
     open: false,
   };
   if (agent.provider && agent.provider !== 'claude') s.provider = agent.provider;
-  if (room?.path) s.project = room.path;
+  if (agent.provider === 'omp') {
+    if (agent.cwd) s.project = agent.cwd;
+    if (agent.projectBinding) s.projectBinding = agent.projectBinding;
+  } else if (room?.path) s.project = room.path;
   if (agent.title) s.title = agent.title;
   return s;
 }
