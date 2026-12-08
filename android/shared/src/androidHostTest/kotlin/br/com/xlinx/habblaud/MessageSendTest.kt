@@ -103,6 +103,31 @@ class MessageSendTest {
             assertEquals(2, server.requestCount); restored.stop()
         } finally { server.shutdown() }
     }
+    @Test fun documentAndCloseSendsFollowUpWithoutConsumingDraft() = runBlocking {
+        val server = MockWebServer(); server.start()
+        val c = controller(this, MemoryStore(), server)
+        try {
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            open(c, a); c.edit(text = "rascunho"); c.documentAndClose("agent")
+            waitFor { c.state.value.operation?.status == "unknown" && !c.state.value.sending }
+            c.documentAndClose("agent")
+            assertEquals("confirm-close", c.state.value.error)
+            assertEquals(1, server.requestCount)
+            server.enqueue(MockResponse().setBody("{\"id\":\"doc\",\"status\":\"delivered\"}"))
+            c.documentAndClose("agent", confirmed = true)
+            waitFor { c.state.value.operation?.id == "doc" }
+            assertEquals("rascunho", c.state.value.draft.text)
+            repeat(2) {
+                val request = server.takeRequest()
+                assertEquals("/api/messages", request.path)
+                val body = request.body.readUtf8()
+                assertTrue(body.contains("\"expectedSessionId\":\"one\""))
+                assertTrue(body.contains("\"deliverAs\":\"followUp\""))
+                assertTrue(body.contains("Encerre somente pela ferramenta habblaud_encerrar"))
+                assertFalse(body.contains("rascunho"))
+            }
+        } finally { c.stop(); server.shutdown() }
+    }
     @Test fun olderPollDoesNotClearUncertainSend() = runBlocking {
         val server = MockWebServer(); server.start(); val store = MemoryStore()
         val c = controller(this, store, server)

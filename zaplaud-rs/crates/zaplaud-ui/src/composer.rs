@@ -272,6 +272,8 @@ impl Backend for NativeBackend {
 enum Action {
     Edit(String),
     Send(bool),
+    DocumentClose(String),
+    Retry,
     Stop(bool),
     Command(String, String),
     Shortcut(String, i32),
@@ -300,6 +302,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     global.set_send_label(strings::SEND_MESSAGE.into());
     global.set_stop_label(strings::STOP_AGENT.into());
     global.set_new_label(strings::SESSION_NEW.into());
+    global.set_document_label(strings::SESSION_DOCUMENT_CLOSE.into());
     global.set_compact_label(strings::COMPACT.into());
     global.set_new_text(strings::SESSION_NEW_CONFIRM.into());
     global.set_retry_label(strings::CONFIRM.into());
@@ -344,6 +347,18 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let actions = actions.clone();
         global.on_send(move || {
             let _ = actions.send(Action::Send(false));
+        });
+    }
+    {
+        let actions = actions.clone();
+        global.on_document_close(move |key| {
+            let _ = actions.send(Action::DocumentClose(key.into()));
+        });
+    }
+    {
+        let actions = actions.clone();
+        global.on_retry(move || {
+            let _ = actions.send(Action::Retry);
         });
     }
     {
@@ -567,7 +582,12 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     let event = match action {
                         Action::Edit(text) => Some(Event::Edit { text, attachments: state.composer.draft.attachments.clone() }),
                         Action::Flush(_) | Action::ShortcutsChanged | Action::CatalogLoaded(..) => unreachable!(),
+                        Action::Retry if state.composer.error.as_deref() == Some("document_send") => Some(Event::DocumentClose { agent_id, confirmed: false, eligible }),
+                        Action::Retry => Some(Event::Send { agent_id, confirmed: false, eligible }),
                         Action::Send(confirmed) => Some(Event::Send { agent_id, confirmed, eligible }),
+                        Action::DocumentClose(key) if SessionKey::deserialize(&key).ok().as_ref() == Some(&item.key)
+                            && state.composer.key.as_ref() == Some(&item.key) => Some(Event::DocumentClose { agent_id, confirmed: false, eligible }),
+                        Action::DocumentClose(_) => None,
                         Action::Stop(confirmed) => Some(Event::Interrupt { agent_id, confirmed, eligible }),
                         Action::Command(kind, _) if kind == "new" && eligible && composer::deliver_modes_available(item) && composer::supports_new_session(&item.key.provider)
                             && !state.composer.loading && !state.composer.sending
@@ -608,6 +628,8 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                         }
                         Action::Confirm => if state.composer.control_error.as_deref() == Some("confirm") {
                             Some(if new_target.is_some() { Event::NewSession { agent_id, confirmed: true, eligible } } else { Event::Interrupt { agent_id, confirmed: true, eligible } })
+                        } else if state.composer.error.as_deref() == Some("confirm_document") {
+                            Some(Event::DocumentClose { agent_id, confirmed: true, eligible })
                         } else { Some(Event::Send { agent_id, confirmed: true, eligible }) },
                         Action::Attach => {
                             if picker.as_ref().is_some_and(|job| !job.is_finished()) { continue; }
@@ -875,6 +897,7 @@ fn publish(
     shortcuts: Option<&[String; 5]>,
 ) {
     let composer = state.composer.clone();
+    let visible = state.visible;
     let selected = selected.cloned();
     let enabled = selected.as_ref().is_some_and(|item| {
         backend.eligible(&item.key, item.agent_id.as_deref().unwrap_or_default())
@@ -991,6 +1014,8 @@ fn publish(
                 .as_ref()
                 .is_some_and(|s| s.key.provider == "omp" && s.agent_id.is_some() && !s.sub),
         );
+        global.set_document_enabled(enabled && visible && !composer.loading && !composer.sending
+            && selected.as_ref().is_some_and(|item| composer.key.as_ref() == Some(&item.key)));
         global.set_new_visible(selected.as_ref().is_some_and(|s| {
             composer::deliver_modes_available(s) && composer::supports_new_session(&s.key.provider)
         }));
@@ -1072,7 +1097,8 @@ fn publish(
             .as_ref()
             .filter(|op| {
                 op.status != "delivered"
-                    && (op.status != "unknown" || composer.needs_resend_confirmation())
+                    && (op.status != "unknown" || composer.needs_resend_confirmation()
+                        || op.revision == composer::DOCUMENT_CLOSE_REVISION)
             })
             .map(|op| match op.status.as_str() {
                 "queued" => strings::MESSAGE_QUEUED,
@@ -1108,7 +1134,7 @@ fn publish(
                 .error
                 .as_deref()
                 .map(|error| match error {
-                    "confirm" => "",
+                    "confirm" | "confirm_document" => "",
                     "storage" => strings::STORAGE_ERROR,
                     "attachment" => strings::ATTACHMENT_ERROR,
                     "attachments_expired" => strings::ATTACHMENTS_EXPIRED,
@@ -1125,7 +1151,7 @@ fn publish(
                 .into(),
         );
         global.set_confirm_visible(
-            composer.error.as_deref() == Some("confirm")
+            matches!(composer.error.as_deref(), Some("confirm" | "confirm_document"))
                 || composer.control_error.as_deref() == Some("confirm"),
         );
         global.set_confirm_title(

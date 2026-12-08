@@ -265,6 +265,52 @@ fn kotlin_accepted_is_not_delivered_and_new_draft_survives() {
     );
 }
 #[test]
+fn document_close_preserves_draft_and_requires_confirmation_after_unknown() {
+    let mut h = Harness::default();
+    h.open(key("one"));
+    h.event(c::Event::SetDeliverAs("steer".into()));
+    h.event(c::Event::Edit { text: "rascunho".into(), attachments: vec![file("uri")] });
+    let draft = h.state.composer.draft.clone();
+    let request = || c::Event::DocumentClose { agent_id: "agent".into(), confirmed: false, eligible: true };
+    let effects = h.event(request());
+    let (token, body) = effects.into_iter().find_map(|effect| match effect {
+        c::Effect::SendMessage { token, body } => Some((token, body)),
+        _ => None,
+    }).unwrap();
+    assert_eq!(body, json!({
+        "agentId": "agent",
+        "text": "Documente o que fizemos nesta sessão e encerre a sessão quando terminar. Encerre somente pela ferramenta habblaud_encerrar; se ela não estiver disponível, mantenha a sessão aberta.",
+        "expectedSessionId": "one",
+        "deliverAs": "followUp"
+    }));
+    h.event(c::Event::SendFailed { token, failure: c::Failure::default() });
+    h.event(c::Event::Open(key("one")));
+    assert_eq!(h.state.composer.draft, draft);
+    assert!(h.event(request()).is_empty());
+    assert_eq!(h.state.composer.error.as_deref(), Some("confirm_document"));
+    let effects = h.event(c::Event::DocumentClose { agent_id: "agent".into(), confirmed: true, eligible: true });
+    let token = effects.into_iter().find_map(|effect| match effect {
+        c::Effect::SendMessage { token, .. } => Some(token), _ => None,
+    }).unwrap();
+    h.accept(token, "m1", "queued");
+    assert_eq!(h.state.composer.draft, draft);
+    assert_eq!(h.locals[&key("one")].draft, draft);
+    assert_eq!(h.state.composer.operation.as_ref().unwrap().status, "queued");
+}
+
+#[test]
+fn document_close_rejects_ineligible_and_other_providers() {
+    let mut h = Harness::default();
+    h.open(key("one"));
+    assert!(h.event(c::Event::DocumentClose { agent_id: "agent".into(), confirmed: false, eligible: false }).is_empty());
+    let mut other = key("other");
+    other.provider = "zeroclaw".into();
+    h.open(other);
+    assert!(h.event(c::Event::DocumentClose { agent_id: "agent".into(), confirmed: false, eligible: true }).is_empty());
+}
+
+
+#[test]
 fn kotlin_nonomp_omits_deliver_as_and_modes_have_no_status_filter() {
     for provider in ["claude", "codex"] {
         let mut h = Harness::default();

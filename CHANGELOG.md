@@ -12,6 +12,8 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud (Android, iPad e desktop):** «Documentar e encerrar», no menu da conversa OMP, pede ao agente que
+  registre o trabalho da sessão antes de fechá-la. Requer que a sessão tenha carregado a extensão Habblaud atualizada.
 - **Histórico:** botão para copiar o comando que retoma a sessão do Claude Code ou do Codex no terminal.
 - **Avisos de limite de uso:** o escritório avisa uma vez por ciclo quando uma janela de uso passa de 80% e de 95%.
   Desliga em **Configurações**.

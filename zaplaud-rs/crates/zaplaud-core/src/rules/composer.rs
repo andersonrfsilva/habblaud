@@ -3,6 +3,9 @@ use crate::model::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
+pub const DOCUMENT_CLOSE_TEXT: &str = "Documente o que fizemos nesta sessão e encerre a sessão quando terminar. Encerre somente pela ferramenta habblaud_encerrar; se ela não estiver disponível, mantenha a sessão aberta.";
+pub const DOCUMENT_CLOSE_REVISION: i64 = i64::MIN;
+
 pub fn supports_session_control(provider: &str) -> bool {
     matches!(provider, "omp" | "zeroclaw" | "commandcode")
 }
@@ -931,6 +934,11 @@ pub enum Event {
         confirmed: bool,
         eligible: bool,
     },
+    DocumentClose {
+        agent_id: String,
+        confirmed: bool,
+        eligible: bool,
+    },
     RecipientChecked {
         token: u64,
         eligible: bool,
@@ -1064,6 +1072,8 @@ fn fail_send(state: &mut State, token: u64, failure: Failure, effects: &mut Vec<
                         "attachment"
                     } else if failure.attachments_expired {
                         "attachments_expired"
+                    } else if send.draft.revision == DOCUMENT_CLOSE_REVISION {
+                        "document_send"
                     } else {
                         "send"
                     }
@@ -1078,6 +1088,7 @@ fn fail_send(state: &mut State, token: u64, failure: Failure, effects: &mut Vec<
 pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
     let mut effects = Vec::new();
     let new_session = matches!(&event, Event::NewSession { .. });
+    let document_close = matches!(&event, Event::DocumentClose { .. });
     match event {
         Event::Start => {
             if !state.visible {
@@ -1340,6 +1351,10 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
             agent_id,
             confirmed,
             eligible,
+        } | Event::DocumentClose {
+            agent_id,
+            confirmed,
+            eligible,
         } => {
             if let Some(key) = state.composer.key.clone() {
                 let draft = &state.composer.draft;
@@ -1347,13 +1362,26 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                     && !state.composer.loading
                     && !state.composer.sending
                     && eligible
-                    && !(kotlin_blank(&draft.text) && draft.attachments.is_empty())
-                    && utf16_len(&draft.text) <= 20_000
-                    && state.composer.unavailable.is_empty()
+                    && (!document_close || key.provider == "omp")
+                    && (document_close
+                        || (!(kotlin_blank(&draft.text) && draft.attachments.is_empty())
+                            && utf16_len(&draft.text) <= 20_000
+                            && state.composer.unavailable.is_empty()))
                 {
-                    if state.composer.needs_resend_confirmation() && !confirmed {
-                        state.composer.error = Some("confirm".into());
+                    let unknown = state.composer.needs_resend_confirmation()
+                        || document_close && state.composer.operation.as_ref().is_some_and(|op| op.status == "unknown" && op.revision == DOCUMENT_CLOSE_REVISION);
+                    if unknown && !confirmed {
+                        state.composer.error = Some(if document_close { "confirm_document" } else { "confirm" }.into());
                     } else {
+                        let draft = if document_close {
+                            MessageDraft {
+                                text: DOCUMENT_CLOSE_TEXT.into(),
+                                revision: DOCUMENT_CLOSE_REVISION,
+                                attachments: Vec::new(),
+                            }
+                        } else {
+                            draft.clone()
+                        };
                         let token = state.token();
                         state.sends.insert(
                             token,
@@ -1361,11 +1389,13 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                                 token,
                                 key: key.clone(),
                                 agent_id: agent_id.clone(),
-                                draft: state.composer.draft.clone(),
+                                draft,
                                 previous: state.composer.operation.clone(),
                                 ids: Vec::new(),
                                 last_progress: 0,
-                                mode: if state.deliver_as.is_empty() {
+                                mode: if document_close {
+                                    "followUp".into()
+                                } else if state.deliver_as.is_empty() {
                                     "aside".into()
                                 } else {
                                     state.deliver_as.clone()
@@ -1433,7 +1463,11 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                         effects.push(Effect::Save {
                             token,
                             key: send.key.clone(),
-                            update: MessageUpdate::MarkSend(send.draft.clone()),
+                            update: if send.draft.revision == DOCUMENT_CLOSE_REVISION {
+                                MessageUpdate::Operation(Some(MessageOperation { revision: DOCUMENT_CLOSE_REVISION, ..MessageOperation::default() }))
+                            } else {
+                                MessageUpdate::MarkSend(send.draft.clone())
+                            },
                             purpose: SavePurpose::MarkSend,
                         });
                     }
@@ -1524,10 +1558,14 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                 effects.push(Effect::Save {
                     token,
                     key: send.key.clone(),
-                    update: MessageUpdate::Accepted {
-                        operation,
-                        sent: send.draft.clone(),
-                        memory: state.drafts.get(&send.key).cloned(),
+                    update: if send.draft.revision == DOCUMENT_CLOSE_REVISION {
+                        MessageUpdate::Operation(Some(operation))
+                    } else {
+                        MessageUpdate::Accepted {
+                            operation,
+                            sent: send.draft.clone(),
+                            memory: state.drafts.get(&send.key).cloned(),
+                        }
                     },
                     purpose: SavePurpose::AcceptSend,
                 });

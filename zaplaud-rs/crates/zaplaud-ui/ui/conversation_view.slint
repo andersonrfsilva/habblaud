@@ -798,6 +798,10 @@ export component ConversationMenu inherits Rectangle {
                 label: CastState.dismiss-label; leading-icon: MaterialIcons.exit-to-app; enabled: CastState.enabled;
                 clicked => { ConversationViewState.menu-open = false; CastState.dismiss(); }
             }
+            if ComposerState.omp-tools: MenuAction {
+                label: ComposerState.document-label; enabled: ComposerState.document-enabled;
+                clicked => { root.dismiss(); ComposerState.document-close(ComposerState.draft-key); }
+            }
         }
         if ConversationViewState.menu-page != "": MenuAction {
             vertical-stretch: 0;

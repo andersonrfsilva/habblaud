@@ -48,8 +48,10 @@
 // deles passam pelo modo de decisão no nome da sessão principal.
 //
 // Textos que vão ao modelo ou ao terminal do omp são em português fixo: a extensão roda fora do Habblaud, sem o tr().
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_MODEL_ID_MAX, OMP_MODELS_MAX, OMP_SESSION_ID, type OmpCommand, type OmpEvent, type OmpEventKind } from '../../shared/omp-events';
 import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, ASIDE_PROGRESS_MS, clipAnswer, type AsideProgress, type AsideRequest } from '../../shared/asides';
@@ -134,6 +136,9 @@ export interface OmpContext {
   mode?: string;
   /** O agente está livre (não está num turno). */
   isIdle?(): boolean;
+  hasPendingMessages?(): boolean;
+  getAsyncJobSnapshot?(): { running: unknown[] } | null;
+  shutdown?(): void;
   /** Interrompe o turno em andamento (o Esc da tela do omp). */
   abort?(): void;
   /** Tokens em uso e janela do modelo (o mesmo número do rodapé do omp). */
@@ -199,6 +204,7 @@ export interface OmpApi {
   setThinkingLevel?(level: string): void;
   getAllTools?(): ToolInfo[];
   registerTool?(tool: ToolDefinition): void;
+  typebox?: { Object(properties: Record<string, unknown>): unknown; String(options?: Record<string, unknown>): unknown; Array(items: unknown): unknown };
 }
 
 export interface ToolCallResult {
@@ -1046,6 +1052,7 @@ export function create(pi: OmpApi, deps: Deps): void {
 
   let sessionId: string | undefined;
   let busy = false;
+  let closeRequest: { session: string; prompt: string; nonce: string; active: boolean; armed?: string; signal?: AbortSignal } | undefined;
   /** O contexto da sessão principal (para perguntar se o agente está livre na hora de entregar). */
   let mainCtx: OmpContext | undefined;
   /** A pergunta paralela em andamento (uma por vez): a sessão trocar ou fechar a aborta. */
@@ -1145,6 +1152,7 @@ export function create(pi: OmpApi, deps: Deps): void {
     if (!id) return sessionId;
     if (id === sessionId) mainCtx = ctx;
     if (id !== sessionId) {
+      closeRequest = undefined;
       if (sessionId) void emit('session_shutdown', sessionId);
       sessionId = id;
       mainCtx = ctx;
@@ -1197,14 +1205,41 @@ export function create(pi: OmpApi, deps: Deps): void {
   });
   // /new, /resume e /fork trocam de sessão no mesmo processo sem session_start: o ctx do session_switch já é o da
   // sessão nova, e track() fecha a anterior e anuncia a nova (sem isso, a nova só aparecia no próximo prompt).
-  observe('session_switch', () => undefined);
+  observe('session_switch', () => { closeRequest = undefined; });
+  for (const event of ['session_branch', 'session_tree', 'session_clear']) {
+    observe(event, () => { closeRequest = undefined; });
+  }
+  observe('before_agent_start', (event, _ctx, id) => {
+    if (!closeRequest || event.reason === 'revive') return;
+    if (closeRequest.session === id && event.prompt === closeRequest.prompt && !closeRequest.armed) closeRequest.active = true;
+    else closeRequest = undefined;
+  });
   observe('agent_start', (_e, _c, id) => {
+    if (closeRequest?.armed) closeRequest = undefined;
     busy = true;
     void emit('agent_start', id);
   });
-  observe('agent_end', (_e, _c, id) => {
+  observe('agent_end', (event, ctx, id) => {
     busy = false;
     void emit('agent_end', id, contextNow());
+    const request = closeRequest;
+    const messages = Array.isArray(event.messages) ? event.messages : [];
+    const last = messages.at(-1) as Rec | undefined;
+    if (!request?.active) {
+      if (last?.role === 'assistant' && (last.stopReason === 'error' || last.stopReason === 'aborted')) closeRequest = undefined;
+      return;
+    }
+    closeRequest = undefined;
+    if (!request.armed || request.session !== id || request.signal?.aborted
+      || event.willContinue === true || event.awaitingAsyncWork === true
+      || last?.role !== 'assistant' || last.stopReason !== 'stop'
+      || ctx.agent?.kind !== 'main' || ctx.sessionManager.getSessionId() !== id
+      || ctx.hasPendingMessages?.() !== false || aside) return;
+    if (!messages.some((message) => message?.role === 'toolResult' && message.toolName === 'habblaud_encerrar'
+      && message.toolCallId === request.armed && message.isError === false)) return;
+    const jobs = ctx.getAsyncJobSnapshot?.();
+    // O TUI só efetiva shutdown após ficar ocioso; o callback terminal pode anteceder esse ponto.
+    if (jobs === null || jobs?.running.length === 0) ctx.shutdown?.();
   });
   // Sugestão da próxima mensagem do omp (fork com o evento composer_prediction): até 4 linhas; [] = a sugestão saiu.
   observe('composer_prediction', (e, _c, id) => {
@@ -1213,6 +1248,7 @@ export function create(pi: OmpApi, deps: Deps): void {
     void emit('prediction', id, { predictions });
   });
   observe('tool_execution_start', (e, _c, id) => {
+    if (closeRequest?.armed) closeRequest = undefined;
     void emit('tool_start', id, { toolName: str(e.toolName), toolCallId: str(e.toolCallId) });
   });
   observe('tool_execution_end', (e, _c, id) => {
@@ -1255,6 +1291,7 @@ export function create(pi: OmpApi, deps: Deps): void {
       if (isSub(ctx)) return;
       const id = sessionId ?? track(ctx);
       closed = true;
+      closeRequest = undefined;
       aside?.abort.abort();
       clearInterval(heartbeat);
       clearTimeout(inboxTimer);
@@ -1302,19 +1339,31 @@ export function create(pi: OmpApi, deps: Deps): void {
     return results;
 
     async function deliverOne(m: InboxMessage): Promise<AckResult> {
-      if (m.aside) return startAside(m.id, m.aside);
-      if (m.control) return applyControl(m.id, m.control);
+      if (m.aside || m.control) {
+        closeRequest = undefined;
+        return m.aside ? startAside(m.id, m.aside) : applyControl(m.id, m.control!);
+      }
       if (!m.text.trim()) return { id: m.id, ok: false, error: 'mensagem vazia' };
       const mode = m.deliverAs === undefined ? 'followUp' : m.deliverAs;
       if (mode !== 'aside' && mode !== 'followUp' && mode !== 'steer') return { id: m.id, ok: false, error: 'modo de entrega inválido' };
+      const closeText = 'Documente o que fizemos nesta sessão e encerre a sessão quando terminar. Encerre somente pela ferramenta habblaud_encerrar; se ela não estiver disponível, mantenha a sessão aberta.';
+      if (m.text === closeText && closeRequest) return { id: m.id, ok: false, error: 'já há um pedido de documentação e encerramento pendente' };
+      let text = m.text;
+      closeRequest = undefined;
+      if (text === closeText && mode === 'followUp' && pi.registerTool && pi.typebox) {
+        const nonce = randomUUID();
+        text = `${closeText}\n\nLeia e siga a rotina documentar-e-encerrar em ${fileURLToPath(new URL('./documentar-e-encerrar/SKILL.md', import.meta.url))}. Para habblaud_encerrar, use o nonce "${nonce}". Se não conseguir ler a rotina, declare o bloqueio e mantenha a sessão aberta. Nunca encerre por shell, tmux ou outro meio.`;
+        closeRequest = { session, prompt: text, nonce, active: false };
+      }
       try {
         if (idle) {
-          pi.sendUserMessage(m.text);
+          pi.sendUserMessage(text);
           idle = false;
-        } else pi.sendUserMessage(m.text, { deliverAs: mode });
+        } else pi.sendUserMessage(text, { deliverAs: mode });
         if (mode === 'steer') interruptTextHold(session);
         return { id: m.id, ok: true };
       } catch (err) {
+        closeRequest = undefined;
         return { id: m.id, ok: false, error: reasonText(err, 'falha ao entregar a mensagem') };
       }
     }
@@ -1693,6 +1742,7 @@ export function create(pi: OmpApi, deps: Deps): void {
   }
   pi.on('input', (event, ctx) => {
     try {
+      if (!isSub(ctx)) closeRequest = undefined;
       if (!textHolds.size || (event.source !== 'interactive' && event.source !== 'rpc')) return;
       interruptTextHold(ctx.sessionManager.getSessionId());
     } catch {
@@ -1807,6 +1857,31 @@ export function create(pi: OmpApi, deps: Deps): void {
     }
   }
 
+  if (pi.registerTool && pi.typebox) {
+    const { Object: object, String: string, Array: array } = pi.typebox;
+    pi.registerTool({
+      name: 'habblaud_encerrar',
+      label: 'Encerrar sessão',
+      description: 'Arma o encerramento após documentar a sessão, somente para o pedido atual do Habblaud.',
+      parameters: object({ nonce: string(), arquivos: array(string()) }),
+      approval: 'read',
+      strict: true,
+      lenientArgValidation: true,
+      concurrency: 'exclusive',
+      async execute(toolCallId, params, signal, _update, ctx) {
+        const args = params as { nonce?: unknown; arquivos?: unknown };
+        const request = closeRequest;
+        if (!request || !request.active || request.armed || signal?.aborted || ctx.agent?.kind !== 'main'
+          || ctx.sessionManager.getSessionId() !== request.session || args?.nonce !== request.nonce
+          || !Array.isArray(args.arquivos) || !args.arquivos.every((p: unknown) => typeof p === 'string' && p.trim())) {
+          return { content: [{ type: 'text', text: 'Encerramento recusado: pedido não corresponde à sessão e execução atuais.' }], isError: true };
+        }
+        request.armed = toolCallId;
+        request.signal = signal;
+        return { content: [{ type: 'text', text: 'Encerramento armado para o fim bem-sucedido deste turno.' }], details: { arquivos: args.arquivos } };
+      },
+    });
+  }
   let askShadowed = false;
 
   /** Troca o `ask` nativo pelo de cima, com o mesmo nome, descrição e parâmetros (o nativo segue no invokeTool). */

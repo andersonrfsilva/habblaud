@@ -191,7 +191,7 @@ describe('omp extension: eventos', () => {
   it('registra exatamente os nomes de evento do omp (sem tool_call fora do modo de decisão)', () => {
     const { handlers } = setup({ home: tmp.dir });
     expect([...handlers.keys()].sort()).toEqual(
-      ['agent_end', 'agent_start', 'composer_prediction', 'input', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
+      ['agent_end', 'agent_start', 'before_agent_start', 'composer_prediction', 'input', 'session_branch', 'session_clear', 'session_shutdown', 'session_start', 'session_switch', 'session_tree', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
     );
     expect([...setup({ home: tmp.dir, env: { HABBLAUD_OMP_PERMISSOES: '1' } }).handlers.keys()]).toContain('tool_call');
   });
@@ -267,6 +267,122 @@ describe('omp extension: eventos', () => {
     await t.fire('session_shutdown', makeCtx({ id: 'b' }));
     expect(t.habblaud.of('/api/omp/events').map((c) => `${c.body?.event}:${c.body?.sessionId}`)).toEqual(['session_start:a', 'session_shutdown:a', 'session_start:b', 'session_shutdown:b']);
   });
+});
+
+describe('omp extension: documentar e encerrar', () => {
+  let tmp: ReturnType<typeof tempDir>;
+  beforeEach(() => (tmp = tempDir('habblaud-close-')));
+  afterEach(() => tmp.cleanup());
+  const text = 'Documente o que fizemos nesta sessão e encerre a sessão quando terminar. Encerre somente pela ferramenta habblaud_encerrar; se ela não estiver disponível, mantenha a sessão aberta.';
+  const finalMessage = { role: 'assistant', stopReason: 'stop' };
+  const result = { role: 'toolResult', toolName: 'habblaud_encerrar', toolCallId: 'tool', isError: false };
+  const terminal = { messages: [result, finalMessage] };
+
+  async function start(message = text) {
+    let tool: ToolDefinition | undefined;
+    let delivered = false;
+    const t = setup({
+      home: tmp.dir,
+      pi: {
+        typebox: { Object: (p) => p, String: () => ({}), Array: (p) => [p] },
+        registerTool: (definition) => { tool = definition; },
+      },
+      answer: (c) => c.path === '/api/mod/inbox'
+        ? { status: 200, json: { messages: delivered ? [] : (delivered = true, [{ id: 'close', text: message, deliverAs: 'followUp' }]) } }
+        : undefined,
+    });
+    const ctx = Object.assign(makeCtx({ idle: false }), {
+      hasPendingMessages: (): boolean => false,
+      getAsyncJobSnapshot: (): { running: unknown[] } | null => null,
+      shutdown: vi.fn(),
+    });
+    t.fire('session_start', ctx);
+    await vi.waitFor(() => expect(t.sent).toHaveLength(1));
+    const prompt = t.sent[0].text;
+    const nonce = /nonce "([^"]+)"/.exec(prompt)?.[1] ?? '';
+    const execute = (args: unknown, signal?: AbortSignal, context = ctx) => tool!.execute('tool', args, signal, undefined, context);
+    return { ...t, ctx, prompt, nonce, execute };
+  }
+
+  it('correlaciona o pedido e fecha no agent_end terminal mesmo com isIdle falso', async () => {
+    const t = await start();
+    expect(t.prompt).toContain('documentar-e-encerrar/SKILL.md');
+    expect(t.sent[0].options).toEqual({ deliverAs: 'followUp' });
+    t.fire('before_agent_start', t.ctx, { prompt: t.prompt, reason: 'prompt' });
+    expect(await t.execute({ nonce: t.nonce, arquivos: ['docs/decisions.md'] })).not.toHaveProperty('isError', true);
+    expect(t.ctx.shutdown).not.toHaveBeenCalled();
+    t.fire('agent_end', t.ctx, terminal);
+    expect(t.ctx.shutdown).toHaveBeenCalledTimes(1);
+    t.fire('agent_end', t.ctx, terminal);
+    expect(t.ctx.shutdown).toHaveBeenCalledTimes(1);
+    await t.fire('session_shutdown', t.ctx);
+  });
+
+  it('não transforma texto diferente nem aceita ferramenta sem pedido ativo ou nonce errado', async () => {
+    const t = await start(`${text} `);
+    expect(t.prompt).toBe(`${text} `);
+    expect(await t.execute({ nonce: 'errado', arquivos: [] })).toHaveProperty('isError', true);
+    t.fire('agent_end', t.ctx, terminal);
+    expect(t.ctx.shutdown).not.toHaveBeenCalled();
+    await t.fire('session_shutdown', t.ctx);
+  });
+
+  it('recusa outra sessão, subagente e execução antes do pedido', async () => {
+    const t = await start();
+    expect(await t.execute({ nonce: t.nonce, arquivos: [] })).toHaveProperty('isError', true);
+    t.fire('before_agent_start', t.ctx, { prompt: t.prompt, reason: 'prompt' });
+    expect(await t.execute({ nonce: 'errado', arquivos: [] })).toHaveProperty('isError', true);
+    expect(await t.execute({ nonce: t.nonce, arquivos: [] }, undefined, makeCtx({ kind: 'sub' }) as typeof t.ctx)).toHaveProperty('isError', true);
+    expect(await t.execute({ nonce: t.nonce, arquivos: [] }, undefined, makeCtx({ id: 'outra' }) as typeof t.ctx)).toHaveProperty('isError', true);
+    expect(await t.execute({ nonce: t.nonce, arquivos: [''] })).toHaveProperty('isError', true);
+    await t.fire('session_shutdown', t.ctx);
+  });
+
+  it('recusa duplicata pendente sem reenviar a rotina', async () => {
+    let tool: ToolDefinition | undefined;
+    const t = setup({
+      home: tmp.dir,
+      pi: { typebox: { Object: (p) => p, String: () => ({}), Array: (p) => [p] }, registerTool: (v) => { tool = v; } },
+      answer: (c) => c.path === '/api/mod/inbox' ? { status: 200, json: { messages: [{ id: 'a', text }, { id: 'b', text }] } } : undefined,
+    });
+    const ctx = makeCtx();
+    t.fire('session_start', ctx);
+    await vi.waitFor(() => expect(t.habblaud.of('/api/mod/inbox/ack')).toHaveLength(1));
+    expect(tool).toBeDefined();
+    expect(t.sent).toHaveLength(1);
+    expect(t.habblaud.of('/api/mod/inbox/ack')[0].body?.results).toEqual([
+      { id: 'a', ok: true },
+      { id: 'b', ok: false, error: 'já há um pedido de documentação e encerramento pendente' },
+    ]);
+    await t.fire('session_shutdown', ctx);
+  });
+
+  it.each(['continuação', 'trabalho assíncrono', 'erro', 'aborto', 'fila', 'job', 'nova entrada', 'outra ferramenta', 'outro turno', 'fim de outro turno', 'falha da ferramenta', 'ramo', 'sessão'])(
+    'não encerra após %s',
+    async (condition) => {
+      const t = await start();
+      const abort = new AbortController();
+      t.fire('before_agent_start', t.ctx, { prompt: t.prompt, reason: 'prompt' });
+      await t.execute({ nonce: t.nonce, arquivos: [] }, abort.signal);
+      let end: Record<string, unknown> = terminal;
+      if (condition === 'continuação') end = { ...terminal, willContinue: true };
+      if (condition === 'trabalho assíncrono') end = { ...terminal, awaitingAsyncWork: true };
+      if (condition === 'erro') end = { messages: [{ role: 'assistant', stopReason: 'error' }] };
+      if (condition === 'aborto') abort.abort();
+      if (condition === 'fila') t.ctx.hasPendingMessages = () => true;
+      if (condition === 'job') t.ctx.getAsyncJobSnapshot = () => ({ running: [{}] });
+      if (condition === 'nova entrada') t.fire('input', t.ctx, { source: 'interactive', text: 'espere' });
+      if (condition === 'outra ferramenta') t.fire('tool_execution_start', t.ctx, { toolName: 'bash' });
+      if (condition === 'outro turno') t.fire('before_agent_start', t.ctx, { prompt: 'outra mensagem', reason: 'prompt' });
+      if (condition === 'fim de outro turno') end = { messages: [{ ...result, toolCallId: 'anterior' }, finalMessage] };
+      if (condition === 'falha da ferramenta') end = { messages: [{ ...result, isError: true }, finalMessage] };
+      if (condition === 'ramo') t.fire('session_branch', t.ctx);
+      if (condition === 'sessão') t.fire('session_switch', makeCtx({ id: 'outra' }));
+      t.fire('agent_end', t.ctx, end);
+      expect(t.ctx.shutdown).not.toHaveBeenCalled();
+      await t.fire('session_shutdown', t.ctx);
+    },
+  );
 });
 
 describe('omp extension: mensagens', () => {

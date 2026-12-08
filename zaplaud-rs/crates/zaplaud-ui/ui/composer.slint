@@ -25,6 +25,9 @@ export global ComposerState {
     in-out property <bool> stop-enabled;
     in-out property <bool> modes-visible;
     in-out property <bool> omp-tools;
+    in-out property <bool> document-enabled;
+    in-out property <string> document-label;
+    callback document-close(string);
     in-out property <bool> new-visible;
     // Modelo e raciocínio: omp e Command Code; shake só omp, /compact só Command Code.
     in-out property <bool> model-tools;
@@ -68,6 +71,7 @@ export global ComposerState {
     callback visibility-changed(bool);
     callback edited(string);
     callback send();
+    callback retry();
     callback scroll-to-end();
     callback stop();
     callback attach();
@@ -96,7 +100,7 @@ export component ComposerPane inherits Rectangle {
         if ComposerState.control-status != "": Banner { text: ComposerState.control-status; }
         if ComposerState.status != "": Banner { accessible-role: text; accessible-label: ComposerState.status-id; text: ComposerState.status; }
         if ComposerState.command-status != "": Banner { text: ComposerState.command-status; }
-        if ComposerState.error != "": Banner { text: ComposerState.error; severity: "error"; action: ComposerState.retry-label; activated => { ComposerState.send(); } }
+        if ComposerState.error != "": Banner { text: ComposerState.error; severity: "error"; action: ComposerState.retry-label; activated => { ComposerState.retry(); } }
         if ComposerState.attachments.length > 0: ScrollContainer {
             height: 36px;
             HorizontalLayout { spacing: 6px;

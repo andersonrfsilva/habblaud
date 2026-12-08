@@ -37,6 +37,9 @@ internal fun messageDelivery(provider: String?, preference: String): String? = w
     else -> null
 }
 
+private const val DOCUMENT_CLOSE_REVISION = -1L
+private const val DOCUMENT_CLOSE_TEXT = "Documente o que fizemos nesta sessão e encerre a sessão quando terminar. Encerre somente pela ferramenta habblaud_encerrar; se ela não estiver disponível, mantenha a sessão aberta."
+
 internal fun JsonObjectBuilder.modelControlFields(model: String, thinking: String?) {
     put("model", model)
     thinking?.let { put("thinking", it) }
@@ -194,13 +197,20 @@ class MessageController(
             }
         }
     }
-    fun send(agentId: String, confirmed: Boolean = false) {
+    fun send(agentId: String, confirmed: Boolean = false) = sendMessage(agentId, confirmed, false)
+    fun documentAndClose(agentId: String, confirmed: Boolean = false) = sendMessage(agentId, confirmed, true)
+    private fun sendMessage(agentId: String, confirmed: Boolean, documentAndClose: Boolean) {
         val current = state.value
         val key = current.key ?: return
-        val draft = current.draft
-        if (!visible || current.loading || key in sending || (draft.text.isBlank() && draft.attachments.isEmpty()) || draft.text.length > 20000 || current.unavailable.isNotEmpty() || !eligible(key, agentId)) return
-        if (current.needsResendConfirmation && !confirmed) { mutable.value = current.copy(error = "confirm"); return }
-        val delivery = messageDelivery(key.provider, deliverAs)
+        if (!visible || current.loading || key in sending || !eligible(key, agentId)) return
+        if (documentAndClose) {
+            if (key.provider != "omp") return
+        } else if ((current.draft.text.isBlank() && current.draft.attachments.isEmpty()) || current.draft.text.length > 20000 || current.unavailable.isNotEmpty()) return
+        val uncertain = current.needsResendConfirmation ||
+            documentAndClose && current.operation?.let { it.status == "unknown" && it.revision == DOCUMENT_CLOSE_REVISION } == true
+        if (uncertain && !confirmed) { mutable.value = current.copy(error = if (documentAndClose) "confirm-close" else "confirm"); return }
+        val draft = if (documentAndClose) MessageDraft(DOCUMENT_CLOSE_TEXT, DOCUMENT_CLOSE_REVISION) else current.draft
+        val delivery = if (documentAndClose) "followUp" else messageDelivery(key.provider, deliverAs)
         sending.add(key)
         mutable.value = current.copy(sending = true, error = null)
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -228,7 +238,7 @@ class MessageController(
                 preparing = false
                 if (!visible || !eligible(key, agentId)) return@launch
                 store.updateMessage(key) { local ->
-                    val latest = if (local.draft.revision < draft.revision) draft else local.draft
+                    val latest = if (!documentAndClose && local.draft.revision < draft.revision) draft else local.draft
                     previous = local.operation
                     local.copy(draft = latest, operation = MessageOperation(status = "unknown", revision = draft.revision))
                 }
@@ -249,15 +259,17 @@ class MessageController(
                 val op = MessageOperation(id, status, draft.revision)
                 val saved = withContext(NonCancellable) {
                     store.updateMessage(key) { it.copy(operation = op) }
-                    store.updateMessage(key) { local ->
+                    if (documentAndClose) null else store.updateMessage(key) { local ->
                         val latest = drafts[key]?.takeIf { it.revision > local.draft.revision } ?: local.draft
                         val next = if (latest.revision == draft.revision) latest.copy(text = "", attachments = emptyList(), revision = latest.revision + 1) else latest
                         local.copy(draft = next)
                     }
                 }
-                drafts[key] = saved.draft
-                if (saved.draft.attachments.isEmpty()) releaseUnused(draft.attachments)
-                if (state.value.key == key) mutable.value = state.value.copy(draft = saved.draft, operation = op)
+                if (saved != null) {
+                    drafts[key] = saved.draft
+                    if (saved.draft.attachments.isEmpty()) releaseUnused(draft.attachments)
+                }
+                if (state.value.key == key) mutable.value = state.value.copy(draft = saved?.draft ?: state.value.draft, operation = op)
                 if (visible && state.value.key == key) poll(key, op)
             } catch (e: Exception) {
                 val conflict = e is ApiException && e.code == "session_changed"
@@ -271,7 +283,7 @@ class MessageController(
                         dispatched && !definite -> null // A própria operação mostra o aviso no rascunho enviado.
                         preparing -> "attachment"
                         e is ApiException && e.attachmentsExpired -> "attachments_expired"
-                        else -> "send"
+                        else -> if (documentAndClose) "send-close" else "send"
                     },
                 )
                 if (conflict) {

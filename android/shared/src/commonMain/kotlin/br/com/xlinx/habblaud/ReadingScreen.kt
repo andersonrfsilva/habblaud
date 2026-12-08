@@ -576,6 +576,9 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                 }
                 if ("compact" in controls) DropdownMenuItem(modifier = Modifier.testTag("session-compact"), text = { Text(stringResource(Res.string.compact)) }, enabled = canChangeModel, onClick = { controller.messages.compact(agentId!!); close() })
                 if (omp) {
+                    DropdownMenuItem(modifier = Modifier.testTag("session-document-close"), text = { Text(stringResource(Res.string.session_document_close)) },
+                        enabled = canControl && composer.key == selected?.key && !composer.loading && !composer.sending,
+                        onClick = { controller.messages.documentAndClose(agentId!!); close() })
                     DropdownMenuItem(text = { Text(stringResource(Res.string.shake)) }, enabled = canChangeModel, onClick = { controller.messages.shake(agentId!!); close() })
                     DropdownMenuItem(modifier = Modifier.testTag("aside-menu"), text = { Text(stringResource(Res.string.aside_menu)) }, enabled = canControl, onClick = { controller.asides.open(agentId!!); asideOpen = true; close() })
                 }
@@ -1187,18 +1190,18 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     val what = stringResource(when (result.kind) { "model" -> Res.string.model_menu; "thinking" -> Res.string.thinking_menu; "compact" -> Res.string.compact; else -> Res.string.shake_short })
                     ChatBanner(stringResource(when (result.status) { "pending" -> Res.string.command_pending; "sent" -> Res.string.command_sent; "failed" -> Res.string.command_failed; else -> Res.string.command_unknown }, what))
                 }
-                composer.error?.let { error -> if (error != "confirm") {
+                composer.error?.let { error -> if (error != "confirm" && error != "confirm-close") {
                     Text(stringResource(when (error) { "storage" -> Res.string.storage_error; "attachment" -> Res.string.attachment_error; "attachments_expired" -> Res.string.attachments_expired; else -> Res.string.message_send_error }), color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { stickToEnd(); controller.messages.send(agentId) },
-                        enabled = enabled && !composer.loading && !composer.sending && composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())) {
+                    TextButton(onClick = { stickToEnd(); if (error == "send-close") controller.messages.documentAndClose(agentId) else controller.messages.send(agentId) },
+                        enabled = enabled && !composer.loading && !composer.sending && (error == "send-close" || (composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())))) {
                         Text(stringResource(Res.string.confirm))
                     }
                 } }
-                if (composer.error == "confirm" && agentId != null) AlertDialog(
+                if (composer.error in setOf("confirm", "confirm-close") && agentId != null) AlertDialog(
                     onDismissRequest = { controller.messages.dismissConfirmation() },
                     title = { Text(stringResource(Res.string.message_retry_title)) },
                     text = { Text(stringResource(Res.string.message_retry_warning)) },
-                    confirmButton = { TextButton(onClick = { stickToEnd(); controller.messages.send(agentId, confirmed = true) }) { Text(stringResource(Res.string.confirm)) } },
+                    confirmButton = { TextButton(onClick = { stickToEnd(); if (composer.error == "confirm-close") controller.messages.documentAndClose(agentId, confirmed = true) else controller.messages.send(agentId, confirmed = true) }) { Text(stringResource(Res.string.confirm)) } },
                     dismissButton = { TextButton(onClick = { controller.messages.dismissConfirmation() }) { Text(stringResource(Res.string.cancel)) } }
                 )
                 val inputFocus = remember(selected.key) { FocusRequester() }
