@@ -176,8 +176,8 @@ impl State {
         .await
     }
 
-    pub async fn submit_new_commandcode(&mut self, api: &HabblaudApi) -> Result<(), Error> {
-        self.submit_request(api.new_commandcode_cast()).await
+    pub async fn submit_new_commandcode(&mut self, api: &HabblaudApi, cast: Option<&str>) -> Result<(), Error> {
+        self.submit_request(api.new_commandcode_cast(cast)).await
     }
 
     async fn submit_request(

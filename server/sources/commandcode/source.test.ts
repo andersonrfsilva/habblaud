@@ -72,6 +72,18 @@ function setup() {
   return { tmp, projects, project, path, clock, office, source, ev };
 }
 
+it('aplica a aparência do personagem pedido à sessão do Command Code', () => {
+  const { tmp, office, source, ev } = setup();
+  try {
+    office.cast.put({ id: 'ana', name: 'Ana', kind: 'main', look: 'f', seed: 314 });
+    expect(source.applyModEvent(ev('session_start', { cwd: '/tmp/cc-spike', cast: 'ana' }))).toBe(true);
+    expect(office.list()).toMatchObject([{ provider: 'commandcode', cast: 'ana', name: 'Ana', look: 'f', seed: 314 }]);
+  } finally {
+    source.stop();
+    tmp.cleanup();
+  }
+});
+
 it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe chegam ao agente', () => {
   const { tmp, projects, project, path, clock, office, source, ev } = setup();
   try {

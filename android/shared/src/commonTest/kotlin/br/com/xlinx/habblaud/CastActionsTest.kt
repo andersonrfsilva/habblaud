@@ -14,6 +14,10 @@ class CastActionsTest {
         assertEquals("""{"runtime":"commandcode"}""", newCommandCodeCastBody().toString())
     }
 
+    @Test fun newCommandCodeCastSendsSelectedMember() {
+        assertEquals("""{"runtime":"commandcode","cast":"alice"}""", newCommandCodeCastBody("alice").toString())
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun jobsPollOnlyWhilePendingAndRefreshOnMenuOrReturn() = runTest {
         val refresh = Channel<Unit>(Channel.CONFLATED)

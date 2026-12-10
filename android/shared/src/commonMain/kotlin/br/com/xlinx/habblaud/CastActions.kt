@@ -61,7 +61,10 @@ internal fun newCastBody(catalog: CastModelCatalog, character: Boolean, model: S
     if (catalog.canChoose && model != null && catalog.models.any { it.alias == model }) put("model", model)
 }
 
-internal fun newCommandCodeCastBody(): JsonObject = buildJsonObject { put("runtime", "commandcode") }
+internal fun newCommandCodeCastBody(cast: String? = null): JsonObject = buildJsonObject {
+    put("runtime", "commandcode")
+    if (cast != null) put("cast", cast)
+}
 
 internal fun resumeCastBody(session: SessionItem, character: Boolean): JsonObject = buildJsonObject {
     if (character) put("mode", "resume")
@@ -225,13 +228,14 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         }
     }
     val resume = canResumeCast(selected, runtime)
-    val checkingCast = dialog == "start-check" || dialog == "resume-check"
+    val checkingCast = dialog == "start-check" || dialog == "resume-check" || dialog == "commandcode-check"
     LaunchedEffect(api, connected, selected?.key, dialog) {
         if (!checkingCast) return@LaunchedEffect
         if (!connected) { dialog = ""; return@LaunchedEffect }
-        val starting = dialog == "start-check"
+        val commandCode = dialog == "commandcode-check"
+        val starting = dialog == "start-check" || commandCode
         val castLoaded = try {
-            loadModels()
+            if (!commandCode) loadModels()
             loadMembers()
             true
         } catch (e: Exception) {
@@ -239,14 +243,17 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
             if (e is ApiException && e.status == 401) onUnauthorized()
             false
         }
-        if (availability != "available" || (!starting && !canResumeCast(latestSelection, catalog.runtime))) {
+        if (commandCode && !castLoaded) {
+            dialog = ""; resultDetail = null; result = "failed"
+        } else if (availability != "available" || (!starting && !canResumeCast(latestSelection, catalog.runtime))) {
             dialog = ""
         } else if (castLoaded && characters.none { isFree(it, latestOpenCast) }) {
             // Sem personagem livre começa direto.
             dialog = ""
-            if (starting) start(null) else resumeWith(null)
+            if (commandCode) submit("/api/cast/new", newCommandCodeCastBody(), followStart = true)
+            else if (starting) start(null) else resumeWith(null)
         } else {
-            dialog = if (starting) "start" else "resume-select"
+            dialog = if (commandCode) "commandcode-start" else if (starting) "start" else "resume-select"
         }
     }
     val dismiss = selected?.agentId != null && selected.castOpened && (current != null || newAgent)
@@ -286,11 +293,11 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     val fab: @Composable () -> Unit = {
         if (availability == "available") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Command Code tem botão próprio à esquerda do "Iniciar": começa direto, sem diálogo.
+            // Command Code usa o mesmo seletor de personagens livres.
             if (commandCodeAvailable) {
                 val ccLabel = stringResource(Res.string.new_commandcode)
                 TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(ccLabel) } }, state = rememberTooltipState()) {
-                    FloatingActionButton(onClick = { if (!sending && !checkingCast) submit("/api/cast/new", newCommandCodeCastBody(), followStart = true) }) {
+                    FloatingActionButton(onClick = { if (!sending && !checkingCast) { result = ""; resultDetail = null; dialog = "commandcode-check" } }) {
                         Box {
                             Icon(painterResource(Res.drawable.ic_person_add), contentDescription = ccLabel)
                             Text("$", Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 6.dp), style = MaterialTheme.typography.labelMedium)
@@ -338,17 +345,19 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
         )
     }
     content(actions, fab, status, dismissFor)
-    if (dialog == "start") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(Res.string.cast_select_character)) }, text = {
+    if (dialog == "start" || dialog == "commandcode-start") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(Res.string.cast_select_character)) }, text = {
         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
             // "Novo": agente fora do elenco, com nome e visual sorteados pelo servidor.
             val newLabel = stringResource(Res.string.cast_new)
-            Row(Modifier.fillMaxWidth().clickable(enabled = !sending) { chooseStart(null) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().clickable(enabled = !sending) {
+                if (dialog == "commandcode-start") submit("/api/cast/new", newCommandCodeCastBody(), followStart = true) else chooseStart(null)
+            }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = null) }
                 Text(newLabel)
             }
             free.forEach { member ->
                 Row(Modifier.fillMaxWidth().clickable(enabled = !sending) {
-                    chooseStart(member)
+                    if (dialog == "commandcode-start") submit("/api/cast/new", newCommandCodeCastBody(member.id), followStart = true) else chooseStart(member)
                 }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CharacterAvatar(api, member.avatar, member.name, 40.dp)
                     Text(member.name)

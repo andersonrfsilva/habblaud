@@ -58,6 +58,7 @@ do meio (0.**3**.0).
 - **Zaplaud (desktop):** cancelar não marca mais como cancelado um arquivo já salvo; links com `%` no nome do arquivo
   e caminhos do Windows abrem o arquivo certo; arrastar um arquivo com Arquivos ou Entregas abertos não o anexa ao
   rascunho; falha ao abrir ou mostrar na pasta aparece na linha do download; a árvore não rouba o foco dos botões.
+- **Zaplaud (Android, iPad e desktop):** «Novo contato» do Command Code permite escolher um avatar do elenco. Sem personagem livre, a conversa abre direto.
 - **Personagens:** a aparência fica com a sessão ao retomar ou depois de `/clear`. O tipo da chamada do subagente vira
   o nome do personagem quando não há personagem escolhido.
 - **Shells:** servidores de desenvolvimento e watchers em segundo plano não deixam o agente esperando.

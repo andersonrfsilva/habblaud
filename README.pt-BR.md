@@ -917,7 +917,8 @@ e espera o próximo pedido, dar uma instrução nova ou corrigir o rumo, sem pro
 ### Elenco de personagens
 
 Na barra superior, abra **Elenco** para criar, editar ou apagar personagens fixos. Escolha nome, aparência e tipo:
-principal, advisor ou subagente. Para subagentes, informe os tipos observados, como `reviewer` ou `Explore`.
+principal, advisor ou subagente. Para subagentes, marque um ou mais tipos, como `scout`, `task` ou `reviewer`;
+também é possível digitar tipos personalizados, separados por vírgula. Sem tipos, o personagem aceita qualquer subagente.
 
 - **Chamar:** **Chamar** abre uma sessão nova na pasta padrão configurada (`HABBLAUD_CAST_FOLDER` para omp e
   ZeroClaw; sem ela, a pasta pessoal `~`), ou **Continuar** retoma a conversa mais recente do personagem.

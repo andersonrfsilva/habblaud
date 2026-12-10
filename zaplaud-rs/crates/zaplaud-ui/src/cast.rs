@@ -5,7 +5,7 @@ use crate::{
     strings, update_ui,
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
-use std::{sync::Arc, time::Duration};
+use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Duration};
 use tokio::sync::{mpsc, watch};
 use zaplaud_core::{
     Error,
@@ -22,6 +22,12 @@ enum Command {
     Choose(String),
     Confirm(SessionKey),
     Close,
+}
+struct CommandCodeGuard(Arc<AtomicBool>);
+impl Drop for CommandCodeGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 #[derive(Default)]
 struct Dialog {
@@ -133,8 +139,12 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         .global::<ListState>()
         .set_commandcode_label(strings::NEW_COMMANDCODE.into());
     let s = send.clone();
+    let commandcode_pending = Arc::new(AtomicBool::new(false));
+    let pending = commandcode_pending.clone();
     window.global::<ListState>().on_new_commandcode(move || {
-        let _ = s.send(Command::NewCommandCode);
+        if !pending.swap(true, Ordering::AcqRel) && s.send(Command::NewCommandCode).is_err() {
+            pending.store(false, Ordering::Release);
+        }
     });
     let s = send.clone();
     global.on_start(move || {
@@ -250,7 +260,9 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 _ = tokio::time::sleep_until(next_resume_retry.unwrap_or(next_poll)), if next_resume_retry.is_some() => {}
                 _ = tokio::time::sleep_until(next_poll), if !origin.is_empty() && *visibility.borrow() && state.should_poll() => { refresh = true; }
                 command = receive.recv() => {
-                    let Some(command) = command else { break }; let Some(snap) = &snapshot else { continue };
+                    let Some(command) = command else { break };
+                    let _commandcode_guard = matches!(command, Command::NewCommandCode).then(|| CommandCodeGuard(commandcode_pending.clone()));
+                    let Some(snap) = &snapshot else { continue };
                     if let Command::Resume { key, from_list: true } = &command
                         && key.origin != origin
                     {
@@ -322,9 +334,24 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                                 dialog = Dialog::default(); refresh = true;
                             }
                         }
-                        Command::NewCommandCode => {
-                            if commandcode && !state.sending {
-                                match state.submit_new_commandcode(&server.api).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
+                        Command::NewCommandCode if commandcode && dialog.mode.is_empty() => {
+                            if let Err(error) = state.refresh(&server.api, false).await {
+                                unauthorized(&commands, &origin, &error); continue;
+                            }
+                            if state.availability != "available" { continue; }
+                            if let Err(error) = state.load(&server.api).await {
+                                unauthorized(&commands, &origin, &error); continue;
+                            }
+                            if state.free(&server.reading.sessions, None).is_empty() {
+                                match state.submit_new_commandcode(&server.api, None).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
+                                refresh = true;
+                            } else {
+                                dialog = Dialog { mode: "commandcode".into(), ..Dialog::default() };
+                            }
+                        }
+                        Command::Choose(id) if dialog.mode == "commandcode" => {
+                            if id.is_empty() || state.free(&server.reading.sessions, None).iter().any(|c| c.id == id) {
+                                match state.submit_new_commandcode(&server.api, Some(&id)).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
                                 dialog = Dialog::default(); refresh = true;
                             }
                         }
@@ -793,5 +820,32 @@ mod tests {
         assert!(dialog.choice.is_none());
         dialog.close(&state);
         assert!(dialog.mode.is_empty());
+    }
+
+    #[test]
+    fn commandcode_skips_the_configured_zeroclaw_model_picker() {
+        let state = State {
+            runtime: Some("zeroclaw".into()),
+            catalog: CastCatalog::parse(&serde_json::json!({
+                "provider": "zeroclaw",
+                "models": [
+                    {"alias": "m_default", "model": "provider/default"},
+                    {"alias": "m_other", "model": "provider/other"}
+                ]
+            })),
+            ..State::default()
+        };
+        let dialog = Dialog {
+            mode: "commandcode".into(),
+            choice: Some(CastChoice {
+                id: "contact".into(),
+                name: "Contact".into(),
+                avatar: None,
+                model: Some("provider/other".into()),
+            }),
+            ..Dialog::default()
+        };
+        assert!(state.picks_model());
+        assert!(!dialog.picking_model(&state));
     }
 }

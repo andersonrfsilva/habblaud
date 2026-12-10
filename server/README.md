@@ -285,7 +285,7 @@ O auxiliar no host (`npm run codex:bridge`) abre sessões omp em `tmux` como `hb
 | `POST /api/cast/:id/start` | `{mode: 'new' \| 'resume', prompt?, model?}`: enfileira uma chamada. Nova sessão do OMP ou ZeroClaw abre em `HABBLAUD_CAST_FOLDER` (caminho absoluto), ou na pasta pessoal quando ausente. `resume` sem `session` retoma a conversa mais recente do personagem; com `{session, room, account}`, retoma a conversa do histórico na pasta dela. OMP usa o modelo salvo do personagem e recusa `model` no corpo. ZeroClaw, em conversa nova sem agente fixo, aceita um alias ou identificador exato do catálogo em `model` para substituir o modelo salvo só nesta conversa. Retomar mantém o modelo original. Personagem com agente fixo usa o campo `agent` do perfil, não `model` nem `instructions`. 202, 409 (ocupado ou limite de `HABBLAUD_CAST_MAX`), 422 ou 503; mesma trava do terminal |
 | `POST /api/agents/:id/dismiss` | Enfileira a dispensa de uma sessão aberta pelo Habblaud; mesma trava do terminal |
 | `GET /api/cast/jobs` | `{jobs, available}`: estado das chamadas e disponibilidade do runtime (auxiliar no OMP, conector no ZeroClaw); mesma trava do terminal |
-| `POST /api/cast/new` | `{prompt?, model?}`: enfileira uma chamada fora do elenco na mesma pasta padrão de `start`; `{room, session, account}` retoma a conversa do histórico na pasta dela. `model` só é aceito em conversa nova ZeroClaw e deve ser um alias ou identificador exato do catálogo. Mesmas respostas e trava do terminal de `start` |
+| `POST /api/cast/new` | `{prompt?, model?}`: enfileira uma chamada fora do elenco na mesma pasta padrão de `start`; `{room, session, account}` retoma a conversa do histórico na pasta dela. `model` só é aceito em conversa nova ZeroClaw e deve ser um alias ou identificador exato do catálogo. Para uma nova conversa Command Code, `{runtime: 'commandcode', cast?}` aceita o ID de um personagem principal livre. Mesmas respostas e trava do terminal de `start` |
 | `POST /api/host/cast/poll`, `/api/host/cast/ack` | Auxiliar busca e confirma chamadas e dispensas; somente acesso local |
 | `GET /api/sessions/recent` | `RecentSessionsResponse`: sessões dos últimos 7 dias de todas as contas (até 150); mesma trava do terminal |
 | `GET /api/sessions/:conta/:sessionId/terminal` | SSE da conversa de uma sessão do histórico (mesmo protocolo do terminal); mesma trava |
@@ -642,6 +642,8 @@ tem `id`, `name`, `look`, `seed`, `kind` (`main`, `advisor` ou `sub`), `rooms` e
 O primeiro principal sem vínculo recebe o membro principal da sala; vínculos e `HABBLAUD_CAST=<id>` no ambiente do
 omp têm prioridade. Membro ocupado ou fora da sala resulta em sorteio. Advisor do omp e subagentes pelos tipos
 observados usam membros compatíveis. As salas organizam a escolha do personagem: não restringem ferramentas.
+No omp, `agentType` identifica a função (como `scout` ou `task`), não o nome do personagem: sem membro compatível
+livre, mantenha o nome persistido ou sorteado. Usar o tipo como nome repete a regressão corrigida em `afd56960`.
 `HABBLAUD_CAST_MAX` (1 a 50; ausente = sem limite) limita quantos personagens o Habblaud mantém abertos ao mesmo
 tempo: chamadas em andamento contam. No OMP, contam as sessões `hb-*` abertas, exceto se estiverem em dispensa.
 No ZeroClaw, a dispensa ocupa a vaga até o fechamento da sessão. No `omp-tenant` vale o número

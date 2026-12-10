@@ -115,6 +115,11 @@ export class CastLauncher {
       || (!commandcode && ((body.account !== undefined && typeof body.account !== 'string') || !validModel(body, this.opts.zeroclaw)))
       || (body.prompt !== undefined && (typeof body.prompt !== 'string' || body.prompt.length > PROMPT_MAX || /^\s*-/.test(body.prompt)))) return { status: 422, error: tr('pedido inválido') };
     if (body.session !== undefined && (typeof body.session !== 'string' || !(commandcode ? COMMANDCODE_SESSION_ID : /^[0-9a-f][0-9a-f-]{7,199}$/i).test(body.session))) return { status: 422, error: tr('pedido inválido') };
+    const chosen = body.cast;
+    if (chosen !== undefined) {
+      if (!commandcode || body.session !== undefined || typeof chosen !== 'string' || !/^[a-z0-9-]{1,40}$/.test(chosen) || this.opts.member(chosen)?.kind !== 'main') return { status: 422, error: tr('pedido inválido') };
+      if (this.state(chosen) || this.opts.agents().some((a) => a.cast === chosen && a.status !== 'offline' && a.status !== 'done') || this.isOpened(chosen)) return { status: 409, error: tr('personagem ocupado') };
+    }
     const limit = this.limitError();
     if (limit) return limit;
     const room = body.session === undefined ? undefined : resumeRoom(body.room);
@@ -122,7 +127,7 @@ export class CastLauncher {
     if (!commandcode && this.opts.zeroclaw) return this.startZeroClaw({ cast: `${NEW_CAST_PREFIX}${randomUUID().slice(0, 8)}`,
       name: 'Novo', room, model: body.model as string | undefined, resume: body.session as string | undefined, prompt: body.prompt as string | undefined, account: body.account });
     if (!this.hostAvailable()) return { status: 503, error: tr('auxiliar do host desligado (npm run codex:bridge)') };
-    const cast = `${NEW_CAST_PREFIX}${randomUUID().slice(0, 8)}`;
+    const cast = chosen ?? `${NEW_CAST_PREFIX}${randomUUID().slice(0, 8)}`;
     const folder = room ?? this.opts.folder;
     const job = { id: randomUUID(), op: 'start' as const, cast, ...(folder ? { folder } : {}), ...(body.session ? { resume: body.session as string } : {}), ...(body.prompt ? { prompt: body.prompt as string } : {}) };
     // `trust`: o cmd só pula a pergunta de confiança dentro da pasta do elenco (HABBLAUD_CAST_FOLDER, escolhida por quem

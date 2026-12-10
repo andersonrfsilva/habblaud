@@ -276,8 +276,8 @@ impl HabblaudApi {
         }
         self.submit_cast("/api/cast/new", body).await
     }
-    pub async fn new_commandcode_cast(&self) -> Result<CastSubmission, Error> {
-        self.submit_cast("/api/cast/new", new_commandcode_cast_body())
+    pub async fn new_commandcode_cast(&self, cast: Option<&str>) -> Result<CastSubmission, Error> {
+        self.submit_cast("/api/cast/new", new_commandcode_cast_body(cast))
             .await
     }
     pub async fn start_cast(
@@ -593,8 +593,12 @@ fn commandcode_zdr_value(result: Result<Value, Error>) -> Result<Option<bool>, E
     }
 }
 
-fn new_commandcode_cast_body() -> Value {
-    json!({"runtime":"commandcode"})
+fn new_commandcode_cast_body(cast: Option<&str>) -> Value {
+    let mut body = json!({"runtime":"commandcode"});
+    if let Some(cast) = cast.filter(|id| !id.is_empty()) {
+        body["cast"] = json!(cast);
+    }
+    body
 }
 
 #[cfg(test)]
@@ -604,9 +608,11 @@ mod tests {
     #[test]
     fn new_commandcode_cast_sends_only_runtime() {
         assert_eq!(
-            new_commandcode_cast_body(),
+            new_commandcode_cast_body(None),
             json!({"runtime":"commandcode"})
         );
+        assert_eq!(new_commandcode_cast_body(Some("")), json!({"runtime":"commandcode"}));
+        assert_eq!(new_commandcode_cast_body(Some("contact")), json!({"runtime":"commandcode","cast":"contact"}));
     }
 
     #[test]

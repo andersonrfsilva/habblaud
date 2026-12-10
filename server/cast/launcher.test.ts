@@ -122,6 +122,19 @@ describe('CastLauncher', () => {
     expect(launcher.jobs().find((job) => job.id === stop.job.id)?.status).toBe('done');
     expect(launcher.isOpened(cast)).toBe(false);
   });
+  it('abre Command Code com o personagem escolhido sem reutilizar as opções do omp', () => {
+    const runtime = 'commandcode';
+    const { launcher, member: setMember } = setup(true);
+    launcher.poll();
+    expect(launcher.startNew({ cast: 'ana' })).toMatchObject({ status: 422 });
+    expect(launcher.startNew({ runtime, cast: '../ana' })).toMatchObject({ status: 422 });
+    expect(launcher.startNew({ runtime, cast: 'ana', session: '7e254e8f-d04e-2405-4252-ec5722147de3' })).toMatchObject({ status: 422 });
+    setMember({ ...member, model: 'omp/model', instructions: 'Instruções do omp' });
+    expect(launcher.startNew({ runtime, cast: 'ana' })).toMatchObject({ job: { cast: 'ana', runtime } });
+    expect(launcher.startNew({ runtime, cast: 'ana' })).toMatchObject({ status: 409 });
+    expect(launcher.poll()).toEqual([{ id: expect.any(String), op: 'start', cast: 'ana', runtime, zdr: false, trust: false }]);
+    expect(launcher.startNew({ runtime })).toMatchObject({ job: { cast: expect.stringMatching(/^novo-/), runtime } });
+  });
   it('Command Code leva a retenção zero de Configurações no pedido', () => {
     const { launcher } = setup(true, true);
     launcher.poll();
