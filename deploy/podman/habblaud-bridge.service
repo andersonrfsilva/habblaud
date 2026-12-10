@@ -3,7 +3,8 @@ Description=Habblaud host bridge
 After=habblaud.service
 
 [Service]
-WorkingDirectory=%h/apps/habblaud
+# Snapshot publicado por deploy/podman/deploy.sh, nunca o checkout de desenvolvimento.
+WorkingDirectory=%h/.local/share/habblaud/current
 Environment=HABBLAUD_OMP_BIN=%h/.local/bin/omp
 Environment=HABBLAUD_COMMANDCODE_BIN=%h/.local/bin/command-code
 # Moli usa modo headless; o wrapper recorre ao Chromium no modo com janela.
