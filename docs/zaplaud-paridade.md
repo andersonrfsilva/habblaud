@@ -31,6 +31,7 @@ vai para a tabela abaixo, com o motivo. Textos ficam em `android/shared/src/comm
 | Cache de conversas com teto de espaço | Android: sim (64 MiB); iPad: **pendente** | sim (64 MiB; limite de 500 entradas por conversa) | Passando do teto, saem primeiro as conversas gravadas há mais tempo; a conversa aberta fica. Conversas removidas do cache são baixadas de novo ao abrir. Kotlin agrupa mudanças em janelas fixas de 3 s. Rust grava expansões na hora e agenda as demais mudanças em 1 s (posição de leitura) ou 3 s (conversa e resumos), sem adiar o prazo pendente. |
 | Duas colunas a partir de 840 dp, conversa usando a largura toda | sim | sim | celular: uma coluna |
 | Compositor: rascunho, anexos, modos de envio, interrupção, anel de contexto, shake | sim | sim | iPad: o seletor nativo permite marcar mais de cinco arquivos, mas o app recusa a seleção com um aviso. O modo de envio vale o escolhido ao apertar Enviar, mesmo com anexos ainda subindo. Desktop: arrastar arquivos para a janela anexa com as mesmas regras do seletor (X11 e macOS; o Wayland não entrega o arquivo ao app). |
+| Documentar e encerrar uma conversa OMP | sim | sim | Requer que a sessão tenha carregado a extensão atualizada. «Entregue» confirma recebimento do pedido, não documentação nem encerramento. Se a rotina falhar, houver trabalho pendente ou o turno não terminar normalmente, a sessão fica aberta. Depois de solicitado o encerramento gracioso, uma nova entrada não revoga o pedido. |
 | Sugestões do omp para a próxima mensagem | sim | sim | Até 4 sugestões («Sugestões») acima da caixa vazia, só na sessão principal ao vivo. Tocar ou clicar põe o texto no rascunho, sem enviar, com o cursor no fim. Desktop e teclado físico: Tab com a caixa vazia aceita a primeira. Somem ao digitar e quando o próximo turno começa. Vêm do evento `composer_prediction` do fork do omp. |
 | Atalhos de modelo no cabeçalho da conversa | sim | sim | Até 5, configurados em Configurações › Atalhos de modelo com o seletor dos papéis (`provedor/modelo[:nível]`), salvos no aparelho. Só na sessão principal ao vivo do omp com controles disponíveis. O atalho do modelo atual fica destacado; tocar envia modelo e raciocínio num só pedido. Desativados com comando pendente ou modelo fora da lista da sessão. |
 | Aprovação e perguntas, com resumo `text` e entrada não textual em JSON | sim | sim | Kotlin rola na horizontal; Rust quebra a linha e mostra "mais N linhas". Responder pela lista não troca a conversa aberta. |
@@ -123,8 +124,8 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
-- Aparelho físico: atualização Android sobre uma instalação anterior; no iPad, instalação, VoiceOver,
-  persistência após reassinatura, atualização e renovação pelo SideStore, e convivência com Tailscale.
+- O merge `e83d2e2d` foi implantado no Habblaud e instalado no M35, M54, Linux local, Andersonix e MacBook Air da Mira. A atualização Android preservou as instalações existentes; o APK foi conferido por hash nos dois aparelhos. O encerramento com um agente real não foi exercitado.
+- iPad: falta Xcode completo e identidade de assinatura válida no Mac disponível. Instalação, VoiceOver, persistência após reassinatura, atualização e renovação pelo SideStore e convivência com Tailscale seguem sem verificação.
 - Desktop real: sessão Wayland, persistência no chaveiro Linux e funcionamento da bandeja no ambiente de uso.
   O CI Rust não testa macOS.
 - Entregas e arquivos (`adf7cc1e`): Zaplaud 1.7 (8) instalado no M35 em 2026-12-10 por cima da 1.6, com a mesma
