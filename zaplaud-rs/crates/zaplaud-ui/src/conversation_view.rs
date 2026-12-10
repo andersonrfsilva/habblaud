@@ -1663,16 +1663,11 @@ enum LinkAction {
 
 /// Toque num link da conversa. A imagem do servidor já aparece desenhada; nada abre caminhos locais.
 fn link_action(url: &str) -> LinkAction {
-    if valid_link(url) {
+    // markdown/mod.rs escapa o destino no texto do Slint; aqui ele volta exato, `%` literal incluído.
+    let url = zaplaud_ui::markdown::unescape_link(url);
+    if valid_link(&url) {
         return LinkAction::Browser;
     }
-    // markdown/mod.rs troca estes caracteres por %XX no texto do Slint; aqui o caminho volta a ser o do servidor.
-    let url = url
-        .replace("%28", "(")
-        .replace("%29", ")")
-        .replace("%3C", "<")
-        .replace("%3E", ">")
-        .replace("%5C", "\\");
     match zaplaud_ui::markdown::images::host_path(&url) {
         Some(path) if !zaplaud_ui::markdown::images::is_image_link(path) => {
             LinkAction::Download(path.to_owned())
@@ -2633,6 +2628,8 @@ mod tests {
             ("/proj/sub/fonte.aseprite", "/proj/sub/fonte.aseprite"),
             ("file:///proj/notas.txt", "/proj/notas.txt"),
             ("/proj/Arte Final/a%28b%29.zip", "/proj/Arte Final/a(b).zip"),
+            ("/proj/100%25/a%2528.zip", "/proj/100%/a%28.zip"),
+            ("C:\\proj\\a.zip", "C:\\proj\\a.zip"),
         ] {
             assert_eq!(link_action(url), LinkAction::Download(path.into()), "{url}");
         }

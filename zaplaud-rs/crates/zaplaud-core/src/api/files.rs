@@ -14,6 +14,18 @@ struct FileRoots {
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_DELIVERIES_BYTES: usize = 8 * 1024 * 1024;
 
+/// `GET /api/deliveries`, com `account` e `session` juntos quando a lista é de uma sessão.
+pub fn deliveries_route(session: Option<(&str, &str)>) -> String {
+    match session {
+        Some((account, session_id)) => format!(
+            "/api/deliveries?account={}&session={}",
+            super::encode_name(account),
+            super::encode_name(session_id)
+        ),
+        None => "/api/deliveries".into(),
+    }
+}
+
 impl HabblaudApi {
     pub async fn files_roots(&self) -> Result<Vec<FileRoot>, Error> {
         let response = self.request("/api/files", None).await?;
@@ -55,8 +67,23 @@ impl HabblaudApi {
         Ok(serde_json::from_str(&self.request(&route, None).await?)?)
     }
 
+    /// Feed global das entregas (as mais recentes de todas as sessões).
     pub async fn deliveries(&self) -> Result<Vec<Delivery>, Error> {
-        let response = self.response("/api/deliveries", None).await?;
+        self.fetch_deliveries(&deliveries_route(None)).await
+    }
+
+    /// Entregas só desta sessão; o servidor filtra antes do corte do feed global.
+    pub async fn session_deliveries(
+        &self,
+        account: &str,
+        session_id: &str,
+    ) -> Result<Vec<Delivery>, Error> {
+        self.fetch_deliveries(&deliveries_route(Some((account, session_id))))
+            .await
+    }
+
+    async fn fetch_deliveries(&self, route: &str) -> Result<Vec<Delivery>, Error> {
+        let response = self.response(route, None).await?;
         if response.content_length().unwrap_or(0) > MAX_DELIVERIES_BYTES as u64 {
             return Err(Error::ResponseTooLarge);
         }

@@ -17,7 +17,7 @@ use url::Url;
 mod files;
 mod reconnect;
 mod routes;
-pub use files::MAX_IMAGE_BYTES;
+pub use files::{MAX_IMAGE_BYTES, deliveries_route};
 pub use reconnect::*;
 pub use routes::*;
 const MAX_EVENT_BYTES: usize = 8 * 1024 * 1024;

@@ -7,10 +7,11 @@ use crate::{
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use zaplaud_core::{
     api::HabblaudApi,
     error::Error,
@@ -19,46 +20,119 @@ use zaplaud_core::{
 
 pub(crate) enum Command {
     Deliveries(deliveries::Command),
-    Open(bool),
+    Open,
     Close,
+    /// Recarrega a pasta atual (ou as raízes, se ainda não vieram).
+    Reload,
     Root(usize),
     Navigate(String),
     Activate(usize),
     Parent,
-    Roots(
-        u64,
-        Result<Vec<FileRoot>, Error>,
-        Option<(String, Option<String>)>,
-    ),
+    Roots(u64, Result<Vec<FileRoot>, Error>),
     Listed(u64, Result<FileListing, Error>),
     Progress(i32, u64, Option<u64>),
-    Finished(i32, String, Result<(), Error>),
+    Finished(i32, String, Outcome),
     Cancel(i32),
+    /// Baixa de novo uma linha que falhou.
+    Retry(i32),
     OpenDownload(i32, bool),
     /// Tira da lista os downloads parados; `true` para os da janela de entregas.
     ClearDownloads(bool),
     /// Arquivo do servidor tocado num link da conversa (caminho absoluto no host).
     DownloadLink(String),
 }
-enum DownloadTarget {
+/// Como a transferência terminou; o cancelamento só vale se nada foi publicado.
+pub(crate) enum Outcome {
+    Done,
+    Cancelled,
+    Failed(Error),
+}
+/// O que se baixa; com a origem, identifica um download em andamento.
+#[derive(Clone, Debug, PartialEq)]
+enum Source {
     File(String),
     Delivery(String),
 }
 struct Download {
     id: i32,
-    attachment_id: Option<String>,
+    origin: String,
+    source: Source,
     path: PathBuf,
     name: String,
     status: String,
     progress: f32,
     running: bool,
+    cancelling: bool,
     done: bool,
     failed: bool,
-    task: tokio::task::JoinHandle<()>,
+    retryable: bool,
+    cancel: Option<oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+impl Download {
+    fn is_delivery(&self) -> bool {
+        matches!(self.source, Source::Delivery(_))
+    }
+    /// Pede o cancelamento; a linha só muda de estado quando a transferência responde.
+    fn request_cancel(&mut self) -> bool {
+        if !self.running || self.cancelling {
+            return false;
+        }
+        self.cancelling = true;
+        self.status = crate::strings::FILES_CANCELLED.into();
+        if let Some(cancel) = self.cancel.take() {
+            let _ = cancel.send(());
+        }
+        true
+    }
+    /// Estado final. Arquivo já publicado ganha de um cancelamento pedido em cima da hora.
+    fn finish(&mut self, outcome: Outcome) {
+        if !self.running {
+            return;
+        }
+        self.running = false;
+        self.cancel = None;
+        match outcome {
+            Outcome::Done => {
+                self.done = true;
+                self.progress = 1.;
+                self.status = crate::strings::FILES_COMPLETED.into();
+            }
+            Outcome::Cancelled | Outcome::Failed(_) if self.cancelling => {
+                self.status = crate::strings::FILES_CANCELLED.into();
+            }
+            Outcome::Cancelled => self.status = crate::strings::FILES_CANCELLED.into(),
+            Outcome::Failed(error) => {
+                self.failed = true;
+                // Anexo que o servidor não conhece mais não adianta tentar de novo.
+                self.retryable = !(self.is_delivery()
+                    && matches!(error, Error::Api { status: 404, .. }));
+                self.status = error_text(&error);
+            }
+        }
+    }
+}
+fn is_running(downloads: &[Download], origin: &str, source: &Source) -> bool {
+    downloads
+        .iter()
+        .any(|d| d.running && d.origin == origin && d.source == *source)
+}
+fn busy_deliveries(downloads: &[Download], origin: &str) -> HashSet<String> {
+    downloads
+        .iter()
+        .filter(|d| d.running && d.origin == origin)
+        .filter_map(|d| match &d.source {
+            Source::Delivery(id) => Some(id.clone()),
+            Source::File(_) => None,
+        })
+        .collect()
 }
 #[derive(Default)]
 struct Browser {
     visible: bool,
+    /// Só o painel de downloads (link tocado na conversa), sem a árvore.
+    downloads_only: bool,
+    origin: String,
     loading: bool,
     error: String,
     roots: Vec<FileRoot>,
@@ -81,12 +155,21 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     global.set_download_label(crate::strings::FILES_DOWNLOAD.into());
     global.set_downloads_label(crate::strings::FILES_DOWNLOADS.into());
     global.set_clear_label(crate::strings::FILES_DOWNLOADS_CLEAR.into());
-    global.set_tree_label(crate::strings::FILES_TREE.into());
+    global.set_reload_label(crate::strings::DELIVERIES_REFRESH.into());
+    global.set_retry_label(crate::strings::FILES_RETRY.into());
     global.set_open_label(crate::strings::FILES_OPEN.into());
     global.set_show_folder_label(crate::strings::FILES_SHOW_FOLDER.into());
     let sender = send.clone();
-    global.on_open(move |session| {
-        let _ = sender.send(Command::Open(session));
+    global.on_open(move || {
+        let _ = sender.send(Command::Open);
+    });
+    let sender = send.clone();
+    global.on_reload(move || {
+        let _ = sender.send(Command::Reload);
+    });
+    let sender = send.clone();
+    global.on_retry(move |id| {
+        let _ = sender.send(Command::Retry(id));
     });
     let sender = send.clone();
     global.on_close(move || {
@@ -155,8 +238,8 @@ async fn run(
             value = snapshots.recv() => {
                 match value {
                     Ok(value) => {
-                        if deliveries.selection_changed(&value, &weak) {
-                            close_deliveries(&mut deliveries, &mut downloads, &weak);
+                        if deliveries.selection_changed(&value) {
+                            deliveries.close(&weak);
                         }
                         snapshot = Some(value);
                     }
@@ -167,11 +250,15 @@ async fn run(
             }
             value=receive.recv()=>{let Some(value)=value else {break};value}
         };
-        let downloads_only = matches!(
+        let progress_only = matches!(&command, Command::Progress(..));
+        // Só mexem nos downloads ou nas entregas: a árvore não precisa ser republicada.
+        let browser_untouched = matches!(
             &command,
-            Command::Progress(..)
+            Command::Deliveries(..)
+                | Command::Progress(..)
                 | Command::Finished(..)
                 | Command::Cancel(..)
+                | Command::Retry(..)
                 | Command::OpenDownload(..)
                 | Command::ClearDownloads(..)
         );
@@ -183,28 +270,33 @@ async fn run(
                     DeliveryCommand::Open => {
                         if let Some(snapshot) = &snapshot {
                             deliveries.open(snapshot, &weak, &send);
+                            if let Some(api) = deliveries.api() {
+                                let busy = busy_deliveries(&downloads, api.origin());
+                                deliveries.publish_rows(&weak, busy);
+                            }
+                            publish_downloads(&weak, &downloads, true);
                         }
                     }
-                    DeliveryCommand::Close => {
-                        close_deliveries(&mut deliveries, &mut downloads, &weak);
-                    }
+                    DeliveryCommand::Close => deliveries.close(&weak),
                     DeliveryCommand::Refresh => deliveries.refresh(&weak, &send),
                     DeliveryCommand::Loaded(generation, result) => {
-                        deliveries.loaded(generation, result, &weak, &commands);
+                        let busy = deliveries
+                            .api()
+                            .map(|api| busy_deliveries(&downloads, api.origin()))
+                            .unwrap_or_default();
+                        deliveries.loaded(generation, result, &weak, &commands, busy);
                     }
                     DeliveryCommand::Download(attachment, name) => {
                         let Some(api) = deliveries.api() else {
                             continue;
                         };
-                        if downloads.iter().any(|download| {
-                            download.running
-                                && download.attachment_id.as_deref() == Some(attachment.as_str())
-                        }) {
+                        let source = Source::Delivery(attachment);
+                        if is_running(&downloads, api.origin(), &source) {
                             continue;
                         }
                         let error = start_download(
                             api.clone(),
-                            DownloadTarget::Delivery(attachment),
+                            source,
                             &name,
                             &mut next_id,
                             &mut downloads,
@@ -220,45 +312,35 @@ async fn run(
                                 .global::<DeliveriesState>()
                                 .set_download_error(error.into());
                         });
-                        publish_downloads(&weak, &downloads, true);
+                        download_source = Some(true);
                     }
                 }
-                continue;
             }
-            Command::Open(session) => {
+            Command::Open => {
                 let Some(snapshot) = &snapshot else { continue };
-                let origin = snapshot
-                    .selected
-                    .as_ref()
-                    .filter(|_| session)
-                    .map(|s| s.key.origin.as_str())
-                    .or(snapshot.filter.as_deref());
-                let server = origin
+                // Árvore geral do workspace: nunca limitada pela conversa selecionada.
+                let server = snapshot
+                    .filter
+                    .as_deref()
                     .and_then(|origin| snapshot.servers.iter().find(|s| s.api.origin() == origin))
                     .or_else(|| snapshot.servers.first());
                 let Some(server) = server else { continue };
                 api = Some(server.api.clone());
+                browser.origin = server.api.origin().into();
                 browser.visible = true;
-                browser.loading = true;
-                browser.error.clear();
-                browser.listing = None;
-                browser.roots.clear();
-                browser.generation += 1;
-                if let Some(task) = request.take() {
-                    task.abort();
+                browser.downloads_only = false;
+                load_roots(&mut browser, &mut request, server.api.clone(), &send);
+            }
+            Command::Reload => {
+                let Some(current) = api.clone() else { continue };
+                if browser.downloads_only || browser.loading {
+                    continue;
                 }
-                let api = server.api.clone();
-                let sender = send.clone();
-                let generation = browser.generation;
-                let selected = snapshot
-                    .selected
-                    .as_ref()
-                    .filter(|_| session)
-                    .map(|s| (s.key.session_id.clone(), s.project.clone()));
-                request = Some(tokio::spawn(async move {
-                    let result = api.files_roots().await;
-                    let _ = sender.send(Command::Roots(generation, result, selected));
-                }));
+                if browser.roots.is_empty() {
+                    load_roots(&mut browser, &mut request, current, &send);
+                } else {
+                    let _ = send.send(Command::Navigate(browser.path.clone()));
+                }
             }
             Command::Close => {
                 browser.visible = false;
@@ -267,20 +349,14 @@ async fn run(
                     task.abort();
                 }
             }
-            Command::Roots(generation, result, selected) if generation == browser.generation => {
+            Command::Roots(generation, result) if generation == browser.generation => {
                 browser.loading = false;
                 match result {
                     Ok(roots) => {
-                        browser.root = choose_root(&roots, selected.as_ref());
+                        browser.root = 0;
                         browser.roots = roots;
-                        if let Some(root) = browser.roots.get(browser.root) {
-                            let path = selected
-                                .as_ref()
-                                .and_then(|s| s.1.as_ref())
-                                .filter(|p| within(&root.path, p))
-                                .cloned()
-                                .unwrap_or_else(|| root.path.clone());
-                            let _ = send.send(Command::Navigate(path));
+                        if let Some(root) = browser.roots.first() {
+                            let _ = send.send(Command::Navigate(root.path.clone()));
                         } else {
                             browser.error = crate::strings::FILES_NO_ROOTS.into();
                         }
@@ -355,15 +431,19 @@ async fn run(
                     continue;
                 }
                 let Some(api) = api.clone() else { continue };
+                let source = Source::File(remote);
+                if is_running(&downloads, api.origin(), &source) {
+                    continue;
+                }
                 if let Err(error) = start_download(
                     api,
-                    DownloadTarget::File(remote),
+                    source,
                     &entry.name,
                     &mut next_id,
                     &mut downloads,
                     &send,
                 ) {
-                    browser.error = error.to_string();
+                    browser.error = crate::strings::FILES_ERROR.replace("%1$s", &error.to_string());
                 }
             }
             Command::DownloadLink(path) => {
@@ -376,29 +456,42 @@ async fn run(
                 }) else {
                     continue;
                 };
-                let name = path.rsplit('/').next().unwrap_or_default().to_owned();
-                match start_download(
-                    server.api.clone(),
-                    DownloadTarget::File(path),
-                    &name,
-                    &mut next_id,
-                    &mut downloads,
-                    &send,
-                ) {
-                    // A janela de arquivos mostra o progresso, o cancelar e o erro do servidor (sem permissão etc.).
-                    Ok(()) if !browser.visible => {
-                        let _ = send.send(Command::Open(true));
-                    }
-                    Ok(()) => {}
-                    Err(error) => {
-                        browser.visible = true;
-                        browser.error = error.to_string();
-                    }
+                let name = path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                let source = Source::File(path);
+                // Só o painel de downloads aparece: progresso, cancelar e erro, sem levar à árvore.
+                let mut result = Ok(());
+                if !is_running(&downloads, server.api.origin(), &source) {
+                    result = start_download(
+                        server.api.clone(),
+                        source,
+                        &name,
+                        &mut next_id,
+                        &mut downloads,
+                        &send,
+                    );
+                }
+                if !browser.visible {
+                    browser.downloads_only = true;
+                    browser.error.clear();
+                    browser.loading = false;
+                    browser.listing = None;
+                    browser.roots.clear();
+                }
+                browser.visible = true;
+                if let Err(error) = result {
+                    browser.error = crate::strings::FILES_ERROR.replace("%1$s", &error.to_string());
                 }
             }
             Command::Progress(id, received, total) => {
-                if let Some(download) = downloads.iter_mut().find(|d| d.id == id && d.running) {
-                    download_source = Some(download.attachment_id.is_some());
+                if let Some(download) = downloads
+                    .iter_mut()
+                    .find(|d| d.id == id && d.running && !d.cancelling)
+                {
+                    download_source = Some(download.is_delivery());
                     download.progress = total
                         .filter(|n| *n > 0)
                         .map(|total| received as f32 / total as f32)
@@ -416,68 +509,133 @@ async fn run(
                     };
                 }
             }
-            Command::Finished(id, origin, result) => {
+            Command::Finished(id, origin, outcome) => {
                 if let Some(download) = downloads.iter_mut().find(|d| d.id == id && d.running) {
-                    download_source = Some(download.attachment_id.is_some());
-                    download.running = false;
-                    match result {
-                        Ok(()) => {
-                            download.done = true;
-                            download.progress = 1.;
-                            download.status = crate::strings::FILES_COMPLETED.into();
+                    download_source = Some(download.is_delivery());
+                    let mut gone = false;
+                    if let Outcome::Failed(error) = &outcome {
+                        if matches!(error, Error::Unauthorized | Error::Api { status: 401, .. }) {
+                            let _ = commands.send(Event::Unauthorized(origin));
                         }
-                        Err(error) => {
-                            if matches!(error, Error::Unauthorized | Error::Api { status: 401, .. })
-                            {
-                                let _ = commands.send(Event::Unauthorized(origin));
-                            }
-                            download.failed = true;
-                            download.status = error_text(&error);
-                        }
+                        gone = download.is_delivery()
+                            && matches!(error, Error::Api { status: 404, .. });
+                    }
+                    let cancelled = download.cancelling;
+                    download.finish(outcome);
+                    if gone && !cancelled {
+                        deliveries.item_gone(&weak, &send);
                     }
                 }
             }
             Command::Cancel(id) => {
-                if let Some(download) = downloads.iter_mut().find(|d| d.id == id && d.running) {
-                    download_source = Some(download.attachment_id.is_some());
-                    download.task.abort();
-                    download.running = false;
-                    download.status = crate::strings::FILES_CANCELLED.into();
+                if let Some(download) = downloads.iter_mut().find(|d| d.id == id)
+                    && download.request_cancel()
+                {
+                    download_source = Some(download.is_delivery());
                 }
             }
+            Command::Retry(id) => {
+                let Some(position) = downloads
+                    .iter()
+                    .position(|d| d.id == id && d.failed && d.retryable && !d.running)
+                else {
+                    continue;
+                };
+                let (origin, source, name) = {
+                    let d = &downloads[position];
+                    (d.origin.clone(), d.source.clone(), d.name.clone())
+                };
+                let Some(api) = snapshot
+                    .as_ref()
+                    .and_then(|s| s.servers.iter().find(|s| s.api.origin() == origin))
+                    .map(|s| s.api.clone())
+                else {
+                    continue;
+                };
+                if is_running(&downloads, &origin, &source) {
+                    continue;
+                }
+                let delivery = matches!(source, Source::Delivery(_));
+                downloads.remove(position);
+                if let Err(error) =
+                    start_download(api, source, &name, &mut next_id, &mut downloads, &send)
+                {
+                    browser.error = crate::strings::FILES_ERROR.replace("%1$s", &error.to_string());
+                }
+                download_source = Some(delivery);
+            }
             Command::OpenDownload(id, folder) => {
-                if let Some(download) = downloads.iter().find(|d| d.id == id && d.done) {
+                if let Some(download) = downloads.iter_mut().find(|d| d.id == id && d.done) {
                     let path = if folder {
                         download.path.parent().unwrap_or(&download.path)
                     } else {
                         &download.path
                     };
-                    let _ = crate::conversation_view::open_system(path.as_os_str());
+                    download_source = Some(download.is_delivery());
+                    if let Err(error) = crate::conversation_view::open_system(path.as_os_str()) {
+                        download.status =
+                            crate::strings::FILES_ERROR.replace("%1$s", &error.to_string());
+                    }
                 }
             }
             Command::ClearDownloads(deliveries) => {
-                downloads.retain(|d| d.running || d.attachment_id.is_some() != deliveries);
+                downloads.retain(|d| d.running || d.is_delivery() != deliveries);
                 download_source = Some(deliveries);
             }
             _ => {}
         }
-        if let Some(deliveries) = download_source {
-            publish_downloads(&weak, &downloads, deliveries);
-        } else if !downloads_only {
-            publish(&weak, &browser, &downloads);
+        match download_source {
+            Some(delivery) => {
+                publish_downloads(&weak, &downloads, delivery);
+                if !progress_only {
+                    if delivery {
+                        if let Some(api) = deliveries.api() {
+                            deliveries.publish_rows(&weak, busy_deliveries(&downloads, api.origin()));
+                        }
+                    } else {
+                        publish(&weak, &browser, &downloads);
+                    }
+                }
+            }
+            None if !browser_untouched => publish(&weak, &browser, &downloads),
+            None => {}
         }
     }
     if let Some(task) = request {
         task.abort();
     }
     for download in downloads {
-        download.task.abort();
+        if let Some(task) = download.task {
+            task.abort();
+        }
     }
+}
+
+fn load_roots(
+    browser: &mut Browser,
+    request: &mut Option<tokio::task::JoinHandle<()>>,
+    api: HabblaudApi,
+    send: &mpsc::UnboundedSender<Command>,
+) {
+    browser.loading = true;
+    browser.error.clear();
+    browser.listing = None;
+    browser.roots.clear();
+    browser.generation += 1;
+    if let Some(task) = request.take() {
+        task.abort();
+    }
+    let sender = send.clone();
+    let generation = browser.generation;
+    *request = Some(tokio::spawn(async move {
+        let result = api.files_roots().await;
+        let _ = sender.send(Command::Roots(generation, result));
+    }));
 }
 
 fn start_download(
     api: HabblaudApi,
-    target: DownloadTarget,
+    source: Source,
     name: &str,
     next_id: &mut i32,
     downloads: &mut Vec<Download>,
@@ -485,60 +643,66 @@ fn start_download(
 ) -> std::io::Result<()> {
     let name = safe_name(name);
     let path = download_path(&name, downloads)?;
+    // Com colisão o arquivo ganha « (n)»; a linha mostra o nome realmente salvo.
+    let saved = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or(name);
     let id = *next_id;
     *next_id = next_id.saturating_add(1);
-    let attachment_id = match &target {
-        DownloadTarget::File(_) => None,
-        DownloadTarget::Delivery(id) => Some(id.clone()),
-    };
     let sender = send.clone();
+    let progress_sender = send.clone();
     let destination = path.clone();
+    let origin: String = api.origin().into();
+    let remote = source.clone();
+    let (cancel, mut cancelled) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         let mut last: Option<std::time::Instant> = None;
         let progress = |received, total| {
             if last.is_none_or(|last| last.elapsed() >= std::time::Duration::from_millis(100)) {
                 last = Some(std::time::Instant::now());
-                let _ = sender.send(Command::Progress(id, received, total));
+                let _ = progress_sender.send(Command::Progress(id, received, total));
             }
         };
-        let result = match target {
-            DownloadTarget::File(path) => api.files_download(&path, &destination, progress).await,
-            DownloadTarget::Delivery(id) => {
-                api.download_delivery(&id, &destination, progress).await
+        let transfer = async {
+            match remote {
+                Source::File(path) => api.files_download(&path, &destination, progress).await,
+                Source::Delivery(id) => api.download_delivery(&id, &destination, progress).await,
             }
         };
-        let _ = sender.send(Command::Finished(id, api.origin().into(), result));
+        let outcome = tokio::select! {
+            result = transfer => match result {
+                Ok(()) => Outcome::Done,
+                Err(error) => Outcome::Failed(error),
+            },
+            _ = &mut cancelled => Outcome::Cancelled,
+        };
+        // O cancelamento descarta o download, mas um arquivo já publicado não pode virar «cancelado».
+        let outcome = match outcome {
+            Outcome::Cancelled if destination.exists() => Outcome::Done,
+            other => other,
+        };
+        let _ = sender.send(Command::Finished(id, api.origin().into(), outcome));
     });
     downloads.push(Download {
         id,
-        attachment_id,
+        origin,
+        source,
         path,
-        name,
+        name: saved,
         status: crate::strings::FILES_DOWNLOADING.into(),
         progress: 0.,
         running: true,
+        cancelling: false,
         done: false,
         failed: false,
-        task,
+        retryable: true,
+        cancel: Some(cancel),
+        task: Some(task),
     });
     Ok(())
 }
 
-fn close_deliveries(
-    deliveries: &mut deliveries::Controller,
-    downloads: &mut Vec<Download>,
-    weak: &slint::Weak<AppWindow>,
-) {
-    downloads.retain(|download| {
-        if download.attachment_id.is_some() {
-            download.task.abort();
-            false
-        } else {
-            true
-        }
-    });
-    deliveries.close(weak);
-}
 pub(crate) fn unauthorized(
     commands: &mpsc::UnboundedSender<Event>,
     api: Option<&HabblaudApi>,
@@ -550,8 +714,10 @@ pub(crate) fn unauthorized(
         let _ = commands.send(Event::Unauthorized(api.origin().into()));
     }
 }
-fn error_text(error: &Error) -> String {
-    let detail = match error {
+/// Detalhe mostrado ao usuário: o do servidor quando ele explica (arquivos desligados, 404, 5xx,
+/// ajudante fora do ar) e a mensagem do sistema para falhas de arquivo local.
+fn failure_detail(error: &Error) -> String {
+    match error {
         Error::Api {
             status: 403,
             detail,
@@ -563,9 +729,17 @@ fn error_text(error: &Error) -> String {
                 detail.clone()
             }
         }
+        Error::Api { status, detail, .. }
+            if !detail.is_empty() && (*status == 404 || *status >= 500) =>
+        {
+            detail.clone()
+        }
+        Error::Io(error) => error.to_string(),
         _ => crate::error_message(error),
-    };
-    crate::strings::FILES_ERROR.replace("%1$s", &detail)
+    }
+}
+fn error_text(error: &Error) -> String {
+    crate::strings::FILES_ERROR.replace("%1$s", &failure_detail(error))
 }
 fn within(root: &str, path: &str) -> bool {
     path == root
@@ -584,19 +758,6 @@ fn join_remote(path: &str, name: &str) -> String {
         },
         name
     )
-}
-fn choose_root(roots: &[FileRoot], selected: Option<&(String, Option<String>)>) -> usize {
-    selected
-        .and_then(|s| {
-            roots
-                .iter()
-                .position(|r| r.room_id.as_deref() == Some(s.0.as_str()))
-                .or_else(|| {
-                    s.1.as_ref()
-                        .and_then(|p| roots.iter().position(|r| within(&r.path, p)))
-                })
-        })
-        .unwrap_or(0)
 }
 fn breadcrumbs(root: &FileRoot, path: &str) -> Vec<(String, String)> {
     let mut out = vec![(root.label.clone(), root.path.clone())];
@@ -629,6 +790,7 @@ fn bytes(size: u64) -> String {
 }
 fn publish(weak: &slint::Weak<AppWindow>, browser: &Browser, downloads: &[Download]) {
     let visible = browser.visible;
+    let downloads_only = browser.downloads_only;
     let loading = browser.loading;
     let error = browser.error.clone();
     let root_index = browser.root as i32;
@@ -662,6 +824,12 @@ fn publish(weak: &slint::Weak<AppWindow>, browser: &Browser, downloads: &[Downlo
             l.entries
                 .iter()
                 .map(|e| FilesEntryRow {
+                    busy: e.entry_type != "dir"
+                        && is_running(
+                            downloads,
+                            &browser.origin,
+                            &Source::File(join_remote(&l.path, &e.name)),
+                        ),
                     name: e.name.clone().into(),
                     path: join_remote(&l.path, &e.name).into(),
                     directory: e.entry_type == "dir",
@@ -692,6 +860,7 @@ fn publish(weak: &slint::Weak<AppWindow>, browser: &Browser, downloads: &[Downlo
     update_ui(weak, move |window| {
         let state = window.global::<FilesState>();
         state.set_visible(visible);
+        state.set_downloads_only(downloads_only);
         state.set_loading(loading);
         if loading {
             state.set_selected_index(-1);
@@ -712,7 +881,7 @@ fn download_rows(downloads: &[Download], deliveries: bool) -> Vec<FilesDownloadR
     downloads
         .iter()
         .rev()
-        .filter(|download| download.attachment_id.is_some() == deliveries)
+        .filter(|download| download.is_delivery() == deliveries)
         .map(|download| FilesDownloadRow {
             id: download.id,
             name: download.name.clone().into(),
@@ -721,6 +890,7 @@ fn download_rows(downloads: &[Download], deliveries: bool) -> Vec<FilesDownloadR
             running: download.running,
             done: download.done,
             failed: download.failed,
+            retryable: download.retryable,
         })
         .collect()
 }
@@ -813,6 +983,21 @@ fn parse_download_dir(value: &str, home: &Path) -> Option<PathBuf> {
     };
     path.is_absolute().then_some(path)
 }
+/// Nome candidato com sufixo « (n)» dentro do limite de 255 bytes dos sistemas de arquivos:
+/// o miolo do nome encolhe para o sufixo e a extensão sempre caberem.
+fn candidate_name(stem: &str, extension: &str, index: u64) -> String {
+    let suffix = if index == 0 {
+        String::new()
+    } else {
+        format!(" ({index})")
+    };
+    let room = 255usize.saturating_sub(extension.len() + suffix.len());
+    let mut end = stem.len().min(room);
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{suffix}{extension}", &stem[..end])
+}
 fn download_path(name: &str, downloads: &[Download]) -> std::io::Result<PathBuf> {
     let dir = downloads_dir()?;
     std::fs::create_dir_all(&dir)?;
@@ -823,11 +1008,7 @@ fn download_path(name: &str, downloads: &[Download]) -> std::io::Result<PathBuf>
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
     for index in 0u64.. {
-        let path = if index == 0 {
-            dir.join(name)
-        } else {
-            dir.join(format!("{stem} ({index}){extension}"))
-        };
+        let path = dir.join(candidate_name(&stem, &extension, index));
         if !path.try_exists()? && !downloads.iter().any(|d| d.path == path && d.running) {
             return Ok(path);
         }
@@ -870,5 +1051,96 @@ mod tests {
             parse_download_dir("\"relativo\"", Path::new("/home/test")),
             None
         );
+    }
+
+    fn download(source: Source) -> Download {
+        let (cancel, _) = oneshot::channel();
+        Download {
+            id: 1,
+            origin: "https://a".into(),
+            source,
+            path: PathBuf::from("/tmp/x"),
+            name: "x".into(),
+            status: String::new(),
+            progress: 0.,
+            running: true,
+            cancelling: false,
+            done: false,
+            failed: false,
+            retryable: true,
+            cancel: Some(cancel),
+            task: None,
+        }
+    }
+
+    #[test]
+    fn published_file_wins_over_a_late_cancel() {
+        let mut item = download(Source::File("/a".into()));
+        assert!(item.request_cancel());
+        assert!(!item.request_cancel());
+        item.finish(Outcome::Done);
+        assert!(item.done && !item.failed && !item.running);
+        assert_eq!(item.status, crate::strings::FILES_COMPLETED);
+    }
+
+    #[test]
+    fn cancel_acknowledged_or_failing_after_cancel_is_cancelled_not_failed() {
+        for outcome in [Outcome::Cancelled, Outcome::Failed(Error::InvalidPath)] {
+            let mut item = download(Source::File("/a".into()));
+            item.request_cancel();
+            item.finish(outcome);
+            assert!(!item.done && !item.failed && !item.running);
+            assert_eq!(item.status, crate::strings::FILES_CANCELLED);
+        }
+        let mut item = download(Source::File("/a".into()));
+        item.finish(Outcome::Done);
+        item.finish(Outcome::Cancelled);
+        assert!(item.done);
+    }
+
+    #[test]
+    fn stale_delivery_is_not_retryable() {
+        let stale = Error::Api {
+            status: 404,
+            retry_after: None,
+            code: None,
+            attachments_expired: false,
+            detail: "sumiu".into(),
+        };
+        let mut item = download(Source::Delivery("d".into()));
+        item.finish(Outcome::Failed(stale));
+        assert!(item.failed && !item.retryable);
+        assert!(item.status.contains("sumiu"));
+    }
+
+    #[test]
+    fn running_jobs_dedupe_by_origin_and_source() {
+        let mut other = download(Source::File("/a".into()));
+        other.origin = "https://b".into();
+        let mut done = download(Source::File("/z".into()));
+        done.running = false;
+        let list = vec![
+            download(Source::File("/a".into())),
+            download(Source::Delivery("d".into())),
+            other,
+            done,
+        ];
+        assert!(is_running(&list, "https://a", &Source::File("/a".into())));
+        assert!(!is_running(&list, "https://a", &Source::File("/z".into())));
+        assert!(!is_running(&list, "https://a", &Source::Delivery("e".into())));
+        assert!(is_running(&list, "https://b", &Source::File("/a".into())));
+        assert_eq!(
+            busy_deliveries(&list, "https://a"),
+            HashSet::from(["d".to_owned()])
+        );
+    }
+
+    #[test]
+    fn collision_suffix_fits_long_utf8_names() {
+        let stem = "é".repeat(200);
+        let name = candidate_name(&stem, ".txt", 12);
+        assert!(name.len() <= 255 && name.ends_with(" (12).txt"));
+        assert_eq!(candidate_name("a", ".b", 0), "a.b");
+        assert_eq!(candidate_name("a", ".b", 2), "a (2).b");
     }
 }

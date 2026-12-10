@@ -419,12 +419,7 @@ fn parse_blocks(markdown: &str, draw: bool) -> Vec<MdBlock> {
             Event::End(TagEnd::Link | TagEnd::Image) => {
                 bare_link = false;
                 if let Some(link) = state.inline.links.pop() {
-                    let url = link
-                        .replace('\\', "%5C")
-                        .replace('(', "%28")
-                        .replace(')', "%29")
-                        .replace('<', "%3C")
-                        .replace('>', "%3E");
+                    let url = escape_link(&link);
                     state.inline.markup.push_str(&format!("](<{url}>)"));
                 }
             }
@@ -689,6 +684,39 @@ pub fn message_model(sources: Vec<String>) -> ModelRc<MdMessage> {
         blocks: block_model(parse(&source)),
         source: source.into(),
     }))
+}
+
+/// Destino de link no texto do Slint: `%` vira `%25` antes dos demais, para o caminho voltar exato.
+pub fn escape_link(url: &str) -> String {
+    url.replace('%', "%25")
+        .replace('\\', "%5C")
+        .replace('(', "%28")
+        .replace(')', "%29")
+        .replace('<', "%3C")
+        .replace('>', "%3E")
+}
+
+/// Inverso de `escape_link`, numa passada só: `%2528` volta a `%28`, não a `(`.
+pub fn unescape_link(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    let mut rest = url;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let (decoded, len) = match tail.get(..3) {
+            Some("%25") => ('%', 3),
+            Some("%5C") => ('\\', 3),
+            Some("%28") => ('(', 3),
+            Some("%29") => (')', 3),
+            Some("%3C") => ('<', 3),
+            Some("%3E") => ('>', 3),
+            _ => ('%', 1),
+        };
+        out.push(decoded);
+        rest = &tail[len..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -1008,5 +1036,14 @@ mod tests {
                 StyledText::from_markdown(source).expect("Markdown de teste válido")
             );
         }
+    }
+
+    #[test]
+    fn link_escape_round_trips_literal_percent_sequences() {
+        for url in ["/a/100%/b", "/a/%28x%29.txt", "/a(b)\\c<d>%25", "https://x.y/%2528", "%", "%2"] {
+            assert_eq!(unescape_link(&escape_link(url)), url);
+        }
+        assert_eq!(escape_link("/a/%28"), "/a/%2528");
+        assert_eq!(unescape_link("%2528"), "%28");
     }
 }

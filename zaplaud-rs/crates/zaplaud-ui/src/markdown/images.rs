@@ -28,7 +28,10 @@ pub fn kind(dest: &str) -> &'static str {
 /// Caminho absoluto no host, lido por `/api/files/raw`.
 pub fn host_path(dest: &str) -> Option<&str> {
     let path = dest.strip_prefix("file://").unwrap_or(dest);
-    (path.starts_with('/') && !path.starts_with("//")).then_some(path)
+    let unix = path.starts_with('/') && !path.starts_with("//");
+    // Hosts Windows: `C:\dir\a` ou `C:/dir/a`, como a árvore de arquivos já trata.
+    let windows = matches!(path.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic());
+    (unix || windows).then_some(path)
 }
 
 /// Link comum cujo destino termina em extensão de imagem também é desenhado.

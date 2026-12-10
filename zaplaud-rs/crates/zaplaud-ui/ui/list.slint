@@ -289,6 +289,6 @@ export component ListPane inherits Rectangle {
     menu := Menu { x: root.width - 52px; y: 56px; width: 150px;
         TextButton { min-height: 48px; preferred-height: 48px; text: Labels.settings; text-weight: 400; foreground: Theme.on-surface; horizontal-alignment: left; border-radius: 0px; clicked => { menu.close(); ListState.menu-open = false; ListState.settings(); } }
         TextButton { min-height: 48px; preferred-height: 48px; text: Labels.add-server; text-weight: 400; foreground: Theme.on-surface; horizontal-alignment: left; border-radius: 0px; clicked => { menu.close(); ListState.menu-open = false; ListState.add-server(); } }
-        TextButton { min-height: 48px; preferred-height: 48px; text: FilesState.title; text-weight: 400; foreground: Theme.on-surface; horizontal-alignment: left; border-radius: 0px; clicked => { menu.close(); ListState.menu-open = false; FilesState.open(false); } }
+        TextButton { min-height: 48px; preferred-height: 48px; text: FilesState.title; text-weight: 400; foreground: Theme.on-surface; horizontal-alignment: left; border-radius: 0px; clicked => { menu.close(); ListState.menu-open = false; FilesState.open(); } }
     }
 }

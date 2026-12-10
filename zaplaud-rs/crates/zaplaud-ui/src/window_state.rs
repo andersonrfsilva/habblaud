@@ -209,6 +209,8 @@ fn setup_loaded(
                     && conversation.get_key() == key
                     && !window.global::<crate::LoginState>().get_visible()
                     && !window.global::<crate::SettingsState>().get_visible()
+                    && !window.global::<crate::FilesState>().get_visible()
+                    && !window.global::<crate::DeliveriesState>().get_visible()
                     && !key.is_empty()
                 {
                     {
@@ -220,11 +222,19 @@ fn setup_loaded(
                     }
                     // O winit entrega um evento por arquivo. Valide a seleção inteira de uma vez.
                     let dropped = dropped.clone();
+                    let timer_weak = weak.clone();
                     drop_timer.start(
                         slint::TimerMode::SingleShot,
                         std::time::Duration::from_millis(30),
                         move || {
                             let (key, paths) = std::mem::take(&mut *dropped.borrow_mut());
+                            // Uma folha pode ter aberto durante o lote.
+                            if timer_weak.upgrade().is_some_and(|window| {
+                                window.global::<crate::FilesState>().get_visible()
+                                    || window.global::<crate::DeliveriesState>().get_visible()
+                            }) {
+                                return;
+                            }
                             crate::composer::drop_files(key.as_str(), paths);
                         },
                     );
