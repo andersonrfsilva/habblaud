@@ -72,7 +72,7 @@ describe('rodada do elenco', () => {
     };
     const result = await castRound(post, run, () => {}, { port: 12345, dataDir: tmp.dir, omp: '/bin/omp', tmux: '/bin/tmux' });
     expect(result.state).toBe('ok');
-    expect(calls).toContainEqual(['new-session', '-d', '-s', 'hb-ana', '-c', tmp.dir, '-e', 'HABBLAUD_CAST=ana', '-e', `PI_CODING_AGENT_DIR=${codexHome}`, '-e', 'HABBLAUD_PORT=12345', '--', '/bin/omp', '--model', 'provider/model', '--append-system-prompt', instructionsFile, '--resume', '01a18526-af3e-72e1-8a15-121c40de7583', 'olá $(literal)']);
+    expect(calls).toContainEqual(['new-session', '-d', '-s', 'hb-ana', '-c', tmp.dir, '-e', 'HABBLAUD_CAST=ana', '-e', `PI_CODING_AGENT_DIR=${codexHome}`, '-e', 'HABBLAUD_PORT=12345', '--', '/bin/sh', '-c', 'cd "$0" && exec "$@"', tmp.dir, '/bin/omp', '--model', 'provider/model', '--append-system-prompt', instructionsFile, '--resume', '01a18526-af3e-72e1-8a15-121c40de7583', 'olá $(literal)']);
     expect(ack).toEqual([{ results: [expect.objectContaining({ id: 'one', ok: true }), expect.objectContaining({ id: 'bad-id', ok: false }), expect.objectContaining({ id: 'bad-folder', ok: false }), expect.objectContaining({ id: 'bad-file', ok: false })] }]);
   });
   it.each([true, false])('abre Command Code sem omp ou shell (ZDR: %s)', async (zdr) => {
@@ -99,7 +99,7 @@ describe('rodada do elenco', () => {
     const result = await castRound(post, run, () => {}, opts);
     expect(result).toMatchObject({ state: 'ok', results: jobs.map(({ id }, i) => ({ id, ok: i < 3 })) });
     const head = ['new-session', '-d', '-s', 'hb-novo-abcdef12', '-c', tmp.dir, '-e', 'HABBLAUD_CAST=novo-abcdef12', '-e',
-      'HABBLAUD_PORT=12345', '-e', zdr ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', commandcode, '--yolo'];
+      'HABBLAUD_PORT=12345', '-e', zdr ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', '/bin/sh', '-c', 'cd "$0" && exec "$@"', tmp.dir, commandcode, '--yolo'];
     const args = [...head, '--trust'];
     expect(run.mock.calls.filter(([, argv]) => argv[0] === 'new-session')).toEqual([
       ['/bin/tmux', [...args, '--session', THREAD, prompt]],

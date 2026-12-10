@@ -452,11 +452,14 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
         const folder = job.folder ?? homedir();
         if (typeof folder !== 'string' || !isAbsolute(folder) || !isDir(folder)) throw new Error(tr('pedido inválido'));
         const args = ['new-session', '-d', '-s', name, '-c', folder, '-e', `HABBLAUD_CAST=${job.cast}`];
+        // Um servidor tmux antigo cuja pasta de trabalho sumiu ignora o -c e abre a sala numa pasta apagada; o sh entra na
+        // pasta pelo caminho absoluto. Pasta e comando vão como argumentos, nunca no texto do script.
+        const enter = ['/bin/sh', '-c', 'cd "$0" && exec "$@"', folder];
         if (commandcode) {
           // --trust só com `trust` do servidor (pasta dentro de HABBLAUD_CAST_FOLDER): no tmux ninguém responde "Do you
           // trust the files in this folder?" e, sem resposta, o cmd não abre a sessão.
           // --yolo: no tmux ninguém responde os pedidos de permissão de cada ferramenta.
-          args.push('-e', `HABBLAUD_PORT=${opts.port}`, '-e', job.zdr === true ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', opts.commandcode!, '--yolo');
+          args.push('-e', `HABBLAUD_PORT=${opts.port}`, '-e', job.zdr === true ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', ...enter, opts.commandcode!, '--yolo');
           // O servidor só confere o caminho escrito; aqui no host, um link simbólico no caminho tira o --trust.
           if (job.trust === true && realpathSync(folder) === resolve(folder)) args.push('--trust');
           if (typeof job.resume === 'string') args.push('--session', job.resume);
@@ -476,7 +479,7 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
             const value = process.env[key];
             if (value && isAbsolute(value)) args.push('-e', `${key}=${value}`);
           }
-          args.push('--', opts.omp);
+          args.push('--', ...enter, opts.omp);
           if (typeof job.model === 'string') args.push('--model', job.model);
           if (typeof job.instructionsFile === 'string') args.push('--append-system-prompt', job.instructionsFile);
           if (typeof job.resume === 'string') args.push('--resume', job.resume);
