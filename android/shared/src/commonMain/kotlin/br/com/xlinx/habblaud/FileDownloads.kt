@@ -14,8 +14,11 @@ expect suspend fun createDownload(name: String): DownloadTarget
 expect fun openDownload(file: SavedDownload)
 expect fun showDownloadFolder(file: SavedDownload)
 expect val canShowDownloadFolder: Boolean
+/** `openDownload` só apresenta o menu de compartilhamento (iOS): o rótulo da ação deve dizer isso. */
+expect val openDownloadIsShare: Boolean
+/** `request` pede a permissão e devolve o resultado em `onResult`; sem permissão exigida, `allowed` já é verdadeiro. */
 @Composable
-expect fun DownloadPermissionGate(content: @Composable (allowed: Boolean, request: () -> Unit) -> Unit)
+expect fun DownloadPermissionGate(content: @Composable (allowed: Boolean, request: (onResult: (Boolean) -> Unit) -> Unit) -> Unit)
 
 internal fun sanitizedDownloadName(name: String): String {
     val clean = buildString {

@@ -111,6 +111,15 @@ impl Images {
 pub fn setup(window: &AppWindow, context: &FeatureContext) {
     let global = window.global::<MarkdownImages>();
     global.set_failed_label(strings::IMAGE_FAILED.into());
+    global.set_download_label(strings::IMAGE_DOWNLOAD_ORIGINAL.into());
+    let download_weak = window.as_weak();
+    global.on_download(move |dest| {
+        if let (Some(window), Some(path)) = (download_weak.upgrade(), images::host_path(dest.as_str())) {
+            window
+                .global::<crate::FilesState>()
+                .invoke_download_link(path.into());
+        }
+    });
     global.on_get(|dest, _| {
         IMAGES.with(|images| {
             images

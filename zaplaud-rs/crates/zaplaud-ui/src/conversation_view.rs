@@ -1655,7 +1655,7 @@ fn valid_link(url: &str) -> bool {
 
 #[derive(Debug, PartialEq)]
 enum LinkAction {
-    Browser,
+    Browser(String),
     /// Arquivo do servidor que não é imagem: baixado pelo fluxo da janela de arquivos.
     Download(String),
     Nothing,
@@ -1663,16 +1663,11 @@ enum LinkAction {
 
 /// Toque num link da conversa. A imagem do servidor já aparece desenhada; nada abre caminhos locais.
 fn link_action(url: &str) -> LinkAction {
-    if valid_link(url) {
-        return LinkAction::Browser;
+    // markdown/mod.rs escapa o destino no texto do Slint; aqui ele volta exato, `%` literal incluído.
+    let url = zaplaud_ui::markdown::unescape_link(url);
+    if valid_link(&url) {
+        return LinkAction::Browser(url);
     }
-    // markdown/mod.rs troca estes caracteres por %XX no texto do Slint; aqui o caminho volta a ser o do servidor.
-    let url = url
-        .replace("%28", "(")
-        .replace("%29", ")")
-        .replace("%3C", "<")
-        .replace("%3E", ">")
-        .replace("%5C", "\\");
     match zaplaud_ui::markdown::images::host_path(&url) {
         Some(path) if !zaplaud_ui::markdown::images::is_image_link(path) => {
             LinkAction::Download(path.to_owned())
@@ -1908,7 +1903,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     });
     let weak = window.as_weak();
     state.on_open_link(move |url| match link_action(&url) {
-        LinkAction::Browser => {
+        LinkAction::Browser(url) => {
             let _ = open_system(std::ffi::OsStr::new(url.as_str()));
         }
         LinkAction::Download(path) => {
@@ -2628,16 +2623,26 @@ mod tests {
     }
 
     #[test]
+    fn browser_link_opens_the_original_url_not_the_escaped_one() {
+        for url in ["https://x/a%20b", "https://x/a(b)%2F?q=100%"] {
+            let escaped = zaplaud_ui::markdown::escape_link(url);
+            assert_eq!(link_action(&escaped), LinkAction::Browser(url.into()), "{url}");
+        }
+    }
+
+    #[test]
     fn tapping_a_host_file_that_is_not_an_image_downloads_it() {
         for (url, path) in [
             ("/proj/sub/fonte.aseprite", "/proj/sub/fonte.aseprite"),
             ("file:///proj/notas.txt", "/proj/notas.txt"),
             ("/proj/Arte Final/a%28b%29.zip", "/proj/Arte Final/a(b).zip"),
+            ("/proj/100%25/a%2528.zip", "/proj/100%/a%28.zip"),
+            ("C:\\proj\\a.zip", "C:\\proj\\a.zip"),
         ] {
             assert_eq!(link_action(url), LinkAction::Download(path.into()), "{url}");
         }
         for url in ["https://example.org/a.zip", "http://localhost:4747/x"] {
-            assert_eq!(link_action(url), LinkAction::Browser, "{url}");
+            assert_eq!(link_action(url), LinkAction::Browser(url.into()), "{url}");
         }
         // Imagem já aparece desenhada; relativo, // e esquemas de aplicativo não fazem nada.
         for url in [

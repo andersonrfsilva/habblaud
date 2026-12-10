@@ -18,6 +18,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import br.com.xlinx.habblaud.data.*
@@ -25,97 +29,55 @@ import br.com.xlinx.habblaud.resources.*
 import kotlinx.coroutines.*
 import org.jetbrains.compose.resources.stringResource
 
-internal class FileDownload(val key: String, val name: String) {
-    var received by mutableStateOf(0L)
-    var total by mutableStateOf<Long?>(null)
-    var saved by mutableStateOf<SavedDownload?>(null)
-    var error by mutableStateOf<String?>(null)
-    var cancelled by mutableStateOf(false)
-    var job: Job? = null
-    val running get() = saved == null && error == null && !cancelled
-}
+private fun fileKey(path: String) = "file:$path"
 
-internal fun CoroutineScope.startFileDownload(
-    item: FileDownload,
-    onUnauthorized: () -> Unit,
-    download: suspend (write: suspend (ByteArray, Int) -> Unit, progress: (Long, Long?) -> Unit) -> Unit,
-) {
-    item.job = launch {
-        var destination: DownloadTarget? = null
-        try {
-            val target = createDownload(item.name)
-            destination = target
-            download(target::write) { received, total -> item.received = received; item.total = total }
-            currentCoroutineContext().ensureActive()
-            item.saved = target.complete()
-            destination = null
-        } catch (e: CancellationException) { item.cancelled = true; throw e }
-        catch (e: Exception) {
-            if (e is ApiException && e.status == 401) onUnauthorized()
-            item.error = (e as? ApiException)?.detail ?: e.message.orEmpty()
-        } finally {
-            destination?.let { target ->
-                try { withContext(NonCancellable + Dispatchers.Default) { target.abort() } }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* Preserve the download error or cancellation. */ }
-            }
-        }
-    }
-}
+private val liveStatus = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
 
-/** `download`: arquivo do servidor tocado num link da conversa; a janela abre na pasta dele e já baixa. */
+/** Árvore geral de arquivos do servidor, sem relação com a conversa aberta. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FilesSheet(api: HabblaudApi, selected: SessionItem?, onUnauthorized: () -> Unit, download: String? = null, onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
+internal fun FilesSheet(api: HabblaudApi, center: DownloadCenter, onUnauthorized: () -> Unit, onClose: () -> Unit) {
     var roots by remember { mutableStateOf<List<FileRoot>>(emptyList()) }
+    var rootsLoading by remember { mutableStateOf(true) }
+    var rootsError by remember { mutableStateOf<Exception?>(null) }
     var listing by remember { mutableStateOf<FileListing?>(null) }
-    var path by remember { mutableStateOf(download?.substringBeforeLast('/')?.ifEmpty { "/" }) }
-    var pending by remember { mutableStateOf(download) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var forbidden by remember { mutableStateOf(false) }
+    var listingFor by remember { mutableStateOf<String?>(null) }
+    var listLoading by remember { mutableStateOf(false) }
+    var listError by remember { mutableStateOf<Exception?>(null) }
+    var path by remember { mutableStateOf<String?>(null) }
     var rootMenu by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
-    val downloads = remember { mutableStateListOf<FileDownload>() }
-    fun failed(e: Exception) {
-        if (e is ApiException && e.status == 401) onUnauthorized()
-        forbidden = e is ApiException && e.status == 403
-        error = (e as? ApiException)?.detail ?: e.message.orEmpty()
-    }
+    // Cada requisição tem seu estado; só a mais recente encerra o indicador de carga.
+    val tickets = remember { IntArray(2) }
     LaunchedEffect(api, retry) {
-        loading = true; error = null; forbidden = false
+        val ticket = ++tickets[0]
+        rootsLoading = true; rootsError = null
         try {
             roots = api.filesRoots()
-            if (path == null) path = initialFileRoot(roots, selected?.roomId, selected?.project)?.path
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e) }
-        finally { loading = false }
+            if (path == null) path = initialFileRoot(roots, null, null)?.path
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            if (e is ApiException && e.status == 401) onUnauthorized()
+            rootsError = e
+        } finally { if (ticket == tickets[0]) rootsLoading = false }
     }
     LaunchedEffect(path, retry) {
         val target = path ?: return@LaunchedEffect
-        loading = true; error = null; forbidden = false; listing = null
+        val ticket = ++tickets[1]
+        // Atualizar a mesma pasta mantém a lista visível; trocar de pasta não mostra a anterior.
+        if (listingFor != target) { listing = null; listingFor = target }
+        listLoading = true; listError = null
         try { listing = api.filesList(target) }
-        catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e) }
-        finally { loading = false }
+        catch (e: CancellationException) { throw e } catch (e: Exception) {
+            if (e is ApiException && e.status == 401) onUnauthorized()
+            listError = e
+        } finally { if (ticket == tickets[1]) listLoading = false }
     }
-    fun downloadPath(key: String, name: String) {
-        val item = FileDownload(key, name)
-        downloads.add(0, item)
-        scope.startFileDownload(item, onUnauthorized) { write, progress -> api.downloadFile(item.key, write, progress) }
-    }
-    fun download(entry: FileEntry, parent: String) = downloadPath(parent.trimEnd('/') + "/" + entry.name, entry.name)
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        DownloadPermissionGate { allowed, request ->
-            LaunchedEffect(allowed, pending) {
-                val link = pending
-                if (allowed && link != null) {
-                    pending = null
-                    downloadPath(link, link.substringAfterLast('/'))
-                }
-            }
+        DownloadActionGate { run, denied ->
             Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().padding(horizontal = 16.dp).testTag("files-sheet"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(Res.string.files_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = { retry++ }, enabled = !listLoading && !rootsLoading, modifier = Modifier.testTag("files-refresh")) { Text(stringResource(Res.string.deliveries_refresh)) }
                     TextButton(onClick = onClose) { Text(stringResource(Res.string.files_close)) }
                 }
                 Box {
@@ -139,56 +101,122 @@ internal fun FilesSheet(api: HabblaudApi, selected: SessionItem?, onUnauthorized
                         Text(stringResource(Res.string.files_parent))
                     }
                 }
-                if (!allowed) TextButton(onClick = request) { Text(stringResource(Res.string.files_download)) }
+                if (denied) Text(stringResource(Res.string.files_permission_denied), liveStatus.testTag("files-permission-denied"), color = MaterialTheme.colorScheme.error)
+                val current = listing
+                val failure = if (path == null) rootsError else if (current == null) listError else null
+                if (current != null && listLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (current != null && listError != null) Row(liveStatus.testTag("files-stale"), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(Res.string.files_stale), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { retry++ }) { Text(stringResource(Res.string.files_retry)) }
+                }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when {
-                        loading -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator(); Text(stringResource(Res.string.files_loading)) }
-                        error != null -> Column(Modifier.align(Alignment.Center)) {
-                            Text(if (forbidden) stringResource(Res.string.files_disabled) else stringResource(Res.string.files_error, error.orEmpty()), Modifier.testTag("files-error"), color = MaterialTheme.colorScheme.error)
-                            TextButton(onClick = { retry++ }) { Text(stringResource(Res.string.files_open)) }
+                        failure != null -> Column(Modifier.align(Alignment.Center).then(liveStatus)) {
+                            val forbidden = failure is ApiException && failure.status == 403
+                            Text(if (forbidden) stringResource(Res.string.files_disabled) else stringResource(Res.string.files_error, (failure as? ApiException)?.detail ?: failure.message.orEmpty()), Modifier.testTag("files-error"), color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = { retry++ }) { Text(stringResource(Res.string.files_retry)) }
                         }
-                        roots.isEmpty() -> Text(stringResource(Res.string.files_no_roots), Modifier.align(Alignment.Center))
-                        listing?.entries?.isEmpty() == true -> Text(stringResource(Res.string.files_empty), Modifier.align(Alignment.Center))
+                        path == null && !rootsLoading -> Text(stringResource(Res.string.files_no_roots), Modifier.align(Alignment.Center).then(liveStatus))
+                        current == null -> Column(Modifier.align(Alignment.Center).then(liveStatus), horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator(); Text(stringResource(Res.string.files_loading)) }
+                        current.entries.isEmpty() -> Text(stringResource(Res.string.files_empty), Modifier.align(Alignment.Center))
                         else -> LazyColumn(Modifier.fillMaxSize()) {
-                            items(listing?.entries.orEmpty().sortedWith(compareBy<FileEntry> { it.type != "dir" }.thenBy { it.name.lowercase() }), key = { it.name }) { entry ->
+                            items(current.entries.sortedWith(compareBy<FileEntry> { it.type != "dir" }.thenBy { it.name.lowercase() }), key = { it.name }) { entry ->
                                 val directory = entry.type == "dir"
-                                Row(Modifier.fillMaxWidth().testTag("files-entry:${entry.name}").then(if (directory) Modifier.clickable { path = listing!!.path.trimEnd('/') + "/" + entry.name } else Modifier).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val full = current.path.trimEnd('/') + "/" + entry.name
+                                Row(Modifier.fillMaxWidth().testTag("files-entry:${entry.name}").then(if (directory) Modifier.clickable { path = full } else Modifier).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (directory) Icon(Icons.Default.Folder, stringResource(Res.string.files_root))
                                     Column(Modifier.weight(1f)) {
                                         Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         Text(listOfNotNull(if (directory) null else fileSize(entry.size), entryTime(entry.mtime)).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    if (!directory) TextButton(onClick = { download(entry, listing!!.path) }, enabled = allowed && downloads.none { it.key == listing!!.path.trimEnd('/') + "/" + entry.name && it.running }, modifier = Modifier.testTag("files-download:${entry.name}")) { Text(stringResource(Res.string.files_download)) }
+                                    if (!directory) FileActions(center, fileKey(full), entry.name, "files-download:${entry.name}", run) {
+                                        center.start(fileKey(full), entry.name)
+                                    }
                                 }
                             }
-                            if (listing?.truncated == true) item { Text(stringResource(Res.string.files_truncated, listing!!.entries.size)) }
+                            if (current.truncated) item { Text(stringResource(Res.string.files_truncated, current.entries.size)) }
                         }
                     }
                 }
-                FileDownloads(downloads)
+                FileDownloads(center, run)
             }
         }
     }
 }
 
-/** Downloads desta janela, o mais novo em cima: uma linha por arquivo com estado, progresso e ações. */
+/**
+ * Toque num link da conversa para um arquivo do servidor: baixa direto pela fila do servidor, sem abrir a árvore,
+ * e mostra só o andamento do download.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FileDownloads(downloads: MutableList<FileDownload>) {
-    if (downloads.isEmpty()) return
-    HorizontalDivider()
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("${stringResource(Res.string.files_downloads)} (${downloads.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-        if (downloads.any { !it.running }) TextButton(onClick = { downloads.removeAll { !it.running } }, modifier = Modifier.testTag("files-downloads-clear")) {
-            Text(stringResource(Res.string.files_downloads_clear))
+internal fun LinkDownloadSheet(api: HabblaudApi, center: DownloadCenter, path: String, onUnauthorized: () -> Unit, onClose: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        DownloadActionGate { run, denied ->
+            val name = path.substringAfterLast('/')
+            LaunchedEffect(path) {
+                run { center.start(fileKey(path), name) }
+            }
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).testTag("link-download-sheet"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(Res.string.files_downloads), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = onClose) { Text(stringResource(Res.string.files_close)) }
+                }
+                if (denied) Text(stringResource(Res.string.files_permission_denied), liveStatus, color = MaterialTheme.colorScheme.error)
+                FileDownloads(center, run, maxHeight = 320.dp)
+                Spacer(Modifier.height(8.dp))
+            }
         }
     }
-    LazyColumn(Modifier.heightIn(max = 216.dp)) {
-        items(downloads) { item -> DownloadRow(item) }
+}
+
+/** Ações de uma linha: baixar; com download em andamento, desligada; depois de salvo, abrir e baixar novamente. */
+@Composable
+internal fun FileActions(center: DownloadCenter, key: String, name: String, tag: String, run: (() -> Unit) -> Unit, start: () -> Unit) {
+    val active = center.running(key)
+    val saved = center.lastSaved(key)
+    when {
+        active != null -> TextButton(onClick = {}, enabled = false, modifier = Modifier.testTag(tag)) { Text(stringResource(Res.string.files_downloading)) }
+        saved?.saved != null -> Column(horizontalAlignment = Alignment.End) {
+            OpenButton(saved, name, Modifier.testTag("files-open:$name"))
+            val again = stringResource(Res.string.files_download_again_named, name)
+            TextButton(onClick = { run(start) }, modifier = Modifier.testTag(tag).semantics { contentDescription = again }) { Text(stringResource(Res.string.files_download_again)) }
+        }
+        else -> {
+            val label = stringResource(Res.string.files_download_named, name)
+            TextButton(onClick = { run(start) }, modifier = Modifier.testTag(tag).semantics { contentDescription = label }) { Text(stringResource(Res.string.files_download)) }
+        }
     }
 }
 
 @Composable
-private fun DownloadRow(item: FileDownload) {
+private fun OpenButton(item: FileDownload, name: String, modifier: Modifier = Modifier) {
+    val saved = item.saved ?: return
+    val label = stringResource(if (openDownloadIsShare) Res.string.files_share_named else Res.string.files_open_named, name)
+    TextButton(onClick = { try { openDownload(saved); item.error = null } catch (e: Exception) { item.error = e.message.orEmpty() } }, modifier = modifier.semantics { contentDescription = label }) {
+        Text(stringResource(if (openDownloadIsShare) Res.string.files_share else Res.string.files_open))
+    }
+}
+
+/** Downloads deste servidor, o mais novo em cima: uma linha por arquivo com estado, progresso e ações. */
+@Composable
+internal fun FileDownloads(center: DownloadCenter, run: (() -> Unit) -> Unit, maxHeight: androidx.compose.ui.unit.Dp = 216.dp) {
+    val downloads = center.items
+    if (downloads.isEmpty()) return
+    HorizontalDivider()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("${stringResource(Res.string.files_downloads)} (${downloads.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        if (downloads.any { !it.running }) TextButton(onClick = center::clearFinished, modifier = Modifier.testTag("files-downloads-clear")) {
+            Text(stringResource(Res.string.files_downloads_clear))
+        }
+    }
+    LazyColumn(Modifier.heightIn(max = maxHeight)) {
+        items(downloads) { item -> DownloadRow(item, run) }
+    }
+}
+
+@Composable
+private fun DownloadRow(item: FileDownload, run: (() -> Unit) -> Unit) {
     val saved = item.saved
     val error = item.error
     val total = item.total
@@ -205,26 +233,32 @@ private fun DownloadRow(item: FileDownload) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             val status = when {
+                error != null && item.errorStatus == 404 && item.reloaded -> stringResource(Res.string.deliveries_item_updated)
                 error != null -> stringResource(Res.string.files_error, error)
-                saved != null -> stringResource(Res.string.files_completed)
+                saved != null -> stringResource(Res.string.files_saved_as, saved.name)
                 item.cancelled -> stringResource(Res.string.files_cancelled)
                 total != null && total > 0 -> "${fileSize(item.received)} / ${fileSize(total)} · ${(item.received * 100 / total).coerceIn(0, 100)}%"
                 else -> "${stringResource(Res.string.files_downloading)} ${fileSize(item.received)}"
             }
             Text(
                 status,
-                if (saved != null && error == null) Modifier.testTag("files-completed:${item.name}") else Modifier,
+                (if (saved != null && error == null) Modifier.testTag("files-completed:${item.name}") else Modifier).then(if (item.running) Modifier else liveStatus),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
-        if (item.running) IconButton(onClick = { item.job?.cancel() }) { Icon(Icons.Default.Close, stringResource(Res.string.cancel)) }
-        if (saved != null) {
-            TextButton(onClick = { try { openDownload(saved); item.error = null } catch (e: Exception) { item.error = e.message.orEmpty() } }) { Text(stringResource(Res.string.files_open)) }
-            if (canShowDownloadFolder) IconButton(onClick = { try { showDownloadFolder(saved); item.error = null } catch (e: Exception) { item.error = e.message.orEmpty() } }) {
-                Icon(Icons.Default.FolderOpen, stringResource(Res.string.files_show_folder))
-            }
+        if (item.running) {
+            val cancel = stringResource(Res.string.files_cancel_named, item.name)
+            IconButton(onClick = { item.job?.cancel() }) { Icon(Icons.Default.Close, cancel) }
+        }
+        if (error != null && saved == null) item.retry?.let { retry ->
+            val label = stringResource(Res.string.files_retry_named, item.name)
+            TextButton(onClick = { run(retry) }, modifier = Modifier.testTag("files-retry:${item.name}").semantics { contentDescription = label }) { Text(stringResource(Res.string.files_retry)) }
+        }
+        if (saved != null) OpenButton(item, item.name)
+        if (saved != null && canShowDownloadFolder) IconButton(onClick = { try { showDownloadFolder(saved); item.error = null } catch (e: Exception) { item.error = e.message.orEmpty() } }) {
+            Icon(Icons.Default.FolderOpen, stringResource(Res.string.files_show_folder))
         }
     }
 }

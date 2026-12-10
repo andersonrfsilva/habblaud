@@ -72,6 +72,10 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                 var servers by remember { mutableStateOf<List<String>>(emptyList()) }
                 val apis = remember { mutableStateMapOf<String, HabblaudApi>() }
                 var needsLogin by remember { mutableStateOf<Set<String>>(emptySet()) }
+                SideEffect {
+                    downloadRegistry.api = { apis[it] }
+                    downloadRegistry.unauthorized = { needsLogin = needsLogin + it }
+                }
                 var loaded by remember { mutableStateOf(false) }
                 var showLogin by remember { mutableStateOf(false) }
                 var loginOrigin by remember { mutableStateOf<String?>(null) }
@@ -168,6 +172,7 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                                         val cleaned = try { store.removeServer(origin); true } catch (_: Exception) { false }
                                         api?.close()
                                         apis.remove(origin)
+                                        downloadRegistry.drop(origin)
                                         needsLogin = needsLogin - origin
                                         servers = servers - origin
                                         message = logoutError(cleaned, revoked)?.let { strings(it) }.orEmpty()
@@ -205,6 +210,7 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                         )
                     }
                     else -> ReadingScreen(
+                        downloadCenter = downloadRegistry::center,
                         apis = servers.mapNotNull { origin -> apis[origin]?.let { origin to it } }.toMap(),
                         needsLogin = needsLogin,
                         store = store,

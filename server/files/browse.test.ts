@@ -113,6 +113,20 @@ describe('listDir', () => {
     expect(entries[0].type).toBe('dir');
   });
 
+  it.skipIf(process.platform === 'win32')('link para destino oculto dentro da raiz não aparece (o raw não o abriria); o kind vem do destino', () => {
+    const { root } = proj();
+    mkdirSync(join(root, '.privado'));
+    writeFileSync(join(root, '.privado', 'x.txt'), 'x');
+    writeFileSync(join(root, 'real.png'), 'x');
+    symlinkSync(join(root, '.privado', 'x.txt'), join(root, 'atalho.txt'));
+    symlinkSync(join(root, 'real.png'), join(root, 'apelido.txt'));
+    const roots = resolveRoots([{ path: root, label: 'proj' }]);
+    const names = listDir(root, root).entries;
+    expect(names.map((e) => e.name)).not.toContain('atalho.txt');
+    expect(locate(join(root, 'atalho.txt'), roots)).toMatchObject({ status: 404 });
+    expect(names.find((e) => e.name === 'apelido.txt')!.kind).toBe('image');
+  });
+
   it('corta em FILE_LIST_MAX com truncated', () => {
     const names = Array.from({ length: FILE_LIST_MAX + 5 }, (_, i) => `f${String(i).padStart(5, '0')}.txt`);
     const fs: BrowseFs = {

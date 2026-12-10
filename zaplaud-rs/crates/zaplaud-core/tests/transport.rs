@@ -106,6 +106,20 @@ fn truncated_response(status: u16) -> String {
 }
 
 #[tokio::test]
+async fn session_deliveries_send_encoded_account_and_session() -> TestResult {
+    assert_eq!(
+        zaplaud_core::api::deliveries_route(None),
+        "/api/deliveries"
+    );
+    let (origin, task) = server(vec![response(200, "", r#"{"deliveries":[]}"#)]).await?;
+    let api = HabblaudApi::new(&origin)?;
+    assert!(api.session_deliveries("a b", "s/1&x").await?.is_empty());
+    let requests = task.await?;
+    assert!(requests[0].starts_with("GET /api/deliveries?account=a%20b&session=s%2F1%26x "));
+    Ok(())
+}
+
+#[tokio::test]
 async fn deliveries_bounds_chunked_body_and_classifies_status() -> TestResult {
     let oversized = " ".repeat(8 * 1024 * 1024 + 1);
     let (origin, task) = server(vec![

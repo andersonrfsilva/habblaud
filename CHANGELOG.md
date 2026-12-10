@@ -27,15 +27,37 @@ do meio (0.**3**.0).
 
 - **Terminal interativo:** colagens grandes vão em partes, falhas de envio aparecem no terminal e a janela se
   recupera quando o servidor reinicia. F6 sai do terminal sem capturar o Esc.
-- **Zaplaud (Android, iPad e desktop):** no menu da conversa, «Arquivos» abre duas opções: «Toda a árvore», a
-  pasta de trabalho como hoje, e «Entregas desta sessão», que lista só os arquivos entregues na conversa, com
-  legenda, hora e manchete da entrega. O item «Entregas» separado saiu do menu.
+- **Zaplaud (Android, iPad e desktop):** no menu da conversa, «Arquivos» abre direto as entregas daquela sessão
+  (também em subagente: no Codex, as do próprio subagente; no OMP e no Claude, as da sessão a que ele pertence), com
+  legenda, hora e manchete de cada entrega.
+  A árvore da pasta de trabalho abre pelo «Arquivos» do menu da lista, sem depender da conversa selecionada.
 - **Zaplaud (Android, iPad e desktop):** a lista de downloads ficou mais compacta: o mais novo em cima, uma linha
-  por arquivo com ícone de estado, progresso com percentual, cancelar, «Abrir» e «Mostrar na pasta» na mesma linha,
-  erro em vermelho, contador no título e «Limpar concluídos».
+  por arquivo com ícone de estado, progresso com percentual, cancelar, «Abrir» e «Mostrar na pasta» (desktop) na
+  mesma linha, erro em vermelho, contador no título e «Limpar concluídos». Os downloads continuam ao fechar a
+  janela, o mesmo arquivo não baixa duas vezes, a linha mostra o nome com que foi salvo e, depois de salvo, oferece
+  «Abrir» e «Baixar novamente»; a falha tem «Tentar de novo» e mostra o motivo dado pelo servidor.
+- **Zaplaud (Android, iPad e desktop):** «Atualizar» mantém a lista visível e avisa se a atualização falhar; a árvore
+  ganhou «Atualizar». Link para arquivo na conversa baixa com o andamento à vista, sem abrir a árvore.
+- **Zaplaud (iPad):** a ação de abrir um download aparece como «Compartilhar…».
 
 ### Corrigido
 
+- **Entregas:** a lista da sessão vem do servidor já filtrada (`/api/deliveries?account=&session=`) e não fica vazia
+  quando outras conversas ocupam o limite das entregas recentes; anexos de uma listagem continuam abrindo depois de
+  outras; anexo atualizado ou removido recarrega a lista e avisa.
+- **Entregas:** respostas em vários blocos de texto e respostas curtas que trazem anexo viram entrega; pedidos com
+  erro ou interrompidos no OMP não viram; vale a última legenda de um arquivo repetido; link relativo ao projeto
+  (também com espaço no nome) vira anexo quando o arquivo existe.
+- **Arquivos:** arquivo trocado no disco não volta com o conteúdo antigo; nomes com espaço, acento, aspas e
+  parênteses baixam com o nome certo; atalhos para pastas ocultas não aparecem mais na lista; id de anexo
+  malformado dá erro 400 em vez de 500.
+- **Zaplaud (Android 8/9):** o download escolhido continua depois de conceder a permissão de armazenamento, e há
+  orientação quando ela é negada.
+- **Zaplaud (Android, iPad e desktop):** imagem local que não abre oferece «Baixar original»; os botões de download
+  citam o nome do arquivo para leitores de tela.
+- **Zaplaud (desktop):** cancelar não marca mais como cancelado um arquivo já salvo; links com `%` no nome do arquivo
+  e caminhos do Windows abrem o arquivo certo; arrastar um arquivo com Arquivos ou Entregas abertos não o anexa ao
+  rascunho; falha ao abrir ou mostrar na pasta aparece na linha do download; a árvore não rouba o foco dos botões.
 - **Personagens:** a aparência fica com a sessão ao retomar ou depois de `/clear`. O tipo da chamada do subagente vira
   o nome do personagem quando não há personagem escolhido.
 - **Shells:** servidores de desenvolvimento e watchers em segundo plano não deixam o agente esperando.

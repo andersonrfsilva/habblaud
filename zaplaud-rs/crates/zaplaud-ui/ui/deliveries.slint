@@ -4,19 +4,19 @@ import { Sheet, TextButton, IconButton, ScrollList, Divider, ProgressRing } from
 import { MaterialIcons } from "widgets/material-icons.slint";
 
 // Um arquivo entregue na sessão; `detail` traz quando e em qual entrega.
-export struct DeliveryFileRow { id: string, name: string, caption: string, detail: string }
+export struct DeliveryFileRow { id: string, name: string, caption: string, detail: string, busy: bool }
 
 export global DeliveriesState {
     in property <bool> visible;
-    in property <bool> available;
     in property <bool> loading;
     in property <string> error;
     in property <string> download-error;
+    // Falha ao atualizar: a lista anterior continua com este aviso.
+    in property <string> notice;
     in property <[DeliveryFileRow]> rows;
     in property <[FilesDownloadRow]> downloads;
     in property <bool> downloads-clearable;
     in property <string> title;
-    in property <string> menu-label;
     in property <string> refresh-label;
     in property <string> loading-label;
     in property <string> empty-label;
@@ -26,6 +26,8 @@ export global DeliveriesState {
     callback refresh();
     callback download(string, string);
     callback cancel(int);
+    callback retry(int);
+    callback redownload(int);
     callback open-download(int, bool);
     callback clear-downloads();
 }
@@ -42,11 +44,12 @@ export component DeliveriesSheet inherits Sheet {
         } }
         HorizontalLayout { spacing: 8px;
             Text { text: DeliveriesState.title; font-size: 22px; color: Theme.on-surface; vertical-alignment: center; }
+            if DeliveriesState.loading && DeliveriesState.rows.length > 0: ProgressRing { width: 24px; height: 24px; label: DeliveriesState.loading-label; }
             IconButton { icon: MaterialIcons.refresh; label: DeliveriesState.refresh-label; enabled: !DeliveriesState.loading; clicked => { DeliveriesState.refresh(); } }
             close := IconButton { icon: MaterialIcons.close; label: FilesState.close-label; clicked => { DeliveriesState.close(); } }
         }
         Rectangle { vertical-stretch: 1; min-height: 64px;
-            if DeliveriesState.loading: VerticalLayout { alignment: center; spacing: 8px;
+            if DeliveriesState.loading && DeliveriesState.rows.length == 0: VerticalLayout { alignment: center; spacing: 8px;
                 HorizontalLayout { alignment: center; ProgressRing { label: DeliveriesState.loading-label; } }
                 Text { text: DeliveriesState.loading-label; color: Theme.on-surface-variant; horizontal-alignment: center; }
             }
@@ -55,7 +58,7 @@ export component DeliveriesSheet inherits Sheet {
                 color: DeliveriesState.error != "" ? Theme.error : Theme.on-surface-variant;
                 wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
             }
-            if !DeliveriesState.loading && DeliveriesState.error == "": ScrollList {
+            if DeliveriesState.error == "" && (!DeliveriesState.loading || DeliveriesState.rows.length > 0): ScrollList {
                 for file in DeliveriesState.rows: VerticalLayout {
                     HorizontalLayout { spacing: 12px; padding-top: 8px; padding-bottom: 8px;
                         VerticalLayout { alignment: center; horizontal-stretch: 0;
@@ -69,6 +72,7 @@ export component DeliveriesSheet inherits Sheet {
                         VerticalLayout { alignment: center; horizontal-stretch: 0;
                             TextButton {
                                 text: DeliveriesState.download-label;
+                                enabled: !file.busy;
                                 accessible-label: self.text + ": " + file.name;
                                 clicked => { DeliveriesState.download(file.id, file.name); }
                             }
@@ -78,11 +82,16 @@ export component DeliveriesSheet inherits Sheet {
                 }
             }
         }
+        if DeliveriesState.notice != "": Text { text: DeliveriesState.notice; color: Theme.on-surface-variant; wrap: word-wrap; }
         if DeliveriesState.download-error != "": Text { text: DeliveriesState.download-error; color: Theme.error; wrap: word-wrap; }
         if DeliveriesState.downloads.length > 0: DownloadPanel {
             downloads: DeliveriesState.downloads;
             clearable: DeliveriesState.downloads-clearable;
+            retry-label: FilesState.retry-label;
+            download-again-label: FilesState.download-again-label;
+            redownload(id) => { DeliveriesState.redownload(id); }
             cancel(id) => { DeliveriesState.cancel(id); }
+            retry(id) => { DeliveriesState.retry(id); }
             open-download(id, folder) => { DeliveriesState.open-download(id, folder); }
             clear => { DeliveriesState.clear-downloads(); }
         }

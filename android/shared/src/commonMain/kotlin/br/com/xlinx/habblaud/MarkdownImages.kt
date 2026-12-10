@@ -21,6 +21,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -60,6 +61,8 @@ private fun cacheImage(key: Pair<HabblaudApi, String>, bytes: ByteArray) {
 internal expect fun imageDimensions(bytes: ByteArray): Pair<Int, Int>?
 
 internal val LocalMarkdownGifFactory = staticCompositionLocalOf<((ByteArray) -> MarkdownGifPainter?)?> { null }
+/** Baixa um arquivo do servidor pela fila de downloads (o que a imagem local que não abre oferece). */
+internal val LocalMarkdownFileDownload = staticCompositionLocalOf<((String) -> Unit)?> { null }
 internal val LocalMarkdownGifAutoplay = compositionLocalOf { true }
 
 internal abstract class MarkdownGifPainter : Painter() {
@@ -175,6 +178,11 @@ private fun MarkdownImage(alt: String, dest: String, kind: ImageKind, api: Habbl
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            val download = LocalMarkdownFileDownload.current
+            if (failed && kind == ImageKind.HOST_FILE && download != null) {
+                val original = stringResource(Res.string.image_download_original_named, alt.ifBlank { hostFilePath(dest).substringAfterLast('/') })
+                TextButton(onClick = { download(hostFilePath(dest)) }, modifier = Modifier.semantics { contentDescription = original }) { Text(stringResource(Res.string.image_download_original)) }
             }
             if (kind == ImageKind.REMOTE) {
                 val scope = rememberCoroutineScope()

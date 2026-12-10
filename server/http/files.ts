@@ -10,7 +10,7 @@ import { pipeline } from 'node:stream';
 import { tr } from '../../shared/i18n';
 import { DELIVERY_FILE_MAX_BYTES, fileType } from '../deliveries/files';
 import { listDir, locate, resolveRoots } from '../files/browse';
-import { sendJson, viewHeaders } from './app';
+import { downloadHeaders, sendJson, viewHeaders } from './app';
 
 export interface BrowseDeps {
   /** Candidatos a raiz agora (salas reais + ~/projetos); browse.ts filtra. */
@@ -43,17 +43,11 @@ export function handleFilesRoute(req: IncomingMessage, res: ServerResponse, url:
     sendJson(res, 400, { error: tr('não é um arquivo') });
     return;
   }
-  const name = basename(found.path);
+  // O nome que o usuário viu (o do link, se ele abriu por um) e o tipo do arquivo real.
+  const name = basename(url.searchParams.get('path') ?? '') || basename(found.path);
   let headers: Record<string, string | number>;
   if (url.searchParams.get('download') === '1') {
-    headers = {
-      'Content-Type': 'application/octet-stream',
-      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Cross-Origin-Resource-Policy': 'same-origin',
-      'Content-Length': found.size,
-    };
+    headers = downloadHeaders(name, found.size);
   } else {
     const type = fileType(found.path);
     if (!type) {

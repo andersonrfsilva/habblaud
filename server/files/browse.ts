@@ -61,6 +61,11 @@ export function resolveRoots(candidates: readonly { path: string; label: string;
   return out;
 }
 
+/** O destino real de um link é visível: dentro da raiz e sem segmento oculto depois dela (o mesmo critério do locate). */
+function visibleTarget(real: string, root: string): boolean {
+  return within(real, root) && !segments(real.slice(root.length)).some(hiddenName);
+}
+
 const OUTSIDE = (): { status: 404; error: string } => ({ status: 404, error: tr('pasta ou arquivo fora da pasta de trabalho') });
 
 /**
@@ -81,7 +86,7 @@ export function locate(
     let root: FileRoot | undefined;
     for (const r of roots) if (within(real, r.path) && (!root || r.path.length > root.path.length)) root = r;
     if (!root) return OUTSIDE();
-    if (segments(real.slice(root.path.length)).some(hiddenName)) return OUTSIDE();
+    if (!visibleTarget(real, root.path)) return OUTSIDE();
     // O caminho pedido também: um link visível para uma pasta visível passa, mas ".git/x" pedido direto não.
     const asked = path.startsWith(root.path) ? path.slice(root.path.length) : '';
     if (segments(asked).some(hiddenName)) return OUTSIDE();
@@ -110,11 +115,13 @@ export function listDir(dir: string, root: string, fs: BrowseFs = realFs): { ent
     let entry: FileEntry | undefined;
     try {
       const real = fs.realpath(full);
-      if (!within(real, root)) continue;
+      // O que a lista mostra tem de abrir (locate): destino oculto ou fora da raiz não aparece.
+      if (!visibleTarget(real, root)) continue;
       const st = fs.stat(real);
       if (st.isDirectory()) entry = { name, type: 'dir', size: 0, mtime: st.mtimeMs };
       else if (st.isFile()) {
-        const kind = fileType(name)?.kind;
+        // O tipo vem do arquivo real: é o que o raw serve (o nome do link pode ter outra extensão).
+        const kind = fileType(real)?.kind;
         entry = { name, type: 'file', size: st.size, mtime: st.mtimeMs, ...(kind ? { kind } : {}) };
       }
     } catch {

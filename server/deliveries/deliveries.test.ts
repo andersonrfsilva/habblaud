@@ -62,10 +62,15 @@ describe('entregas: texto', () => {
 
   it('links para arquivos de ver: absolutos, relativos ao projeto; nada protegido', () => {
     expect(linkedFiles(REPLY, '/Users/ana/proj')).toEqual([normalize('/Users/ana/proj/relatorio.pdf')]);
-    expect(linkedFiles('veja [a](telas/a.png) e [b](https://x.com/b.png) e /Users/ana/.ssh/k.png', '/Users/ana/proj')).toEqual([normalize('/Users/ana/proj/telas/a.png')]);
+    expect(linkedFiles('veja [a](telas/a.png) e [b](https://x.com/b.png) e /Users/ana/.ssh/k.png', '/Users/ana/proj', () => true)).toEqual([normalize('/Users/ana/proj/telas/a.png')]);
     expect(linkedFiles('[c](relativo.png)')).toEqual([]);
+    // Relativo só vale se o arquivo existe no projeto; destino entre <> aceita espaços e %20 também.
+    const proj = tempDir().dir;
+    writeFileSync(join(proj, 'meu print.png'), 'x');
+    writeFileSync(join(proj, 'outro.pdf'), 'x');
+    expect(linkedFiles('[a](<meu print.png>) [b](outro%20x.pdf) [c](outro.pdf) [d](nao-existe.png)', proj)).toEqual([join(proj, 'meu print.png'), join(proj, 'outro.pdf')]);
     // Todo tipo que a entrega serve (não só imagem, PDF e vídeo) e caminhos a partir da pasta pessoal.
-    expect(linkedFiles('Relatório em `~/docs/vendas.xlsx`, notas em [plano](plans/001-x.md) e /srv/a/log.txt.', '/Users/ana/proj')).toEqual([
+    expect(linkedFiles('Relatório em `~/docs/vendas.xlsx`, notas em [plano](plans/001-x.md) e /srv/a/log.txt.', '/Users/ana/proj', () => true)).toEqual([
       normalize('/Users/ana/proj/plans/001-x.md'),
       join(homedir(), 'docs/vendas.xlsx'),
       normalize('/srv/a/log.txt'),
@@ -120,5 +125,146 @@ describe('entregas: pedidos do transcript', () => {
     // "De nada!" sem ferramentas não é entrega; o último pedido conta só quando o agente para.
     busy = false;
     expect((await idx.list()).map((x) => x.request)).toEqual(['Corrija o relatório de vendas']);
+  });
+});
+
+describe('entregas: por sessão, blocos e anexos', () => {
+  const account = '.claude';
+  const turn = (tag: string, at: number, reply: string, extra: object[] = []) => [
+    user(`u-${tag}`, at, `pedido ${tag}`),
+    tool(`t-${tag}`, at + 1, 'Bash', { command: 'ls' }),
+    ...extra,
+    ...(reply ? [say(`r-${tag}`, at + 2, reply)] : []),
+  ];
+  const write = (lines: object[]) => {
+    const path = join(tempDir().dir, 's.jsonl');
+    writeFileSync(path, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    return path;
+  };
+  const index = (paths: Record<string, string>, ordered: string[], onWindow?: (wide: boolean) => void, maxCaptureBytes?: number) =>
+    new DeliveryIndex({
+      maxCaptureBytes,
+      sessions: async (w) => {
+        onWindow?.(!!w);
+        // A listagem padrão devolve só as primeiras; a janela larga, todas.
+        return (w ? ordered : ordered.slice(0, 30)).map((sessionId, i) => ({ account, sessionId, projectDir: 'p', lastAt: 1000 - i, size: 1, open: false }));
+      },
+      resolve: (_a, sid) => (paths[sid] ? { path: paths[sid], createParser: createTerminalParser } : undefined),
+      isBusy: () => false,
+    });
+  const reply = (n: string) => `Terminei o trabalho ${n} e conferi o resultado todo.`;
+
+  it('a sessão pedida vem mesmo fora das 30 mais recentes e do corte global; metadados mínimos se nem a lista larga a tem', async () => {
+    const paths: Record<string, string> = {};
+    const ordered: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      const sid = `s${i}`;
+      ordered.push(sid);
+      paths[sid] = write(turn(sid, 100 + i * 10, reply(sid)));
+    }
+    paths.escondida = write(turn('esc', 5, reply('esc')));
+    const wide: boolean[] = [];
+    const idx = index(paths, ordered, (w) => wide.push(w));
+    const global = await idx.list();
+    expect(global.some((d) => d.sessionId === 's35')).toBe(false);
+    const own = await idx.list({ account, sessionId: 's35' });
+    expect(own.map((d) => [d.sessionId, d.request])).toEqual([['s35', 'pedido s35']]);
+    expect(wide).toContain(true);
+    expect((await idx.list({ account, sessionId: 'escondida' })).map((d) => d.request)).toEqual(['pedido esc']);
+    expect(await idx.list({ account, sessionId: 'desconhecida' })).toEqual([]);
+  });
+
+  it('ids de anexo continuam valendo depois de outras listagens, globais ou de outra sessão', async () => {
+    const send = tool('sf', 3, 'SendUserFile', { files: ['/Users/ana/proj/a.png'] });
+    const paths = { a: write(turn('a', 0, reply('a'), [send])), b: write(turn('b', 50, reply('b'))) };
+    const idx = index(paths, ['a', 'b']);
+    const first = (await idx.list())[1];
+    const id = first.attachments[0].id;
+    await idx.list({ account, sessionId: 'b' });
+    await idx.list();
+    expect(idx.attachment(id)).toMatchObject({ kind: 'file', path: '/Users/ana/proj/a.png' });
+    expect((await idx.list({ account, sessionId: 'a' }))[0].attachments[0].id).toBe(id);
+  });
+
+  it('resposta em vários blocos de texto: manchete, resumo e links vêm de todos; legenda mais recente vence', async () => {
+    const lines = [
+      user('u', 0, 'faça'),
+      tool('t', 1, 'Bash', { command: 'x' }),
+      tool('s1', 2, 'SendUserFile', { files: ['/Users/ana/proj/a.png'], caption: 'primeira' }),
+      tool('s2', 3, 'SendUserFile', { files: ['/Users/ana/proj/a.png'], caption: 'corrigida' }),
+      tool('s3', 3, 'SendUserFile', { files: ['/Users/ana/proj/a.png'] }),
+      say('b1', 4, 'Tudo pronto e conferido. Veja [o PDF](/Users/ana/proj/r.pdf) com os números.', 'tool_use'),
+      say('b2', 5, 'Em poucas palavras: o relatório mostra o último dia certo e o PDF está na pasta do projeto para conferir.'),
+    ];
+    const [d] = await index({ x: write(lines) }, ['x']).list({ account, sessionId: 'x' });
+    expect(d.headline).toBe('Tudo pronto e conferido.');
+    expect(d.summary).toMatch(/^Em poucas palavras/);
+    expect(d.attachments.map((a) => [a.name, a.caption ?? ''])).toEqual([['a.png', 'corrigida'], ['r.pdf', '']]);
+  });
+
+  it('resposta curta com anexo é entrega; sem anexo não; pedido com erro/interrupção do omp não é', async () => {
+    const send = tool('sf', 3, 'SendUserFile', { files: ['/Users/ana/proj/a.png'] });
+    const idx = index({ curta: write(turn('c', 0, 'Pronto.', [send])), seca: write(turn('d', 0, 'Pronto.')) }, ['curta', 'seca']);
+    expect((await idx.list({ account, sessionId: 'curta' })).map((d) => d.text)).toEqual(['Pronto.']);
+    expect(await idx.list({ account, sessionId: 'seca' })).toEqual([]);
+    const parser = (aborted: boolean) => ({
+      push: (line: string) => {
+        const j = JSON.parse(line) as { k: string };
+        const at = 1;
+        if (j.k === 'u') return [{ kind: 'user', id: 'u', at, text: 'faça' }];
+        if (j.k === 't') return [{ kind: 'tool', id: 't', at, tool: 'bash', title: 'x' }];
+        if (j.k === 'a') return [{ kind: 'assistant', id: 'a', at, text: 'Terminei a parte um e parei por aqui mesmo.' }];
+        return [{ kind: 'system', id: 'm:' + (aborted ? 'int' : 'err'), at, text: 'x', level: 'warn' }];
+      },
+    });
+    const run = (ks: string[], aborted: boolean) => parseTurns(ks.map((k) => JSON.stringify({ k })), parser(aborted) as never).last!;
+    expect(run(['u', 't', 'a', 'e'], true).failed).toBe(true);
+    expect(run(['u', 't', 'a', 'e'], false).failed).toBe(true);
+    expect(run(['u', 't', 'e', 'a'], false).failed).toBe(false);
+  });
+
+  it('exists injetado decide os links relativos (Docker: não mapeável aceita)', async () => {
+    const lines = turn('x', 0, 'Pronto, veja [a](telas/a.png) e [b](telas/b.png) com calma.');
+    const mk = (exists: (p: string) => boolean) =>
+      new DeliveryIndex({
+        sessions: async () => [{ account, sessionId: 'x', projectDir: 'p', project: '/host/proj', lastAt: 1, size: 1, open: false }],
+        resolve: () => ({ path: write(lines), createParser: createTerminalParser }),
+        isBusy: () => false,
+        exists,
+      });
+    expect((await mk(() => true).list())[0].attachments.map((a) => a.name)).toEqual(['a.png', 'b.png']);
+    expect((await mk((p) => p.endsWith('a.png')).list())[0].attachments.map((a) => a.name)).toEqual(['a.png']);
+  });
+
+  it('o LRU de capturas guarda as entregas mais novas; as cortadas nem entram', async () => {
+    const big = Buffer.alloc(300 * 1024).toString('base64');
+    const paths: Record<string, string> = {};
+    const ordered: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const sid = `c${i}`;
+      ordered.push(sid);
+      paths[sid] = write([...turn(sid, 100 + i * 10, reply(sid), [shot(`sh${i}`, 100 + i * 10 + 1, big)])]);
+    }
+    const idx = index(paths, ordered, undefined, 700 * 1024);
+    const list = await idx.list();
+    const newest = list[0].attachments.find((a) => a.capture)!.id;
+    const oldest = list[list.length - 1].attachments.find((a) => a.capture)!.id;
+    expect(idx.attachment(newest)).toBeDefined();
+    expect(idx.attachment(oldest)).toBeUndefined();
+  });
+
+  it('resposta curta sem arquivo não depende de capturas; erro do omp descarta o texto parcial', () => {
+    const p = {
+      push: (line: string) => {
+        const j = JSON.parse(line) as { k: string; id?: string };
+        if (j.k === 'u') return [{ kind: 'user', id: 'u', at: 1, text: 'faça' }];
+        if (j.k === 't') return [{ kind: 'tool', id: 't', at: 1, tool: 'bash', title: 'x' }];
+        if (j.k === 'a') return [{ kind: 'assistant', id: `${j.id}:t0`, at: 1, text: `texto ${j.id}` }];
+        return [{ kind: 'system', id: 'm1:err', at: 1, text: 'x', level: 'error' }];
+      },
+    };
+    const lines = [{ k: 'u' }, { k: 't' }, { k: 'a', id: 'm1' }, { k: 'e' }, { k: 'a', id: 'm2' }].map((x) => JSON.stringify(x));
+    const t = parseTurns(lines, p as never).last!;
+    expect([t.text, t.failed]).toEqual(['texto m2', false]);
   });
 });

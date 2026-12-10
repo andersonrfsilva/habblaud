@@ -12,6 +12,7 @@ import { AccountsService } from '../accounts/service';
 import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
 import { Office, type OfficeDeps } from '../model/office';
+import type { DeliveryIndex } from '../deliveries/deliveries';
 import { DELIVERY_FILE_MAX_BYTES } from '../deliveries/files';
 import { tempDir } from '../test/fixtures';
 import { createApiHandler, type ApiDeps } from './app';
@@ -859,6 +860,52 @@ describe('arquivos (/api/files)', () => {
       await off.close();
       off.cleanup();
     }
+  });
+});
+
+describe('entregas (/api/deliveries)', () => {
+  const NAME = 'Relatório "final" (v1) é*.png';
+  let env: Env & { cleanup: () => void };
+  const calls: unknown[] = [];
+  beforeEach(async () => {
+    calls.length = 0;
+    const deliveries = {
+      list: async (scope?: unknown) => (calls.push(scope), []),
+      attachment: (id: string) => (id === 'cap' ? { kind: 'capture', type: 'image/png', data: Buffer.from('png'), name: NAME } : undefined),
+    } as unknown as DeliveryIndex;
+    env = await start({ deliveries });
+  });
+  afterEach(async () => {
+    await env.close();
+    env.cleanup();
+  });
+
+  it('?account=&session= repassa a sessão; só um dos dois é 400; sem nada, o feed global', async () => {
+    expect((await fetch(`${env.base}/api/deliveries?account=.claude&session=s1`)).status).toBe(200);
+    expect((await fetch(`${env.base}/api/deliveries`)).status).toBe(200);
+    expect(calls).toEqual([{ account: '.claude', sessionId: 's1' }, undefined]);
+    for (const q of ['account=.claude', 'session=s1', 'account=&session=s1']) {
+      const r = await fetch(`${env.base}/api/deliveries?${q}`);
+      expect(r.status).toBe(400);
+      expect(await r.json()).toEqual({ error: expect.any(String) });
+    }
+    expect(calls).toHaveLength(2);
+  });
+
+  it('arquivo: nome com espaço, acento, aspas e parênteses no Content-Disposition; download=1 vira attachment', async () => {
+    const view = await fetch(`${env.base}/api/deliveries/file/cap`);
+    expect(view.headers.get('content-disposition')).toBe(
+      `inline; filename="Relatorio _final_ (v1) e*.png"; filename*=UTF-8''Relat%C3%B3rio%20%22final%22%20%28v1%29%20%C3%A9%2A.png`,
+    );
+    const dl = await fetch(`${env.base}/api/deliveries/file/cap?download=1`);
+    expect(dl.headers.get('content-disposition')).toMatch(/^attachment; filename=/);
+    expect(dl.headers.get('content-type')).toBe('application/octet-stream');
+    expect(await dl.text()).toBe('png');
+  });
+
+  it('id desconhecido: 404; % malformado: 400', async () => {
+    expect((await fetch(`${env.base}/api/deliveries/file/nao-existe`)).status).toBe(404);
+    expect((await fetch(`${env.base}/api/deliveries/file/%E0%A4%A`)).status).toBe(400);
   });
 });
 
