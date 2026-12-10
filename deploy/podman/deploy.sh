@@ -29,7 +29,8 @@ podman tag "localhost/habblaud:$sha" localhost/habblaud:producao
 printf '%s\n' '// @habblaud-managed-omp-extension' \
   '// Gerenciado por deploy/podman/deploy.sh: carrega a extensão do Habblaud publicado (snapshot, não o checkout).' \
   "export { default } from \"file://$base/current/mod/habblaud-omp/habblaud.ts\";" > "$HOME/.omp/agent/extensions/habblaud.ts"
-install -m 644 "$dir/deploy/podman/habblaud-bridge.service" "$HOME/.config/systemd/user/habblaud-bridge.service"
+# A unit vem do mesmo checkout deste script, não do snapshot: commits anteriores a ela apontam para ~/apps/habblaud.
+install -m 644 "$(dirname "$0")/habblaud-bridge.service" "$HOME/.config/systemd/user/habblaud-bridge.service"
 systemctl --user daemon-reload
 systemctl --user restart habblaud.service habblaud-bridge.service
 
