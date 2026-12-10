@@ -2631,6 +2631,8 @@ export const EN: Readonly<Record<string, string>> = {
   "entregas desligadas (precisam do terminal: acesso local)": "deliveries disabled (they need the terminal: local access)",
   "as entregas só abrem pelo próprio computador (http://localhost)": "deliveries only open from the computer running Habblaud (http://localhost)",
   "anexo desconhecido: atualize a lista de entregas": "unknown attachment: refresh the deliveries list",
+  "informe account e session juntos": "provide account and session together",
+  "id de anexo inválido": "invalid attachment id",
   "arquivos desligados": "files disabled",
   "só o auxiliar do próprio computador": "only the helper on the computer running Habblaud",
   "esperado {id, name}": "expected {id, name}",

@@ -2647,6 +2647,8 @@ export const FR: Readonly<Record<string, string>> = {
   "entregas desligadas (precisam do terminal: acesso local)": "livraisons désactivées (elles ont besoin du terminal : accès local)",
   "as entregas só abrem pelo próprio computador (http://localhost)": "les livraisons ne s'ouvrent que depuis l'ordinateur lui-même (http://localhost)",
   "anexo desconhecido: atualize a lista de entregas": "pièce jointe inconnue : actualisez la liste des livraisons",
+  "informe account e session juntos": "indiquez account et session ensemble",
+  "id de anexo inválido": "identifiant de pièce jointe invalide",
   "arquivos desligados": "fichiers désactivés",
   "só o auxiliar do próprio computador": "uniquement l'auxiliaire de l'ordinateur lui-même",
   "esperado {id, name}": "attendu {id, name}",

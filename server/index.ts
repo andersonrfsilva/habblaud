@@ -327,7 +327,7 @@ office.onChange(() => {
 // são lidos aqui (Node, ou pasta de conta montada no Docker) ou pelo auxiliar do host.
 const deliveries = history
   ? new DeliveryIndex({
-      sessions: () => history.list(),
+      sessions: (window) => history.list(window),
       resolve: (account, sessionId) => {
         const r = history.resolve(account, sessionId);
         return 'path' in r ? r : undefined;

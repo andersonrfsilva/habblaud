@@ -217,6 +217,28 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
   res.end(data);
 }
 
+/**
+ * Content-Disposition com o nome do arquivo: `filename` ASCII de reserva (sem aspas, barras nem %) para quem não lê
+ * `filename*`, e `filename*=UTF-8''...` (RFC 8187) com o nome inteiro; `encodeURIComponent` deixa ! ' ( ) * passarem.
+ */
+export function contentDisposition(disposition: 'inline' | 'attachment', name: string): string {
+  const fallback = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]|["\\%;]/g, '_').trim() || 'arquivo';
+  const encoded = encodeURIComponent(name).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
+/** Cabeçalhos de um arquivo para baixar (qualquer tipo): sem cache, sem sniffing, só a própria origem. */
+export function downloadHeaders(name: string, length: number): Record<string, string | number> {
+  return {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': contentDisposition('attachment', name),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Content-Length': length,
+  };
+}
+
 /** Cabeçalhos de um arquivo para ver na página (anexos das entregas, /api/files/raw). HTML e SVG em sandbox sem scripts. */
 export function viewHeaders(type: string, name: string, length: number): Record<string, string | number> {
   const active = /^text\/html|^image\/svg/.test(type);
@@ -226,7 +248,7 @@ export function viewHeaders(type: string, name: string, length: number): Record<
     'Cache-Control': 'private, max-age=300',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'SAMEORIGIN',
-    'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(name)}`,
+    'Content-Disposition': contentDisposition('inline', name),
     ...(active ? { 'Content-Security-Policy': "sandbox; default-src 'none'; img-src data: blob: 'self'; style-src 'unsafe-inline'; media-src 'self'" } : {}),
   };
 }
@@ -235,8 +257,8 @@ export function viewHeaders(type: string, name: string, length: number): Record<
  * Anexo de entrega. Páginas e SVG vêm numa sandbox sem scripts (CSP), para não rodarem com o login do escritório;
  * PDF e imagens podem abrir dentro do modal (mesma origem).
  */
-function sendFile(res: ServerResponse, data: Buffer, type: string, name: string): void {
-  res.writeHead(200, viewHeaders(type, name, data.length));
+function sendFile(res: ServerResponse, data: Buffer, type: string, name: string, download = false): void {
+  res.writeHead(200, download ? downloadHeaders(name, data.length) : viewHeaders(type, name, data.length));
   res.end(data);
 }
 
@@ -853,15 +875,28 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       if (!deliveries) sendJson(res, 403, { error: tr('entregas desligadas (precisam do terminal: acesso local)') });
       else if (!isRead) methodNotAllowed(res, 'GET');
       else if (!trusted(req, 'terminal')) sendJson(res, 403, { error: denied(req, tr('as entregas só abrem pelo próprio computador (http://localhost)')) });
-      else if (path === '/api/deliveries') deliveries.list().then((list) => sendJson(res, 200, { deliveries: list }), (err) => fail(res, err));
-      else if (path.startsWith('/api/deliveries/file/')) {
-        const att = deliveries.attachment(decodeURIComponent(path.slice('/api/deliveries/file/'.length)));
-        if (!att) sendJson(res, 404, { error: tr('anexo desconhecido: atualize a lista de entregas') });
-        else if (att.kind === 'capture') sendFile(res, att.data, att.type, att.name);
+      else if (path === '/api/deliveries') {
+        // ?account=&session= (os dois): só as entregas dessa sessão, fora do corte do feed global.
+        const account = url.searchParams.get('account') ?? '';
+        const session = url.searchParams.get('session') ?? '';
+        if (!account !== !session) sendJson(res, 400, { error: tr('informe account e session juntos') });
+        else deliveries.list(account ? { account, sessionId: session } : undefined).then((list) => sendJson(res, 200, { deliveries: list }), (err) => fail(res, err));
+      } else if (path.startsWith('/api/deliveries/file/')) {
+        let id: string | undefined;
+        try {
+          id = decodeURIComponent(path.slice('/api/deliveries/file/'.length));
+        } catch {
+          // id com % malformado: pedido inválido, não erro do servidor
+        }
+        const download = url.searchParams.get('download') === '1';
+        const att = id === undefined ? undefined : deliveries.attachment(id);
+        if (id === undefined) sendJson(res, 400, { error: tr('id de anexo inválido') });
+        else if (!att) sendJson(res, 404, { error: tr('anexo desconhecido: atualize a lista de entregas') });
+        else if (att.kind === 'capture') sendFile(res, att.data, att.type, att.name, download);
         else if (!deps.files) sendJson(res, 404, { error: tr('arquivos desligados') });
         else
           deps.files.get(att.path).then(
-            (r) => ('data' in r ? sendFile(res, r.data, att.type, att.name) : sendJson(res, r.status, { error: r.error })),
+            (r) => ('data' in r ? sendFile(res, r.data, att.type, att.name, download) : sendJson(res, r.status, { error: r.error })),
             (err) => fail(res, err),
           );
       } else sendJson(res, 404, { error: tr('rota desconhecida') });
