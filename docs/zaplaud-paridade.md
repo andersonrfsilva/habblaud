@@ -127,4 +127,9 @@ do parágrafo que a cita.
   persistência após reassinatura, atualização e renovação pelo SideStore, e convivência com Tailscale.
 - Desktop real: sessão Wayland, persistência no chaveiro Linux e funcionamento da bandeja no ambiente de uso.
   O CI Rust não testa macOS.
-- Entregas: falta conferir a lista e os downloads com entregas reais no cliente móvel e no desktop.
+- Entregas e arquivos (`adf7cc1e`): Zaplaud 1.7 (8) instalado no M35 em 2026-12-10 por cima da 1.6, com a mesma
+  assinatura e o hash do APK conferido no aparelho. O servidor de produção (`~/apps/habblaud`) não foi atualizado: está
+  atrás de `producao` (correções do upstream, deps, Zaplaud 1.3–1.6) e as correções do servidor conflitam com essas
+  correções do upstream, então a consulta por sessão e as demais correções do servidor só chegam com a publicação de
+  `producao` inteiro. Falta conferir no aparelho e no desktop: «Arquivos» da conversa e da lista, downloads ao
+  fechar as janelas e ao girar o Android, «Tentar de novo», «Baixar novamente» e «Baixar original».
