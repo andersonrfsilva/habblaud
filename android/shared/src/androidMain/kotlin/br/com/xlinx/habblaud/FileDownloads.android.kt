@@ -28,17 +28,26 @@ private fun storageAllowed() = Build.VERSION.SDK_INT >= 29 ||
     storageContext.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-actual fun DownloadPermissionGate(content: @Composable (allowed: Boolean, request: () -> Unit) -> Unit) {
+actual fun DownloadPermissionGate(content: @Composable (allowed: Boolean, request: (onResult: (Boolean) -> Unit) -> Unit) -> Unit) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(storageAllowed()) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
+    var callback by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        allowed = it
+        callback?.invoke(it)
+        callback = null
+    }
     LifecycleResumeEffect(context) {
         allowed = storageAllowed()
         onPauseOrDispose { }
     }
-    content(allowed) { launcher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) }
+    content(allowed) { onResult ->
+        callback = onResult
+        launcher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
 }
 actual val canShowDownloadFolder: Boolean = false
+actual val openDownloadIsShare: Boolean = false
 
 private fun mime(name: String) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
 

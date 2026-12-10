@@ -13,8 +13,9 @@ import platform.Foundation.*
 import platform.UIKit.*
 
 @Composable
-actual fun DownloadPermissionGate(content: @Composable (allowed: Boolean, request: () -> Unit) -> Unit) = content(true, {})
+actual fun DownloadPermissionGate(content: @Composable (allowed: Boolean, request: (onResult: (Boolean) -> Unit) -> Unit) -> Unit) = content(true) { it(true) }
 actual val canShowDownloadFolder: Boolean = false
+actual val openDownloadIsShare: Boolean = true
 
 actual suspend fun createDownload(name: String): DownloadTarget {
     var target: IosDownloadTarget? = null

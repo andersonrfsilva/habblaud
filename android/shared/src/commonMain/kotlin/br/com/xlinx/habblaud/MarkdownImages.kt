@@ -60,6 +60,8 @@ private fun cacheImage(key: Pair<HabblaudApi, String>, bytes: ByteArray) {
 internal expect fun imageDimensions(bytes: ByteArray): Pair<Int, Int>?
 
 internal val LocalMarkdownGifFactory = staticCompositionLocalOf<((ByteArray) -> MarkdownGifPainter?)?> { null }
+/** Baixa um arquivo do servidor pela fila de downloads (o que a imagem local que não abre oferece). */
+internal val LocalMarkdownFileDownload = staticCompositionLocalOf<((String) -> Unit)?> { null }
 internal val LocalMarkdownGifAutoplay = compositionLocalOf { true }
 
 internal abstract class MarkdownGifPainter : Painter() {
@@ -175,6 +177,10 @@ private fun MarkdownImage(alt: String, dest: String, kind: ImageKind, api: Habbl
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            val download = LocalMarkdownFileDownload.current
+            if (failed && kind == ImageKind.HOST_FILE && download != null) {
+                TextButton(onClick = { download(hostFilePath(dest)) }) { Text(stringResource(Res.string.image_download_original)) }
             }
             if (kind == ImageKind.REMOTE) {
                 val scope = rememberCoroutineScope()

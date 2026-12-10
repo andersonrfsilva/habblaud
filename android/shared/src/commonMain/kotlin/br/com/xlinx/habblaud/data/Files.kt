@@ -59,8 +59,12 @@ internal fun deliveriesOf(all: List<Delivery>, key: SessionKey): List<Delivery> 
 
 private const val DELIVERIES_MAX_BYTES = 8 * 1024 * 1024
 
-suspend fun HabblaudApi.deliveries(): List<Delivery> =
-    client().prepareGet(origin + "/api/deliveries") { authorize(this) }.execute { response ->
+/** Com `key`, o servidor devolve só as entregas dessa sessão (conta + id), sem o corte global do feed. */
+internal fun deliveriesPath(key: SessionKey?): String =
+    if (key == null) "/api/deliveries" else "/api/deliveries?account=${key.account.encodeURLParameter()}&session=${key.sessionId.encodeURLParameter()}"
+
+suspend fun HabblaudApi.deliveries(key: SessionKey? = null): List<Delivery> =
+    client().prepareGet(origin + deliveriesPath(key)) { authorize(this) }.execute { response ->
         receive(response)
         readDeliveries(response)
     }

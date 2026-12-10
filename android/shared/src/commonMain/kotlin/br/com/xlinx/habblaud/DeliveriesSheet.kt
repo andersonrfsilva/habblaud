@@ -19,21 +19,24 @@ import kotlinx.coroutines.CancellationException
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Só os arquivos entregues na sessão aberta, do mais recente para o mais antigo. */
+/** Só os arquivos entregues na sessão `selected` (conversa principal ou subagente), do mais recente para o mais antigo. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, onUnauthorized: () -> Unit, onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val downloads = remember { mutableStateListOf<FileDownload>() }
+internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: DownloadCenter, onUnauthorized: () -> Unit, onClose: () -> Unit) {
     var files by remember { mutableStateOf<List<Pair<Delivery, DeliveryAttachment>>>(emptyList()) }
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
+    var loaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<StringResource?>(null) }
+    val ticket = remember { IntArray(1) }
     LaunchedEffect(api, selected.key, refresh) {
+        val mine = ++ticket[0]
         loading = true
         error = null
         try {
-            files = deliveriesOf(api.deliveries(), selected.key).flatMap { delivery -> delivery.attachments.map { delivery to it } }
+            // Os dados anteriores continuam visíveis durante a atualização e depois de uma falha.
+            files = deliveriesOf(api.deliveries(selected.key), selected.key).flatMap { delivery -> delivery.attachments.map { delivery to it } }
+            loaded = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -41,27 +44,38 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, onUnauthor
             if (status == 401) onUnauthorized()
             error = if (status == 403) Res.string.deliveries_blocked else Res.string.deliveries_error
         } finally {
-            loading = false
+            if (mine == ticket[0]) loading = false
         }
     }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        DownloadPermissionGate { allowed, request ->
+        DownloadActionGate { run, denied ->
             Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().padding(horizontal = 16.dp).testTag("deliveries-sheet"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(Res.string.deliveries_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     TextButton(onClick = { refresh++ }, enabled = !loading) { Text(stringResource(Res.string.deliveries_refresh)) }
                     TextButton(onClick = onClose) { Text(stringResource(Res.string.files_close)) }
                 }
+                val live = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                if (denied) Text(stringResource(Res.string.files_permission_denied), live, color = MaterialTheme.colorScheme.error)
+                val failure = error
+                val hasData = loaded || files.isNotEmpty()
+                if (hasData && loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (hasData && failure != null) Row(live, verticalAlignment = Alignment.CenterVertically) {
+                    Text("${stringResource(failure)} ${stringResource(Res.string.files_stale)}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { refresh++ }) { Text(stringResource(Res.string.files_retry)) }
+                }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    val failure = error
-                    val statusModifier = Modifier.align(Alignment.Center).semantics { liveRegion = LiveRegionMode.Polite }
+                    val statusModifier = Modifier.align(Alignment.Center).then(live)
                     when {
-                        loading -> Column(statusModifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                        !hasData && failure != null -> Column(statusModifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(stringResource(failure), color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = { refresh++ }) { Text(stringResource(Res.string.files_retry)) }
+                        }
+                        !hasData -> Column(statusModifier, horizontalAlignment = Alignment.CenterHorizontally) {
                             CircularProgressIndicator()
                             Text(stringResource(Res.string.deliveries_loading))
                         }
-                        failure != null -> Text(stringResource(failure), statusModifier, color = MaterialTheme.colorScheme.error)
                         files.isEmpty() -> Text(stringResource(Res.string.deliveries_empty), statusModifier)
                         else -> LazyColumn(Modifier.fillMaxSize()) {
                             items(files, key = { it.second.id }) { (delivery, attachment) ->
@@ -75,28 +89,20 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, onUnauthor
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    TextButton(
-                                        enabled = downloads.none { it.key == attachment.id && it.running },
-                                        onClick = {
-                                            if (!allowed) {
-                                                request()
-                                            } else {
-                                                val item = FileDownload(attachment.id, attachment.name)
-                                                downloads.add(0, item)
-                                                scope.startFileDownload(item, onUnauthorized) { write, progress ->
-                                                    api.downloadDelivery(attachment.id, write, progress)
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("deliveries-download:${attachment.name}"),
-                                    ) { Text(stringResource(Res.string.deliveries_download)) }
+                                    val key = "delivery:${attachment.id}"
+                                    FileActions(center, key, attachment.name, "deliveries-download:${attachment.name}", run) {
+                                        // Anexo expirado (404): recarrega a lista uma vez; a linha do download explica.
+                                        center.start(key, attachment.name, onUnauthorized, onFailed = { if ((it as? ApiException)?.status == 404) refresh++ }) { write, progress ->
+                                            api.downloadDelivery(attachment.id, write, progress)
+                                        }
+                                    }
                                 }
                                 HorizontalDivider()
                             }
                         }
                     }
                 }
-                FileDownloads(downloads)
+                FileDownloads(center)
             }
         }
     }

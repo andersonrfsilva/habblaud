@@ -269,6 +269,9 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     val actionOrigin = selectedOrigin ?: filter ?: apis.keys.first()
     val api = apis.getValue(actionOrigin)
     val controller = controllers.getValue(actionOrigin)
+    // Fila de downloads por servidor, acima das janelas: fechar a janela não cancela nem apaga o histórico.
+    val downloadCenters = remember { mutableMapOf<String, DownloadCenter>() }
+    val downloads = downloadCenters.getOrPut(actionOrigin) { DownloadCenter(scope) }
     val combinedConnection = when {
         needsLogin.isNotEmpty() || states.values.any { it.connection == "offline" } -> "offline"
         states.values.any { it.connection == "connecting" } -> "connecting"
@@ -452,6 +455,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
             }
         }
     }
+    val fileDownloader = remember(api.origin, selected?.key) { { path: String -> linkDownload = path } }
     var deliveriesOpen by remember(api.origin, selected?.key) { mutableStateOf(false) }
     PlatformBackHandler(enabled = selected == null && searchOpen) { query = ""; searchOpen = false }
     val actionState = states.getValue(actionOrigin)
@@ -548,11 +552,6 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     }
                 }
             }
-            "files" -> {
-                Back()
-                DropdownMenuItem(modifier = Modifier.testTag("files-tree"), text = { Text(stringResource(Res.string.files_tree)) }, onClick = { filesOpen = true; close() })
-                DropdownMenuItem(modifier = Modifier.testTag("deliveries-menu"), text = { Text(stringResource(Res.string.deliveries_menu)) }, onClick = { deliveriesOpen = true; close() })
-            }
             "thinking" -> { Back(); thinkingLevels(selected?.key?.provider).forEach { level -> Choice(thinkingLabel(level), level == selected!!.thinking, enabled = canChangeModel) { controller.messages.setThinking(agentId!!, level); close() } } }
             else -> {
                 if (selected != null) DropdownMenuItem(
@@ -560,9 +559,8 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     onClick = { close(); findOpen = true },
                 )
-                // Sessão principal: «Arquivos» abre a árvore toda ou só os arquivos entregues nesta sessão.
-                if (selected != null && !selected.sub) Group(Res.string.files_title, null, "files", modifier = Modifier.testTag("files-menu"))
-                else DropdownMenuItem(modifier = Modifier.testTag("files-menu"), text = { Text(stringResource(Res.string.files_title)) }, onClick = { filesOpen = true; close() })
+                // «Arquivos» da conversa (principal ou subagente): só as entregas dessa sessão, direto.
+                DropdownMenuItem(modifier = Modifier.testTag("files-menu"), enabled = selected != null, text = { Text(stringResource(Res.string.files_title)) }, onClick = { deliveriesOpen = true; close() })
                 Group(Res.string.view_menu, viewLabels.firstOrNull { it.first == menuView }?.let { stringResource(it.second) }, "view", loaded)
                 if (sessionControls) {
                     Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, menuDelivery) }?.let { stringResource(it.second) }, "deliver", loaded)
@@ -592,13 +590,13 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
         controller.openKey(parent)
     }) { showInfo = false }
     if (asideOpen && selected?.agentId != null) {
-        CompositionLocalProvider(LocalUriHandler provides conversationUriHandler) {
+        CompositionLocalProvider(LocalUriHandler provides conversationUriHandler, LocalMarkdownFileDownload provides fileDownloader) {
             AsideSheet(controller.asides, api) { asideOpen = false; controller.asides.close() }
         }
     }
-    if (filesOpen) FilesSheet(api, selected, { onUnauthorized(api.origin) }) { filesOpen = false }
-    linkDownload?.let { path -> key(path) { FilesSheet(api, selected, { onUnauthorized(api.origin) }, download = path) { linkDownload = null } } }
-    if (deliveriesOpen && selected != null) DeliveriesSheet(api, selected, { onUnauthorized(api.origin) }) { deliveriesOpen = false }
+    if (filesOpen) FilesSheet(api, downloads, { onUnauthorized(api.origin) }) { filesOpen = false }
+    linkDownload?.let { path -> key(path) { LinkDownloadSheet(api, downloads, path, { onUnauthorized(api.origin) }) { linkDownload = null } } }
+    if (deliveriesOpen && selected != null) DeliveriesSheet(api, selected, downloads, { onUnauthorized(api.origin) }) { deliveriesOpen = false }
     val listTopBar: @Composable (ReadingState) -> Unit = { state ->
         TopAppBar(
             title = {
@@ -1097,7 +1095,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
             // Painel de tarefas flutuante: abre e fecha pela linha de progresso e fica aberto ao trocar de conversa.
             var tasksPanel by rememberSaveable { mutableStateOf(false) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                CompositionLocalProvider(LocalUriHandler provides conversationUriHandler) {
+                CompositionLocalProvider(LocalUriHandler provides conversationUriHandler, LocalMarkdownFileDownload provides fileDownloader) {
                 val viewportModifier = if (findOpen) Modifier.onGloballyPositioned { findViewport = it } else Modifier
                 LazyColumn(Modifier.fillMaxSize().then(viewportModifier).nestedScroll(manualScroll).testTag("conversation-list"), state = listState, reverseLayout = true, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
                     // Lista invertida: o primeiro item fica no pé da conversa, logo abaixo da última mensagem.
