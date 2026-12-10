@@ -207,7 +207,8 @@ export interface OmpApi {
   registerTool?(tool: ToolDefinition): void;
   /** Grava uma entrada `custom` no arquivo da sessão (fora do contexto do modelo). */
   appendEntry?(customType: string, data?: unknown): void;
-  typebox?: { Object(properties: Record<string, unknown>): unknown; String(options?: Record<string, unknown>): unknown; Array(items: unknown): unknown };
+  /** Módulo TypeBox do omp: os construtores ficam em `Type`, não na raiz. */
+  typebox?: { Type?: { Object(properties: Record<string, unknown>): unknown; String(options?: Record<string, unknown>): unknown; Array(items: unknown): unknown } };
 }
 
 export interface ToolCallResult {
@@ -1373,7 +1374,7 @@ export function create(pi: OmpApi, deps: Deps): void {
       if (m.text === closeText && closeRequest) return { id: m.id, ok: false, error: 'já há um pedido de documentação e encerramento pendente' };
       let text = m.text;
       closeRequest = undefined;
-      if (text === closeText && mode === 'followUp' && pi.registerTool && pi.typebox) {
+      if (text === closeText && mode === 'followUp' && pi.registerTool && pi.typebox?.Type) {
         const nonce = randomUUID();
         text = `${closeText}\n\nLeia e siga a rotina documentar-e-encerrar em ${fileURLToPath(new URL('./documentar-e-encerrar/SKILL.md', import.meta.url))}. Para habblaud_encerrar, use o nonce "${nonce}". Se não conseguir ler a rotina, declare o bloqueio e mantenha a sessão aberta. Nunca encerre por shell, tmux ou outro meio.`;
         closeRequest = { session, prompt: text, nonce, active: false };
@@ -1909,8 +1910,8 @@ export function create(pi: OmpApi, deps: Deps): void {
     }
   }
 
-  if (pi.registerTool && pi.typebox) {
-    const { Object: object, String: string, Array: array } = pi.typebox;
+  if (pi.registerTool && pi.typebox?.Type) {
+    const { Object: object, String: string, Array: array } = pi.typebox.Type;
     pi.registerTool({
       name: 'habblaud_encerrar',
       label: 'Encerrar sessão',

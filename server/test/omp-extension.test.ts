@@ -321,7 +321,7 @@ describe('omp extension: documentar e encerrar', () => {
     const t = setup({
       home: tmp.dir,
       pi: {
-        typebox: { Object: (p) => p, String: () => ({}), Array: (p) => [p] },
+        typebox: { Type: { Object: (p) => p, String: () => ({}), Array: (p) => [p] } },
         registerTool: (definition) => { tool = definition; },
       },
       answer: (c) => c.path === '/api/mod/inbox'
@@ -379,7 +379,7 @@ describe('omp extension: documentar e encerrar', () => {
     let tool: ToolDefinition | undefined;
     const t = setup({
       home: tmp.dir,
-      pi: { typebox: { Object: (p) => p, String: () => ({}), Array: (p) => [p] }, registerTool: (v) => { tool = v; } },
+      pi: { typebox: { Type: { Object: (p) => p, String: () => ({}), Array: (p) => [p] } }, registerTool: (v) => { tool = v; } },
       answer: (c) => c.path === '/api/mod/inbox' ? { status: 200, json: { messages: [{ id: 'a', text }, { id: 'b', text }] } } : undefined,
     });
     const ctx = makeCtx();
