@@ -252,6 +252,7 @@ private fun DownloadRow(item: FileDownload) {
             val cancel = stringResource(Res.string.files_cancel_named, item.name)
             IconButton(onClick = { item.job?.cancel() }) { Icon(Icons.Default.Close, cancel) }
         }
+        if (error != null && saved == null) item.retry?.let { retry -> TextButton(onClick = retry, modifier = Modifier.testTag("files-retry:${item.name}")) { Text(stringResource(Res.string.files_retry)) } }
         if (saved != null) OpenButton(item, item.name)
         if (saved != null && canShowDownloadFolder) IconButton(onClick = { try { showDownloadFolder(saved); item.error = null } catch (e: Exception) { item.error = e.message.orEmpty() } }) {
             Icon(Icons.Default.FolderOpen, stringResource(Res.string.files_show_folder))

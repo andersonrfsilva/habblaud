@@ -54,6 +54,22 @@ class DownloadCenterTest {
         assertNotNull(item.error)
         assertFalse(item.running)
         assertNull(center.lastSaved("delivery:x"))
+        assertEquals("gone", item.error)
+        // Tentar de novo troca a linha com falha por um novo download da mesma fonte.
+        var attempts = 0
+        val retried = center.start("delivery:y", "y", {}) { _, _ -> attempts++; throw ApiException(500, detail = "boom") }
+        advanceUntilIdle()
+        retried.retry!!()
+        advanceUntilIdle()
+        assertEquals(2, attempts)
+        assertFalse(center.items.contains(retried))
+        // Limpar concluídos remove salvos, falhos e cancelados.
+        val cancelled = center.start("file:/c", "c", {}) { _, _ -> awaitCancellation() }
+        advanceUntilIdle()
+        cancelled.job!!.cancel()
+        advanceUntilIdle()
+        center.clearFinished()
+        assertTrue(center.items.isEmpty())
         appScope.cancel()
     }
 

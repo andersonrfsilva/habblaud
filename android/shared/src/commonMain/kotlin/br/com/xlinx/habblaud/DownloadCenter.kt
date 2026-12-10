@@ -12,6 +12,8 @@ internal class FileDownload(val key: String, val name: String) {
     var errorStatus by mutableStateOf<Int?>(null)
     var cancelled by mutableStateOf(false)
     var job: Job? = null
+    /** Refaz o mesmo download (troca esta linha pela nova); só definido por `DownloadCenter.start`. */
+    var retry: (() -> Unit)? = null
     val running get() = saved == null && error == null && !cancelled
 }
 
@@ -42,6 +44,7 @@ internal class DownloadCenter(
         running(key)?.let { return it }
         val item = FileDownload(key, name)
         items.add(0, item)
+        item.retry = { items.remove(item); start(key, name, onUnauthorized, onFailed, download) }
         item.job = scope.launch {
             var destination: DownloadTarget? = null
             try {
