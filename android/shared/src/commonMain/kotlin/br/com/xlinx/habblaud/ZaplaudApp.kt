@@ -71,10 +71,11 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                 CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
                 var servers by remember { mutableStateOf<List<String>>(emptyList()) }
                 val apis = remember { mutableStateMapOf<String, HabblaudApi>() }
-                // Filas de download por servidor e o escopo delas vivem aqui: trocar a tela (login, novo servidor) não as cancela.
-                val downloadScope = rememberCoroutineScope()
-                val downloadCenters = remember { mutableMapOf<String, DownloadCenter>() }
                 var needsLogin by remember { mutableStateOf<Set<String>>(emptySet()) }
+                SideEffect {
+                    downloadRegistry.api = { apis[it] }
+                    downloadRegistry.unauthorized = { needsLogin = needsLogin + it }
+                }
                 var loaded by remember { mutableStateOf(false) }
                 var showLogin by remember { mutableStateOf(false) }
                 var loginOrigin by remember { mutableStateOf<String?>(null) }
@@ -171,7 +172,7 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                                         val cleaned = try { store.removeServer(origin); true } catch (_: Exception) { false }
                                         api?.close()
                                         apis.remove(origin)
-                                        downloadCenters.remove(origin)?.cancelAll()
+                                        downloadRegistry.drop(origin)
                                         needsLogin = needsLogin - origin
                                         servers = servers - origin
                                         message = logoutError(cleaned, revoked)?.let { strings(it) }.orEmpty()
@@ -209,7 +210,7 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                         )
                     }
                     else -> ReadingScreen(
-                        downloadCenter = { origin -> downloadCenters.getOrPut(origin) { DownloadCenter(downloadScope, { needsLogin = needsLogin + origin }) { key, write, progress -> (apis[origin] ?: error("Servidor indisponível")).downloadKey(key, write, progress) } } },
+                        downloadCenter = downloadRegistry::center,
                         apis = servers.mapNotNull { origin -> apis[origin]?.let { origin to it } }.toMap(),
                         needsLogin = needsLogin,
                         store = store,

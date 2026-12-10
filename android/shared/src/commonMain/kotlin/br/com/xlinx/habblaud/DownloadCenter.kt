@@ -76,6 +76,31 @@ internal class DownloadCenter(
     }
 }
 
+/**
+ * Filas por servidor presas ao processo, não à composição: a Activity recriada (rotação) e a troca de telas não as
+ * perdem. A tela registra a cada composição como achar a API atual e como reagir a 401; logout/remoção cancela e solta.
+ */
+internal class DownloadRegistry(
+    private val scope: CoroutineScope,
+    private val create: suspend (String) -> DownloadTarget = ::createDownload,
+) {
+    @Volatile var api: (String) -> HabblaudApi? = { null }
+    @Volatile var unauthorized: (String) -> Unit = {}
+    private val centers = mutableMapOf<String, DownloadCenter>()
+
+    fun center(origin: String): DownloadCenter = synchronized(centers) {
+        centers.getOrPut(origin) {
+            DownloadCenter(scope, { unauthorized(origin) }, create) { key, write, progress ->
+                (api(origin) ?: error("Servidor indisponível")).downloadKey(key, write, progress)
+            }
+        }
+    }
+
+    fun drop(origin: String) { synchronized(centers) { centers.remove(origin) }?.cancelAll() }
+}
+
+internal val downloadRegistry = DownloadRegistry(CoroutineScope(SupervisorJob() + Dispatchers.Default))
+
 /** Fonte padrão: `file:<caminho>` pela árvore, `delivery:<id>` por entrega. */
 internal suspend fun HabblaudApi.downloadKey(key: String, write: suspend (ByteArray, Int) -> Unit, progress: (Long, Long?) -> Unit) {
     when {

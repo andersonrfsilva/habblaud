@@ -87,4 +87,19 @@ class DownloadCenterTest {
         assertEquals(parent.key, deliverySessionKey(sub(null)))
         assertEquals(parent.key, deliverySessionKey(sub("")))
     }
+
+    @Test fun registryKeepsTheCenterAcrossRecompositionsAndDropCancelsIt() = runTest {
+        val scope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
+        val registry = DownloadRegistry(scope) { Target(it) }
+        val first = registry.center("http://a")
+        assertSame(first, registry.center("http://a"))
+        assertNotSame(first, registry.center("http://b"))
+        // Sem API registrada o download falha com mensagem, sem derrubar o escopo.
+        val item = first.start("file:/x", "x")
+        advanceUntilIdle()
+        assertNotNull(item.error)
+        registry.drop("http://a")
+        assertNotSame(first, registry.center("http://a"))
+        scope.cancel()
+    }
 }
