@@ -244,6 +244,27 @@ describe('omp extension: eventos', () => {
     expect(entries).toEqual([[OMP_NOTICE_ENTRY, { text: 'Auto-prewalk: primary (prewalk 0.17)', level: 'info' }]]);
   });
 
+  it('aviso de turno interrompido, sessão trocada ou pedido que não começou não vai para o pedido seguinte', () => {
+    const entries: Array<[string, unknown]> = [];
+    const t = setup({ home: tmp.dir, pi: { appendEntry: (type, data) => void entries.push([type, data]) } });
+    const notice = { level: 'info', message: 'Auto-prewalk: prewalk 0.90', source: 'prewalk' };
+    const assistant = { message: { role: 'assistant' } };
+    const ctx = makeCtx();
+    t.fire('session_start', ctx, {});
+    t.fire('session_notice', ctx, notice);
+    t.fire('agent_end', ctx);
+    t.fire('message_start', ctx, assistant);
+    t.fire('session_notice', ctx, notice);
+    t.fire('input', ctx, { source: 'interactive', text: 'ok' });
+    t.fire('message_start', ctx, assistant);
+    t.fire('session_notice', ctx, notice);
+    t.fire('session_switch', makeCtx({ id: 'b' }), { reason: 'new' });
+    t.fire('message_start', makeCtx({ id: 'b' }), assistant);
+    t.fire('session_notice', makeCtx({ id: 'b' }), notice);
+    t.fire('message_start', ctx, assistant);
+    expect(entries).toEqual([]);
+  });
+
   it('subagente manda o próprio contexto nas bordas do turno, com o id do principal', async () => {
     const shared: Deps['shared'] = {};
     const main = setup({ home: tmp.dir, shared });
