@@ -485,6 +485,12 @@ class OmpLineParser {
           this.out.signals.push({ type: 'exit' });
         }
         if (this.j.customType === 'user_todo_edit') this.replaceTasks(rec(this.j.data)?.phases);
+        // Recusa do provedor (ex.: salvaguarda cyber): sem mensagem do assistente, o turno fecha aqui, como um erro.
+        if (this.j.customType === 'provider_refusal') {
+          const msg = str(rec(this.j.data)?.errorMessage);
+          this.endTurn(false);
+          this.push(SPECIAL.error(undefined, msg ? firstLine(msg) : undefined), { key: this.key('err'), current: false });
+        }
         return;
       case 'custom_message':
         // Entrega automática de jobs que terminaram (`details.jobs[].jobId`).

@@ -34,6 +34,12 @@ describe('terminal do omp', () => {
     expect(p.push(JSON.stringify({ ...entry, customType: 'project_binding_transition' }))).toEqual([]);
     expect(p.push(JSON.stringify(entry))).toMatchObject([{ id: 'n:n', kind: 'system', text: 'Auto-prewalk: prewalk 0.90', level: 'info' }]);
   });
+  it('recusa do provedor (sem mensagem do assistente) vira linha de erro com o motivo', () => {
+    const p = createOmpTerminalParser();
+    const refusal = { type: 'custom', id: 'rf', timestamp: '2026-01-01T00:00:00Z', customType: 'provider_refusal',
+      data: { stopType: 'refusal', category: 'cyber', errorMessage: 'Refusal (cyber): Cyber safeguards flagged this message.' } };
+    expect(p.push(JSON.stringify(refusal))).toMatchObject([{ id: 'rf:err', kind: 'system', level: 'error', text: 'Erro: Refusal (cyber): Cyber safeguards flagged this message.' }]);
+  });
   it('sessão curta: prompt, ferramenta, resultado e resposta, em ordem', () => {
     const e = entries('main-clean-exit.jsonl');
     const kinds = e.map((x) => x.kind);

@@ -192,6 +192,11 @@ class OmpTerminalParser implements TerminalParser {
       }
       case 'custom': {
         const data = rec(j.data);
+        // Recusa do provedor (ex.: salvaguarda cyber): o omp não grava mensagem do assistente, só esta entrada.
+        if (j.customType === 'provider_refusal') {
+          const msg = str(data?.errorMessage) ?? str(data?.explanation);
+          return this.sys(`${id}:err`, at, tr('Erro: {0}', [oneLine(msg ?? tr('desconhecido'), 160)]), 'error');
+        }
         const text = j.customType === OMP_NOTICE_ENTRY ? str(data?.text) : undefined;
         if (text) this.sys(`${id}:n`, at, prepare(text, TEXT_MAX).text, data?.level === 'warn' ? 'warn' : 'info');
         return;

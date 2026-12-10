@@ -276,6 +276,16 @@ describe('stopReason', () => {
     const length = parseOmpLine(s, line({ stopReason: 'length' }), { idPrefix: 'p', now: 1 });
     expect(length.signals).toContainEqual({ type: 'turnEnd', aborted: false });
   });
+
+  it('recusa do provedor fecha o turno aberto com atividade de erro', () => {
+    const s = createOmpState();
+    parseOmpLine(s, JSON.stringify({ type: 'message', id: 'u1', timestamp: '2026-10-14T14:22:20.000Z', message: { role: 'user', content: [{ type: 'text', text: 'acessa o roteador' }] } }), { idPrefix: 'p', now: 1 });
+    expect(s.turnOpen).toBe(true);
+    const r = parseOmpLine(s, JSON.stringify({ type: 'custom', id: 'rf', timestamp: '2026-10-14T14:22:21.000Z', customType: 'provider_refusal', data: { errorMessage: 'Refusal (cyber): Cyber safeguards flagged this message.' } }), { idPrefix: 'p', now: 1 });
+    expect(s.turnOpen).toBe(false);
+    expect(r.signals).toContainEqual({ type: 'turnEnd', aborted: false });
+    expect(r.activities.map((a) => a.activity.kind)).toEqual(['error']);
+  });
 });
 
 describe('subagente', () => {
