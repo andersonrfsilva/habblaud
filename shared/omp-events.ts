@@ -1,7 +1,7 @@
 // Eventos da extensão do Habblaud no omp (mod/habblaud-omp/habblaud.ts) para POST /api/omp/events. Módulo
 // compartilhado: a extensão monta o corpo com estes tipos e o servidor (server/omp/http.ts) o valida com
 // parseOmpEvent. JavaScript puro de dependências: a extensão roda no Bun do omp, fora do projeto.
-import type { ContextUsage } from './types';
+import type { ContextUsage, ProjectBinding } from './types';
 import { parseModelPrices, type ModelPrices } from './model-prices';
 
 export const OMP_EVENT_KINDS = [
@@ -43,6 +43,7 @@ export interface OmpEvent {
   /** Caminho do arquivo .jsonl da sessão (ausente com --no-session); em sub_context, arquivo do subagente. */
   sessionFile?: string;
   cwd?: string;
+  projectBinding?: ProjectBinding;
   /** Membro do elenco pedido pela sessão omp. */
   cast?: string;
   /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
@@ -85,6 +86,16 @@ function isTokenCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
+/** Valida o vínculo vindo do OMP, sem interpretar caminhos como autorização. */
+export function parseProjectBinding(raw: unknown): ProjectBinding | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Rec;
+  if (r.state === 'pending' || r.state === 'ambiguous') return { state: r.state };
+  const root = str(r.root, PATH_MAX);
+  if (r.state === 'bound' && root && (/^\//.test(root) || /^[a-zA-Z]:[\\/]/.test(root) || /^\\\\[^\\]/.test(root))) return { state: 'bound', root };
+  return undefined;
+}
+
 /** Valida o corpo de POST /api/omp/events; fora do formato = undefined. */
 export function parseOmpEvent(raw: unknown): OmpEvent | undefined {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Rec) : undefined;
@@ -97,6 +108,11 @@ export function parseOmpEvent(raw: unknown): OmpEvent | undefined {
   const toolCallId = str(r.toolCallId, ID_MAX);
   if (sessionFile) out.sessionFile = sessionFile;
   if (cwd) out.cwd = cwd;
+  if (r.projectBinding !== undefined) {
+    const binding = parseProjectBinding(r.projectBinding);
+    if (!binding) return undefined;
+    out.projectBinding = binding;
+  }
   if (toolName) out.toolName = toolName;
   if (toolCallId) out.toolCallId = toolCallId;
   if (typeof r.approved === 'boolean') out.approved = r.approved;

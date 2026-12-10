@@ -1921,10 +1921,7 @@ pub fn can_resume_cast(selected: &SessionItem, runtime: Option<&str>) -> bool {
     selected.agent_id.is_none()
         && supports_session_control(&selected.key.provider)
         && runtime == Some(selected.key.provider.as_str())
-        && selected
-            .project
-            .as_deref()
-            .is_some_and(|p| p.starts_with('/'))
+        && selected.resume_project().is_some_and(|p| p.starts_with('/'))
         && (8..=200).contains(&id.len())
         && id.first().is_some_and(u8::is_ascii_hexdigit)
         && id.iter().all(|b| b.is_ascii_hexdigit() || *b == b'-')

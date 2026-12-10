@@ -81,3 +81,16 @@ describe('parseOmpEvent: prediction', () => {
     }
   });
 });
+
+describe('projectBinding', () => {
+  it('aceita estados válidos e recusa raiz relativa, grande ou estado desconhecido', () => {
+    const event = { ...base, event: 'heartbeat' };
+    for (const binding of [{ state: 'pending' }, { state: 'ambiguous' }, { state: 'bound', root: '/project' }]) {
+      expect(parseOmpEvent({ ...event, projectBinding: binding })?.projectBinding).toEqual(binding);
+    }
+    for (const binding of [{ state: 'bound', root: 'relative' }, { state: 'bound', root: '/' + 'x'.repeat(4096) }, { state: 'other' }]) {
+      expect(parseOmpEvent({ ...event, projectBinding: binding })).toBeUndefined();
+    }
+    expect(parseOmpEvent(event)?.projectBinding).toBeUndefined();
+  });
+});

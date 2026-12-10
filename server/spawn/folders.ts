@@ -3,6 +3,22 @@
 // do escritório. Worktrees de agentes (<projeto>/.claude/worktrees/<nome>) contam como o projeto; pastas temporárias
 // (e as scratch-workspaces do app do Claude) ficam de fora. Node puro: só junta e ordena (quem lê os transcripts é
 // sources/history.ts).
+import type { AgentInfo, RoomInfo } from '../../shared/types';
+import { isDemoId } from '../../shared/timeline';
+
+/** Salas de exibição OMP não concedem acesso ao projeto vinculado. */
+export function accessRooms(rooms: readonly RoomInfo[], agents: readonly AgentInfo[]): { path: string; label: string; roomId: string }[] {
+  return rooms.filter((r) => !isDemoId(r.id)).flatMap((r) => {
+    const occupants = agents.filter((a) => a.roomId === r.id && a.kind === 'main');
+    const ordinary = occupants.length === 0 || occupants.some((a) => a.provider !== 'omp' || !a.projectBinding);
+    const roots = ordinary ? [{ path: r.path, label: r.name, roomId: r.id }] : [];
+    for (const a of occupants) {
+      if (a.provider === 'omp' && a.projectBinding && a.cwd) roots.push({ path: a.cwd, label: r.name, roomId: r.id });
+    }
+    return roots;
+  });
+}
+
 
 export interface SpawnFolder {
   /** Caminho absoluto no computador do app do Claude. */

@@ -10,6 +10,15 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class CastActionsTest {
+    @Test fun boundSessionResumesInCwd() {
+        val item = br.com.xlinx.habblaud.data.SessionItem(
+            br.com.xlinx.habblaud.data.SessionKey("https://host", "omp", "account", "abcde123-1234"),
+            null, "title", "/project", "offline", null, resumeProject = "/cwd", hasProjectBinding = true,
+        )
+        assertEquals("""{"room":"/cwd","session":"abcde123-1234","account":"account"}""", resumeCastBody(item, false).toString())
+        assertEquals("""{"mode":"resume","room":"/cwd","session":"abcde123-1234","account":"account"}""", resumeCastBody(item, true).toString())
+    }
+
     @Test fun newCommandCodeCastSendsOnlyRuntime() {
         assertEquals("""{"runtime":"commandcode"}""", newCommandCodeCastBody().toString())
     }

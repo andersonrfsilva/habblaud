@@ -68,7 +68,7 @@ internal fun newCommandCodeCastBody(cast: String? = null): JsonObject = buildJso
 
 internal fun resumeCastBody(session: SessionItem, character: Boolean): JsonObject = buildJsonObject {
     if (character) put("mode", "resume")
-    put("room", session.project)
+    put("room", session.resumeProject)
     put("session", session.key.sessionId)
     put("account", session.key.account)
 }
@@ -76,7 +76,7 @@ internal fun resumeCastBody(session: SessionItem, character: Boolean): JsonObjec
 private val sessionIdPattern = Regex("^[0-9a-fA-F][0-9a-fA-F-]{7,199}$")
 internal fun canResumeCast(selected: SessionItem?, runtime: String?): Boolean =
     selected != null && selected.agentId == null && supportsSessionControl(selected.key.provider) &&
-        selected.key.provider == runtime && selected.key.sessionId.matches(sessionIdPattern) && selected.project?.startsWith('/') == true
+        selected.key.provider == runtime && selected.key.sessionId.matches(sessionIdPattern) && selected.resumeProject?.startsWith('/') == true
 
 /** Contatos abertos que o servidor aceita dispensar: do elenco ou "Novo", sem pedido em andamento. */
 internal fun dismissable(open: List<SessionItem>, castIds: Set<String>, jobs: Map<String, String>): List<SessionItem> =

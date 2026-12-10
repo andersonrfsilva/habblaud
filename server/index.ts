@@ -73,8 +73,7 @@ import type { AgentInfo } from '../shared/types';
 import { createCliRunner, createOpener, SpawnService } from './spawn/spawn';
 import { runnableClaudeBin } from './claude-bin';
 import { AttachmentStore } from './spawn/attachments';
-import { recentFolders } from './spawn/folders';
-import { isDemoId } from '../shared/timeline';
+import { accessRooms, recentFolders } from './spawn/folders';
 import { DictationService } from './dictation/dictation';
 import { createWhisperTranscriber, findWhisper } from './dictation/whisper';
 import { DeliveryIndex } from './deliveries/deliveries';
@@ -498,12 +497,13 @@ const remoteSessions = config.remote
   ? new RemoteSessions(loadSecret(join(config.dataDir, 'remote-secret')), config.remote, Date.now, join(config.dataDir, 'remote-revoked.json'))
   : undefined;
 
+
 // Arquivos das pastas de trabalho: as salas reais e ~/projetos. No Docker os caminhos das salas são do host e não
 // existem aqui; desligado.
 const browseRoots =
   config.terminal && !config.inDocker
     ? () => [
-        ...hub.current().rooms.filter((r) => !isDemoId(r.id)).map((r) => ({ path: r.path, label: r.name, roomId: r.id })),
+        ...accessRooms(hub.current().rooms, hub.current().agents),
         { path: join(config.home, 'projetos'), label: 'projetos' },
       ]
     : undefined;
@@ -554,7 +554,7 @@ const api = createApiHandler({
     const snap = hub.current();
     const last = new Map<string, number>();
     for (const a of snap.agents) last.set(a.roomId, Math.max(last.get(a.roomId) ?? 0, a.lastEventAt ?? 0));
-    const rooms = snap.rooms.filter((r) => !isDemoId(r.id)).map((r) => ({ path: r.path, lastAt: last.get(r.id) ?? 0 }));
+    const rooms = accessRooms(snap.rooms, snap.agents).map((r) => ({ path: r.path, lastAt: last.get(r.roomId) ?? 0 }));
     return recentFolders(history ? await history.list().catch(() => []) : [], rooms);
   },
   codexLive,

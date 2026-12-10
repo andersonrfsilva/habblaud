@@ -304,6 +304,20 @@ describe('omp extension: eventos', () => {
     await t.fire('session_shutdown', makeCtx({ id: 'b' }));
     expect(t.habblaud.of('/api/omp/events').map((c) => `${c.body?.event}:${c.body?.sessionId}`)).toEqual(['session_start:a', 'session_shutdown:a', 'session_start:b', 'session_shutdown:b']);
   });
+
+  it('session_switch envia o vínculo da nova sessão sem reaproveitar o anterior', async () => {
+    const t = setup({ home: tmp.dir });
+    const a = makeCtx({ id: 'a' });
+    const b = makeCtx({ id: 'b' });
+    a.sessionManager.getProjectBinding = () => ({ state: 'bound', root: '/project-a' });
+    b.sessionManager.getProjectBinding = () => ({ state: 'pending' });
+    t.fire('session_start', a);
+    t.fire('session_switch', b);
+    await t.fire('session_shutdown', b);
+    const starts = t.habblaud.of('/api/omp/events').filter((c) => c.body?.event === 'session_start');
+    expect(starts.map((c) => c.body?.projectBinding)).toEqual([{ state: 'bound', root: '/project-a' }, { state: 'pending' }]);
+    expect(a.confirms + b.confirms).toBe(0);
+  });
 });
 
 describe('omp extension: documentar e encerrar', () => {
@@ -554,6 +568,19 @@ describe('omp extension: mensagens', () => {
     const beat = t.habblaud.of('/api/omp/events').find((c) => c.body?.event === 'heartbeat')?.body;
     expect(beat?.models).toEqual(['anthropic/a']);
     expect(beat?.prices).toEqual({ 'anthropic/a': { input: 3, output: 15 } });
+    await t.fire('session_shutdown', ctx);
+  });
+
+  it('o heartbeat lê o vínculo atual sem guardar o vínculo anterior', async () => {
+    vi.useFakeTimers();
+    const t = setup({ home: tmp.dir });
+    const ctx = makeCtx();
+    let binding: OmpContext['sessionManager']['getProjectBinding'] = () => ({ state: 'pending' });
+    ctx.sessionManager.getProjectBinding = () => binding?.();
+    t.fire('session_start', ctx);
+    binding = () => ({ state: 'bound', root: '/project' });
+    await vi.advanceTimersByTimeAsync(10_500);
+    expect(t.habblaud.of('/api/omp/events').find((c) => c.body?.event === 'heartbeat')?.body?.projectBinding).toEqual({ state: 'bound', root: '/project' });
     await t.fire('session_shutdown', ctx);
   });
 

@@ -519,6 +519,9 @@ pub struct SessionItem {
     pub agent_id: Option<String>,
     pub title: String,
     pub project: Option<String>,
+    pub resume_project: Option<String>,
+    pub resume_project_required: bool,
+    pub has_project_binding: bool,
     pub status: Option<String>,
     pub activity: Option<String>,
     pub permission: bool,
@@ -576,6 +579,18 @@ impl SessionItem {
         });
         let context = o.get("context");
         let context_tokens = context.and_then(context_tokens);
+        let is_omp = string(o, "provider").as_deref() == Some("omp");
+        let has_binding = is_omp && o.get("projectBinding").is_some();
+        let binding = has_binding.then(|| o.get("projectBinding").filter(|v| v.is_object())).flatten();
+        let bound_root = binding
+            .filter(|v| string(v, "state").as_deref() == Some("bound"))
+            .and_then(|v| string(v, "root"))
+            .filter(|v| v.starts_with('/'));
+        let resume_project = if is_omp {
+            string(o, "cwd").or_else(|| string(o, "project"))
+        } else {
+            project.clone().or_else(|| string(o, "project"))
+        };
         Some(Self {
             key: SessionKey {
                 origin: origin.into(),
@@ -587,7 +602,10 @@ impl SessionItem {
             title: string(o, "title")
                 .or_else(|| string(o, "name"))
                 .unwrap_or(session_id),
-            project: project.or_else(|| string(o, "project")),
+            project: bound_root.or_else(|| project.clone()).or_else(|| string(o, "project")),
+            resume_project: resume_project.or_else(|| (!has_binding).then_some(project).flatten()),
+            resume_project_required: has_binding,
+            has_project_binding: has_binding,
             status: string(o, "status"),
             activity,
             permission: permission.is_some(),
@@ -639,6 +657,11 @@ impl SessionItem {
             stats: AgentStats::parse(o),
             git_branch: string(o, "gitBranch"),
             ..Self::default()
+        })
+    }
+    pub fn resume_project(&self) -> Option<&str> {
+        self.resume_project.as_deref().or_else(|| {
+            (!self.resume_project_required).then_some(self.project.as_deref()).flatten()
         })
     }
     pub fn live_or_closed(mut self) -> Self {
@@ -804,6 +827,10 @@ impl Snapshot {
                     server_time,
                     now,
                 )?;
+                if item.key.provider == "omp" {
+                    item.resume_project = string(o, "cwd");
+                    item.resume_project_required = true;
+                }
                 item.subagents = item
                     .agent_id
                     .as_ref()
@@ -896,6 +923,7 @@ impl SessionCollection {
                 let mut next = item.clone();
                 if let Some(old) = historical.get(&item.key) {
                     next.project = next.project.or_else(|| old.project.clone());
+                    next.resume_project = next.resume_project.or_else(|| old.resume_project().map(str::to_owned));
                     next.last_at = next.last_at.or(old.last_at);
                     if Some(&next.title) == next.character_name.as_ref() {
                         next.title = old.title.clone();
@@ -1980,6 +2008,36 @@ mod tests {
         );
         assert!(TerminalEntry::parse(&json!({"text":"no id"})).is_none());
     }
+    #[test]
+    fn binding_keeps_resume_cwd_across_snapshot_and_recent() {
+        let mut collection = SessionCollection::default();
+        let origin = "https://test";
+        let snapshot = |cwd: &str| format!(r#"{{"rooms":[{{"id":"r","path":"/project"}}],"agents":[{{"id":"agent","kind":"main","provider":"omp","account":"a","sessionId":"abcde123-1234","status":"offline","roomId":"r",{cwd}"projectBinding":{{"state":"bound","root":"/project"}}}}]}}"#);
+        let live = collection.parse_snapshot(origin, &snapshot(r#""cwd":"/cwd","#), 0).unwrap();
+        assert_eq!(live[0].project.as_deref(), Some("/project"));
+        assert_eq!(live[0].resume_project(), Some("/cwd"));
+        collection.set_recent(origin, r#"{"sessions":[{"provider":"omp","account":"other","sessionId":"abcde123-1234","project":"/wrong"},{"provider":"omp","account":"a","sessionId":"abcde123-1234","project":"/cwd","projectBinding":{"state":"bound","root":"/project"}}]}"#).unwrap();
+        let closed = collection.parse_snapshot(origin, &snapshot(""), 0).unwrap();
+        assert_eq!(closed[0].resume_project(), Some("/cwd"));
+        let recent = collection.parse_snapshot(origin, r#"{"agents":[]}"#, 0).unwrap();
+        let item = recent.iter().find(|s| s.key.account == "a").unwrap();
+        assert_eq!(item.project.as_deref(), Some("/project"));
+        assert_eq!(item.resume_project(), Some("/cwd"));
+        let mut missing = SessionCollection::default();
+        let item = missing.parse_snapshot(origin, &snapshot(""), 0).unwrap().remove(0);
+        assert_eq!(item.resume_project(), None);
+        assert!(!crate::rules::composer::can_resume_cast(&item, Some("omp")));
+        let legacy = r#"{"rooms":[{"id":"r","path":"/display"}],"agents":[{"id":"a","kind":"main","provider":"omp","account":"a","sessionId":"abcde123-1234","status":"offline","roomId":"r"}]}"#;
+        let mut legacy_sessions = SessionCollection::default();
+        let item = legacy_sessions.parse_snapshot(origin, legacy, 0).unwrap().remove(0);
+        assert_eq!(item.resume_project(), None);
+        legacy_sessions.set_recent("https://other", r#"{"sessions":[{"provider":"omp","account":"a","sessionId":"abcde123-1234","project":"/wrong"}]}"#).unwrap();
+        assert_eq!(legacy_sessions.sessions()[0].resume_project(), None);
+        let other = SessionItem::parse(origin, &json!({"provider":"zeroclaw","account":"a","sessionId":"s","cwd":"/cwd","projectBinding":{"state":"bound","root":"/other"}}), Some("/legacy".into()), 0, 0).unwrap();
+        assert_eq!(other.project.as_deref(), Some("/legacy"));
+        assert_eq!(other.resume_project(), Some("/legacy"));
+    }
+
     #[test]
     fn snapshot_filters_main_sessions_and_attaches_active_subagents() {
         let raw = json!({"serverTime":10000,"rooms":[{"id":"room","path":"/work"}],"agents":[

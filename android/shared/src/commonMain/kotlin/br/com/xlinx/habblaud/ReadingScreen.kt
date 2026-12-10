@@ -1843,7 +1843,7 @@ private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: Li
     }
     val details = summary
     val title = details?.title ?: session.title
-    val project = details?.project ?: session.project
+    val project = if (session.hasProjectBinding) session.project ?: details?.project else details?.project ?: session.project
     val startedAt = details?.firstAt ?: session.startedAt
     val lastAt = details?.lastAt ?: session.lastAt
     val model = details?.model ?: session.model

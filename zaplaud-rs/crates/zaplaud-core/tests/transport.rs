@@ -244,6 +244,29 @@ async fn cast_new_uses_host_workspace_and_resume_keeps_history_folder() -> TestR
 }
 
 #[tokio::test]
+async fn bound_offline_session_posts_cwd_not_display_project() -> TestResult {
+    use serde_json::{Value, json};
+    use zaplaud_core::{controller::cast::State, model::SessionCollection};
+    let (origin, task) = server(vec![response(202, "", "{}"); 2]).await?;
+    let api = HabblaudApi::new(&origin)?;
+    let mut sessions = SessionCollection::default();
+    let snapshot = r#"{"rooms":[{"id":"r","path":"/display"}],"agents":[{"id":"a","kind":"main","provider":"omp","account":".omp","sessionId":"abcd1234-5678","status":"offline","roomId":"r","cwd":"/cwd","projectBinding":{"state":"bound","root":"/display"}}]}"#;
+    let item = sessions.parse_snapshot(&origin, snapshot, 0)?.remove(0);
+    let mut state = State { runtime: Some("omp".into()), ..State::default() };
+    state.submit(&api, "", Some(&item), None, None).await?;
+    state.submit(&api, "free contact", Some(&item), None, None).await?;
+    let requests = task.await?;
+    for (request, expected) in requests.iter().zip([
+        json!({"room":"/cwd","session":"abcd1234-5678","account":".omp"}),
+        json!({"mode":"resume","room":"/cwd","session":"abcd1234-5678","account":".omp"}),
+    ]) {
+        let body = request.split_once("\r\n\r\n").ok_or("corpo ausente")?.1;
+        assert_eq!(serde_json::from_str::<Value>(body)?, expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn status_mapping_and_redirect_refusal() -> TestResult {
     for status in [302, 401, 403, 404, 409, 413, 429, 500] {
         let (origin, task) = server(vec![response(
