@@ -33,6 +33,8 @@ export const OMP_COMMANDS = { new: ['/new'], shake: ['/shake elide', '/shake thi
 export type OmpCommand = keyof typeof OMP_COMMANDS;
 /** Id de sessão do omp (uuid do cabeçalho e do nome do arquivo); vale para o `/resume <id>`. */
 export const OMP_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** `customType` das entradas `custom` ({text, level}) em que a extensão grava avisos do omp para o chat. */
+export const OMP_NOTICE_ENTRY = 'habblaud-notice';
 
 export interface OmpEvent {
   event: OmpEventKind;

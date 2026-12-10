@@ -28,7 +28,7 @@ import {
   type ToolContext,
   type ToolDefinition,
 } from '../../mod/habblaud-omp/habblaud';
-import { parseOmpEvent } from '../../shared/omp-events';
+import { OMP_NOTICE_ENTRY, parseOmpEvent } from '../../shared/omp-events';
 import { checkAnswers } from '../../shared/answers';
 import { ANSWER_OTHER_MAX, ASK_QUESTION_MAX } from '../../shared/ask-limits';
 import { describeTool } from '../../shared/activity';
@@ -191,7 +191,7 @@ describe('omp extension: eventos', () => {
   it('registra exatamente os nomes de evento do omp (sem tool_call fora do modo de decisão)', () => {
     const { handlers } = setup({ home: tmp.dir });
     expect([...handlers.keys()].sort()).toEqual(
-      ['agent_end', 'agent_start', 'composer_prediction', 'input', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
+      ['agent_end', 'agent_start', 'composer_prediction', 'input', 'message_start', 'session_notice', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
     );
     expect([...setup({ home: tmp.dir, env: { HABBLAUD_OMP_PERMISSOES: '1' } }).handlers.keys()]).toContain('tool_call');
   });
@@ -226,6 +226,22 @@ describe('omp extension: eventos', () => {
     await t.fire('session_shutdown', ctx);
     const sent = t.habblaud.of('/api/omp/events').map((c) => c.body).filter((b) => b?.event === 'prediction');
     expect(sent.map((b) => b?.predictions)).toEqual([['roda os testes', 'faz o commit'], []]);
+  });
+
+  it('grava a sugestão do auto-prewalk depois do pedido do usuário; outros avisos e subagente ficam de fora', () => {
+    const entries: Array<[string, unknown]> = [];
+    const t = setup({ home: tmp.dir, pi: { appendEntry: (type, data) => void entries.push([type, data]) } });
+    const ctx = makeCtx();
+    t.fire('session_start', ctx, {});
+    t.fire('session_notice', ctx, { level: 'info', message: 'Compactado', source: 'compaction' });
+    t.fire('session_notice', makeCtx({ kind: 'sub', id: 'sub-1' }), { level: 'info', message: 'Auto-prewalk: prewalk 0.10', source: 'prewalk' });
+    t.fire('message_start', ctx, { message: { role: 'assistant' } });
+    t.fire('session_notice', ctx, { level: 'info', message: 'Auto-prewalk: primary (prewalk 0.17)', source: 'prewalk' });
+    t.fire('message_start', ctx, { message: { role: 'user' } });
+    expect(entries).toEqual([]);
+    t.fire('message_start', ctx, { message: { role: 'assistant' } });
+    t.fire('message_start', ctx, { message: { role: 'assistant' } });
+    expect(entries).toEqual([[OMP_NOTICE_ENTRY, { text: 'Auto-prewalk: primary (prewalk 0.17)', level: 'info' }]]);
   });
 
   it('subagente manda o próprio contexto nas bordas do turno, com o id do principal', async () => {
