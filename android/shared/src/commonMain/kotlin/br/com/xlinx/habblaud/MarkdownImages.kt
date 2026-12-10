@@ -21,6 +21,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -180,7 +181,8 @@ private fun MarkdownImage(alt: String, dest: String, kind: ImageKind, api: Habbl
             }
             val download = LocalMarkdownFileDownload.current
             if (failed && kind == ImageKind.HOST_FILE && download != null) {
-                TextButton(onClick = { download(hostFilePath(dest)) }) { Text(stringResource(Res.string.image_download_original)) }
+                val original = stringResource(Res.string.image_download_original_named, alt.ifBlank { hostFilePath(dest).substringAfterLast('/') })
+                TextButton(onClick = { download(hostFilePath(dest)) }, modifier = Modifier.semantics { contentDescription = original }) { Text(stringResource(Res.string.image_download_original)) }
             }
             if (kind == ImageKind.REMOTE) {
                 val scope = rememberCoroutineScope()

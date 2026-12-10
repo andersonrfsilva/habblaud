@@ -2,6 +2,9 @@ package br.com.xlinx.habblaud
 
 import androidx.compose.runtime.*
 import br.com.xlinx.habblaud.data.ApiException
+import br.com.xlinx.habblaud.data.HabblaudApi
+import br.com.xlinx.habblaud.data.downloadDelivery
+import br.com.xlinx.habblaud.data.downloadFile
 import kotlinx.coroutines.*
 
 internal class FileDownload(val key: String, val name: String) {
@@ -12,6 +15,9 @@ internal class FileDownload(val key: String, val name: String) {
     var errorStatus by mutableStateOf<Int?>(null)
     var cancelled by mutableStateOf(false)
     var job: Job? = null
+    /** O 404 de um anexo já provocou recarga da lista, então a linha pode dizer que o item mudou. */
+    var reloadRequested by mutableStateOf(false)
+    var reloaded by mutableStateOf(false)
     /** Refaz o mesmo download (troca esta linha pela nova); só definido por `DownloadCenter.start`. */
     var retry: (() -> Unit)? = null
     val running get() = saved == null && error == null && !cancelled
@@ -24,7 +30,10 @@ internal class FileDownload(val key: String, val name: String) {
  */
 internal class DownloadCenter(
     private val scope: CoroutineScope,
+    private val unauthorized: () -> Unit,
     private val create: suspend (String) -> DownloadTarget = ::createDownload,
+    /** Baixa a fonte da chave com a API atual do servidor (resolvida a cada tentativa, inclusive no retry). */
+    private val source: suspend (key: String, write: suspend (ByteArray, Int) -> Unit, progress: (Long, Long?) -> Unit) -> Unit,
 ) {
     /** O mais novo em cima. */
     val items = mutableStateListOf<FileDownload>()
@@ -32,35 +41,29 @@ internal class DownloadCenter(
     fun running(key: String): FileDownload? = items.firstOrNull { it.key == key && it.running }
     fun lastSaved(key: String): FileDownload? = items.firstOrNull { it.key == key && it.saved != null }
     fun clearFinished() { items.removeAll { !it.running } }
+    fun cancelAll() { items.forEach { it.job?.cancel() } }
 
     /** Já em andamento para a mesma chave: devolve o existente sem iniciar outro. */
-    fun start(
-        key: String,
-        name: String,
-        onUnauthorized: () -> Unit,
-        onFailed: (Exception) -> Unit = {},
-        download: suspend (write: suspend (ByteArray, Int) -> Unit, progress: (Long, Long?) -> Unit) -> Unit,
-    ): FileDownload {
+    fun start(key: String, name: String): FileDownload {
         running(key)?.let { return it }
         val item = FileDownload(key, name)
         items.add(0, item)
-        item.retry = { items.remove(item); start(key, name, onUnauthorized, onFailed, download) }
+        item.retry = { items.remove(item); start(key, name) }
         item.job = scope.launch {
             var destination: DownloadTarget? = null
             try {
                 val target = create(item.name)
                 destination = target
-                download(target::write) { received, total -> item.received = received; item.total = total }
+                source(key, target::write) { received, total -> item.received = received; item.total = total }
                 currentCoroutineContext().ensureActive()
                 item.saved = target.complete()
                 destination = null
             } catch (e: CancellationException) { item.cancelled = true; throw e }
             catch (e: Exception) {
                 val status = (e as? ApiException)?.status
-                if (status == 401) onUnauthorized()
+                if (status == 401) unauthorized()
                 item.errorStatus = status
                 item.error = (e as? ApiException)?.detail ?: e.message.orEmpty()
-                onFailed(e)
             } finally {
                 destination?.let { target ->
                     try { withContext(NonCancellable + Dispatchers.Default) { target.abort() } }
@@ -73,6 +76,15 @@ internal class DownloadCenter(
     }
 }
 
+/** Fonte padrão: `file:<caminho>` pela árvore, `delivery:<id>` por entrega. */
+internal suspend fun HabblaudApi.downloadKey(key: String, write: suspend (ByteArray, Int) -> Unit, progress: (Long, Long?) -> Unit) {
+    when {
+        key.startsWith("file:") -> downloadFile(key.removePrefix("file:"), write, progress)
+        key.startsWith("delivery:") -> downloadDelivery(key.removePrefix("delivery:"), write, progress)
+        else -> error("Origem de download desconhecida")
+    }
+}
+
 /**
  * Executa uma ação que grava em Downloads. Sem permissão (Android 8/9), guarda a ação, pede a permissão e a executa na
  * concessão; na negativa descarta a ação e liga `denied` para a janela mostrar a orientação.
@@ -80,21 +92,27 @@ internal class DownloadCenter(
 @Composable
 internal fun DownloadActionGate(content: @Composable (run: (() -> Unit) -> Unit, denied: Boolean) -> Unit) {
     DownloadPermissionGate { allowed, request ->
-        var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+        // Fila: um segundo toque durante o diálogo não perde o primeiro nem relança o pedido.
+        val pending = remember { mutableStateListOf<() -> Unit>() }
+        var asking by remember { mutableStateOf(false) }
         var denied by remember { mutableStateOf(false) }
-        LaunchedEffect(allowed, pending) {
-            val action = pending
-            if (allowed && action != null) {
-                pending = null
+        LaunchedEffect(allowed, pending.size) {
+            if (allowed && pending.isNotEmpty()) {
+                val actions = pending.toList()
+                pending.clear()
+                asking = false
                 denied = false
-                action()
+                actions.forEach { it() }
             }
         }
         content({ action ->
             if (allowed) { denied = false; action() }
             else {
-                pending = action
-                request { granted -> if (!granted) { pending = null; denied = true } }
+                pending.add(action)
+                if (!asking) {
+                    asking = true
+                    request { granted -> asking = false; if (!granted) { pending.clear(); denied = true } }
+                }
             }
         }, denied)
     }

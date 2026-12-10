@@ -29,14 +29,16 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
     var loaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<StringResource?>(null) }
     val ticket = remember { IntArray(1) }
-    LaunchedEffect(api, selected.key, refresh) {
+    val sessionKey = deliverySessionKey(selected)
+    LaunchedEffect(api, sessionKey, refresh) {
         val mine = ++ticket[0]
         loading = true
         error = null
         try {
             // Os dados anteriores continuam visíveis durante a atualização e depois de uma falha.
-            files = deliveriesOf(api.deliveries(selected.key), selected.key).flatMap { delivery -> delivery.attachments.map { delivery to it } }
+            files = deliveriesOf(api.deliveries(sessionKey), sessionKey).flatMap { delivery -> delivery.attachments.map { delivery to it } }
             loaded = true
+            center.items.forEach { if (it.reloadRequested) it.reloaded = true }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -48,6 +50,11 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
         }
     }
 
+    // Anexo expirado (404): recarrega a lista uma vez; só depois a linha diz que o item mudou.
+    val expired = center.items.filter { it.key.startsWith("delivery:") && it.errorStatus == 404 && !it.reloadRequested }
+    LaunchedEffect(expired.size) {
+        if (expired.isNotEmpty()) { expired.forEach { it.reloadRequested = true }; refresh++ }
+    }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         DownloadActionGate { run, denied ->
             Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().padding(horizontal = 16.dp).testTag("deliveries-sheet"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -92,9 +99,7 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
                                     val key = "delivery:${attachment.id}"
                                     FileActions(center, key, attachment.name, "deliveries-download:${attachment.name}", run) {
                                         // Anexo expirado (404): recarrega a lista uma vez; a linha do download explica.
-                                        center.start(key, attachment.name, onUnauthorized, onFailed = { if ((it as? ApiException)?.status == 404) refresh++ }) { write, progress ->
-                                            api.downloadDelivery(attachment.id, write, progress)
-                                        }
+                                        center.start(key, attachment.name)
                                     }
                                 }
                                 HorizontalDivider()
@@ -102,7 +107,7 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
                         }
                     }
                 }
-                FileDownloads(center)
+                FileDownloads(center, run)
             }
         }
     }

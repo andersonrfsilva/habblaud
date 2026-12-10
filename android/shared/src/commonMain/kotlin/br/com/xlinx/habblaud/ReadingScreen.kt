@@ -182,7 +182,7 @@ internal fun modelShortcutChoices(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store: LocalStateStore, onUnauthorized: (String) -> Unit, onLogin: (String?) -> Unit, onLogout: (String) -> Unit) {
+internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (String) -> DownloadCenter, needsLogin: Set<String>, store: LocalStateStore, onUnauthorized: (String) -> Unit, onLogin: (String?) -> Unit, onLogout: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val modelShortcuts by store.modelShortcuts.collectAsState(initial = emptyList())
     val summarizeReplies by store.summarize.collectAsState(initial = false)
@@ -269,9 +269,7 @@ fun ReadingScreen(apis: Map<String, HabblaudApi>, needsLogin: Set<String>, store
     val actionOrigin = selectedOrigin ?: filter ?: apis.keys.first()
     val api = apis.getValue(actionOrigin)
     val controller = controllers.getValue(actionOrigin)
-    // Fila de downloads por servidor, acima das janelas: fechar a janela não cancela nem apaga o histórico.
-    val downloadCenters = remember { mutableMapOf<String, DownloadCenter>() }
-    val downloads = downloadCenters.getOrPut(actionOrigin) { DownloadCenter(scope) }
+    val downloads = downloadCenter(actionOrigin)
     val combinedConnection = when {
         needsLogin.isNotEmpty() || states.values.any { it.connection == "offline" } -> "offline"
         states.values.any { it.connection == "connecting" } -> "connecting"

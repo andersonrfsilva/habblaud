@@ -130,7 +130,7 @@ internal fun FilesSheet(api: HabblaudApi, center: DownloadCenter, onUnauthorized
                                         Text(listOfNotNull(if (directory) null else fileSize(entry.size), entryTime(entry.mtime)).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     if (!directory) FileActions(center, fileKey(full), entry.name, "files-download:${entry.name}", run) {
-                                        center.start(fileKey(full), entry.name, onUnauthorized, onFailed = { if ((it as? ApiException)?.status == 404) retry++ }) { write, progress -> api.downloadFile(full, write, progress) }
+                                        center.start(fileKey(full), entry.name)
                                     }
                                 }
                             }
@@ -138,7 +138,7 @@ internal fun FilesSheet(api: HabblaudApi, center: DownloadCenter, onUnauthorized
                         }
                     }
                 }
-                FileDownloads(center)
+                FileDownloads(center, run)
             }
         }
     }
@@ -155,7 +155,7 @@ internal fun LinkDownloadSheet(api: HabblaudApi, center: DownloadCenter, path: S
         DownloadActionGate { run, denied ->
             val name = path.substringAfterLast('/')
             LaunchedEffect(path) {
-                run { center.start(fileKey(path), name, onUnauthorized) { write, progress -> api.downloadFile(path, write, progress) } }
+                run { center.start(fileKey(path), name) }
             }
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).testTag("link-download-sheet"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -163,7 +163,7 @@ internal fun LinkDownloadSheet(api: HabblaudApi, center: DownloadCenter, path: S
                     TextButton(onClick = onClose) { Text(stringResource(Res.string.files_close)) }
                 }
                 if (denied) Text(stringResource(Res.string.files_permission_denied), liveStatus, color = MaterialTheme.colorScheme.error)
-                FileDownloads(center, maxHeight = 320.dp)
+                FileDownloads(center, run, maxHeight = 320.dp)
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -200,7 +200,7 @@ private fun OpenButton(item: FileDownload, name: String, modifier: Modifier = Mo
 
 /** Downloads deste servidor, o mais novo em cima: uma linha por arquivo com estado, progresso e ações. */
 @Composable
-internal fun FileDownloads(center: DownloadCenter, maxHeight: androidx.compose.ui.unit.Dp = 216.dp) {
+internal fun FileDownloads(center: DownloadCenter, run: (() -> Unit) -> Unit, maxHeight: androidx.compose.ui.unit.Dp = 216.dp) {
     val downloads = center.items
     if (downloads.isEmpty()) return
     HorizontalDivider()
@@ -211,12 +211,12 @@ internal fun FileDownloads(center: DownloadCenter, maxHeight: androidx.compose.u
         }
     }
     LazyColumn(Modifier.heightIn(max = maxHeight)) {
-        items(downloads) { item -> DownloadRow(item) }
+        items(downloads) { item -> DownloadRow(item, run) }
     }
 }
 
 @Composable
-private fun DownloadRow(item: FileDownload) {
+private fun DownloadRow(item: FileDownload, run: (() -> Unit) -> Unit) {
     val saved = item.saved
     val error = item.error
     val total = item.total
@@ -233,7 +233,7 @@ private fun DownloadRow(item: FileDownload) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             val status = when {
-                error != null && item.errorStatus == 404 -> stringResource(Res.string.deliveries_item_updated)
+                error != null && item.errorStatus == 404 && item.reloaded -> stringResource(Res.string.deliveries_item_updated)
                 error != null -> stringResource(Res.string.files_error, error)
                 saved != null -> stringResource(Res.string.files_saved_as, saved.name)
                 item.cancelled -> stringResource(Res.string.files_cancelled)
@@ -252,7 +252,10 @@ private fun DownloadRow(item: FileDownload) {
             val cancel = stringResource(Res.string.files_cancel_named, item.name)
             IconButton(onClick = { item.job?.cancel() }) { Icon(Icons.Default.Close, cancel) }
         }
-        if (error != null && saved == null) item.retry?.let { retry -> TextButton(onClick = retry, modifier = Modifier.testTag("files-retry:${item.name}")) { Text(stringResource(Res.string.files_retry)) } }
+        if (error != null && saved == null) item.retry?.let { retry ->
+            val label = stringResource(Res.string.files_retry_named, item.name)
+            TextButton(onClick = { run(retry) }, modifier = Modifier.testTag("files-retry:${item.name}").semantics { contentDescription = label }) { Text(stringResource(Res.string.files_retry)) }
+        }
         if (saved != null) OpenButton(item, item.name)
         if (saved != null && canShowDownloadFolder) IconButton(onClick = { try { showDownloadFolder(saved); item.error = null } catch (e: Exception) { item.error = e.message.orEmpty() } }) {
             Icon(Icons.Default.FolderOpen, stringResource(Res.string.files_show_folder))

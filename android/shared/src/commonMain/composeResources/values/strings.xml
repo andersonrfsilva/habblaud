@@ -325,6 +325,8 @@
     <string name="files_completed">Download concluído.</string>
     <string name="files_cancelled">Download cancelado.</string>
     <string name="files_fallback_name">arquivo</string>
+    <string name="files_retry_named">Tentar de novo o download de %1$s</string>
+    <string name="image_download_original_named">Baixar original de %1$s</string>
     <string name="files_retry">Tentar de novo</string>
     <string name="files_stale">Não foi possível atualizar. Mostrando o que já estava carregado.</string>
     <string name="files_share">Compartilhar…</string>
