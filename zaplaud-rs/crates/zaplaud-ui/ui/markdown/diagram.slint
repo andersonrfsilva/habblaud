@@ -7,10 +7,13 @@ export struct GifFrame { picture: image, delay: int }
 export global MarkdownImages {
     in-out property <int> revision;
     in property <string> failed-label;
+    in property <string> download-label;
     pure callback get(string, int) -> image;
     pure callback frames(string, int) -> [GifFrame];
     pure callback failed(string, int) -> bool;
     callback load(string);
+    // Imagem do host que não carregou: baixa o arquivo original pela fila de downloads.
+    callback download(string);
 }
 
 export component PlaybackImage inherits Image {

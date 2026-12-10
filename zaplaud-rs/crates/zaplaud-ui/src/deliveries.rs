@@ -53,6 +53,10 @@ pub(crate) fn setup(window: &AppWindow, send: &Sender) {
         let _ = sender.send(FilesCommand::Cancel(id));
     });
     let sender = send.clone();
+    state.on_redownload(move |id| {
+        let _ = sender.send(FilesCommand::Redownload(id));
+    });
+    let sender = send.clone();
     state.on_retry(move |id| {
         let _ = sender.send(FilesCommand::Retry(id));
     });
@@ -150,6 +154,7 @@ impl Controller {
             let state = window.global::<DeliveriesState>();
             state.set_loading(true);
             state.set_error("".into());
+            state.set_notice("".into());
             state.set_download_error("".into());
             state.set_visible(true);
         });
@@ -170,7 +175,18 @@ impl Controller {
             Ok(items) => (flatten(items), String::new()),
             Err(error) => {
                 crate::files::unauthorized(commands, Some(api), &error);
-                (Vec::new(), load_error(&error))
+                if self.items.is_empty() {
+                    (Vec::new(), load_error(&error))
+                } else {
+                    // Recarregar falhou: a lista que já estava na tela fica, com aviso.
+                    update_ui(weak, |window| {
+                        let state = window.global::<DeliveriesState>();
+                        state.set_notice(strings::FILES_STALE.into());
+                        state.set_loading(false);
+                    });
+                    self.request = None;
+                    return;
+                }
             }
         };
         self.request = None;
@@ -179,6 +195,7 @@ impl Controller {
             let state = window.global::<DeliveriesState>();
             state.set_rows(ModelRc::new(VecModel::from(delivery_rows(&items, &busy))));
             state.set_error(error.into());
+            state.set_notice("".into());
             state.set_loading(false);
         });
     }

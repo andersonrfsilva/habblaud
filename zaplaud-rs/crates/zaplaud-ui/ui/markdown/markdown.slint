@@ -523,6 +523,10 @@ export component MarkdownView inherits Rectangle {
                 color: Theme.error;
                 wrap: word-wrap;
             }
+            if image-box.picture.width == 0 && block.language == "file" && MarkdownImages.failed(block.text, MarkdownImages.revision): HorizontalLayout {
+                alignment: start;
+                MdButton { text: MarkdownImages.download-label; clicked => { MarkdownImages.download(block.text); } }
+            }
             if image-box.picture.width == 0 && block.language == "remote": HorizontalLayout {
                 alignment: start;
                 MdButton { text: "Carregar imagem"; clicked => { MarkdownImages.load(block.text); } }

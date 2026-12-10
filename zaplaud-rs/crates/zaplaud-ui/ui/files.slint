@@ -30,6 +30,9 @@ export global FilesState {
     in property <string> clear-label;
     in property <string> reload-label;
     in property <string> retry-label;
+    in property <string> download-again-label;
+    // Falha ao recarregar: a lista anterior continua com este aviso.
+    in property <string> notice;
     // Só o painel de downloads (link de arquivo tocado na conversa), sem a árvore.
     in property <bool> downloads-only;
     // Há algum download parado (concluído, cancelado ou com erro) que «Limpar concluídos» tiraria da lista.
@@ -39,6 +42,7 @@ export global FilesState {
     callback open();
     callback reload();
     callback retry(int);
+    callback redownload(int);
     callback close();
     callback root-chosen(int);
     callback navigate(string);
@@ -56,8 +60,10 @@ export component DownloadPanel inherits VerticalLayout {
     in property <[FilesDownloadRow]> downloads;
     in property <bool> clearable;
     in property <string> retry-label;
+    in property <string> download-again-label;
     callback cancel(int);
     callback retry(int);
+    callback redownload(int);
     callback open-download(int, bool);
     callback clear();
     spacing: 4px;
@@ -98,6 +104,9 @@ export component DownloadPanel inherits VerticalLayout {
             }
             if download.done: VerticalLayout { alignment: center; horizontal-stretch: 0;
                 TextButton { text: FilesState.open-label; accessible-label: self.text + ": " + download.name; clicked => { root.open-download(download.id, false); } }
+            }
+            if download.done: VerticalLayout { alignment: center; horizontal-stretch: 0;
+                TextButton { text: root.download-again-label; accessible-label: self.text + ": " + download.name; clicked => { root.redownload(download.id); } }
             }
             if download.done: VerticalLayout { alignment: center; horizontal-stretch: 0;
                 TextButton { text: FilesState.show-folder-label; accessible-label: self.text + ": " + download.name; clicked => { root.open-download(download.id, true); } }
@@ -167,6 +176,7 @@ component FilesPanel inherits FocusScope {
         } }
         HorizontalLayout { spacing: 8px;
             Text { text: FilesState.downloads-only ? FilesState.downloads-label : FilesState.title; font-size: 22px; color: Theme.on-surface; vertical-alignment: center; }
+            if FilesState.loading && FilesState.entries.length > 0: ProgressRing { width: 24px; height: 24px; label: FilesState.loading-label; }
             close := IconButton { icon: MaterialIcons.close; label: FilesState.close-label; clicked => { FilesState.close(); } }
         }
         if !FilesState.downloads-only && FilesState.roots.length > 1: RootPicker {}
@@ -197,12 +207,13 @@ component FilesPanel inherits FocusScope {
             }
         }
         if FilesState.error != "": Text { text: FilesState.error; color: Theme.error; wrap: word-wrap; }
+        if FilesState.notice != "": Text { text: FilesState.notice; color: Theme.on-surface-variant; wrap: word-wrap; }
         Rectangle {
             visible: !FilesState.downloads-only;
             vertical-stretch: FilesState.downloads-only ? 0 : 1;
             min-height: FilesState.downloads-only ? 0px : 64px;
             max-height: FilesState.downloads-only ? 0px : 100000px;
-            if FilesState.loading: VerticalLayout { alignment: center; spacing: 8px;
+            if FilesState.loading && FilesState.entries.length == 0: VerticalLayout { alignment: center; spacing: 8px;
                 HorizontalLayout { alignment: center; ProgressRing { label: FilesState.loading-label; } }
                 Text { text: FilesState.loading-label; color: Theme.on-surface-variant; horizontal-alignment: center; }
             }
@@ -211,7 +222,7 @@ component FilesPanel inherits FocusScope {
                 horizontal-alignment: center; vertical-alignment: center;
             }
             entries := ScrollList {
-                visible: !FilesState.loading;
+                visible: !FilesState.loading || FilesState.entries.length > 0;
                 for entry[index] in FilesState.entries: Rectangle {
                     height: 64px;
                     background: FilesState.selected-index == index ? Theme.secondary-container : area.has-hover ? Theme.on-surface.with-alpha(0.08) : transparent;
@@ -245,6 +256,8 @@ component FilesPanel inherits FocusScope {
             downloads: FilesState.downloads;
             clearable: FilesState.downloads-clearable;
             retry-label: FilesState.retry-label;
+            download-again-label: FilesState.download-again-label;
+            redownload(id) => { root.restore-focus = false; FilesState.redownload(id); }
             cancel(id) => { root.restore-focus = false; FilesState.cancel(id); }
             retry(id) => { root.restore-focus = false; FilesState.retry(id); }
             open-download(id, folder) => { root.restore-focus = false; FilesState.open-download(id, folder); }

@@ -35,6 +35,8 @@ pub(crate) enum Command {
     Cancel(i32),
     /// Baixa de novo uma linha que falhou.
     Retry(i32),
+    /// Baixa de novo um arquivo concluído, numa cópia nova.
+    Redownload(i32),
     OpenDownload(i32, bool),
     /// Tira da lista os downloads parados; `true` para os da janela de entregas.
     ClearDownloads(bool),
@@ -55,6 +57,7 @@ enum Source {
 }
 struct Download {
     id: i32,
+    requested: String,
     origin: String,
     source: Source,
     path: PathBuf,
@@ -133,6 +136,11 @@ struct Browser {
     /// Só o painel de downloads (link tocado na conversa), sem a árvore.
     downloads_only: bool,
     origin: String,
+    /// Próximo `Navigate` é um recarregar: mantém a lista visível enquanto carrega.
+    keep_next: bool,
+    refreshing: bool,
+    /// Falha ao recarregar: segue a lista antiga com aviso.
+    stale: bool,
     loading: bool,
     error: String,
     roots: Vec<FileRoot>,
@@ -156,6 +164,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     global.set_downloads_label(crate::strings::FILES_DOWNLOADS.into());
     global.set_clear_label(crate::strings::FILES_DOWNLOADS_CLEAR.into());
     global.set_reload_label(crate::strings::DELIVERIES_REFRESH.into());
+    global.set_download_again_label(crate::strings::FILES_DOWNLOAD_AGAIN.into());
     global.set_retry_label(crate::strings::FILES_RETRY.into());
     global.set_open_label(crate::strings::FILES_OPEN.into());
     global.set_show_folder_label(crate::strings::FILES_SHOW_FOLDER.into());
@@ -166,6 +175,10 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     let sender = send.clone();
     global.on_reload(move || {
         let _ = sender.send(Command::Reload);
+    });
+    let sender = send.clone();
+    global.on_redownload(move |id| {
+        let _ = sender.send(Command::Redownload(id));
     });
     let sender = send.clone();
     global.on_retry(move |id| {
@@ -259,6 +272,7 @@ async fn run(
                 | Command::Finished(..)
                 | Command::Cancel(..)
                 | Command::Retry(..)
+                | Command::Redownload(..)
                 | Command::OpenDownload(..)
                 | Command::ClearDownloads(..)
         );
@@ -339,6 +353,7 @@ async fn run(
                 if browser.roots.is_empty() {
                     load_roots(&mut browser, &mut request, current, &send);
                 } else {
+                    browser.keep_next = true;
                     let _ = send.send(Command::Navigate(browser.path.clone()));
                 }
             }
@@ -382,6 +397,7 @@ async fn run(
                 }
             }
             Command::Navigate(path) => {
+                let keep = std::mem::take(&mut browser.keep_next);
                 let Some(root) = browser.roots.get(browser.root) else {
                     continue;
                 };
@@ -392,7 +408,11 @@ async fn run(
                 browser.path = path.clone();
                 browser.loading = true;
                 browser.error.clear();
-                browser.listing = None;
+                browser.stale = false;
+                browser.refreshing = keep && browser.listing.is_some();
+                if !browser.refreshing {
+                    browser.listing = None;
+                }
                 browser.generation += 1;
                 if let Some(task) = request.take() {
                     task.abort();
@@ -406,6 +426,7 @@ async fn run(
             }
             Command::Listed(generation, result) if generation == browser.generation => {
                 browser.loading = false;
+                let refreshing = std::mem::take(&mut browser.refreshing);
                 match result {
                     Ok(mut listing) => {
                         listing.entries.sort_by_cached_key(|entry| {
@@ -416,7 +437,11 @@ async fn run(
                     }
                     Err(error) => {
                         unauthorized(&commands, api.as_ref(), &error);
-                        browser.error = error_text(&error);
+                        if refreshing {
+                            browser.stale = true;
+                        } else {
+                            browser.error = error_text(&error);
+                        }
                     }
                 }
             }
@@ -543,7 +568,7 @@ async fn run(
                 };
                 let (origin, source, name) = {
                     let d = &downloads[position];
-                    (d.origin.clone(), d.source.clone(), d.name.clone())
+                    (d.origin.clone(), d.source.clone(), d.requested.clone())
                 };
                 let Some(api) = snapshot
                     .as_ref()
@@ -557,6 +582,32 @@ async fn run(
                 }
                 let delivery = matches!(source, Source::Delivery(_));
                 downloads.remove(position);
+                if let Err(error) =
+                    start_download(api, source, &name, &mut next_id, &mut downloads, &send)
+                {
+                    browser.error = crate::strings::FILES_ERROR.replace("%1$s", &error.to_string());
+                }
+                download_source = Some(delivery);
+            }
+            Command::Redownload(id) => {
+                let Some((origin, source, name)) = downloads
+                    .iter()
+                    .find(|d| d.id == id && d.done)
+                    .map(|d| (d.origin.clone(), d.source.clone(), d.requested.clone()))
+                else {
+                    continue;
+                };
+                let Some(api) = snapshot
+                    .as_ref()
+                    .and_then(|s| s.servers.iter().find(|s| s.api.origin() == origin))
+                    .map(|s| s.api.clone())
+                else {
+                    continue;
+                };
+                if is_running(&downloads, &origin, &source) {
+                    continue;
+                }
+                let delivery = matches!(source, Source::Delivery(_));
                 if let Err(error) =
                     start_download(api, source, &name, &mut next_id, &mut downloads, &send)
                 {
@@ -643,6 +694,7 @@ fn start_download(
 ) -> std::io::Result<()> {
     let name = safe_name(name);
     let path = download_path(&name, downloads)?;
+    let requested = name.clone();
     // Com colisão o arquivo ganha « (n)»; a linha mostra o nome realmente salvo.
     let saved = path
         .file_name()
@@ -686,6 +738,7 @@ fn start_download(
     });
     downloads.push(Download {
         id,
+        requested,
         origin,
         source,
         path,
@@ -791,6 +844,11 @@ fn bytes(size: u64) -> String {
 fn publish(weak: &slint::Weak<AppWindow>, browser: &Browser, downloads: &[Download]) {
     let visible = browser.visible;
     let downloads_only = browser.downloads_only;
+    let notice = if browser.stale {
+        crate::strings::FILES_STALE
+    } else {
+        ""
+    };
     let loading = browser.loading;
     let error = browser.error.clone();
     let root_index = browser.root as i32;
@@ -851,6 +909,7 @@ fn publish(weak: &slint::Weak<AppWindow>, browser: &Browser, downloads: &[Downlo
         .unwrap_or_default();
     let downloads = download_rows(downloads, false);
     let clearable = downloads.iter().any(|row| !row.running);
+    let entries_empty = entries.is_empty();
     let truncated = browser
         .listing
         .as_ref()
@@ -861,8 +920,9 @@ fn publish(weak: &slint::Weak<AppWindow>, browser: &Browser, downloads: &[Downlo
         let state = window.global::<FilesState>();
         state.set_visible(visible);
         state.set_downloads_only(downloads_only);
+        state.set_notice(notice.into());
         state.set_loading(loading);
-        if loading {
+        if loading && entries_empty {
             state.set_selected_index(-1);
         }
         state.set_error(error.into());
@@ -1057,6 +1117,7 @@ mod tests {
         let (cancel, _) = oneshot::channel();
         Download {
             id: 1,
+            requested: "x".into(),
             origin: "https://a".into(),
             source,
             path: PathBuf::from("/tmp/x"),
