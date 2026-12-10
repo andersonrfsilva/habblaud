@@ -43,6 +43,8 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **OMP:** «Documentar e encerrar» fecha a sessão também quando o agente chama `habblaud_encerrar` pelo `bash` (tool
+  command do omp 19.4); antes, o encerramento ficava armado e a sessão continuava aberta.
 - **OMP:** a recusa do provedor (por exemplo, a salvaguarda cyber do Claude) aparece no terminal e no Zaplaud como
   linha de erro com o motivo, e encerra o turno; antes, nada aparecia e a sessão seguia como «trabalhando».
 - **Entregas:** a lista da sessão vem do servidor já filtrada (`/api/deliveries?account=&session=`) e não fica vazia
