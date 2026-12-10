@@ -351,7 +351,7 @@ describe('omp extension: documentar e encerrar', () => {
     await vi.waitFor(() => expect(t.sent).toHaveLength(1));
     const prompt = t.sent[0].text;
     const nonce = /nonce "([^"]+)"/.exec(prompt)?.[1] ?? '';
-    const execute = (args: unknown, signal?: AbortSignal, context = ctx) => tool!.execute('tool', args, signal, undefined, context);
+    const execute = (args: unknown, signal?: AbortSignal, context = ctx, id = 'tool') => tool!.execute(id, args, signal, undefined, context);
     return { ...t, ctx, prompt, nonce, execute };
   }
 
@@ -365,6 +365,16 @@ describe('omp extension: documentar e encerrar', () => {
     t.fire('agent_end', t.ctx, terminal);
     expect(t.ctx.shutdown).toHaveBeenCalledTimes(1);
     t.fire('agent_end', t.ctx, terminal);
+    expect(t.ctx.shutdown).toHaveBeenCalledTimes(1);
+    await t.fire('session_shutdown', t.ctx);
+  });
+
+  it('fecha quando a ferramenta roda como tool command dentro do bash', async () => {
+    const t = await start();
+    t.fire('before_agent_start', t.ctx, { prompt: t.prompt, reason: 'prompt' });
+    await t.execute({ nonce: t.nonce, arquivos: [] }, undefined, t.ctx, 'bash1:cmd:0');
+    t.fire('agent_end', t.ctx, { messages: [{ role: 'toolResult', toolName: 'bash', toolCallId: 'bash1', isError: false,
+      details: { toolCommands: [{ tool: 'habblaud_encerrar', mode: 'execute', exitCode: 0 }] } }, finalMessage] });
     expect(t.ctx.shutdown).toHaveBeenCalledTimes(1);
     await t.fire('session_shutdown', t.ctx);
   });

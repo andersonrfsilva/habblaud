@@ -1248,8 +1248,12 @@ export function create(pi: OmpApi, deps: Deps): void {
       || last?.role !== 'assistant' || last.stopReason !== 'stop'
       || ctx.agent?.kind !== 'main' || ctx.sessionManager.getSessionId() !== id
       || ctx.hasPendingMessages?.() !== false || aside) return;
-    if (!messages.some((message) => message?.role === 'toolResult' && message.toolName === 'habblaud_encerrar'
-      && message.toolCallId === request.armed && message.isError === false)) return;
+    // Como tool command, o omp chama execute com "<id do bash>:cmd:<n>" e o resultado sai como do bash.
+    const call = request.armed.replace(/:cmd:\d+$/, '');
+    if (!messages.some((message) => message?.role === 'toolResult' && message.toolCallId === call && message.isError === false
+      && (call === request.armed ? message.toolName === 'habblaud_encerrar'
+        : message.toolName === 'bash' && Array.isArray(message.details?.toolCommands)
+          && message.details.toolCommands.some((c: Rec) => c?.tool === 'habblaud_encerrar' && c.mode === 'execute' && c.exitCode === 0)))) return;
     const jobs = ctx.getAsyncJobSnapshot?.();
     // O TUI só efetiva shutdown após ficar ocioso; o callback terminal pode anteceder esse ponto.
     if (jobs === null || jobs?.running.length === 0) ctx.shutdown?.();
