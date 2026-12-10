@@ -194,6 +194,7 @@ export interface ToolDefinition {
 
 export interface OmpApi {
   on(event: string, handler: (event: Rec, ctx: OmpContext) => unknown): void;
+  events?: { on(channel: string, handler: (data: unknown) => void): unknown };
   sendUserMessage(text: string, options?: { deliverAs?: OmpDeliverAs }): void;
   /** Troca o modelo da sessão; o omp devolve false quando não há credencial para ele. */
   setModel?(model: unknown): Promise<boolean> | boolean;
@@ -1604,6 +1605,33 @@ export function create(pi: OmpApi, deps: Deps): void {
   function withdraw(id: string): Promise<unknown> {
     return request('POST', `/api/permissions/${encodeURIComponent(id)}/decision`, { behavior: 'terminal' });
   }
+
+  pi.events?.on('cfg:approval', async (data) => {
+    const { sessionId, cwd, request: change, timeout, signal, respond } = data as {
+      sessionId: string;
+      cwd: string;
+      request: { path: string; previous: string; value: string; save: boolean; shadowedBy?: string };
+      timeout?: number;
+      signal: AbortSignal;
+      respond(allowed: boolean): void;
+    };
+    if (signal.aborted || sessionId !== deps.shared.mainSessionId) return;
+    // O cfg:// já mascara credenciais. Encaminha a mudança, nunca o conteúdo da chamada write.
+    const title = `${change.save ? 'Salvar' : 'Alterar nesta sessão'} ${change.path}`;
+    const id = (await register(sessionId, 'Configuração OMP', {
+      title,
+      anterior: change.previous,
+      novo: change.value,
+      ...(change.shadowedBy ? { sobrepostoPor: change.shadowedBy } : {}),
+    }, cwd, timeout ?? DECISION_UI_MS))?.id;
+    if (!id) return;
+    try {
+      const outcome = await poll(id, signal);
+      if (outcome?.kind === 'habblaud') respond(outcome.allowed);
+    } finally {
+      if (signal.aborted) await withdraw(id);
+    }
+  });
 
   const block = (reason: string): ToolCallResult => ({ block: true, reason });
 

@@ -784,6 +784,28 @@ describe('omp extension: modo de decisão', () => {
     expect(t.habblaud.of('/api/permissions')).toHaveLength(0);
   });
 
+  it.each(['allow', 'deny'] as const)('encaminha aprovação de cfg:// e devolve %s sem o modo de decisão', async (behavior) => {
+    const listeners = new Map<string, (data: unknown) => void>();
+    const t = setup({
+      home: tmp.dir,
+      shared: { mainSessionId: 'sess-1' },
+      pi: { events: { on: (channel, handler) => listeners.set(channel, handler) } },
+      answer: (c) => c.path === '/api/permissions' ? { status: 201, json: { id: 'p1' } }
+        : c.path.endsWith('/wait') ? { status: 200, json: { status: 'decided', behavior } } : undefined,
+    });
+    const decisions: boolean[] = [];
+    await listeners.get('cfg:approval')?.({
+      sessionId: 'sess-1', cwd: '/projetos/demo', signal: new AbortController().signal,
+      request: { path: 'prewalk.auto', previous: '"off"', value: '"suggest"', save: true },
+      respond: (allowed: boolean) => decisions.push(allowed),
+    });
+    expect(t.habblaud.of('/api/permissions')[0].body).toMatchObject({
+      session_id: 'sess-1', tool_name: 'Configuração OMP',
+      tool_input: { title: 'Salvar prewalk.auto', anterior: '"off"', novo: '"suggest"' },
+    });
+    expect(decisions).toEqual([behavior === 'allow']);
+  });
+
   it('recusa no Habblaud: bloqueia com o motivo escrito (ou "recusado no Habblaud"), o diálogo é cancelado', async () => {
     for (const [message, reason] of [['não apague essa pasta', 'não apague essa pasta'], [undefined, 'recusado no Habblaud']] as const) {
       const t = setup({
