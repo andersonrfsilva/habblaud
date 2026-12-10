@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { TerminalEntry } from '../../../shared/types';
+import { OMP_NOTICE_ENTRY } from '../../../shared/omp-events';
 import { createOmpTerminalParser, ompToolView } from './terminal';
 
 const FIX = join(import.meta.dirname, 'fixtures');
@@ -26,6 +27,12 @@ describe('terminal do omp', () => {
       { id: 'm:a0', kind: 'advisor', text: 'Primeiro' }, { id: 'm:a2', kind: 'advisor', text: 'Segundo' },
     ]);
     expect(p.push(JSON.stringify(card))).toEqual([]);
+  });
+  it('mostra o aviso gravado pela extensão como linha de sistema; outras entradas custom ficam de fora', () => {
+    const p = createOmpTerminalParser();
+    const entry = { type: 'custom', id: 'n', timestamp: '2026-01-01T00:00:00Z', customType: OMP_NOTICE_ENTRY, data: { text: 'Auto-prewalk: prewalk 0.90', level: 'info' } };
+    expect(p.push(JSON.stringify({ ...entry, customType: 'project_binding_transition' }))).toEqual([]);
+    expect(p.push(JSON.stringify(entry))).toMatchObject([{ id: 'n:n', kind: 'system', text: 'Auto-prewalk: prewalk 0.90', level: 'info' }]);
   });
   it('sessão curta: prompt, ferramenta, resultado e resposta, em ordem', () => {
     const e = entries('main-clean-exit.jsonl');

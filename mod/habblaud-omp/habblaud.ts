@@ -53,7 +53,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_MODEL_ID_MAX, OMP_MODELS_MAX, OMP_SESSION_ID, type OmpCommand, type OmpEvent, type OmpEventKind } from '../../shared/omp-events';
+import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_MODEL_ID_MAX, OMP_MODELS_MAX, OMP_NOTICE_ENTRY, OMP_SESSION_ID, type OmpCommand, type OmpEvent, type OmpEventKind } from '../../shared/omp-events';
 import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, ASIDE_PROGRESS_MS, clipAnswer, type AsideProgress, type AsideRequest } from '../../shared/asides';
 import { ANSWER_OTHER_MAX, ASK_LABEL_MAX, ASK_MAX_OPTIONS, ASK_MAX_QUESTIONS, ASK_QUESTION_MAX } from '../../shared/ask-limits';
 import { maskSecrets } from '../../shared/activity';
@@ -205,6 +205,8 @@ export interface OmpApi {
   setThinkingLevel?(level: string): void;
   getAllTools?(): ToolInfo[];
   registerTool?(tool: ToolDefinition): void;
+  /** Grava uma entrada `custom` no arquivo da sessão (fora do contexto do modelo). */
+  appendEntry?(customType: string, data?: unknown): void;
   typebox?: { Object(properties: Record<string, unknown>): unknown; String(options?: Record<string, unknown>): unknown; Array(items: unknown): unknown };
 }
 
@@ -1247,6 +1249,20 @@ export function create(pi: OmpApi, deps: Deps): void {
     const choices = Array.isArray(e.choices) ? e.choices : [];
     const predictions = choices.flatMap((c) => (typeof c === 'string' && c.trim() && c.length <= 500 && !/[\r\n]/.test(c) ? [c.trim()] : [])).slice(0, 4);
     void emit('prediction', id, { predictions });
+  });
+  // Aviso só de tela do auto-prewalk (fork com o evento session_notice): vai para o arquivo da sessão, logo depois do
+  // pedido que o motivou, e o terminal do Habblaud o mostra como linha de sistema no chat.
+  let prewalkNotice: { text: string; level: 'info' | 'warn' } | undefined;
+  observe('session_notice', (e) => {
+    const text = typeof e.message === 'string' ? e.message.trim().slice(0, 500) : '';
+    if (e.source === 'prewalk' && text) prewalkNotice = { text, level: e.level === 'info' ? 'info' : 'warn' };
+  });
+  // O omp grava o pedido no arquivo depois do message_end; quando a resposta começa, o pedido já está lá.
+  observe('message_start', (e) => {
+    const message = e.message && typeof e.message === 'object' ? (e.message as Rec) : undefined;
+    if (!prewalkNotice || message?.role !== 'assistant') return;
+    pi.appendEntry?.(OMP_NOTICE_ENTRY, prewalkNotice);
+    prewalkNotice = undefined;
   });
   observe('tool_execution_start', (e, _c, id) => {
     if (closeRequest?.armed) closeRequest = undefined;

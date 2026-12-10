@@ -6,6 +6,7 @@
 import type { TerminalEntry } from '../../../shared/types';
 import { maskSecrets, truncate } from '../../../shared/activity';
 import { tr } from '../../../shared/i18n';
+import { OMP_NOTICE_ENTRY } from '../../../shared/omp-events';
 import { marked, oneLine, prepare, RESULT_MAX, RESULT_MAX_LINES, TEXT_MAX, THINKING_MAX, TODO_MARK, toolView, type TerminalParser } from '../terminal';
 import { ompTodoEntries, ompTodoPhases } from './parser';
 import { localLinks } from '../links';
@@ -187,6 +188,12 @@ class OmpTerminalParser implements TerminalParser {
           const body = str(rec(note)?.note);
           if (body) this.emit({ kind: 'advisor', id: `${id}:a${index}`, at, text: marked(prepare(body, TEXT_MAX)) });
         });
+        return;
+      }
+      case 'custom': {
+        const data = rec(j.data);
+        const text = j.customType === OMP_NOTICE_ENTRY ? str(data?.text) : undefined;
+        if (text) this.sys(`${id}:n`, at, prepare(text, TEXT_MAX).text, data?.level === 'warn' ? 'warn' : 'info');
         return;
       }
       case 'message':
