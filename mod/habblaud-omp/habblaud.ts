@@ -1203,12 +1203,16 @@ export function create(pi: OmpApi, deps: Deps): void {
   // `pi.on` aceita qualquer nome sem erro (nome errado nunca dispara): cada nome abaixo foi conferido em
   // extensibility/extensions/types.ts do omp e provado contra um omp real (tarefa 5.1).
   observe('session_start', () => {
+    prewalkNotice = undefined;
     // track() já anunciou a sessão.
     shadowAsk();
   });
   // /new, /resume e /fork trocam de sessão no mesmo processo sem session_start: o ctx do session_switch já é o da
   // sessão nova, e track() fecha a anterior e anuncia a nova (sem isso, a nova só aparecia no próximo prompt).
-  observe('session_switch', () => { closeRequest = undefined; });
+  observe('session_switch', () => {
+    closeRequest = undefined;
+    prewalkNotice = undefined;
+  });
   for (const event of ['session_branch', 'session_tree', 'session_clear']) {
     observe(event, () => { closeRequest = undefined; });
   }
@@ -1223,6 +1227,8 @@ export function create(pi: OmpApi, deps: Deps): void {
     void emit('agent_start', id);
   });
   observe('agent_end', (event, ctx, id) => {
+    // Turno encerrado (ou interrompido) sem resposta: o aviso dele não serve para o próximo pedido.
+    prewalkNotice = undefined;
     busy = false;
     void emit('agent_end', id, contextNow());
     const request = closeRequest;
@@ -1252,16 +1258,16 @@ export function create(pi: OmpApi, deps: Deps): void {
   });
   // Aviso só de tela do auto-prewalk (fork com o evento session_notice): vai para o arquivo da sessão, logo depois do
   // pedido que o motivou, e o terminal do Habblaud o mostra como linha de sistema no chat.
-  let prewalkNotice: { text: string; level: 'info' | 'warn' } | undefined;
-  observe('session_notice', (e) => {
+  let prewalkNotice: { id: string; text: string; level: 'info' | 'warn' } | undefined;
+  observe('session_notice', (e, _c, id) => {
     const text = typeof e.message === 'string' ? e.message.trim().slice(0, 500) : '';
-    if (e.source === 'prewalk' && text) prewalkNotice = { text, level: e.level === 'info' ? 'info' : 'warn' };
+    if (e.source === 'prewalk' && text) prewalkNotice = { id, text, level: e.level === 'info' ? 'info' : 'warn' };
   });
   // O omp grava o pedido no arquivo depois do message_end; quando a resposta começa, o pedido já está lá.
-  observe('message_start', (e) => {
+  observe('message_start', (e, _c, id) => {
     const message = e.message && typeof e.message === 'object' ? (e.message as Rec) : undefined;
-    if (!prewalkNotice || message?.role !== 'assistant') return;
-    pi.appendEntry?.(OMP_NOTICE_ENTRY, prewalkNotice);
+    if (prewalkNotice?.id !== id || message?.role !== 'assistant') return;
+    pi.appendEntry?.(OMP_NOTICE_ENTRY, { text: prewalkNotice.text, level: prewalkNotice.level });
     prewalkNotice = undefined;
   });
   observe('tool_execution_start', (e, _c, id) => {
@@ -1785,6 +1791,8 @@ export function create(pi: OmpApi, deps: Deps): void {
     }
   }
   pi.on('input', (event, ctx) => {
+    // Pedido novo: o aviso dele chega depois; um pendente é de um pedido que não começou.
+    prewalkNotice = undefined;
     try {
       if (!isSub(ctx)) closeRequest = undefined;
       if (!textHolds.size || (event.source !== 'interactive' && event.source !== 'rpc')) return;
