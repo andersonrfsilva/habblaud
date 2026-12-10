@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, producao]
+    tags: ['v*']
     paths:
       - '.github/workflows/zaplaud-rs.yml'
       - 'zaplaud-rs/**'
@@ -99,13 +100,18 @@ jobs:
 
   empacotar-linux:
     needs: verificar
-    if: github.event_name != 'pull_request'
+    # Pacote de release só sai de tag anotada v*; branch e dispatch apenas verificam.
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Exigir tag anotada
+        run: |
+          [ "$(git cat-file -t "$GITHUB_REF")" = tag ] || { echo "$GITHUB_REF não é tag anotada" >&2; exit 1; }
       - name: Instalar ferramentas de empacotamento
         run: |
           sudo apt-get update

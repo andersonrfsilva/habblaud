@@ -6,9 +6,8 @@
 #
 # Construir (na raiz do repositório):
 #   podman build -f deploy/podman/Containerfile -t localhost/habblaud:producao .
-# Atualizar a produção:
-#   git pull && podman build -f deploy/podman/Containerfile -t localhost/habblaud:producao . \
-#     && systemctl --user restart habblaud
+# Atualizar a produção (só a partir de tag anotada): ~/Desenvolvimento/_geral/release.sh tag <repo>
+#   && deploy/podman/deploy.sh <tag>
 
 # Base presa pelo digest (node 24.22.1), a mesma nos dois estágios.
 FROM docker.io/library/node:24-bookworm-slim@sha256:2dd9a4f758e173b65fee15388f7706af6fb01ef50cf7a2c0538711d67a6981ae AS builder
