@@ -141,8 +141,9 @@ describe('entregas: por sessão, blocos e anexos', () => {
     writeFileSync(path, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
     return path;
   };
-  const index = (paths: Record<string, string>, ordered: string[], onWindow?: (wide: boolean) => void) =>
+  const index = (paths: Record<string, string>, ordered: string[], onWindow?: (wide: boolean) => void, maxCaptureBytes?: number) =>
     new DeliveryIndex({
+      maxCaptureBytes,
       sessions: async (w) => {
         onWindow?.(!!w);
         // A listagem padrão devolve só as primeiras; a janela larga, todas.
@@ -220,5 +221,50 @@ describe('entregas: por sessão, blocos e anexos', () => {
     expect(run(['u', 't', 'a', 'e'], true).failed).toBe(true);
     expect(run(['u', 't', 'a', 'e'], false).failed).toBe(true);
     expect(run(['u', 't', 'e', 'a'], false).failed).toBe(false);
+  });
+
+  it('exists injetado decide os links relativos (Docker: não mapeável aceita)', async () => {
+    const lines = turn('x', 0, 'Pronto, veja [a](telas/a.png) e [b](telas/b.png) com calma.');
+    const mk = (exists: (p: string) => boolean) =>
+      new DeliveryIndex({
+        sessions: async () => [{ account, sessionId: 'x', projectDir: 'p', project: '/host/proj', lastAt: 1, size: 1, open: false }],
+        resolve: () => ({ path: write(lines), createParser: createTerminalParser }),
+        isBusy: () => false,
+        exists,
+      });
+    expect((await mk(() => true).list())[0].attachments.map((a) => a.name)).toEqual(['a.png', 'b.png']);
+    expect((await mk((p) => p.endsWith('a.png')).list())[0].attachments.map((a) => a.name)).toEqual(['a.png']);
+  });
+
+  it('o LRU de capturas guarda as entregas mais novas; as cortadas nem entram', async () => {
+    const big = Buffer.alloc(300 * 1024).toString('base64');
+    const paths: Record<string, string> = {};
+    const ordered: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const sid = `c${i}`;
+      ordered.push(sid);
+      paths[sid] = write([...turn(sid, 100 + i * 10, reply(sid), [shot(`sh${i}`, 100 + i * 10 + 1, big)])]);
+    }
+    const idx = index(paths, ordered, undefined, 700 * 1024);
+    const list = await idx.list();
+    const newest = list[0].attachments.find((a) => a.capture)!.id;
+    const oldest = list[list.length - 1].attachments.find((a) => a.capture)!.id;
+    expect(idx.attachment(newest)).toBeDefined();
+    expect(idx.attachment(oldest)).toBeUndefined();
+  });
+
+  it('resposta curta sem arquivo não depende de capturas; erro do omp descarta o texto parcial', () => {
+    const p = {
+      push: (line: string) => {
+        const j = JSON.parse(line) as { k: string; id?: string };
+        if (j.k === 'u') return [{ kind: 'user', id: 'u', at: 1, text: 'faça' }];
+        if (j.k === 't') return [{ kind: 'tool', id: 't', at: 1, tool: 'bash', title: 'x' }];
+        if (j.k === 'a') return [{ kind: 'assistant', id: `${j.id}:t0`, at: 1, text: `texto ${j.id}` }];
+        return [{ kind: 'system', id: 'm1:err', at: 1, text: 'x', level: 'error' }];
+      },
+    };
+    const lines = [{ k: 'u' }, { k: 't' }, { k: 'a', id: 'm1' }, { k: 'e' }, { k: 'a', id: 'm2' }].map((x) => JSON.stringify(x));
+    const t = parseTurns(lines, p as never).last!;
+    expect([t.text, t.failed]).toEqual(['texto m2', false]);
   });
 });

@@ -3,6 +3,7 @@
 //   npm run dev    -> tsx server/index.ts --dev (Vite em middleware mode, HMR no mesmo servidor)
 //   npm run demo   -> idem, com --demo (simulador ligado, como HABBLAUD_DEMO=1)
 //   npm start      -> node dist/server/index.js (serve dist/client)
+import { existsSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
 import { codexDirsRefused, isDefaultDir } from './accounts/detect';
@@ -325,6 +326,13 @@ office.onChange(() => {
 });
 // Entregas: o fim de cada pedido, lido dos transcripts do histórico (mesma trava do terminal). Os arquivos entregues
 // são lidos aqui (Node, ou pasta de conta montada no Docker) ou pelo auxiliar do host.
+function mapHostPath(p: string): string | undefined {
+  for (const e of accounts.entries()) {
+    const host = e.detected.configDir.replace(/\/+$/, '');
+    if (host && p.startsWith(`${host}/`)) return `${e.dir.replace(/\/+$/, '')}${p.slice(host.length)}`;
+  }
+  return undefined;
+}
 const deliveries = history
   ? new DeliveryIndex({
       sessions: (window) => history.list(window),
@@ -337,6 +345,8 @@ const deliveries = history
         return st === 'working' || st === 'waiting' || st === 'shell';
       },
       agentName: (id) => office.list().find((a) => a.id === id)?.name,
+      // Docker: a pasta do projeto é do host; sem como conferir aqui, o link vale e o auxiliar decide ao abrir.
+      exists: config.inDocker ? (p) => { const m = mapHostPath(p); return m ? existsSync(m) : true; } : undefined,
       lastSeen: (account, sessionId) => {
         const a = seenAgents.get(`${account}:${sessionId}`);
         return a && { name: a.name, appearance: { seed: a.seed, look: a.look, kind: a.kind, ...(a.parts ? { parts: a.parts } : {}) } };
@@ -346,13 +356,7 @@ const deliveries = history
 const deliveryFiles = deliveries || config.messages
   ? new FileFetcher({
       direct: !config.inDocker,
-      mapHostPath: (p) => {
-        for (const e of accounts.entries()) {
-          const host = e.detected.configDir.replace(/\/+$/, '');
-          if (host && p.startsWith(`${host}/`)) return `${e.dir.replace(/\/+$/, '')}${p.slice(host.length)}`;
-        }
-        return undefined;
-      },
+      mapHostPath,
     })
   : undefined;
 // Linha do tempo do timelapse: grava cada snapshot novo (com throttle) em <dataDir>/timeline.
