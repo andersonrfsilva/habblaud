@@ -28,7 +28,8 @@ do meio (0.**3**.0).
 - **Terminal interativo:** colagens grandes vão em partes, falhas de envio aparecem no terminal e a janela se
   recupera quando o servidor reinicia. F6 sai do terminal sem capturar o Esc.
 - **Zaplaud (Android, iPad e desktop):** no menu da conversa, «Arquivos» abre direto as entregas daquela sessão
-  (também em subagente, com as entregas da sessão a que ele pertence), com legenda, hora e manchete de cada entrega.
+  (também em subagente: no Codex, as do próprio subagente; no OMP e no Claude, as da sessão a que ele pertence), com
+  legenda, hora e manchete de cada entrega.
   A árvore da pasta de trabalho abre pelo «Arquivos» do menu da lista, sem depender da conversa selecionada.
 - **Zaplaud (Android, iPad e desktop):** a lista de downloads ficou mais compacta: o mais novo em cima, uma linha
   por arquivo com ícone de estado, progresso com percentual, cancelar, «Abrir» e «Mostrar na pasta» (desktop) na
