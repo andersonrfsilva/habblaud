@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 use zaplaud_core::{
     api::HabblaudApi,
     error::Error,
-    model::{FileListing, FileRoot},
+    model::{FileListing, FileRoot, SessionKey},
 };
 
 pub(crate) enum Command {
@@ -59,6 +59,8 @@ struct Download {
     id: i32,
     requested: String,
     origin: String,
+    /// Sessão da janela de entregas que pediu o anexo; só ela é recarregada se o anexo sumiu.
+    scope: Option<SessionKey>,
     source: Source,
     path: PathBuf,
     name: String,
@@ -288,7 +290,7 @@ async fn run(
                                 let busy = busy_deliveries(&downloads, api.origin());
                                 deliveries.publish_rows(&weak, busy);
                             }
-                            publish_downloads(&weak, &downloads, true);
+                            download_source = Some(true);
                         }
                     }
                     DeliveryCommand::Close => deliveries.close(&weak),
@@ -311,6 +313,7 @@ async fn run(
                         let error = start_download(
                             api.clone(),
                             source,
+                            deliveries.key().cloned(),
                             &name,
                             &mut next_id,
                             &mut downloads,
@@ -463,6 +466,7 @@ async fn run(
                 if let Err(error) = start_download(
                     api,
                     source,
+                    None,
                     &entry.name,
                     &mut next_id,
                     &mut downloads,
@@ -493,6 +497,7 @@ async fn run(
                     result = start_download(
                         server.api.clone(),
                         source,
+                        None,
                         &name,
                         &mut next_id,
                         &mut downloads,
@@ -501,6 +506,7 @@ async fn run(
                 }
                 if !browser.visible {
                     browser.downloads_only = true;
+                    browser.origin = server.api.origin().into();
                     browser.error.clear();
                     browser.loading = false;
                     browser.listing = None;
@@ -546,8 +552,9 @@ async fn run(
                             && matches!(error, Error::Api { status: 404, .. });
                     }
                     let cancelled = download.cancelling;
+                    let same_sheet = download.scope.as_ref() == deliveries.key();
                     download.finish(outcome);
-                    if gone && !cancelled {
+                    if gone && !cancelled && same_sheet {
                         deliveries.item_gone(&weak, &send);
                     }
                 }
@@ -566,9 +573,14 @@ async fn run(
                 else {
                     continue;
                 };
-                let (origin, source, name) = {
+                let (origin, source, name, scope) = {
                     let d = &downloads[position];
-                    (d.origin.clone(), d.source.clone(), d.requested.clone())
+                    (
+                        d.origin.clone(),
+                        d.source.clone(),
+                        d.requested.clone(),
+                        d.scope.clone(),
+                    )
                 };
                 let Some(api) = snapshot
                     .as_ref()
@@ -581,19 +593,27 @@ async fn run(
                     continue;
                 }
                 let delivery = matches!(source, Source::Delivery(_));
-                downloads.remove(position);
-                if let Err(error) =
-                    start_download(api, source, &name, &mut next_id, &mut downloads, &send)
-                {
-                    browser.error = crate::strings::FILES_ERROR.replace("%1$s", &error.to_string());
+                // A linha antiga só sai depois que o novo download começou.
+                match start_download(api, source, scope, &name, &mut next_id, &mut downloads, &send) {
+                    Ok(()) => {
+                        downloads.remove(position);
+                    }
+                    Err(error) => report_start_failure(&weak, &mut browser, delivery, &error),
                 }
                 download_source = Some(delivery);
             }
             Command::Redownload(id) => {
-                let Some((origin, source, name)) = downloads
+                let Some((origin, source, name, scope)) = downloads
                     .iter()
                     .find(|d| d.id == id && d.done)
-                    .map(|d| (d.origin.clone(), d.source.clone(), d.requested.clone()))
+                    .map(|d| {
+                        (
+                            d.origin.clone(),
+                            d.source.clone(),
+                            d.requested.clone(),
+                            d.scope.clone(),
+                        )
+                    })
                 else {
                     continue;
                 };
@@ -609,9 +629,9 @@ async fn run(
                 }
                 let delivery = matches!(source, Source::Delivery(_));
                 if let Err(error) =
-                    start_download(api, source, &name, &mut next_id, &mut downloads, &send)
+                    start_download(api, source, scope, &name, &mut next_id, &mut downloads, &send)
                 {
-                    browser.error = crate::strings::FILES_ERROR.replace("%1$s", &error.to_string());
+                    report_start_failure(&weak, &mut browser, delivery, &error);
                 }
                 download_source = Some(delivery);
             }
@@ -629,23 +649,22 @@ async fn run(
                     }
                 }
             }
-            Command::ClearDownloads(deliveries) => {
-                downloads.retain(|d| d.running || d.is_delivery() != deliveries);
-                download_source = Some(deliveries);
+            Command::ClearDownloads(deliveries_sheet) => {
+                let origin = sheet_origin(&browser, &deliveries, deliveries_sheet);
+                downloads.retain(|d| d.running || d.origin != origin);
+                download_source = Some(deliveries_sheet);
             }
             _ => {}
         }
         match download_source {
-            Some(delivery) => {
-                publish_downloads(&weak, &downloads, delivery);
+            Some(_) => {
+                // A mesma fila aparece nas duas janelas, filtrada pelo servidor de cada uma.
+                publish_queue(&weak, &downloads, &browser.origin, deliveries.api().map(|a| a.origin()));
                 if !progress_only {
-                    if delivery {
-                        if let Some(api) = deliveries.api() {
-                            deliveries.publish_rows(&weak, busy_deliveries(&downloads, api.origin()));
-                        }
-                    } else {
-                        publish(&weak, &browser, &downloads);
+                    if let Some(api) = deliveries.api() {
+                        deliveries.publish_rows(&weak, busy_deliveries(&downloads, api.origin()));
                     }
+                    publish(&weak, &browser, &downloads);
                 }
             }
             None if !browser_untouched => publish(&weak, &browser, &downloads),
@@ -687,6 +706,7 @@ fn load_roots(
 fn start_download(
     api: HabblaudApi,
     source: Source,
+    scope: Option<SessionKey>,
     name: &str,
     next_id: &mut i32,
     downloads: &mut Vec<Download>,
@@ -740,6 +760,7 @@ fn start_download(
         id,
         requested,
         origin,
+        scope,
         source,
         path,
         name: saved,
@@ -907,7 +928,7 @@ fn publish(weak: &slint::Weak<AppWindow>, browser: &Browser, downloads: &[Downlo
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let downloads = download_rows(downloads, false);
+    let downloads = download_rows(downloads, &browser.origin);
     let clearable = downloads.iter().any(|row| !row.running);
     let entries_empty = entries.is_empty();
     let truncated = browser
@@ -936,12 +957,12 @@ fn publish(weak: &slint::Weak<AppWindow>, browser: &Browser, downloads: &[Downlo
     });
 }
 
-/// O download mais novo fica em cima.
-fn download_rows(downloads: &[Download], deliveries: bool) -> Vec<FilesDownloadRow> {
+/// O download mais novo fica em cima; cada janela mostra só os do seu servidor.
+fn download_rows(downloads: &[Download], origin: &str) -> Vec<FilesDownloadRow> {
     downloads
         .iter()
         .rev()
-        .filter(|download| download.is_delivery() == deliveries)
+        .filter(|download| download.origin == origin)
         .map(|download| FilesDownloadRow {
             id: download.id,
             name: download.name.clone().into(),
@@ -955,21 +976,51 @@ fn download_rows(downloads: &[Download], deliveries: bool) -> Vec<FilesDownloadR
         .collect()
 }
 
-fn publish_downloads(weak: &slint::Weak<AppWindow>, downloads: &[Download], deliveries: bool) {
-    let rows = download_rows(downloads, deliveries);
-    let clearable = rows.iter().any(|row| !row.running);
+fn publish_queue(
+    weak: &slint::Weak<AppWindow>,
+    downloads: &[Download],
+    tree_origin: &str,
+    delivery_origin: Option<&str>,
+) {
+    let tree = download_rows(downloads, tree_origin);
+    let delivery = delivery_origin
+        .map(|origin| download_rows(downloads, origin))
+        .unwrap_or_default();
+    let tree_clearable = tree.iter().any(|row| !row.running);
+    let delivery_clearable = delivery.iter().any(|row| !row.running);
     update_ui(weak, move |window| {
-        let model = ModelRc::new(VecModel::from(rows));
-        if deliveries {
-            let state = window.global::<DeliveriesState>();
-            state.set_downloads(model);
-            state.set_downloads_clearable(clearable);
-        } else {
-            let state = window.global::<FilesState>();
-            state.set_downloads(model);
-            state.set_downloads_clearable(clearable);
-        }
+        let state = window.global::<FilesState>();
+        state.set_downloads(ModelRc::new(VecModel::from(tree)));
+        state.set_downloads_clearable(tree_clearable);
+        let state = window.global::<DeliveriesState>();
+        state.set_downloads(ModelRc::new(VecModel::from(delivery)));
+        state.set_downloads_clearable(delivery_clearable);
     });
+}
+
+fn sheet_origin(browser: &Browser, deliveries: &deliveries::Controller, delivery_sheet: bool) -> String {
+    if delivery_sheet {
+        deliveries.api().map(|a| a.origin().to_owned()).unwrap_or_default()
+    } else {
+        browser.origin.clone()
+    }
+}
+
+/// Falha ao começar um download aparece na janela que o pediu.
+fn report_start_failure(
+    weak: &slint::Weak<AppWindow>,
+    browser: &mut Browser,
+    delivery: bool,
+    error: &std::io::Error,
+) {
+    let text = crate::strings::FILES_ERROR.replace("%1$s", &error.to_string());
+    if delivery {
+        update_ui(weak, move |window| {
+            window.global::<DeliveriesState>().set_download_error(text.into());
+        });
+    } else {
+        browser.error = text;
+    }
 }
 fn safe_name(name: &str) -> String {
     let name: String = name
@@ -1118,6 +1169,7 @@ mod tests {
         Download {
             id: 1,
             requested: "x".into(),
+            scope: None,
             origin: "https://a".into(),
             source,
             path: PathBuf::from("/tmp/x"),
@@ -1194,6 +1246,20 @@ mod tests {
             busy_deliveries(&list, "https://a"),
             HashSet::from(["d".to_owned()])
         );
+    }
+
+    #[test]
+    fn queue_rows_are_filtered_by_server_not_by_type() {
+        let mut other = download(Source::File("/a".into()));
+        other.origin = "https://b".into();
+        let list = vec![
+            download(Source::File("/a".into())),
+            download(Source::Delivery("d".into())),
+            other,
+        ];
+        assert_eq!(download_rows(&list, "https://a").len(), 2);
+        assert_eq!(download_rows(&list, "https://b").len(), 1);
+        assert!(download_rows(&list, "").is_empty());
     }
 
     #[test]

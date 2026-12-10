@@ -70,15 +70,18 @@ pub(crate) fn setup(window: &AppWindow, send: &Sender) {
     });
 }
 
-/// Identidade das entregas da conversa. O subagente usa a sessão do pai (`pai/subagente` na chave local),
-/// que é a sessão que o servidor indexa; sem fallback para a árvore do workspace.
+/// Identidade das entregas da conversa. Subagente com transcrição própria (Codex) usa o `sessionId`
+/// que o servidor informou; sem ele, a sessão do pai (`pai/subagente` na chave local). Nunca cai na árvore.
 fn delivery_key(item: &zaplaud_core::model::SessionItem) -> SessionKey {
     let mut key = item.key.clone();
-    if item.sub
-        && let Some(id) = &item.agent_id
-        && let Some(parent) = key.session_id.strip_suffix(&format!("/{id}"))
-    {
-        key.session_id = parent.to_owned();
+    if item.sub {
+        if let Some(own) = item.server_session_id.as_ref().filter(|id| !id.is_empty()) {
+            key.session_id = own.clone();
+        } else if let Some(id) = &item.agent_id
+            && let Some(parent) = key.session_id.strip_suffix(&format!("/{id}"))
+        {
+            key.session_id = parent.to_owned();
+        }
     }
     key
 }
@@ -239,6 +242,10 @@ impl Controller {
         });
     }
 
+    pub(crate) fn key(&self) -> Option<&SessionKey> {
+        self.target.as_ref().map(|(key, _)| key)
+    }
+
     pub(crate) fn api(&self) -> Option<&HabblaudApi> {
         self.target.as_ref().map(|(_, api)| api)
     }
@@ -328,6 +335,10 @@ mod tests {
         );
         assert!(sub.sub);
         assert_eq!(delivery_key(&sub).session_id, "s1");
+        // Codex: o subagente tem transcrição própria e o servidor informa o id dela.
+        let mut codex = sub.clone();
+        codex.server_session_id = Some("thread-9".into());
+        assert_eq!(delivery_key(&codex).session_id, "thread-9");
         assert_eq!(delivery_key(&parent).session_id, "s1");
     }
 
