@@ -42,6 +42,8 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **OMP:** a recusa do provedor (por exemplo, a salvaguarda cyber do Claude) aparece no terminal e no Zaplaud como
+  linha de erro com o motivo, e encerra o turno; antes, nada aparecia e a sessão seguia como «trabalhando».
 - **Entregas:** a lista da sessão vem do servidor já filtrada (`/api/deliveries?account=&session=`) e não fica vazia
   quando outras conversas ocupam o limite das entregas recentes; anexos de uma listagem continuam abrindo depois de
   outras; anexo atualizado ou removido recarrega a lista e avisa.
