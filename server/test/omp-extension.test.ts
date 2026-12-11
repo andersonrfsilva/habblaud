@@ -357,7 +357,7 @@ describe('omp extension: documentar e encerrar', () => {
 
   it('correlaciona o pedido e fecha no agent_end terminal mesmo com isIdle falso', async () => {
     const t = await start();
-    expect(t.prompt).toContain('documentar-e-encerrar/SKILL.md');
+    expect(t.prompt).toContain('skill://documentar-e-encerrar');
     expect(t.sent[0].options).toEqual({ deliverAs: 'followUp' });
     t.fire('before_agent_start', t.ctx, { prompt: t.prompt, reason: 'prompt' });
     expect(await t.execute({ nonce: t.nonce, arquivos: ['docs/decisions.md'] })).not.toHaveProperty('isError', true);

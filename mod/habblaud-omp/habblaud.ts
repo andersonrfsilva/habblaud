@@ -51,7 +51,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_MODEL_ID_MAX, OMP_MODELS_MAX, OMP_NOTICE_ENTRY, OMP_SESSION_ID, type OmpCommand, type OmpEvent, type OmpEventKind } from '../../shared/omp-events';
 import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, ASIDE_PROGRESS_MS, clipAnswer, type AsideProgress, type AsideRequest } from '../../shared/asides';
@@ -1383,7 +1382,7 @@ export function create(pi: OmpApi, deps: Deps): void {
       closeRequest = undefined;
       if (text === closeText && mode === 'followUp' && pi.registerTool && pi.typebox?.Type) {
         const nonce = randomUUID();
-        text = `${closeText}\n\nLeia e siga a rotina documentar-e-encerrar em ${fileURLToPath(new URL('./documentar-e-encerrar/SKILL.md', import.meta.url))}. Para habblaud_encerrar, use o nonce "${nonce}". Se não conseguir ler a rotina, declare o bloqueio e mantenha a sessão aberta. Nunca encerre por shell, tmux ou outro meio.`;
+        text = `${closeText}\n\nLeia e siga a rotina skill://documentar-e-encerrar. Para habblaud_encerrar, use o nonce "${nonce}". Se não conseguir ler a rotina, declare o bloqueio e mantenha a sessão aberta. Nunca encerre por shell, tmux ou outro meio.`;
         closeRequest = { session, prompt: text, nonce, active: false };
       }
       try {
