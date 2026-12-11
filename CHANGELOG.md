@@ -45,6 +45,9 @@ do meio (0.**3**.0).
 
 - **OMP:** «Documentar e encerrar» fecha a sessão também quando o agente chama `habblaud_encerrar` pelo `bash` (tool
   command do omp 19.4); antes, o encerramento ficava armado e a sessão continuava aberta.
+- **OMP:** «Documentar e encerrar» manda o agente ler a rotina em `skill://documentar-e-encerrar`, não mais num caminho
+  da release; antes, depois de um deploy que apagava a release carregada pela sala, o caminho não existia e o agente
+  não conseguia encerrar. Salas abertas antes deste deploy precisam ser reiniciadas para pegar a correção.
 - **OMP:** a recusa do provedor (por exemplo, a salvaguarda cyber do Claude) aparece no terminal e no Zaplaud como
   linha de erro com o motivo, e encerra o turno; antes, nada aparecia e a sessão seguia como «trabalhando».
 - **Entregas:** a lista da sessão vem do servidor já filtrada (`/api/deliveries?account=&session=`) e não fica vazia
