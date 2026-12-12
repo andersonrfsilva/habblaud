@@ -53,6 +53,8 @@ data class CommandResult(val kind: String, val status: String)
 data class ComposerState(val key: SessionKey? = null, val draft: MessageDraft = MessageDraft(), val operation: MessageOperation? = null, val control: MessageOperation? = null, val controlError: String? = null, val loading: Boolean = false, val sending: Boolean = false, val error: String? = null, val progress: String? = null, val unavailable: Set<String> = emptySet(), val commandResult: CommandResult? = null) {
     val needsResendConfirmation: Boolean
         get() = operation?.status == "unknown" && operation.revision == draft.revision
+    val showUnknownOperation: Boolean
+        get() = needsResendConfirmation || (operation?.status == "unknown" && operation.revision == DOCUMENT_CLOSE_REVISION)
 }
 
 class MessageController(
@@ -206,8 +208,7 @@ class MessageController(
         if (documentAndClose) {
             if (key.provider != "omp") return
         } else if ((current.draft.text.isBlank() && current.draft.attachments.isEmpty()) || current.draft.text.length > 20000 || current.unavailable.isNotEmpty()) return
-        val uncertain = current.needsResendConfirmation ||
-            documentAndClose && current.operation?.let { it.status == "unknown" && it.revision == DOCUMENT_CLOSE_REVISION } == true
+        val uncertain = if (documentAndClose) current.showUnknownOperation else current.needsResendConfirmation
         if (uncertain && !confirmed) { mutable.value = current.copy(error = if (documentAndClose) "confirm-close" else "confirm"); return }
         val draft = if (documentAndClose) MessageDraft(DOCUMENT_CLOSE_TEXT, DOCUMENT_CLOSE_REVISION) else current.draft
         val delivery = if (documentAndClose) "followUp" else messageDelivery(key.provider, deliverAs)

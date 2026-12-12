@@ -26,6 +26,8 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud (Android, iPad e desktop):** enquanto uma pergunta do OMP aguarda resposta, o botão «Responder»
+  aparece no fim da conversa e rola com as mensagens.
 - **Terminal interativo:** colagens grandes vão em partes, falhas de envio aparecem no terminal e a janela se
   recupera quando o servidor reinicia. F6 sai do terminal sem capturar o Esc.
 - **Zaplaud (Android, iPad e desktop):** no menu da conversa, «Arquivos» abre direto as entregas daquela sessão
@@ -42,6 +44,11 @@ do meio (0.**3**.0).
 - **Zaplaud (iPad):** a ação de abrir um download aparece como «Compartilhar…».
 
 ### Corrigido
+
+- **Zaplaud desktop:** o menu da conversa exibe os nomes completos das ações mesmo na largura mínima.
+- **Zaplaud (Android e iPad):** «Arquivos» na lista respeita o filtro de servidor. Em «Todos», é possível
+  dispensar um contato pelo menu da lista sem abrir a conversa. O menu da conversa mostra as preferências
+  salvas de visualização e envio, e o chat avisa quando não há confirmação do envio de «Documentar para encerrar».
 
 - **OMP:** os modelos descobertos após a abertura da sessão e seus preços aparecem no Zaplaud no próximo
   batimento, sem precisar reabrir a conversa.

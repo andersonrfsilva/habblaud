@@ -94,6 +94,7 @@ class MessageSendTest {
             assertEquals(1, server.requestCount); c.stop()
             val restored = controller(this, store, server); open(restored, a)
             assertEquals("pedido", restored.state.value.draft.text)
+            assertTrue(restored.state.value.showUnknownOperation)
             restored.edit(text = "pedido") // Uma edição sem mudança não libera o reenvio.
             restored.send("agent"); assertEquals("confirm", restored.state.value.error)
             assertEquals(1, server.requestCount)
@@ -110,12 +111,15 @@ class MessageSendTest {
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
             open(c, a); c.edit(text = "rascunho"); c.documentAndClose("agent")
             waitFor { c.state.value.operation?.status == "unknown" && !c.state.value.sending }
+            assertTrue(c.state.value.showUnknownOperation)
+            assertFalse(c.state.value.needsResendConfirmation)
             c.documentAndClose("agent")
             assertEquals("confirm-close", c.state.value.error)
             assertEquals(1, server.requestCount)
             server.enqueue(MockResponse().setBody("{\"id\":\"doc\",\"status\":\"delivered\"}"))
             c.documentAndClose("agent", confirmed = true)
             waitFor { c.state.value.operation?.id == "doc" }
+            assertFalse(c.state.value.showUnknownOperation)
             assertEquals("rascunho", c.state.value.draft.text)
             repeat(2) {
                 val request = server.takeRequest()
@@ -168,6 +172,7 @@ class MessageSendTest {
             waitFor { c.state.value.operation?.status == "unknown" && c.state.value.operation?.id == "m1" }
             assertEquals(2, server.requestCount)
             c.edit(text = "outro pedido")
+            assertFalse(c.state.value.showUnknownOperation)
             server.enqueue(MockResponse().setBody("{\"id\":\"m2\",\"status\":\"delivered\"}"))
             c.send("agent")
             waitFor { c.state.value.operation?.id == "m2" }

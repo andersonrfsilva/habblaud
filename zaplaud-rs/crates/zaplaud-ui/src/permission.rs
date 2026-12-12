@@ -135,6 +135,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                         update_ui(&weak, move |w| {
                             let ui = w.global::<PermissionState>();
                             ui.set_pending(pending);
+                            ui.set_question(question);
                             ui.set_pending_label(if question { strings::QUESTION_PENDING } else { strings::PERMISSION_PENDING }.into());
                             ui.set_action_label(if question { strings::PERMISSION_ANSWER } else { strings::PERMISSION_APPROVE }.into());
                         });

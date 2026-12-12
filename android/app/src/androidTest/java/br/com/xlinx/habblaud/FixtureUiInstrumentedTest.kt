@@ -223,6 +223,63 @@ class FixtureUiInstrumentedTest {
         }
     }
 
+    @Test fun allServersCanDismissFromRowWithoutAnOpenConversation() {
+        val other = "http://localhost:14748"
+        runBlocking {
+            HabblaudApi(other).use { it.login("android-test", "android-test") }
+            LocalStateStore(context).addServer(other)
+        }
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        await(R.string.message_text)
+        compose.onNodeWithContentDescription(text(R.string.back_sessions)).performClick()
+        val rows = compose.onAllNodesWithTag("session-row:omp:00000000-0000-4000-8000-000000000002")
+        compose.waitUntil(15_000) { rows.fetchSemanticsNodes().size == 2 }
+        rows[1].performScrollTo().performTouchInput { longClick() }
+        await(R.string.cast_dismiss)
+        compose.onNodeWithTag("cast-dismiss-row").performClick()
+        await(R.string.cast_confirm)
+        compose.onNodeWithText(text(R.string.cancel)).performClick()
+        compose.onNodeWithTag("conversation-list").assertDoesNotExist()
+    }
+
+    @Test fun tabletListUsesFilteredServerWithoutChangingConversation() {
+        val other = requireNotNull(InstrumentationRegistry.getArguments().getString("filesOrigin"))
+        resizeDisplay("1600x1200")
+        runBlocking {
+            HabblaudApi(other).use { it.login("android-test", "android-test") }
+            LocalStateStore(context).addServer(other)
+        }
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        await(R.string.message_text)
+        compose.onNodeWithTag("server-filter:${URL(other).authority}", useUnmergedTree = true).performClick()
+        val row = "session-row:omp:00000000-0000-4000-8000-000000000002"
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(row).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithTag(row).performTouchInput { longClick() }
+        await(R.string.cast_dismiss)
+        compose.onNodeWithTag("cast-dismiss-row").performClick()
+        await(R.string.cast_confirm)
+        compose.onNodeWithText(text(R.string.cancel)).performClick()
+        compose.onNodeWithTag("list-menu").performClick()
+        compose.onNodeWithTag("files-menu").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("files-entry:documentos").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("files-entry:documentos").assertIsDisplayed()
+    }
+
+    @Test fun conversationMenuShowsSavedPreferences() {
+        val omp = SessionKey(origin, "omp", ".omp", "00000000-0000-4000-8000-000000000002")
+        runBlocking {
+            val store = LocalStateStore(context)
+            store.setLastSession(omp)
+            store.setSessionView(omp, "no_tools")
+            store.setSessionDeliverAs(omp, "steer")
+        }
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        await(R.string.message_text)
+        compose.onNodeWithContentDescription(text(R.string.menu)).performClick()
+        await(R.string.view_no_tools)
+        compose.onNodeWithText(text(R.string.deliver_steer)).assertIsDisplayed()
+    }
+
     @Test fun pullReloadsSessionsAndSearchStaysOnTheToolbar() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         await(R.string.message_text)

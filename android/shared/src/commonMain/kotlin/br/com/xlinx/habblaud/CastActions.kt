@@ -93,9 +93,22 @@ internal suspend fun pollCastJobs(refresh: Channel<Unit>, poll: suspend () -> Bo
     }
 }
 
+internal class CastActions(
+    val actions: @Composable () -> Unit,
+    val fab: @Composable () -> Unit,
+    val status: @Composable () -> Unit,
+    val dismissFor: @Composable (SessionItem, () -> Unit) -> Unit,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Boolean, openSessions: List<SessionItem>, commandCodeAvailable: Boolean, onUnauthorized: () -> Unit, onPermission: () -> Unit, resumeRequested: Boolean, onResumeHandled: () -> Unit, onStarted: (SessionItem) -> Unit = {}, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit, content: @Composable (@Composable () -> Unit, @Composable () -> Unit, @Composable () -> Unit, @Composable (session: SessionItem, close: () -> Unit) -> Unit) -> Unit) {
+internal fun castActions(
+    api: HabblaudApi, selection: SessionItem?, primary: Boolean, connected: Boolean,
+    openSessions: List<SessionItem>, commandCodeAvailable: Boolean, onUnauthorized: () -> Unit,
+    onPermission: () -> Unit, resumeRequested: Boolean, onResumeHandled: () -> Unit,
+    onStarted: (SessionItem) -> Unit, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit,
+): CastActions {
+    val selected = selection?.takeIf { it.key.origin == api.origin }
     val openCast = openSessions.mapNotNull { it.cast }.toSet()
     val latestOpenCast by rememberUpdatedState(openCast)
     val latestSelection by rememberUpdatedState(selected)
@@ -106,10 +119,10 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     var jobs by remember(api) { mutableStateOf(emptyMap<String, String>()) }
     var catalog by remember(api) { mutableStateOf(CastModelCatalog(null, emptyList(), null)) }
     val runtime = catalog.runtime
-    var dialog by remember(api, selected?.key) { mutableStateOf("") }
+    var dialog by remember(api, selection?.key) { mutableStateOf("") }
     var choice by remember(api, selected?.key) { mutableStateOf<CastChoice?>(null) }
     // Quem o "Dispensar" vai fechar: a conversa aberta, ou o contato escolhido pelo menu da lista.
-    var target by remember(api, selected?.key) { mutableStateOf<SessionItem?>(null) }
+    var target by remember(api, selection?.key) { mutableStateOf<SessionItem?>(null) }
     var result by remember { mutableStateOf("") }
     // Motivo que o servidor mandou ao recusar (por exemplo "só 1 personagem trabalha por vez: dispense o atual…").
     var resultDetail by remember { mutableStateOf<String?>(null) }
@@ -123,7 +136,7 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     }
     var sending by remember { mutableStateOf(false) }
     val refresh = remember(api) { Channel<Unit>(Channel.CONFLATED) }
-    LaunchedEffect(selected?.key) { result = "" }
+    LaunchedEffect(selection?.key) { result = "" }
     // O elenco e o catálogo são carregados quando uma ação precisa deles.
     suspend fun loadMembers() {
         characters = wireJson.parseToJsonElement(api.request("/api/cast")).jsonObject.objects("members")
@@ -136,11 +149,13 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     suspend fun loadModels() {
         catalog = parseCastModelCatalog(api.request("/api/cast/models"))
     }
-    LaunchedEffect(api, connected, lifecycleOwner) {
+    LaunchedEffect(api, connected, lifecycleOwner, primary) {
         if (!connected) { availability = "offline"; catalog = CastModelCatalog(null, emptyList(), null); return@LaunchedEffect }
         var unauthorized = false
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
         if (unauthorized) return@repeatOnLifecycle
+        // Sem conversa ou filtro neste servidor, só consulte o elenco ao abrir uma linha.
+        if (!primary && !pendingSubmission && target == null) refresh.receive()
         pollCastJobs(refresh) {
             val watchedCast = submittedCast.takeIf { pendingSubmission }
             try {
@@ -314,7 +329,7 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     }
     val status: @Composable () -> Unit = {
         if (availability == "available" && activeJob) Text(stringResource(Res.string.cast_pending), style = MaterialTheme.typography.bodySmall)
-        else if (availability == "unavailable" || availability == "forbidden") Text(stringResource(if (availability == "forbidden") Res.string.cast_forbidden else Res.string.cast_unavailable), style = MaterialTheme.typography.bodySmall)
+        else if (primary && (availability == "unavailable" || availability == "forbidden")) Text(stringResource(if (availability == "forbidden") Res.string.cast_forbidden else Res.string.cast_unavailable), style = MaterialTheme.typography.bodySmall)
         if (result.isNotEmpty()) Text(resultDetail?.takeIf { result == "busy" || result == "failed" || result == "forbidden" } ?: stringResource(when (result) { "pending" -> Res.string.cast_pending; "done" -> Res.string.cast_done; "busy" -> Res.string.cast_busy; "forbidden" -> Res.string.cast_forbidden; "failed" -> Res.string.cast_failed; else -> Res.string.cast_unknown }), style = MaterialTheme.typography.bodySmall)
     }
     val candidates = dismissable(openSessions, characters.map { it.id }.toSet(), jobs)
@@ -329,14 +344,15 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
     }
     // Item do menu de cada sessão na lista: dispensar aquele contato sem abrir a conversa.
     val dismissFor: @Composable (session: SessionItem, close: () -> Unit) -> Unit = { session, close ->
-        LaunchedEffect(api, session.key) {
+        LaunchedEffect(api, session.key, connected) {
+            if (!connected) return@LaunchedEffect
             refresh.trySend(Unit)
             try { loadMembers() } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (e is ApiException && e.status == 401) onUnauthorized()
             }
         }
-        if (availability == "available" && candidates.any { it.key == session.key }) DropdownMenuItem(
+        if (connected && availability == "available" && candidates.any { it.key == session.key && it.agentId == session.agentId }) DropdownMenuItem(
             modifier = Modifier.testTag("cast-dismiss-row"),
             text = { Text(stringResource(Res.string.cast_dismiss)) },
             leadingIcon = { Icon(Icons.Default.ExitToApp, contentDescription = null) },
@@ -344,7 +360,6 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
             onClick = { close(); target = session; dialog = "dismiss" },
         )
     }
-    content(actions, fab, status, dismissFor)
     if (dialog == "start" || dialog == "commandcode-start") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(Res.string.cast_select_character)) }, text = {
         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
             // "Novo": agente fora do elenco, com nome e visual sorteados pelo servidor.
@@ -408,6 +423,7 @@ internal fun CastActions(api: HabblaudApi, selected: SessionItem?, connected: Bo
             else submit("/api/agents/${id.encodeURLPathPart()}/dismiss", buildJsonObject {})
         }) { Text(stringResource(Res.string.cast_confirm)) }
     }, dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(Res.string.cancel)) } })
+    return CastActions(actions, fab, status, dismissFor)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

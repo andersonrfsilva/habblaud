@@ -2,6 +2,7 @@ import { Clock } from "clock.slint";
 import { Theme, StatusColors } from "resources.slint";
 import { Labels } from "labels.slint";
 import { ConversationState } from "conversation.slint";
+import { PermissionState } from "permission.slint";
 import { MarkdownView, MdBlock, MeasuredInput, MeasuredText, MarkdownFind } from "markdown/markdown.slint";
 import { ScrollList, ScrollContainer, TextButton, IconButton, TextField, Banner, Sheet, Avatar, Pill, Divider } from "widgets/kit.slint";
 import { ComposerState } from "composer.slint";
@@ -142,9 +143,19 @@ export global ConversationViewState {
     callback find-expand(int, string);
 }
 
+component AnswerButton inherits TextButton {
+    text: PermissionState.answer-label;
+    width: self.min-width;
+    height: self.preferred-height;
+    clicked => { PermissionState.open-selected(); }
+}
+
 component EntryBubble inherits Rectangle {
     in property <ConversationRow> entry;
     in property <int> row-index;
+    in property <bool> show-answer;
+    in property <bool> can-answer;
+    property <length> footer-height: root.show-answer ? 40px : 0px;
     in property <length> viewport-top;
     in property <length> viewport-bottom;
     property <length> row-y: root.y;
@@ -190,7 +201,7 @@ component EntryBubble inherits Rectangle {
     changed entry => { ConversationViewState.observe(root.entry.entry-id); }
     property <int> geometry-request: ConversationViewState.geometry-request;
     changed geometry-request => {
-        ConversationViewState.geometry(root.entry.id, root.absolute-position.y / 1px, root.height / 1px, max(content.height, content.preferred-height) / 1px + (root.entry.last ? 8 : 0));
+        ConversationViewState.geometry(root.entry.id, root.absolute-position.y / 1px, root.height / 1px, (max(content.height, content.preferred-height) + root.footer-height) / 1px + (root.entry.last ? 8 : 0));
     }
     function keep-reading-during-selection() {
         if ConversationViewState.following || ConversationViewState.anchor-row == "" {
@@ -211,7 +222,11 @@ component EntryBubble inherits Rectangle {
         ConversationViewState.anchor-ticks = 46;
         ConversationViewState.toggle(root.entry.entry-id);
     }
-    height: content.preferred-height + (root.entry.last ? 8px : 0px);
+    height: content.preferred-height + (root.entry.last ? 8px : 0px) + root.footer-height;
+    if root.show-answer: AnswerButton {
+        y: parent.height - self.height;
+        enabled: root.can-answer;
+    }
     Rectangle {
         x: root.entry.kind == "user" ? parent.width * 0.15 : 0px;
         width: root.entry.kind == "system" ? parent.width : parent.width * 0.85;
@@ -437,6 +452,7 @@ export component ConversationView inherits Rectangle {
     vertical-stretch: 1;
     forward-focus: scroll-keys;
     in property <bool> can-take-focus: true;
+    property <bool> pending-question: PermissionState.pending && PermissionState.question;
     public function find-viewport-top() -> float { return messages.absolute-position.y / 1px; }
     public function find-viewport-bottom() -> float { return (messages.absolute-position.y + messages.visible-height) / 1px; }
     property <bool> find-open: ConversationViewState.find-open;
@@ -687,9 +703,14 @@ export component ConversationView inherits Rectangle {
                 }
                 for row[index] in ConversationViewState.rows: EntryBubble {
                     width: messages.width; entry: row; row-index: index;
+                    show-answer: root.pending-question && index == ConversationViewState.rows.length - 1;
+                    can-answer: root.can-take-focus;
                     viewport-top: messages.absolute-position.y;
                     viewport-bottom: messages.absolute-position.y + messages.visible-height;
                 }
+            }
+            if root.pending-question && ConversationViewState.rows.length == 0: AnswerButton {
+                enabled: root.can-take-focus;
             }
         }
     }
@@ -739,7 +760,7 @@ export component ConversationMenu inherits Rectangle {
         TouchArea { clicked => { root.dismiss(); } }
         Rectangle {
             x: parent.width - self.width - 4px; y: 56px;
-            width: ConversationViewState.menu-page == "" ? 186px : min(320px, parent.width - 8px);
+            width: min(320px, parent.width - 8px);
             height: min(parent.height - 64px, menu-content.preferred-height);
             background: Theme.surface-container; border-radius: 4px;
             drop-shadow-blur: 4px; drop-shadow-offset-y: 2px; drop-shadow-color: Theme.scrim.with-alpha(0.2);

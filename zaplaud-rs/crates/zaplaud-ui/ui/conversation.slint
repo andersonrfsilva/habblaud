@@ -47,7 +47,7 @@ export component ConversationPane inherits Rectangle {
                     VerticalLayout { alignment: center; spacing: 0px; Text { text: ConversationState.title; color: Theme.on-surface; font-size: 22px; overflow: elide; } Text { text: ConversationState.subtitle; color: Theme.on-surface-variant; font-size: 12px; overflow: elide; } }
                     TouchArea { clicked => { ConversationState.info(); } }
                 }
-                if PermissionState.pending: VerticalLayout { width: 40px; alignment: center; IconButton { icon: PermissionState.action-label == PermissionState.answer-label ? Icons.ic-help : Icons.ic-verified-user; label: PermissionState.action-label; background: PermissionColors.attention; foreground: PermissionColors.on-attention; clicked => { PermissionState.open-selected(); } } }
+                if PermissionState.pending: VerticalLayout { width: 40px; alignment: center; IconButton { icon: PermissionState.question ? Icons.ic-help : Icons.ic-verified-user; label: PermissionState.action-label; background: PermissionColors.attention; foreground: PermissionColors.on-attention; clicked => { PermissionState.open-selected(); } } }
                 if CastState.resume-visible: VerticalLayout { width: 40px; alignment: center; IconButton { icon: MaterialIcons.play-arrow; label: CastState.resume-label; enabled: CastState.enabled; clicked => { CastState.resume(); } } }
                 VerticalLayout { width: 40px; alignment: center; IconButton { icon: MaterialIcons.more-vert; label: Labels.menu; clicked => { ConversationState.menu(); } } }
             }

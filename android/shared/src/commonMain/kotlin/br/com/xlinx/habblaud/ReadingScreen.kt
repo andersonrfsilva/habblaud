@@ -266,7 +266,8 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
         pendingSession.value = null
     } }
     val selectedOrigin = states.entries.firstOrNull { it.value.selected != null }?.key
-    val actionOrigin = selectedOrigin ?: filter ?: apis.keys.first()
+    val listOrigin = filter ?: apis.keys.first()
+    val actionOrigin = selectedOrigin ?: listOrigin
     val api = apis.getValue(actionOrigin)
     val controller = controllers.getValue(actionOrigin)
     val downloads = downloadCenter(actionOrigin)
@@ -285,7 +286,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     )
     val conversationState = selectedOrigin?.let { states.getValue(it) }
     val state = conversationState ?: mergedFrom(actionOrigin)
-    val sessionsStateWide = mergedFrom(filter ?: apis.keys.first())
+    val sessionsStateWide = mergedFrom(listOrigin)
     val composer by controller.messages.state.collectAsStateWithLifecycle()
     val requestState = notificationRequest?.let { states[it.first.origin] }
     LaunchedEffect(notificationRequest, requestState?.snapshotReady, requestState?.selected, needsLogin) {
@@ -441,7 +442,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     // Bate-papo paralelo do agente aberto: some ao trocar de conversa (o controlador também fecha).
     var asideOpen by remember(selected?.key) { mutableStateOf(false) }
     PlatformBackHandler(enabled = findOpen && !asideOpen && permissionSession == null) { closeFind() }
-    var filesOpen by remember(api.origin, selected?.key) { mutableStateOf(false) }
+    var filesOpen by remember(listOrigin) { mutableStateOf(false) }
     // Arquivo do servidor tocado num link da conversa (não imagem): a janela de arquivos abre e baixa.
     var linkDownload by remember(api.origin, selected?.key) { mutableStateOf<String?>(null) }
     val appUriHandler = LocalUriHandler.current
@@ -456,16 +457,12 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     val fileDownloader = remember(api.origin, selected?.key) { { path: String -> linkDownload = path } }
     var deliveriesOpen by remember(api.origin, selected?.key) { mutableStateOf(false) }
     PlatformBackHandler(enabled = selected == null && searchOpen) { query = ""; searchOpen = false }
-    val actionState = states.getValue(actionOrigin)
-    val commandCodeAvailable = actionState.snapshotReady && actionState.accounts.any { it.provider == "commandcode" }
-    CastActions(api, selected, actionsAvailable(actionState, actionOrigin in needsLogin, selected?.permission == true) && (selected != null || filter != null || apis.size == 1), state.sessions.filter { it.agentId != null && it.key.origin == api.origin }, commandCodeAvailable, { onUnauthorized(api.origin) }, { permissionSession = selected }, resumeRequested = resumeRequest != null && resumeRequest == selected?.key, onResumeHandled = { resumeRequest = null }, onStarted = { open(it) }, menu = { close, dismissItem ->
+    val conversationMenu: @Composable (() -> Unit, @Composable () -> Unit) -> Unit = { close, dismissItem ->
         // Menu em páginas: a principal lista os grupos; tocar num grupo troca o conteúdo pela lista dele, com "‹ Voltar".
-        // Só a disponibilidade das ações muda ao vivo; o alvo de toque não muda sob o dedo.
+        // Mantém a estrutura do menu estável, mas atualiza os valores quando as preferências chegam.
         val liveSession = selected
         val selected = remember(liveSession?.key) { liveSession }
         DisposableEffect(selected?.key) { onDispose { catalogMenu = false } }
-        val menuView = remember(selected?.key) { view }
-        val menuDelivery = remember(selected?.key) { deliverMode }
         var page by remember(selected?.key) { mutableStateOf("") }
         var modelQuery by remember(selected?.key) { mutableStateOf("") }
         val agentId = selected?.agentId
@@ -559,9 +556,9 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 )
                 // «Arquivos» da conversa (principal ou subagente): só as entregas dessa sessão, direto.
                 DropdownMenuItem(modifier = Modifier.testTag("files-menu"), enabled = selected != null, text = { Text(stringResource(Res.string.files_title)) }, onClick = { deliveriesOpen = true; close() })
-                Group(Res.string.view_menu, viewLabels.firstOrNull { it.first == menuView }?.let { stringResource(it.second) }, "view", loaded)
+                Group(Res.string.view_menu, viewLabels.firstOrNull { it.first == view }?.let { stringResource(it.second) }, "view", loaded)
                 if (sessionControls) {
-                    Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, menuDelivery) }?.let { stringResource(it.second) }, "deliver", loaded)
+                    Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, deliverMode) }?.let { stringResource(it.second) }, "deliver", loaded)
                     if (supportsNewSession(selected?.key?.provider)) DropdownMenuItem(modifier = Modifier.testTag("session-new"), text = { Text(stringResource(Res.string.session_new)) },
                         enabled = canControl && !composer.loading && !composer.sending && !composer.controlPending,
                         onClick = { confirmNew = true; close() })
@@ -581,7 +578,23 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 dismissItem()
             }
         }
-    }) { castActions, castFab, castStatus, castDismissFor ->
+    }
+    val casts = apis.mapValues { (origin, server) ->
+        key(server) {
+            val local = states.getValue(origin)
+            castActions(
+                server, selected, origin == actionOrigin && (selected != null || filter != null || apis.size == 1),
+                actionsAvailable(local, origin in needsLogin, local.selected?.permission == true),
+                local.sessions.filter { it.agentId != null && it.key.origin == origin },
+                local.snapshotReady && local.accounts.any { it.provider == "commandcode" },
+                onUnauthorized = { onUnauthorized(origin) }, onPermission = { permissionSession = selected },
+                resumeRequested = resumeRequest != null && resumeRequest == local.selected?.key,
+                onResumeHandled = { resumeRequest = null }, onStarted = { open(it) }, menu = conversationMenu,
+            )
+        }
+    }
+    val cast = casts.getValue(actionOrigin)
+    val castStatus: @Composable () -> Unit = { casts.values.forEach { it.status() } }
     var showInfo by remember(selected?.key) { mutableStateOf(false) }
     if (showInfo && selected != null) SessionInfoSheet(api, selected, state.entries, state.truncated, onParent = { parent ->
         showInfo = false
@@ -592,7 +605,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             AsideSheet(controller.asides, api) { asideOpen = false; controller.asides.close() }
         }
     }
-    if (filesOpen) FilesSheet(api, downloads, { onUnauthorized(api.origin) }) { filesOpen = false }
+    if (filesOpen) FilesSheet(apis.getValue(listOrigin), downloadCenter(listOrigin), { onUnauthorized(listOrigin) }) { filesOpen = false }
     linkDownload?.let { path -> key(path) { LinkDownloadSheet(api, downloads, path, { onUnauthorized(api.origin) }) { linkDownload = null } } }
     if (deliveriesOpen && selected != null) DeliveriesSheet(api, selected, downloads, { onUnauthorized(api.origin) }) { deliveriesOpen = false }
     val listTopBar: @Composable (ReadingState) -> Unit = { state ->
@@ -651,7 +664,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         IconButton(onClick = controller::close, modifier = Modifier.semantics { contentDescription = backLabel }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) }
                     }
                 },
-                actions = { castActions() }
+                actions = { cast.actions() }
             )
             val agentId = selected.agentId
             val awaitingCatalog = catalogKey != null && catalog == null && !catalogError
@@ -862,7 +875,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                 leadingIcon = { Icon(if (marks.favorite) Icons.Default.Star else Icons.Outlined.StarBorder, contentDescription = null) },
                                 onClick = { marksMenu = false; controllers.getValue(session.key.origin).toggleMark(session.key, pin = false) },
                             )
-                            castDismissFor(session) { marksMenu = false }
+                            casts.getValue(session.key.origin).dismissFor(session) { marksMenu = false }
                         }
                     }
                     // Subagentes e advisors pendurados no principal enquanto trabalham; somem sozinhos quando terminam.
@@ -1095,22 +1108,32 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 CompositionLocalProvider(LocalUriHandler provides conversationUriHandler, LocalMarkdownFileDownload provides fileDownloader) {
                 val viewportModifier = if (findOpen) Modifier.onGloballyPositioned { findViewport = it } else Modifier
+                val pendingQuestion = selected.permission && selected.permissionQuestion
+                val answerButton: @Composable () -> Unit = {
+                    TextButton(onClick = { permissionSession = selected }, modifier = Modifier.testTag("answer-pending-question")) {
+                        Text(stringResource(Res.string.permission_answer))
+                    }
+                }
                 LazyColumn(Modifier.fillMaxSize().then(viewportModifier).nestedScroll(manualScroll).testTag("conversation-list"), state = listState, reverseLayout = true, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
-                    // Lista invertida: o primeiro item fica no pé da conversa, logo abaixo da última mensagem.
+                    // Mantém os índices de busca e restauração mesmo quando a pergunta aparece.
+                    if (pendingQuestion && rows.isEmpty()) item { answerButton() }
                     items(rows.asReversed(), key = { it.entry.id }) { row ->
                         val entry = row.entry
                         val find = findBlocksByEntry[entry.id]?.let { blocks ->
                             val current = entry.id == findId
                             FindRowRender(findTerm, blocks, findLocation.takeIf { current }, findAnchor.takeIf { current })
                         }
-                        EntryView(entry, results, row.count, row.tools, recovered = entry.id in recovered, cachedSummary = controller.summary(entry), expanded = entry.id in state.reading.expanded, onExpanded = { controller.expand(selected.key, entry.id, it) }, summarize = if (summarizeReplies) { text -> controller.summarize(entry, text) } else null, api = api, find = find) { before, now ->
-                            // A lista é invertida: o item cresce para cima. Acompanha a posição medida do cabeçalho
-                            // até a pessoa rolar ou tocar noutro cabeçalho, inclusive nas medidas tardias do markdown.
-                            readingAnchor = before to now
-                            // Entrada do pé com offset grande: ao recolher, o offset passaria do fim dela e a lista
-                            // pularia para outra, sem medir o cabeçalho. Zera o offset; a âncora acima o devolve ao lugar.
-                            val index = rowIds.indexOf(entry.id)
-                            if (index >= 0 && index == listState.firstVisibleItemIndex) listState.requestScrollToItem(index)
+                        Column {
+                            EntryView(entry, results, row.count, row.tools, recovered = entry.id in recovered, cachedSummary = controller.summary(entry), expanded = entry.id in state.reading.expanded, onExpanded = { controller.expand(selected.key, entry.id, it) }, summarize = if (summarizeReplies) { text -> controller.summarize(entry, text) } else null, api = api, find = find) { before, now ->
+                                // A lista é invertida: o item cresce para cima. Acompanha a posição medida do cabeçalho
+                                // até a pessoa rolar ou tocar noutro cabeçalho, inclusive nas medidas tardias do markdown.
+                                readingAnchor = before to now
+                                // Entrada do pé com offset grande: ao recolher, o offset passaria do fim dela e a lista
+                                // pularia para outra, sem medir o cabeçalho. Zera o offset; a âncora acima o devolve ao lugar.
+                                val index = rowIds.indexOf(entry.id)
+                                if (index >= 0 && index == listState.firstVisibleItemIndex) listState.requestScrollToItem(index)
+                            }
+                            if (pendingQuestion && row === rows.last()) answerButton()
                         }
                     }
                     if (state.truncated) item {
@@ -1175,7 +1198,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         else if (!attachment.persistent) Text(stringResource(Res.string.attachment_temporary), style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                composer.operation?.takeUnless { it.status == "delivered" || (it.status == "unknown" && !composer.needsResendConfirmation) }?.let { operation -> ChatBanner(stringResource(when (operation.status) {
+                composer.operation?.takeUnless { it.status == "delivered" || (it.status == "unknown" && !composer.showUnknownOperation) }?.let { operation -> ChatBanner(stringResource(when (operation.status) {
                     "queued" -> Res.string.message_queued
                     "sent" -> Res.string.message_sent
                     "failed" -> Res.string.message_failed
@@ -1286,7 +1309,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
         PlatformSearchShortcut(enabled = true) { searchOpen = true }
         Row(Modifier.fillMaxSize()) {
             Scaffold(Modifier.width(360.dp).fillMaxHeight(), topBar = { listTopBar(sessionsStateWide) },
-                floatingActionButton = { if (selected != null || filter != null || apis.size == 1) castFab() }) { padding ->
+                floatingActionButton = { if (selected != null || filter != null || apis.size == 1) cast.fab() }) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     castStatus()
                     listContent(sessionsStateWide, true)
@@ -1310,7 +1333,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             }
         }
     } else {
-    Scaffold(floatingActionButton = { if (selected == null && (filter != null || apis.size == 1)) castFab() }, topBar = {
+    Scaffold(floatingActionButton = { if (selected == null && (filter != null || apis.size == 1)) cast.fab() }, topBar = {
         if (selected == null) listTopBar(state) else conversationTopBar(selected, true)
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).then(findEscape).imePadding().background(if (selected == null) MaterialTheme.colorScheme.background else if (MaterialTheme.colorScheme.background.luminance() < 0.5f) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1320,7 +1343,6 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 listContent(state, false)
             } else conversationContent(selected, state)
         }
-    }
     }
     }
     }
