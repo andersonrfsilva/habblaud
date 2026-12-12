@@ -32,7 +32,7 @@ vai para a tabela abaixo, com o motivo. Textos ficam em `android/shared/src/comm
 | Duas colunas a partir de 840 dp, conversa usando a largura toda | sim | sim | celular: uma coluna |
 | Compositor: rascunho, anexos, modos de envio, interrupção, anel de contexto, shake | sim | sim | iPad: o seletor nativo permite marcar mais de cinco arquivos, mas o app recusa a seleção com um aviso. O modo de envio vale o escolhido ao apertar Enviar, mesmo com anexos ainda subindo. Desktop: arrastar arquivos para a janela anexa com as mesmas regras do seletor (X11 e macOS; o Wayland não entrega o arquivo ao app). |
 | Documentar para encerrar uma conversa OMP | sim | sim | «Entregue» confirma o recebimento do pedido, não a conclusão da documentação. A sessão fica aberta até o usuário encerrá-la manualmente. |
-| Sugestões do omp para a próxima mensagem | sim | sim | Até 4 sugestões («Sugestões») acima da caixa vazia, só na sessão principal ao vivo. Tocar ou clicar põe o texto no rascunho, sem enviar, com o cursor no fim. Desktop e teclado físico: Tab com a caixa vazia aceita a primeira. Somem ao digitar e quando o próximo turno começa. Vêm do evento `composer_prediction` do fork do omp. |
+| Sugestões do omp para a próxima mensagem | sim | sim | Na sessão principal ao vivo, «Sugestões» abre a lista com o texto completo de cada opção. Selecionar preenche o rascunho sem enviar, com o cursor no fim. Tab com a caixa vazia aceita a primeira. As opções somem ao digitar ou iniciar outro turno. |
 | Atalhos de modelo no cabeçalho da conversa | sim | sim | Até 5, configurados em Configurações › Atalhos de modelo com o seletor dos papéis (`provedor/modelo[:nível]`), salvos no aparelho. Só na sessão principal ao vivo do omp com controles disponíveis. O atalho do modelo atual fica destacado; tocar envia modelo e raciocínio num só pedido. Desativados com comando pendente ou modelo fora da lista da sessão. |
 | Aprovação e perguntas, com resumo `text` e entrada não textual em JSON | sim | sim | «Responder» aparece no fim do histórico e rola com as mensagens enquanto houver uma pergunta pendente. Kotlin rola na horizontal; Rust quebra a linha e mostra "mais N linhas". Responder pela lista não troca a conversa aberta. |
 | Perguntas sem "Outro" | Android: sim; iPad: compartilha o código, não compilado | sim | Página: sim. O servidor exige uma opção e recusa texto livre. |
@@ -102,6 +102,11 @@ do parágrafo que a cita.
 
 ## Verificação
 
+### Sugestões do OMP
+
+- O Zaplaud depende do evento `composer_prediction` do fork do OMP. Em `~/.omp/agent/config.yml`, mantenha `composer.predictions: true` e `composer.predictionAlternatives: true` para pedir até quatro opções na mesma chamada. O modelo pode retornar menos.
+- Para desligar apenas o aviso `suggest` do Prewalk, use `prewalk.auto: "off"`. Desligar `composer.predictions` também remove as sugestões de próxima mensagem do Zaplaud.
+
 ### Testes automatizados locais
 
 - Kotlin: testes de host com `android/gradlew -p android :shared:testAndroidHostTest`. A instrumentação usa
@@ -124,6 +129,7 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
+- M35: Zaplaud 1.8 (9), tag `v2026.12.12.4`, instalado sobre a 1.7 com a mesma assinatura e SHA-256 do APK conferido no aparelho. A lista foi validada no emulador Android e em prévia do desktop, não no M35 nem no iPad.
 - O merge `e83d2e2d` foi implantado no Habblaud e instalado no M35, M54, Linux local, Andersonix e MacBook Air da Mira. A atualização Android preservou as instalações existentes; o APK foi conferido por hash nos dois aparelhos. O encerramento com um agente real não foi exercitado.
 - iPad: falta Xcode completo e identidade de assinatura válida no Mac disponível. Instalação, VoiceOver, persistência após reassinatura, atualização e renovação pelo SideStore e convivência com Tailscale seguem sem verificação.
 - Desktop real: sessão Wayland, persistência no chaveiro Linux e funcionamento da bandeja no ambiente de uso.
