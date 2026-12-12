@@ -38,7 +38,7 @@ internal fun messageDelivery(provider: String?, preference: String): String? = w
 }
 
 private const val DOCUMENT_CLOSE_REVISION = -1L
-private const val DOCUMENT_CLOSE_TEXT = "Documente o que fizemos nesta sessão e encerre a sessão quando terminar. Encerre somente pela ferramenta habblaud_encerrar; se ela não estiver disponível, mantenha a sessão aberta."
+private const val DOCUMENT_CLOSE_TEXT = "Documente o que fizemos nesta sessão seguindo skill://documentar-para-encerrar. Mantenha a sessão aberta para eu encerrar manualmente."
 
 internal fun JsonObjectBuilder.modelControlFields(model: String, thinking: String?) {
     put("model", model)

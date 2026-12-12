@@ -3,7 +3,7 @@ use crate::model::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-pub const DOCUMENT_CLOSE_TEXT: &str = "Documente o que fizemos nesta sessão e encerre a sessão quando terminar. Encerre somente pela ferramenta habblaud_encerrar; se ela não estiver disponível, mantenha a sessão aberta.";
+pub const DOCUMENT_CLOSE_TEXT: &str = "Documente o que fizemos nesta sessão seguindo skill://documentar-para-encerrar. Mantenha a sessão aberta para eu encerrar manualmente.";
 pub const DOCUMENT_CLOSE_REVISION: i64 = i64::MIN;
 
 pub fn supports_session_control(provider: &str) -> bool {

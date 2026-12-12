@@ -279,7 +279,7 @@ fn document_close_preserves_draft_and_requires_confirmation_after_unknown() {
     }).unwrap();
     assert_eq!(body, json!({
         "agentId": "agent",
-        "text": "Documente o que fizemos nesta sessão e encerre a sessão quando terminar. Encerre somente pela ferramenta habblaud_encerrar; se ela não estiver disponível, mantenha a sessão aberta.",
+        "text": "Documente o que fizemos nesta sessão seguindo skill://documentar-para-encerrar. Mantenha a sessão aberta para eu encerrar manualmente.",
         "expectedSessionId": "one",
         "deliverAs": "followUp"
     }));

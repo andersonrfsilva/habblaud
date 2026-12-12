@@ -12,9 +12,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
-- **Zaplaud (Android, iPad e desktop):** «Documentar e encerrar», no menu da conversa OMP, pede ao agente que feche
-  o trabalho da sessão (documenta, commita, faz push, publica release quando o projeto permite e limpa os temporários)
-  antes de fechá-la. Requer que a sessão tenha carregado a extensão Habblaud atualizada.
+- **Zaplaud (Android, iPad e desktop):** «Documentar para encerrar», no menu da conversa OMP, pede ao agente que
+  documente o trabalho, faça commit e push, publique a release quando couber e limpe os temporários.
+  A sessão fica aberta para você revisar o resultado e encerrá-la manualmente.
 - **Histórico:** botão para copiar o comando que retoma a sessão do Claude Code ou do Codex no terminal.
 - **Avisos de limite de uso:** o escritório avisa uma vez por ciclo quando uma janela de uso passa de 80% e de 95%.
   Desliga em **Configurações**.
@@ -43,11 +43,6 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
-- **OMP:** «Documentar e encerrar» fecha a sessão também quando o agente chama `habblaud_encerrar` pelo `bash` (tool
-  command do omp 19.4); antes, o encerramento ficava armado e a sessão continuava aberta.
-- **OMP:** «Documentar e encerrar» manda o agente ler a rotina em `skill://documentar-e-encerrar`, não mais num caminho
-  da release; antes, depois de um deploy que apagava a release carregada pela sala, o caminho não existia e o agente
-  não conseguia encerrar. Salas abertas antes deste deploy precisam ser reiniciadas para pegar a correção.
 - **OMP:** a recusa do provedor (por exemplo, a salvaguarda cyber do Claude) aparece no terminal e no Zaplaud como
   linha de erro com o motivo, e encerra o turno; antes, nada aparecia e a sessão seguia como «trabalhando».
 - **Entregas:** a lista da sessão vem do servidor já filtrada (`/api/deliveries?account=&session=`) e não fica vazia

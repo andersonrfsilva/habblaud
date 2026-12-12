@@ -123,7 +123,7 @@ class MessageSendTest {
                 val body = request.body.readUtf8()
                 assertTrue(body.contains("\"expectedSessionId\":\"one\""))
                 assertTrue(body.contains("\"deliverAs\":\"followUp\""))
-                assertTrue(body.contains("Encerre somente pela ferramenta habblaud_encerrar"))
+                assertTrue(body.contains("\"text\":\"Documente o que fizemos nesta sessão seguindo skill://documentar-para-encerrar. Mantenha a sessão aberta para eu encerrar manualmente.\""))
                 assertFalse(body.contains("rascunho"))
             }
         } finally { c.stop(); server.shutdown() }
