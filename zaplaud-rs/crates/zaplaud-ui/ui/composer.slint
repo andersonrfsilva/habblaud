@@ -112,15 +112,41 @@ export component ComposerPane inherits Rectangle {
                 }
             }
         }
-        if ComposerState.predictions.length > 0 && ComposerState.text == "" && !ComposerState.sending: ScrollContainer {
-            height: 36px;
-            accessible-role: list; accessible-label: ComposerState.prediction-title;
-            HorizontalLayout { spacing: 6px;
-                Text { text: ComposerState.prediction-title; vertical-alignment: center; color: Theme.on-surface-variant; font-size: 12px; }
-                for prediction in ComposerState.predictions: Chip {
-                    text: prediction.text; max-width: 360px;
-                    accessible-label: prediction.label;
-                    clicked => { root.use-prediction(prediction.text); }
+        if ComposerState.predictions.length > 0 && ComposerState.text == "" && !ComposerState.sending: VerticalLayout {
+            HorizontalLayout {
+                height: 36px; spacing: 6px;
+                toggle := Chip {
+                    private property <bool> expanded;
+                    text: ComposerState.prediction-title; selected: self.expanded;
+                    horizontal-stretch: 0;
+                    clicked => { self.expanded = !self.expanded; }
+                }
+                if !toggle.expanded: ScrollContainer {
+                    HorizontalLayout { spacing: 6px;
+                        for prediction in ComposerState.predictions: Chip {
+                            text: prediction.text; max-width: 360px;
+                            accessible-label: prediction.label;
+                            clicked => { root.use-prediction(prediction.text); }
+                        }
+                    }
+                }
+            }
+            if toggle.expanded: ScrollContainer {
+                height: min(240px, rows.preferred-height);
+                accessible-role: list; accessible-label: ComposerState.prediction-title;
+                content-width: self.visible-width; content-height: rows.preferred-height;
+                rows := VerticalLayout {
+                    spacing: 4px;
+                    for prediction in ComposerState.predictions: Chip {
+                        min-width: 0px; height: max(44px, full-text.preferred-height + 20px);
+                        accessible-label: prediction.label;
+                        full-text := Text {
+                            x: 12px; width: parent.width - 24px; height: parent.height;
+                            text: prediction.text; wrap: word-wrap; vertical-alignment: center;
+                            color: Theme.on-surface; font-size: 14px;
+                        }
+                        clicked => { root.use-prediction(prediction.text); }
+                    }
                 }
             }
         }

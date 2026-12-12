@@ -12,6 +12,8 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud (Android, iPad e desktop):** toque em «Sugestões» para ler cada opção por inteiro em uma linha própria.
+  Escolher uma opção preenche o rascunho sem enviar.
 - **Zaplaud (Android, iPad e desktop):** «Documentar para encerrar», no menu da conversa OMP, pede ao agente que
   documente o trabalho, faça commit e push, publique a release quando couber e limpe os temporários.
   A sessão fica aberta para você revisar o resultado e encerrá-la manualmente.
