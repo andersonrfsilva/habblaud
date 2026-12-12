@@ -2,6 +2,8 @@ package br.com.xlinx.habblaud
 
 import br.com.xlinx.habblaud.resources.*
 import org.jetbrains.compose.resources.*
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 
 import androidx.compose.animation.animateColor
@@ -109,7 +111,7 @@ internal fun castActions(
     api: HabblaudApi, selection: SessionItem?, primary: Boolean, connected: Boolean,
     openSessions: List<SessionItem>, commandCodeAvailable: Boolean, onUnauthorized: () -> Unit,
     onPermission: () -> Unit, resumeRequested: Boolean, onResumeHandled: () -> Unit,
-    onStarted: (SessionItem) -> Unit, menu: @Composable (close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit,
+    onStarted: (SessionItem) -> Unit, menu: @Composable (scroll: ScrollState, close: () -> Unit, dismissItem: @Composable () -> Unit) -> Unit,
 ): CastActions {
     val selected = selection?.takeIf { it.key.origin == api.origin }
     val openCast = openSessions.mapNotNull { it.cast }.toSet()
@@ -267,7 +269,7 @@ internal fun castActions(
             }
         }
     }
-    val dismiss = selected?.agentId != null && selected.castOpened && (current != null || newAgent)
+    val showDismiss = selected?.agentId != null && selected.castOpened && selected.cast != null
     val actions: @Composable () -> Unit = {
         var open by remember(selected?.key) { mutableStateOf(false) }
         val canResume = availability == "available" && resume
@@ -279,18 +281,24 @@ internal fun castActions(
         if (showPermission) PermissionAttentionButton(selected?.permissionQuestion == true) { if (hasPermission) onPermission() }
         if (selected != null) Box {
             val menuLabel = stringResource(Res.string.menu)
-            IconButton(onClick = { open = true; refresh.trySend(Unit) }) { Icon(Icons.Default.MoreVert, contentDescription = menuLabel) }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                LaunchedEffect(api) {
-                    try { loadMembers() } catch (e: Exception) {
+            val keyboard = LocalSoftwareKeyboardController.current
+            val scroll = remember(selected.key, open) { ScrollState(0) }
+            IconButton(onClick = { keyboard?.hide(); open = true; refresh.trySend(Unit) }) { Icon(Icons.Default.MoreVert, contentDescription = menuLabel) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }, scrollState = scroll) {
+                var memberChecked by remember(api, open, selected.cast) { mutableStateOf(false) }
+                LaunchedEffect(api, open, selected.cast, showDismiss) {
+                    if (!open || !showDismiss || newAgent) return@LaunchedEffect
+                    try {
+                        loadMembers()
+                        memberChecked = true
+                    } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         if (e is ApiException && e.status == 401) onUnauthorized()
                     }
                 }
-                val canDismiss = availability == "available" && dismiss
-                val showDismiss = dismiss
+                val canDismiss = availability == "available" && (newAgent || (memberChecked && current != null))
                 // A tela decide onde o "Dispensar" entra: só na página principal do menu, não nos submenus.
-                menu({ open = false }) {
+                menu(scroll, { open = false }) {
                     if (showDismiss) DropdownMenuItem(
                         text = { Text(stringResource(Res.string.cast_dismiss)) },
                         leadingIcon = { Icon(Icons.Default.ExitToApp, contentDescription = null) },

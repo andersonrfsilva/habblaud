@@ -278,6 +278,11 @@ class FixtureUiInstrumentedTest {
         compose.onNodeWithContentDescription(text(R.string.menu)).performClick()
         await(R.string.view_no_tools)
         compose.onNodeWithText(text(R.string.deliver_steer)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.cast_dismiss)).performScrollTo().assertIsDisplayed()
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").close()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("files-menu").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithContentDescription(text(R.string.menu)).performClick()
+        compose.onNodeWithText("Buscar na conversa").assertIsDisplayed()
     }
 
     @Test fun pullReloadsSessionsAndSearchStaysOnTheToolbar() {

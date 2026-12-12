@@ -52,6 +52,8 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud (Android e iPad):** o menu da conversa e seus submenus abrem no topo. «Modelo» e «Dispensar
+  contato» ficam visíveis, mas desativados, enquanto aguardam os dados do servidor.
 - **Zaplaud desktop:** o menu da conversa exibe os nomes completos das ações mesmo na largura mínima.
 - **Zaplaud (Android e iPad):** «Arquivos» na lista respeita o filtro de servidor. Em «Todos», é possível
   dispensar um contato pelo menu da lista sem abrir a conversa. O menu da conversa mostra as preferências

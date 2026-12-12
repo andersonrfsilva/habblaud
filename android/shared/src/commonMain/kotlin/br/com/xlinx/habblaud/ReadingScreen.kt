@@ -20,6 +20,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
@@ -457,13 +458,14 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     val fileDownloader = remember(api.origin, selected?.key) { { path: String -> linkDownload = path } }
     var deliveriesOpen by remember(api.origin, selected?.key) { mutableStateOf(false) }
     PlatformBackHandler(enabled = selected == null && searchOpen) { query = ""; searchOpen = false }
-    val conversationMenu: @Composable (() -> Unit, @Composable () -> Unit) -> Unit = { close, dismissItem ->
+    val conversationMenu: @Composable (ScrollState, () -> Unit, @Composable () -> Unit) -> Unit = { scroll, close, dismissItem ->
         // Menu em páginas: a principal lista os grupos; tocar num grupo troca o conteúdo pela lista dele, com "‹ Voltar".
         // Mantém a estrutura do menu estável, mas atualiza os valores quando as preferências chegam.
         val liveSession = selected
         val selected = remember(liveSession?.key) { liveSession }
         DisposableEffect(selected?.key) { onDispose { catalogMenu = false } }
         var page by remember(selected?.key) { mutableStateOf("") }
+        LaunchedEffect(page) { scroll.scrollTo(0) }
         var modelQuery by remember(selected?.key) { mutableStateOf("") }
         val agentId = selected?.agentId
         val omp = selected?.key?.provider == "omp" && agentId != null && !selected.sub
@@ -572,7 +574,8 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         onClick = { confirmNew = true; close() })
                 }
                 if ("model" in controls) {
-                    if (liveSession?.modelCatalog != null || availableModels.isNotEmpty()) Group(Res.string.model_menu, (currentModel ?: selected!!.model)?.let { if (commandCode) modelOptionLabel(it) else modelLabel(it) }, "model", canChangeModel)
+                    val hasModels = liveSession?.modelCatalog != null || availableModels.isNotEmpty()
+                    Group(Res.string.model_menu, (currentModel ?: selected!!.model)?.let { if (commandCode) modelOptionLabel(it) else modelLabel(it) }, "model", canChangeModel && hasModels)
                     Group(Res.string.thinking_menu, selected?.thinking?.let { thinkingLabel(it) }, "thinking", canChangeModel)
                 }
                 if ("compact" in controls) DropdownMenuItem(modifier = Modifier.testTag("session-compact"), text = { Text(stringResource(Res.string.compact)) }, enabled = canChangeModel, onClick = { controller.messages.compact(agentId!!); close() })
