@@ -146,9 +146,9 @@ fun modelsByPrice(models: List<String>, prices: Map<String, ModelPrice>, keep: S
 /** "Provedor · modelo" para um id `provedor/modelo`; sem provedor, só o modelo. */
 fun modelLabel(model: String) = if ('/' in model) "${providerLabel(modelGroupKey(model))} · ${modelOptionLabel(model)}" else modelOptionLabel(model)
 
-internal fun modelPickerLabel(model: String, showProvider: Boolean, nonZdrModels: Set<String>, nonZdrLabel: String): String {
-    val name = if (showProvider) modelLabel(model) else modelOptionLabel(model)
-    return if (model in nonZdrModels) "$name · $nonZdrLabel" else name
+internal fun modelPickerLabel(model: String, byPrice: Boolean, commandCode: Boolean, nonZdrModels: Set<String>, nonZdrLabel: String): String {
+    val name = if (byPrice && !commandCode) modelLabel(model) else modelOptionLabel(model)
+    return if (commandCode && model in nonZdrModels) "$name · $nonZdrLabel" else name
 }
 
 /** Família do modelo curto da sessão (`claude-opus-5-5`, `gpt-5.5`, `gemini-3-pro`) para o símbolo junto do avatar. */

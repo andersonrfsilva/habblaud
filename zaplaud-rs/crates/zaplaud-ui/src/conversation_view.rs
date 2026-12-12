@@ -1252,7 +1252,7 @@ fn open_info(window: &AppWindow, runtime: &tokio::runtime::Handle) {
 fn model_choice(item: &SessionItem, value: String, by_price: bool) -> crate::ModelChoice {
     use zaplaud_core::rules::composer::{model_label, model_option_label, model_price_suffix};
 
-    let mut label = if by_price {
+    let mut label = if by_price && item.key.provider != "commandcode" {
         model_label(&value)
     } else {
         model_option_label(&value)
@@ -1331,6 +1331,13 @@ fn publish_info(
         )
     };
     let mut choices = Vec::new();
+    let command_code = item.key.provider == "commandcode";
+    let order_label = if command_code {
+        strings::MODEL_MENU
+    } else {
+        strings::MODELS_ORDER_PROVIDER
+    };
+    state.set_model_order_provider(order_label.into());
     let by_price = state.get_model_order_price() && !item.model_prices.is_empty();
     // Preço: lista única sem cabeçalhos, o mesmo recorte (busca e variantes ocultas) da ordem por provedor.
     let groups = if by_price {
@@ -1345,11 +1352,13 @@ fn publish_info(
         groups
     };
     for (provider, models) in groups {
-        choices.push(crate::ModelChoice {
-            label: zaplaud_core::rules::composer::provider_label(&provider).into(),
-            header: true,
-            ..Default::default()
-        });
+        if !command_code {
+            choices.push(crate::ModelChoice {
+                label: zaplaud_core::rules::composer::provider_label(&provider).into(),
+                header: true,
+                ..Default::default()
+            });
+        }
         // Com filtro, mostre todas as versões que casam.
         let (latest, older) = if query.is_empty() {
             zaplaud_core::rules::composer::latest_model_versions(&models, current_model)
@@ -1388,7 +1397,11 @@ fn publish_info(
     state.set_model_detail(
         current_model
             .or(item.model.as_deref())
-            .map(zaplaud_core::rules::composer::model_label)
+            .map(if command_code {
+                zaplaud_core::rules::composer::model_option_label
+            } else {
+                zaplaud_core::rules::composer::model_label
+            })
             .unwrap_or_default()
             .into(),
     );
@@ -1783,7 +1796,6 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     state.set_model_filter_placeholder(strings::FILTER_MODELS.into());
     state.set_models_no_results(strings::MODELS_NO_RESULTS.into());
     state.set_models_less(strings::MODELS_LESS.into());
-    state.set_model_order_provider(strings::MODELS_ORDER_PROVIDER.into());
     state.set_model_order_price_label(strings::MODELS_ORDER_PRICE.into());
     if let Ok(store) = LocalStateStore::new() {
         state.set_model_order_price(store.model_order_price().unwrap_or(false));
@@ -2087,6 +2099,7 @@ mod tests {
         for by_price in [false, true] {
             let marked = model_choice(&item, "p/a".into(), by_price);
             assert_eq!(marked.value, "p/a");
+            assert!(marked.label.starts_with(&zaplaud_core::rules::composer::model_option_label("p/a")));
             assert!(marked.label.contains(strings::MODEL_NON_ZDR));
             assert!(marked.label.contains(strings::PRICE_FREE));
             let other = model_choice(&item, "q/a".into(), by_price);

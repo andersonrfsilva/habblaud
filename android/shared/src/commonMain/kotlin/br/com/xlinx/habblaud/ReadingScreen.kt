@@ -481,6 +481,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
         val deliverLabels = listOf("aside" to Res.string.deliver_aside, "followUp" to Res.string.deliver_follow_up, "steer" to Res.string.deliver_steer)
             .filter { it.first in deliveryModes(selected?.key?.provider) }
         // O modelo da sessão pode vir sem o provedor: o da lista que bate com ele, com o provedor.
+        val commandCode = selected?.key?.provider == "commandcode"
         val currentModel = selected?.let { menuCurrentModel(it.model, availableModels) }
         when (page) {
             "view" -> { Back(); viewLabels.forEach { (value, label) -> Choice(stringResource(label), view == value) {
@@ -511,16 +512,16 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 val prices = availablePrices
                 val free = stringResource(Res.string.price_free)
                 val intelligence = availableIntelligence
-                val nonZdrModels = if (selected?.key?.provider == "commandcode") catalog?.nonZdrModels ?: selected.nonZdrModels else emptySet()
+                val nonZdrModels = catalog?.nonZdrModels ?: selected?.nonZdrModels.orEmpty()
                 val nonZdrLabel = stringResource(Res.string.model_non_zdr)
                 val byPrice = modelOrderByPrice && prices.isNotEmpty()
                 @Composable fun ModelChoice(model: String, modifier: Modifier = Modifier) {
-                    val name = modelPickerLabel(model, byPrice, nonZdrModels, nonZdrLabel)
+                    val name = modelPickerLabel(model, byPrice, commandCode, nonZdrModels, nonZdrLabel)
                     Choice(name + modelPriceSuffix(prices[model], free, intelligence[model]), model == currentModel, modifier, enabled = canChangeModel) { chooseModel(model) }
                 }
                 if (prices.isNotEmpty()) {
                     Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(modifier = Modifier.testTag("model-order:provider"), selected = !modelOrderByPrice, onClick = { scope.launch { store.setModelOrderByPrice(false) } }, label = { Text(stringResource(Res.string.models_order_provider)) })
+                        FilterChip(modifier = Modifier.testTag("model-order:provider"), selected = !modelOrderByPrice, onClick = { scope.launch { store.setModelOrderByPrice(false) } }, label = { Text(stringResource(if (commandCode) Res.string.model_menu else Res.string.models_order_provider)) })
                         FilterChip(modifier = Modifier.testTag("model-order:price"), selected = modelOrderByPrice, onClick = { scope.launch { store.setModelOrderByPrice(true) } }, label = { Text(stringResource(Res.string.models_order_price)) })
                     }
                 }
@@ -539,7 +540,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 if (byPrice) modelsByPrice(groups.flatMap { it.latest + it.older }, prices, currentModel).forEach { model ->
                     ModelChoice(model)
                 } else groups.forEach { (provider, latest, older) ->
-                    Text(providerLabel(provider), Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    if (!commandCode) Text(providerLabel(provider), Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     latest.forEach { model -> ModelChoice(model) }
                     if (older.isNotEmpty()) {
                         val expanded = expandedProvider == provider
@@ -571,7 +572,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         onClick = { confirmNew = true; close() })
                 }
                 if ("model" in controls) {
-                    if (liveSession?.modelCatalog != null || availableModels.isNotEmpty()) Group(Res.string.model_menu, (currentModel ?: selected!!.model)?.let(::modelLabel), "model", canChangeModel)
+                    if (liveSession?.modelCatalog != null || availableModels.isNotEmpty()) Group(Res.string.model_menu, (currentModel ?: selected!!.model)?.let { if (commandCode) modelOptionLabel(it) else modelLabel(it) }, "model", canChangeModel)
                     Group(Res.string.thinking_menu, selected?.thinking?.let { thinkingLabel(it) }, "thinking", canChangeModel)
                 }
                 if ("compact" in controls) DropdownMenuItem(modifier = Modifier.testTag("session-compact"), text = { Text(stringResource(Res.string.compact)) }, enabled = canChangeModel, onClick = { controller.messages.compact(agentId!!); close() })

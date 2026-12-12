@@ -38,9 +38,11 @@ class RolesTest {
         val catalog = parseModelCatalog("""{"version":"v1","models":["$id","$other"],"nonZdrModels":["$id",null,1]}""")
         assertEquals(setOf(id), catalog.nonZdrModels)
         val model = catalog.models.first()
-        assertEquals("GPT-5 · não-ZDR", modelPickerLabel(model, false, catalog.nonZdrModels, "não-ZDR"))
-        assertEquals("Command Code · GPT-5 · não-ZDR", modelPickerLabel(model, true, catalog.nonZdrModels, "não-ZDR"))
-        assertEquals("GPT-5", modelPickerLabel(other, false, catalog.nonZdrModels, "não-ZDR"))
+        for (byPrice in listOf(false, true)) {
+            assertEquals("GPT-5 · não-ZDR", modelPickerLabel(model, byPrice, true, catalog.nonZdrModels, "não-ZDR"))
+            assertEquals("GPT-5", modelPickerLabel(other, byPrice, true, catalog.nonZdrModels, "não-ZDR"))
+        }
+        assertEquals("OpenAI · GPT-5", modelPickerLabel("openai/gpt-5", true, false, emptySet(), "não-ZDR"))
         assertEquals("""{"model":"$id"}""", buildJsonObject { modelControlFields(model, null) }.toString())
     }
 
