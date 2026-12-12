@@ -1,5 +1,5 @@
 use crate::{
-    AppWindow, CastRow, CastState, ConversationState, Icons, ListState, avatars,
+    AppWindow, CastRow, CastState, ConversationState, Icons, ListState,
     feature::{AppSnapshot, FeatureContext},
     state::Event,
     strings, update_ui,
@@ -23,23 +23,30 @@ enum Command {
     Confirm(SessionKey),
     Close,
 }
-struct CommandCodeGuard(Arc<AtomicBool>);
-impl Drop for CommandCodeGuard {
+impl Command {
+    fn picks_model(&self, state: &State, choice: Option<&CastChoice>) -> bool {
+        matches!(self, Self::Start) && choice.is_some() && state.picks_model()
+    }
+}
+
+struct LaunchGuard(Arc<AtomicBool>);
+impl LaunchGuard {
+    fn acquire(pending: &Arc<AtomicBool>) -> Option<Self> {
+        (!pending.swap(true, Ordering::AcqRel)).then(|| Self(pending.clone()))
+    }
+}
+impl Drop for LaunchGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
 }
 #[derive(Default)]
 struct Dialog {
-    mode: String,
     choice: Option<CastChoice>,
     target: Option<SessionItem>,
     from_list: bool,
 }
 impl Dialog {
-    fn picking_model(&self, state: &State) -> bool {
-        self.mode == "start" && self.choice.is_some() && state.picks_model()
-    }
     fn current_target<'a>(
         &self,
         snapshot: &'a AppSnapshot,
@@ -53,13 +60,6 @@ impl Dialog {
         }?;
         confirmation_target(target, current, origin)?;
         Some(current)
-    }
-    fn close(&mut self, state: &State) {
-        if self.picking_model(state) {
-            self.choice = None;
-        } else {
-            *self = Self::default();
-        }
     }
 }
 
@@ -130,25 +130,32 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     window
         .global::<ListState>()
         .set_cast_icon(window.global::<Icons>().get_ic_person_add());
-    let (send, mut receive) = mpsc::unbounded_channel();
+    let (sender, mut receive) = mpsc::unbounded_channel();
+    let pending = Arc::new(AtomicBool::new(false));
+    let send = move |command| {
+        let guard = match command {
+            Command::Start | Command::NewCommandCode | Command::Resume { .. } => {
+                let Some(guard) = LaunchGuard::acquire(&pending) else { return };
+                Some(guard)
+            }
+            _ => None,
+        };
+        let _ = sender.send((command, guard));
+    };
     let s = send.clone();
     window.global::<ListState>().on_cast(move || {
-        let _ = s.send(Command::Start);
+        s(Command::Start);
     });
     window
         .global::<ListState>()
         .set_commandcode_label(strings::NEW_COMMANDCODE.into());
     let s = send.clone();
-    let commandcode_pending = Arc::new(AtomicBool::new(false));
-    let pending = commandcode_pending.clone();
     window.global::<ListState>().on_new_commandcode(move || {
-        if !pending.swap(true, Ordering::AcqRel) && s.send(Command::NewCommandCode).is_err() {
-            pending.store(false, Ordering::Release);
-        }
+        s(Command::NewCommandCode);
     });
     let s = send.clone();
     global.on_start(move || {
-        let _ = s.send(Command::Start);
+        s(Command::Start);
     });
     let selected_command = |build: fn(SessionKey) -> Command| {
         let weak = window.as_weak();
@@ -158,7 +165,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 && let Ok(key) =
                     SessionKey::deserialize(window.global::<ConversationState>().get_key().as_str())
             {
-                let _ = sender.send(build(key));
+                sender(build(key));
             }
         }
     };
@@ -169,7 +176,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     let s = send.clone();
     window.global::<ListState>().on_resume(move |key| {
         if let Ok(key) = SessionKey::deserialize(key.as_str()) {
-            let _ = s.send(Command::Resume {
+            s(Command::Resume {
                 key,
                 from_list: true,
             });
@@ -182,7 +189,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     let s = send.clone();
     window.global::<ListState>().on_dismiss(move |key| {
         if let Ok(key) = SessionKey::deserialize(key.as_str()) {
-            let _ = s.send(Command::Dismiss {
+            s(Command::Dismiss {
                 key,
                 from_list: true,
             });
@@ -190,7 +197,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     });
     let s = send.clone();
     global.on_choose(move |id| {
-        let _ = s.send(Command::Choose(id.into()));
+        s(Command::Choose(id.into()));
     });
     let weak = window.as_weak();
     let s = send.clone();
@@ -203,11 +210,11 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     .as_str(),
             )
         {
-            let _ = s.send(Command::Confirm(key));
+            s(Command::Confirm(key));
         }
     });
     global.on_close(move || {
-        let _ = send.send(Command::Close);
+        send(Command::Close);
     });
     let (visible, mut visibility) = watch::channel(true);
     global.on_app_visibility(move |value| {
@@ -228,7 +235,6 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let mut commandcode = false;
         let mut next_poll = tokio::time::Instant::now();
         let mut loaded = false;
-        let mut avatar_keys = std::collections::HashSet::new();
         let mut resume_runtimes = std::collections::HashMap::<String, ResumeRuntime>::new();
         let mut next_resume_retry: Option<tokio::time::Instant> = None;
         let mut published_resumable = Vec::new();
@@ -241,7 +247,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 value = snapshots.recv() => {
                     let value = match value { Ok(value) => value, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue, Err(_) => break };
                     let next_origin = dialog.target.as_ref().filter(|_| dialog.from_list).map(|s| s.key.origin.as_str()).or_else(|| value.selected.as_ref().map(|s| s.key.origin.as_str())).or(value.filter.as_deref()).or_else(|| value.servers.first().map(|s| s.api.origin())).unwrap_or_default();
-                    if next_origin != origin { origin = next_origin.into(); state = State::default(); dialog = Dialog::default(); refresh = true; loaded = false; avatar_keys.clear(); follow = None; commandcode = false; }
+                    if next_origin != origin { origin = next_origin.into(); state = State::default(); dialog = Dialog::default(); refresh = true; loaded = false; follow = None; commandcode = false; }
                     if value.servers.iter().find(|s| s.api.origin() == origin).is_some_and(|s| !s.needs_login && s.reading.connection == "connected")
                         && snapshot.as_ref().and_then(|old| old.servers.iter().find(|s| s.api.origin() == origin)).is_none_or(|s| s.needs_login || s.reading.connection != "connected")
                     {
@@ -260,13 +266,12 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 _ = tokio::time::sleep_until(next_resume_retry.unwrap_or(next_poll)), if next_resume_retry.is_some() => {}
                 _ = tokio::time::sleep_until(next_poll), if !origin.is_empty() && *visibility.borrow() && state.should_poll() => { refresh = true; }
                 command = receive.recv() => {
-                    let Some(command) = command else { break };
-                    let _commandcode_guard = matches!(command, Command::NewCommandCode).then(|| CommandCodeGuard(commandcode_pending.clone()));
+                    let Some((command, _guard)) = command else { break };
                     let Some(snap) = &snapshot else { continue };
                     if let Command::Resume { key, from_list: true } = &command
                         && key.origin != origin
                     {
-                        origin = key.origin.clone(); state = State::default(); dialog = Dialog::default(); loaded = false; avatar_keys.clear(); follow = None; commandcode = false;
+                        origin = key.origin.clone(); state = State::default(); dialog = Dialog::default(); loaded = false; follow = None; commandcode = false;
                     }
                     let Some(server) = snap.servers.iter().find(|s| s.api.origin() == origin) else { continue };
                     let selected = snap.selected.as_ref();
@@ -278,35 +283,39 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     }
                     match command {
                         // No desktop a lista fica ao lado da conversa: chamar um personagem não depende de seleção.
-                        request @ (Command::Start | Command::Resume { .. }) => {
-                            if let Err(error) = state.refresh(&server.api, false).await {
+                        request @ (Command::Start | Command::NewCommandCode | Command::Resume { .. }) => {
+                            if dialog.choice.is_some() || dialog.target.is_some()
+                                || (matches!(request, Command::NewCommandCode) && !commandcode)
+                            {
+                                continue;
+                            }
+                            if let Err(error) = state.refresh(&server.api, true).await {
                                 unauthorized(&commands, &origin, &error); continue;
                             }
                             if state.availability != "available" { continue; }
-                            if let Err(error) = state.load(&server.api).await {
-                                unauthorized(&commands, &origin, &error); continue;
-                            }
-                            let (target, from_list) = if let Command::Resume { key, from_list } = request {
-                                let target = if from_list { list_target(snap, &origin, &key) } else { selected.filter(|s| s.key == key) };
+                            let target = if let Command::Resume { key, from_list } = &request {
+                                let target = if *from_list { list_target(snap, &origin, key) } else { selected.filter(|s| &s.key == key) };
                                 let Some(target) = target.filter(|s| state.can_resume(s)) else { continue };
-                                (Some(target), from_list)
+                                Some(target)
                             } else {
-                                (None, false)
+                                None
                             };
-                            if target.is_none() && state.free(&server.reading.sessions, target).is_empty() {
-                                match state.submit(&server.api, "", target, None, None).await {
+                            let choice = state.free(&server.reading.sessions, target);
+                            if request.picks_model(&state, choice) {
+                                dialog.choice = choice.cloned();
+                            } else {
+                                let id = choice.map(|c| c.id.clone());
+                                let result = if matches!(request, Command::NewCommandCode) {
+                                    state.submit_new_commandcode(&server.api, id.as_deref()).await
+                                } else {
+                                    state.submit(&server.api, id.as_deref().unwrap_or_default(), target, None, None).await
+                                };
+                                match result {
                                     Ok(()) if target.is_none() => follow = state.submitted_cast.clone(),
                                     Ok(()) => {}
                                     Err(error) => unauthorized(&commands, &origin, &error),
                                 }
-                                dialog = Dialog::default(); refresh = true;
-                            } else {
-                                dialog = Dialog {
-                                    mode: if target.is_some() { "resume" } else { "start" }.into(),
-                                    target: target.cloned(),
-                                    from_list,
-                                    ..Dialog::default()
-                                };
+                                refresh = true;
                             }
                         }
                         Command::Dismiss { key, from_list } => {
@@ -316,60 +325,20 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             if state.availability != "available" { continue; }
                             let target = if from_list { list_target(snap, &origin, &key) } else { selected.filter(|s| s.key == key) };
                             if let Some(target) = target.filter(|s| dismissible(&state, s)) {
-                                dialog = Dialog { mode: "dismiss".into(), target: Some(target.clone()), from_list, ..Dialog::default() };
+                                dialog = Dialog { target: Some(target.clone()), from_list, ..Dialog::default() };
                             }
                         }
-                        Command::Close => { dialog.close(&state); }
-                        Command::Choose(id) if dialog.mode == "resume" => {
-                            if let Some(current) = dialog.current_target(snap, &origin).filter(|s| state.can_resume(s))
-                                && (id.is_empty() || state.free(&server.reading.sessions, Some(current)).iter().any(|c| c.id == id))
-                            {
-                                update_ui(&weak, |window| window.global::<CastState>().set_resume_sending(true));
-                                if let Err(error) = state.submit(&server.api, &id, Some(current), None, None).await { unauthorized(&commands, &origin, &error); }
-                                update_ui(&weak, |window| {
-                                    let global = window.global::<CastState>();
-                                    global.set_visible(false);
-                                    global.set_resume_sending(false);
-                                });
-                                dialog = Dialog::default(); refresh = true;
-                            }
-                        }
-                        Command::NewCommandCode if commandcode && dialog.mode.is_empty() => {
-                            if let Err(error) = state.refresh(&server.api, false).await {
-                                unauthorized(&commands, &origin, &error); continue;
-                            }
-                            if state.availability != "available" { continue; }
-                            if let Err(error) = state.load(&server.api).await {
-                                unauthorized(&commands, &origin, &error); continue;
-                            }
-                            if state.free(&server.reading.sessions, None).is_empty() {
-                                match state.submit_new_commandcode(&server.api, None).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
-                                refresh = true;
-                            } else {
-                                dialog = Dialog { mode: "commandcode".into(), ..Dialog::default() };
-                            }
-                        }
-                        Command::Choose(id) if dialog.mode == "commandcode" => {
-                            if id.is_empty() || state.free(&server.reading.sessions, None).iter().any(|c| c.id == id) {
-                                match state.submit_new_commandcode(&server.api, Some(&id)).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
-                                dialog = Dialog::default(); refresh = true;
-                            }
-                        }
-                        Command::Choose(id) if dialog.mode == "start" => {
-                            if dialog.choice.is_none() {
-                                dialog.choice = if id.is_empty() { Some(CastChoice { id, name: strings::CAST_NEW.into(), avatar: None, model: None }) } else { state.free(&server.reading.sessions, dialog.target.as_ref()).into_iter().find(|c| c.id == id) };
-                                if !state.picks_model() && let Some(choice) = &dialog.choice {
-                                    match state.submit(&server.api, &choice.id, None, None, None).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
-                                    dialog = Dialog::default(); refresh = true;
-                                }
-                            } else if dialog.picking_model(&state)
+                        Command::Close => { dialog = Dialog::default(); }
+                        Command::Choose(id) => {
+                            if state.picks_model()
                                 && state.catalog.models.iter().any(|m| m.alias == id)
-                                && let Some(choice) = &dialog.choice {
+                                && let Some(choice) = dialog.choice.take()
+                            {
                                 match state.submit(&server.api, &choice.id, None, None, Some(&id)).await { Ok(()) => follow = state.submitted_cast.clone(), Err(error) => unauthorized(&commands, &origin, &error) }
-                                dialog = Dialog::default(); refresh = true;
+                                refresh = true;
                             }
                         }
-                        Command::Confirm(key) if dialog.mode == "dismiss" => {
+                        Command::Confirm(key) if dialog.target.is_some() => {
                             if let Some(current) = dialog.current_target(snap, &origin).filter(|s| s.key == key && dismissible(&state, s))
                                 && let Some(id) = current.agent_id.as_deref()
                                 && let Err(error) = state.submit(&server.api, "", None, Some(id), None).await
@@ -448,16 +417,6 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                         let _ = commands.send(Event::Open(item.key.serialize().unwrap_or_default()));
                         follow = None;
                     }
-                    if *visibility.borrow() && !dialog.mode.is_empty() {
-                        for character in &state.characters {
-                            if let Some(avatar) = &character.avatar {
-                                let key = avatars::key(&origin, avatar);
-                                if avatar_keys.insert(key.clone()) && let Ok(Some(png)) = server.api.avatar_bytes(avatar).await && let Some(rgba) = avatars::decode(&png) {
-                                    update_ui(&weak, move |_| { avatars::insert(key, &rgba); });
-                                }
-                            }
-                        }
-                    }
                     publish(&weak, snap.clone(), state.clone(), &dialog, &origin, commandcode);
                 } else { update_ui(&weak, |window| { let list = window.global::<ListState>(); list.set_cast_visible(false); list.set_commandcode_visible(false); list.set_dismissible_keys(ModelRc::default()); list.set_cast_confirmation_key("".into()); let global = window.global::<CastState>(); global.set_resume_visible(false); global.set_dismiss_visible(false); global.set_visible(false); global.set_confirming(false); global.set_status("".into()); }); }
             }
@@ -494,12 +453,12 @@ fn publish(
 ) {
     let selected = snapshot.selected.as_ref();
     let server = snapshot.servers.iter().find(|s| s.api.origin() == origin);
-    let picking_model = dialog.picking_model(&state);
+    let visible = dialog.choice.is_some();
     let default_model = dialog
         .choice
         .as_ref()
         .and_then(|choice| state.default_model(choice));
-    let rows: Vec<_> = if picking_model {
+    let rows: Vec<_> = if visible {
         state
             .catalog
             .models
@@ -508,34 +467,16 @@ fn publish(
                 (
                     model.alias.clone(),
                     model.model.clone(),
-                    None,
                     default_model == Some(model.alias.as_str()),
                 )
             })
             .collect()
     } else {
-        std::iter::once((String::new(), strings::CAST_NEW.into(), None, false))
-            .chain(
-                state
-                    .free(
-                        server
-                            .map(|s| s.reading.sessions.as_slice())
-                            .unwrap_or_default(),
-                        dialog.target.as_ref(),
-                    )
-                    .into_iter()
-                    .map(|c| (c.id, c.name, c.avatar, false)),
-            )
-            .collect()
+        Vec::new()
     };
-    let title = if picking_model {
-        strings::ROLE_PICK_MODEL
-    } else if dialog.mode == "dismiss" {
-        strings::CAST_DISMISS
-    } else {
-        strings::CAST_SELECT_CHARACTER
-    };
-    let warning = if dialog.mode == "dismiss" {
+    let confirming = dialog.target.is_some();
+    let title = if confirming { strings::CAST_DISMISS } else { strings::ROLE_PICK_MODEL };
+    let warning = if confirming {
         dialog.target.as_ref().map_or_else(
             || strings::CAST_DISMISS_CONFIRM.to_owned(),
             |target| {
@@ -549,11 +490,9 @@ fn publish(
     } else {
         String::new()
     };
-    let confirming = dialog.mode == "dismiss";
     let confirmation_key = dialog
         .target
         .as_ref()
-        .filter(|_| confirming)
         .and_then(|target| target.key.serialize().ok())
         .unwrap_or_default();
     let dismissible_keys: Vec<slint::SharedString> = server
@@ -563,9 +502,6 @@ fn publish(
         .filter(|session| dismissible(&state, session))
         .filter_map(|session| session.key.serialize().ok().map(Into::into))
         .collect();
-    let visible = !dialog.mode.is_empty() && !confirming;
-    let resume_picker = dialog.mode == "resume";
-    let origin = origin.to_owned();
     let mut status = if state.availability == "available"
         && selected
             .and_then(|s| s.cast.as_ref())
@@ -622,25 +558,14 @@ fn publish(
         global.set_status(status.into());
         global.set_visible(visible);
         global.set_confirming(confirming);
-        global.set_resume_picker(resume_picker);
-        global.set_picking_model(picking_model);
         global.set_title(title.into());
         global.set_warning(warning.into());
         global.set_rows(ModelRc::new(VecModel::from(
             rows.into_iter()
-                .map(|(id, name, avatar, selected)| CastRow {
+                .map(|(id, name, selected)| CastRow {
                     id: id.into(),
                     selected,
-                    initials: name
-                        .chars()
-                        .next()
-                        .map(|c| c.to_uppercase().collect::<String>())
-                        .unwrap_or_default()
-                        .into(),
                     name: name.into(),
-                    avatar: avatar
-                        .map(|a| avatars::get(&avatars::key(&origin, &a)))
-                        .unwrap_or_default(),
                 })
                 .collect::<Vec<_>>(),
         )));
@@ -759,7 +684,7 @@ mod tests {
     }
 
     #[test]
-    fn model_step_only_for_new_zeroclaw_and_cancel_returns_to_contacts() {
+    fn model_step_only_for_new_zeroclaw_with_a_free_character() {
         let mut state = State {
             runtime: Some("zeroclaw".into()),
             catalog: CastCatalog::parse(&serde_json::json!({
@@ -773,17 +698,16 @@ mod tests {
             ..State::default()
         };
         let mut dialog = Dialog {
-            mode: "start".into(),
             ..Dialog::default()
         };
-        assert!(!dialog.picking_model(&state));
+        assert!(!Command::Start.picks_model(&state, None));
         dialog.choice = Some(CastChoice {
             id: "contact".into(),
             name: "Contact".into(),
             avatar: None,
             model: Some("provider/other".into()),
         });
-        assert!(dialog.picking_model(&state));
+        assert!(Command::Start.picks_model(&state, dialog.choice.as_ref()));
         assert_eq!(
             state.default_model(dialog.choice.as_ref().unwrap()),
             Some("m_other")
@@ -803,23 +727,24 @@ mod tests {
             state.default_model(dialog.choice.as_ref().unwrap()),
             Some("m_default")
         );
-        dialog.mode = "resume".into();
-        assert!(!dialog.picking_model(&state));
-        dialog.mode = "start".into();
+        let resume = Command::Resume { key: SessionItem::default().key, from_list: true };
+        assert!(!resume.picks_model(&state, dialog.choice.as_ref()));
         state.runtime = Some("omp".into());
-        assert!(!dialog.picking_model(&state));
+        assert!(!Command::Start.picks_model(&state, dialog.choice.as_ref()));
         state.runtime = Some("zeroclaw".into());
-        let models = state.catalog.models.clone();
         state.catalog.models.truncate(1);
-        assert!(!dialog.picking_model(&state));
+        assert!(!Command::Start.picks_model(&state, dialog.choice.as_ref()));
         state.catalog.models.clear();
-        assert!(!dialog.picking_model(&state));
-        state.catalog.models = models;
-        dialog.close(&state);
-        assert_eq!(dialog.mode, "start");
-        assert!(dialog.choice.is_none());
-        dialog.close(&state);
-        assert!(dialog.mode.is_empty());
+        assert!(!Command::Start.picks_model(&state, dialog.choice.as_ref()));
+    }
+
+    #[test]
+    fn duplicate_launch_is_rejected_until_the_first_finishes() {
+        let pending = Arc::new(AtomicBool::new(false));
+        let first = LaunchGuard::acquire(&pending).unwrap();
+        assert!(LaunchGuard::acquire(&pending).is_none());
+        drop(first);
+        assert!(LaunchGuard::acquire(&pending).is_some());
     }
 
     #[test]
@@ -836,7 +761,6 @@ mod tests {
             ..State::default()
         };
         let dialog = Dialog {
-            mode: "commandcode".into(),
             choice: Some(CastChoice {
                 id: "contact".into(),
                 name: "Contact".into(),
@@ -846,6 +770,6 @@ mod tests {
             ..Dialog::default()
         };
         assert!(state.picks_model());
-        assert!(!dialog.picking_model(&state));
+        assert!(!Command::NewCommandCode.picks_model(&state, dialog.choice.as_ref()));
     }
 }

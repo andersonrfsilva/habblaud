@@ -225,7 +225,7 @@ Os campos de `Theme` incluem os 48 papéis Material 3 em claro e escuro. O [base
 
 ### Elenco e bate-papo paralelo
 
-`controller::cast::State` executa as rotas tipadas de elenco sem repetir POSTs. A origem das ações segue a seleção, depois o filtro, depois o servidor único. `CastState` publica retomar/dispensar e o texto de estado para o host da conversa; `ListState.cast` abre a escolha de contato. Novas conversas usam `HABBLAUD_CAST_FOLDER` ou, se não estiver definida, a pasta pessoal do host, nunca a pasta da seleção. Retomar preserva a pasta da conversa escolhida.
+`controller::cast::State` executa as rotas tipadas de elenco sem repetir POSTs. A origem das ações segue a seleção, depois o filtro, depois o servidor único. `CastState` publica retomar/dispensar e o texto de estado para o host da conversa. Ao abrir ou retomar uma sessão, o Zaplaud usa o primeiro contato livre, dando preferência ao original na retomada. Sem contato livre, o servidor sorteia um novo. Novas conversas usam `HABBLAUD_CAST_FOLDER` ou, se não estiver definida, a pasta pessoal do host, nunca a pasta da seleção. Retomar preserva a pasta da conversa escolhida.
 
 `controller::aside::run` recebe eventos por `mpsc`, publica o redutor por `watch` e sinaliza 401 por um canal separado. Descartar o runner cancela chamadas e esperas. Fechar ou trocar de sessão limpa a folha e encerra o polling. O runner limita a espera periódica de 700 ms do Kotlin a 1 s, conforme a meta desktop; não cria SSE adicional. Perguntas, cancelamentos e a consulta inicial continuam imediatos. `AsideState.open()` é a entrada do menu da conversa.
 

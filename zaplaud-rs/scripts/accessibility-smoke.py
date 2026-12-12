@@ -168,9 +168,11 @@ def main():
         d.key('Escape')
         tree.require(lambda nodes: not any(node['name'] == 'Configurações' for node in nodes), 'Configurações não fecharam')
         d.key('Escape')
-        tree.require(lambda nodes: labels('Chamar contato')(nodes) and not any(node['role'] == 'entry' and node['name'] == 'Mensagem' for node in nodes), 'Conversa não fechou')
-        d.click(316, 717)
-        result['cast'] = tree.require(labels('Escolha um contato', 'Novo', 'Cancelar'), 'Elenco sem título/controles')
+        result['cast'] = tree.require(
+            lambda nodes: any(node['role'] == 'button' and node['name'] == 'Chamar contato' for node in nodes)
+            and not any(node['role'] == 'entry' and node['name'] == 'Mensagem' for node in nodes),
+            'Conversa não fechou ou botão Chamar contato sem nome acessível',
+        )
         path = Path('/tmp/zaplaud-rs-certify-accessibility.json')
         path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
         print(json.dumps({'passed': list(result), 'evidence': str(path)}))

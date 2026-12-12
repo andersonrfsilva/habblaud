@@ -430,14 +430,11 @@ wait_text 'Existe conversa anterior que não foi carregada. Não há paginação
 shot omp-historico-truncado
 tap 'Voltar às sessões'
 tap 'Chamar contato'
-wait_text 'Escolha um contato'
-shot elenco-contato
-tap 'Caio Fictício'
 wait_text 'Pedido enviado. Aguardando o servidor.'
 shot elenco-aguardando
 printf 'cast-consume\n' >&3
-wait_text 'Pedido concluído.'
-tap 'Caio Fictício'
+wait_text 'Voltar às sessões'
+wait_text 'Bia Fictícia'
 tap Menu
 wait_text 'Dispensar contato'
 tap 'Dispensar contato'
@@ -455,13 +452,8 @@ tap "$OMP_CLOSED_TITLE"
 wait_text 'Retomar conversa'
 shot conversa-retomar-icone
 tap 'Retomar conversa'
-wait_text 'Escolha um contato'
-shot elenco-retomar-contato
-tap 'Bia Fictícia'
-wait_text Confirmar
-shot elenco-retomar
-tap Confirmar
 wait_text 'Pedido enviado. Aguardando o servidor.'
+shot elenco-retomar
 printf 'cast-consume\n' >&3
 wait_text 'Pedido concluído.'
 reset_app

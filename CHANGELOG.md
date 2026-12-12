@@ -30,6 +30,9 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud (Android, iPad e desktop):** ao abrir ou continuar uma sessão, o app escolhe o primeiro contato
+  livre sem mostrar a lista. Na retomada, dá preferência ao contato original. Se ninguém estiver livre,
+  o servidor sorteia um novo contato.
 - **Zaplaud (Android, iPad e desktop):** enquanto uma pergunta do OMP aguarda resposta, o botão «Responder»
   aparece no fim da conversa e rola com as mensagens.
 - **Terminal interativo:** colagens grandes vão em partes, falhas de envio aparecem no terminal e a janela se

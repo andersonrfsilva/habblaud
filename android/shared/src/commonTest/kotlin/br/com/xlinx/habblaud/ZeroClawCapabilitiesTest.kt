@@ -65,6 +65,20 @@ class ZeroClawCapabilitiesTest {
         assertEquals(key, SessionKey.deserialize(key.serialize()))
     }
 
+    @Test fun automaticCastPrefersFreeOwnerThenFirstFreeOtherwiseNew() {
+        val ids = setOf("ana", "bia", "zelia")
+        val open = setOf("ana")
+        assertEquals("bia", availableCast(ids, open, emptyMap(), null))
+        assertEquals("zelia", availableCast(ids, open, emptyMap(), "zelia"))
+        assertEquals("bia", availableCast(ids, open, emptyMap(), "ana"))
+        for (status in listOf("queued", "sent", "waiting")) {
+            val jobs = mapOf("zelia" to status)
+            assertEquals("bia", availableCast(ids, open, jobs, "zelia"))
+            assertNull(availableCast(ids, open + "bia", jobs, "zelia"))
+        }
+        assertNull(availableCast(emptySet(), open, emptyMap(), null))
+    }
+
     @Test fun resumePayloadKeepsRoomSessionAndAccountForNewAndExistingCharacters() {
         val closed = item().copy(agentId = null)
         val data = """"room":"/fixture/projeto","session":"${key.sessionId}","account":"${key.account}""""

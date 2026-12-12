@@ -2,6 +2,8 @@
 
 A referência Compose não existe nesta árvore desde 2026-11-18, quando o desktop Compose foi removido; o módulo `compare-compose.py` permanece apenas porque os scripts de smoke importam seus auxiliares de captura.
 
+As capturas `cast-picker`, `cast-resume-picker` e `cast-resume` abaixo são históricas. `certify-compose.py` compara apenas a confirmação de dispensa e verifica a retomada pelo POST. `cast-smoke.py` cobre chamadas diretas com e sem elenco; `zeroclaw-smoke.py` cobre a escolha de modelo.
+
 ## Preparação
 
 Execute na raiz da worktree. Reserve um display X11 exclusivo e duas portas consecutivas; os exemplos usam `localhost:93`, `14794` e `14795`. Não execute junto de `shell-smoke.py` no mesmo display. O helper não compila Rust nem Compose, não altera preferências pessoais e não desenha imagens de referência.

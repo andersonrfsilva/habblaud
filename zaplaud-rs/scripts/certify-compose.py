@@ -19,7 +19,7 @@ FEATURES = ('conversation-idle', 'conversation-working', 'conversation-attachmen
             'permission-bash', 'permission-question-single', 'permission-question-multi',
             'permission-question-omp', 'settings-appearance', 'settings-roles',
             'settings-role-dialog', 'settings-quotas', 'aside', 'session-info',
-            'cast-picker', 'cast-dismiss', 'cast-resume-picker', 'cast-resume')
+            'cast-dismiss')
 SCREENS = comparison.SCREENS + FEATURES
 
 
@@ -119,9 +119,6 @@ def capture_features(args, theme):
         time.sleep(.4)
         d.key('Escape')
         time.sleep(.4)
-        d.click(316, 717)
-        save('cast-picker')
-        d.key('Escape')
         omp()
         menu()
         d.click(1010, 328)
@@ -144,11 +141,12 @@ def capture_features(args, theme):
             raise AssertionError(f'Dispensa não chegou à fixture: {consumed}')
         time.sleep(6)
         d.click(1024, 32)
-        save('cast-resume-picker')
-        d.click(400, 368)
-        time.sleep(.3)
-        assert ImageChops.difference(Image.open(f'/tmp/zaplaud-rs-certify-candidate-cast-resume-picker-{theme}.png'), d.image()).getbbox(), 'Elenco não abriu confirmação de retomada'
-        save('cast-resume')
+        def resumed():
+            return keyboard.command(session.fixture, 'stats')['castRequests']
+        smoke.wait_for(resumed, 'Retomada direta não chegou à fixture')
+        requests = resumed()
+        assert len(requests) == 1 and requests[0]['mode'] == 'resume' and requests[0]['status'] == 202, requests
+        assert requests[0]['session'] == '12345678-1234-1234-1234-123456789abc', requests
     finally:
         session.close()
 

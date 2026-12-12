@@ -100,22 +100,24 @@ impl State {
         &self,
         sessions: &[SessionItem],
         selected: Option<&SessionItem>,
-    ) -> Vec<CastChoice> {
+    ) -> Option<&CastChoice> {
         let open: HashSet<&str> = sessions
             .iter()
             .filter(|s| s.agent_id.is_some())
             .filter_map(|s| s.cast.as_deref())
             .collect();
-        let mut choices: Vec<_> = self
+        let mut free = self
             .characters
             .iter()
-            .filter(|c| !open.contains(c.id.as_str()) && !self.active_job(&c.id))
-            .cloned()
-            .collect();
-        if let Some(selected) = selected {
-            choices.sort_by_key(|c| selected.cast.as_deref() != Some(c.id.as_str()));
+            .filter(|c| !open.contains(c.id.as_str()) && !self.active_job(&c.id));
+        let first = free.next()?;
+        if let Some(owner) = selected.and_then(|session| session.cast.as_deref())
+            && first.id != owner
+            && let Some(choice) = free.find(|c| c.id == owner)
+        {
+            return Some(choice);
         }
-        choices
+        Some(first)
     }
     pub fn can_resume(&self, selected: &SessionItem) -> bool {
         crate::rules::composer::can_resume_cast(selected, self.runtime.as_deref())
@@ -285,11 +287,13 @@ mod tests {
             project: Some("/project".into()),
             ..SessionItem::default()
         };
-        let ids: Vec<_> = state
-            .free(&[open], Some(&selected))
-            .into_iter()
-            .map(|choice| choice.id)
-            .collect();
-        assert_eq!(ids, ["owner", "free"]);
+        let sessions = [open];
+        assert_eq!(state.free(&sessions, None).unwrap().id, "free");
+        assert_eq!(state.free(&sessions, Some(&selected)).unwrap().id, "owner");
+        state.jobs.jobs.insert("owner".into(), "queued".into());
+        assert_eq!(state.free(&sessions, Some(&selected)).unwrap().id, "free");
+        state.jobs.jobs.insert("free".into(), "sent".into());
+        assert!(state.free(&sessions, Some(&selected)).is_none());
+        assert!(state.free(&sessions, None).is_none());
     }
 }

@@ -9,7 +9,6 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.rememberScrollState
@@ -37,7 +36,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import io.ktor.http.encodeURLPathPart
 
-private data class CastChoice(val id: String, val name: String, val avatar: Avatar?, val model: String? = null)
+internal fun availableCast(ids: Set<String>, open: Set<String>, jobs: Map<String, String>, owner: String?): String? {
+    fun free(id: String) = id !in open && jobs[id] !in listOf("queued", "sent", "waiting")
+    return owner?.takeIf { it in ids && free(it) } ?: ids.firstOrNull(::free)
+}
+
 internal data class CastModel(val alias: String, val model: String)
 internal data class CastModelCatalog(val runtime: String?, val models: List<CastModel>, val defaultModel: String?) {
     val canChoose: Boolean get() = runtime == "zeroclaw" && models.size > 1
@@ -115,12 +118,12 @@ internal fun castActions(
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     var availability by remember(api) { mutableStateOf("loading") }
-    var characters by remember(api) { mutableStateOf(emptyList<CastChoice>()) }
+    var characters by remember(api) { mutableStateOf(emptyMap<String, String?>()) }
     var jobs by remember(api) { mutableStateOf(emptyMap<String, String>()) }
     var catalog by remember(api) { mutableStateOf(CastModelCatalog(null, emptyList(), null)) }
     val runtime = catalog.runtime
     var dialog by remember(api, selection?.key) { mutableStateOf("") }
-    var choice by remember(api, selected?.key) { mutableStateOf<CastChoice?>(null) }
+    var choice by remember(api, selected?.key) { mutableStateOf<String?>(null) }
     // Quem o "Dispensar" vai fechar: a conversa aberta, ou o contato escolhido pelo menu da lista.
     var target by remember(api, selection?.key) { mutableStateOf<SessionItem?>(null) }
     var result by remember { mutableStateOf("") }
@@ -139,12 +142,13 @@ internal fun castActions(
     LaunchedEffect(selection?.key) { result = "" }
     // O elenco e o catálogo são carregados quando uma ação precisa deles.
     suspend fun loadMembers() {
-        characters = wireJson.parseToJsonElement(api.request("/api/cast")).jsonObject.objects("members")
-            .filter { it.string("kind") == "main" }.mapNotNull { member ->
-                val id = member.string("id") ?: return@mapNotNull null
-                val name = member.string("name") ?: return@mapNotNull null
-                CastChoice(id, name, parseAvatar(member), member.string("model"))
+        val members = wireJson.parseToJsonElement(api.request("/api/cast")).jsonObject.objects("members")
+        characters = buildMap {
+            for (member in members) {
+                if (member.string("kind") != "main" || member.string("name") == null) continue
+                put(member.string("id") ?: continue, member.string("model"))
             }
+        }
     }
     suspend fun loadModels() {
         catalog = parseCastModelCatalog(api.request("/api/cast/models"))
@@ -174,7 +178,7 @@ internal fun castActions(
                 pendingSubmission || jobs.values.any { it in listOf("queued", "sent", "waiting") }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (e is ApiException && e.status == 401) { unauthorized = true; catalog = CastModelCatalog(null, emptyList(), null); characters = emptyList(); onUnauthorized(); return@pollCastJobs null }
+                if (e is ApiException && e.status == 401) { unauthorized = true; catalog = CastModelCatalog(null, emptyList(), null); characters = emptyMap(); onUnauthorized(); return@pollCastJobs null }
                 availability = if (e is ApiException && e.status == 403) "forbidden" else "offline"
                 pendingSubmission || jobs.values.any { it in listOf("queued", "sent", "waiting") }
             }
@@ -205,30 +209,19 @@ internal fun castActions(
             } finally { sending = false }
         }
     }
-    fun start(member: CastChoice?, model: String? = null) {
-        submit(if (member == null) "/api/cast/new" else "/api/cast/${member.id.encodeURLPathPart()}/start", newCastBody(catalog, member != null, model), followStart = true)
+    fun start(member: String?, model: String? = null) {
+        submit(if (member == null) "/api/cast/new" else "/api/cast/${member.encodeURLPathPart()}/start", newCastBody(catalog, member != null, model), followStart = true)
     }
-    fun chooseStart(member: CastChoice?) {
-        choice = member
-        if (catalog.canChoose) dialog = "start-model" else start(member)
-    }
-    fun resumeWith(member: CastChoice?) {
+    fun resumeWith(member: String?) {
         val session = latestSelection ?: return
         if (!canResumeCast(session, catalog.runtime)) return
-        val path = if (member == null) "/api/cast/new" else "/api/cast/${member.id.encodeURLPathPart()}/start"
+        val path = if (member == null) "/api/cast/new" else "/api/cast/${member.encodeURLPathPart()}/start"
         submit(path, resumeCastBody(session, member != null))
     }
-    val current = selected?.cast?.let { id -> characters.find { it.id == id } }
+    val current = selected?.cast?.takeIf { it in characters }
     // Quem foi chamado como "Novo" não está no elenco: o pedido e o Dispensar seguem pelo id `novo-…` do agente.
     val newAgent = selected?.cast?.startsWith(NEW_CAST_PREFIX) == true
     val activeJob = selected?.cast?.takeIf { current != null || newAgent }?.let { jobs[it] in listOf("queued", "sent", "waiting") } == true
-    // Só quem está livre (sem agente aberto nem pedido em andamento), como a reserva da web: o servidor recusaria os outros.
-    fun isFree(member: CastChoice, open: Set<String>) =
-        member.id !in open && jobs[member.id] !in listOf("queued", "sent", "waiting")
-    val free = characters.filter { isFree(it, openCast) }
-    // Qualquer personagem livre pode continuar a conversa omp encerrada; o dono vem primeiro.
-    val resumeChoices = free.sortedByDescending { it == current }
-    // "Novo" também retoma: o ▶ não depende de haver personagem livre.
     LaunchedEffect(resumeRequested, connected, availability) {
         if (!resumeRequested || (connected && availability == "loading")) return@LaunchedEffect
         if (connected && availability == "available" && !sending) dialog = "resume-check"
@@ -258,17 +251,20 @@ internal fun castActions(
             if (e is ApiException && e.status == 401) onUnauthorized()
             false
         }
-        if (commandCode && !castLoaded) {
+        if (!castLoaded) {
             dialog = ""; resultDetail = null; result = "failed"
         } else if (availability != "available" || (!starting && !canResumeCast(latestSelection, catalog.runtime))) {
             dialog = ""
-        } else if (castLoaded && characters.none { isFree(it, latestOpenCast) }) {
-            // Sem personagem livre começa direto.
-            dialog = ""
-            if (commandCode) submit("/api/cast/new", newCommandCodeCastBody(), followStart = true)
-            else if (starting) start(null) else resumeWith(null)
         } else {
-            dialog = if (commandCode) "commandcode-start" else if (starting) "start" else "resume-select"
+            val owner = if (starting) null else latestSelection?.cast
+            val member = availableCast(characters.keys, latestOpenCast, jobs, owner)
+            dialog = ""
+            when {
+                commandCode -> submit("/api/cast/new", newCommandCodeCastBody(member), followStart = true)
+                !starting -> resumeWith(member)
+                member != null && catalog.canChoose -> { choice = member; dialog = "start-model" }
+                else -> start(member)
+            }
         }
     }
     val dismiss = selected?.agentId != null && selected.castOpened && (current != null || newAgent)
@@ -308,7 +304,6 @@ internal fun castActions(
     val fab: @Composable () -> Unit = {
         if (availability == "available") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Command Code usa o mesmo seletor de personagens livres.
             if (commandCodeAvailable) {
                 val ccLabel = stringResource(Res.string.new_commandcode)
                 TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(ccLabel) } }, state = rememberTooltipState()) {
@@ -332,7 +327,7 @@ internal fun castActions(
         else if (primary && (availability == "unavailable" || availability == "forbidden")) Text(stringResource(if (availability == "forbidden") Res.string.cast_forbidden else Res.string.cast_unavailable), style = MaterialTheme.typography.bodySmall)
         if (result.isNotEmpty()) Text(resultDetail?.takeIf { result == "busy" || result == "failed" || result == "forbidden" } ?: stringResource(when (result) { "pending" -> Res.string.cast_pending; "done" -> Res.string.cast_done; "busy" -> Res.string.cast_busy; "forbidden" -> Res.string.cast_forbidden; "failed" -> Res.string.cast_failed; else -> Res.string.cast_unknown }), style = MaterialTheme.typography.bodySmall)
     }
-    val candidates = dismissable(openSessions, characters.map { it.id }.toSet(), jobs)
+    val candidates = dismissable(openSessions, characters.keys, jobs)
     fun currentDismissTarget(): SessionItem? {
         val requested = target ?: return null
         if (!connected || availability != "available") return null
@@ -360,29 +355,9 @@ internal fun castActions(
             onClick = { close(); target = session; dialog = "dismiss" },
         )
     }
-    if (dialog == "start" || dialog == "commandcode-start") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(Res.string.cast_select_character)) }, text = {
-        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-            // "Novo": agente fora do elenco, com nome e visual sorteados pelo servidor.
-            val newLabel = stringResource(Res.string.cast_new)
-            Row(Modifier.fillMaxWidth().clickable(enabled = !sending) {
-                if (dialog == "commandcode-start") submit("/api/cast/new", newCommandCodeCastBody(), followStart = true) else chooseStart(null)
-            }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = null) }
-                Text(newLabel)
-            }
-            free.forEach { member ->
-                Row(Modifier.fillMaxWidth().clickable(enabled = !sending) {
-                    if (dialog == "commandcode-start") submit("/api/cast/new", newCommandCodeCastBody(member.id), followStart = true) else chooseStart(member)
-                }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CharacterAvatar(api, member.avatar, member.name, 40.dp)
-                    Text(member.name)
-                }
-            }
-        }
-    }, confirmButton = {}, dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(Res.string.cancel)) } })
     if (dialog == "start-model") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(Res.string.role_pick_model)) }, text = {
         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-            val preselected = preselectedCastModel(catalog, choice?.model)
+            val preselected = preselectedCastModel(catalog, characters[choice])
             catalog.models.forEach { model ->
                 val selectedModel = model.alias == preselected
                 Row(Modifier.fillMaxWidth().selectable(selected = selectedModel, enabled = !sending, role = Role.RadioButton, onClick = {
@@ -394,26 +369,8 @@ internal fun castActions(
             }
         }
     }, confirmButton = {}, dismissButton = {
-        TextButton(onClick = { dialog = "start" }) { Text(stringResource(Res.string.back)) }
         TextButton(onClick = { dialog = "" }) { Text(stringResource(Res.string.cancel)) }
     })
-    if (dialog == "resume-select") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(Res.string.cast_select_character)) }, text = {
-        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-            // "Novo": agente fora do elenco, com nome e visual sorteados pelo servidor, retoma a conversa.
-            val newLabel = stringResource(Res.string.cast_new)
-            Row(Modifier.fillMaxWidth().clickable(enabled = resume && !sending, role = Role.Button) { resumeWith(null) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(painterResource(Res.drawable.ic_person_add), contentDescription = null) }
-                Text(newLabel)
-            }
-            resumeChoices.forEach { member ->
-                Row(Modifier.fillMaxWidth().clickable(enabled = resume && !sending, role = Role.Button) { resumeWith(member) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CharacterAvatar(api, member.avatar, member.name, 40.dp)
-                    Text(member.name)
-                }
-            }
-            if (sending) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-    }, confirmButton = {}, dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(Res.string.cancel)) } })
     if (dialog == "dismiss" && dismissTarget != null) AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(Res.string.cast_dismiss)) }, text = {
         Text(listOf(dismissTarget.characterName ?: dismissTarget.title, stringResource(Res.string.cast_dismiss_confirm)).joinToString("\n"))
     }, confirmButton = {

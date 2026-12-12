@@ -84,13 +84,14 @@ def run(binary, display, theme):
         save('new-session')
         assert command('stats')['controlRequests'][-1]['command'] == 'new'
         d.click(316, 716)
-        save('cast')
-        d.click(400, 272)
+        save('cast-model')
+        assert not command('stats')['castRequests'], 'Chamada enviada antes da escolha de modelo'
+        d.click(400, 400)
         keyboard.smoke.wait_for(lambda: len(command('stats')['castRequests']) == 1, 'Elenco ZeroClaw não chamado', 10)
         stats = command('stats')
         assert stats['runtime'] == 'zeroclaw'
-        assert stats['castRequests'][-1]['path'] == '/api/cast/new'
-        assert stats['castRequests'][-1]['status'] == 202
+        assert stats['castRequests'] == [{'path': '/api/cast/bia/start', 'mode': 'new', 'status': 202,
+                                          'model': stats['zeroclaw']['models'][1]['alias']}], stats['castRequests']
         save('cast-called')
         d.click(328, 32)
         d.click(375, 88)

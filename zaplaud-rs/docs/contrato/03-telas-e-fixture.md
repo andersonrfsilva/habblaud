@@ -263,27 +263,26 @@ Pergunta: bolha direita85%, raio16 primaryContainer, padding12, texto onPrimaryC
 
 Disponibilidade depende de origem sem login pendente, conexão connected e terminalAllowed ou selectedPermission. Com múltiplas origens sem filtro e sem seleção, FAB não aparece; é necessário selecionar origem/conversa. (`ReadingScreen.kt:94-95`, `ReadingScreen.kt:204`, `ReadingScreen.kt:621-622`, `ReadingScreen.kt:646`.)
 
-GET `/api/cast/jobs` a cada 5 s enquanto STARTED, available decide availability. Ao disponível carrega `/api/cast` (somente members kind=main); recarrega ao abrir escolha/após pedido. Jobs queued/sent/waiting tornam contato ocupado. Free exclui cast já aberto e jobs ativos.
+GET `/api/cast/jobs` informa disponibilidade e pedidos ativos. Ao chamar ou retomar, consultar `/api/cast` (members kind=main). Excluir contatos já abertos ou com jobs queued/sent/waiting. Retomar prefere o dono livre da sessão; na ausência dele, usar o primeiro livre na ordem do elenco, como na criação. Sem livre, o servidor gera um contato aleatório.
 
 | Controle | Recurso | Tag | Visível / habilitado / ação |
 |---|---|---|---|
-| FAB chamar | `cast_start` tooltip/descrição | — | available e selected==null, mais condição de origem acima; ícone ic_person_add; abre start se !sending |
-| Retomar no topo | `cast_resume` | — | available, sessão fechada OMP, UUID aceito por regex e projeto absoluto; !sending; abre resume-select |
+| FAB chamar | `cast_start` tooltip/descrição | — | available e selected==null, mais condição de origem acima; ícone ic_person_add; inicia se !sending |
+| Retomar no topo ou na lista | `cast_resume` | — | available, sessão fechada do runtime atual, UUID aceito por regex e projeto absoluto; !sending; envia diretamente |
 | Atenção aprovação/pergunta | `permission_approve` ou `permission_answer` | — | selected.permission; abre PermissionSheet |
 | Menu conversa | `menu` | — | selected != null |
 | Dispensar no menu | `cast_dismiss` | — | available, agente aberto, castOpened, cast conhecido ou prefixo novo-; enabled !sending&&!activeJob; abre confirmação |
-| Escolher Novo | `cast_new` | — | Primeira linha de start/resume-select; contato fora do elenco |
-| Escolher contato | nome dinâmico | — | Apenas free, dono primeiro na retomada; start abre Modelo em ZeroClaw com 2+ modelos; demais enviam imediatamente |
-| Escolher modelo | `role_pick_model` | — | Apenas start ZeroClaw com 2+ modelos; rótulo id completo; destaca modelo do contato ou defaultModel; toque envia alias |
-| Confirmar dismiss/resume | `cast_confirm` | — | !sending; envia pedido |
-| Cancelar diálogos | `cancel` | — | Na etapa Modelo retorna aos contatos; demais fecham diálogo |
+| Escolher modelo | `role_pick_model` | — | Apenas criação ZeroClaw com contato livre e 2+ modelos; rótulo id completo; destaca modelo do contato ou defaultModel; toque envia alias |
+| Confirmar dispensa | `cast_confirm` | — | !sending; envia pedido |
+| Cancelar diálogos | `cancel` | — | Fecha sem enviar |
 
-Fontes: `CastActions.kt:124-220`. Regex de sessão retomável `^[0-9a-fA-F][0-9a-fA-F-]{7,199}$`. Retomar **não depende de haver contato livre**, pois Novo sempre existe. (`CastActions.kt:37-38`, `CastActions.kt:130-138`.)
+Regex de sessão retomável em `CastActions.kt`: `^[0-9a-fA-F][0-9a-fA-F-]{7,199}$`. Retomar independe de haver contato livre.
 
-Diálogos start/resume-select: título `cast_select_character`, lista rolável maxHeight360; linhas padding12, spacing12, avatar40, Novo com caixa40+ic_person_add. Start ZeroClaw com 2+ modelos abre segunda etapa `role_pick_model`, lista rolável do catálogo e modelo padrão destacado. Retomada mantém modelo original sem seletor. Start OMP ou com 0–1 modelos envia ao escolher, sem model. Nenhum start escolhe pasta. Confirmação dismiss: título `cast_dismiss`, corpo `cast_dismiss_confirm`; resume: título `cast_resume`, corpo nome e projeto separados por newline.
+Não há seletor de contato ou pasta. A retomada preserva o modelo original e não pede confirmação. A dispensa mantém a confirmação com título `cast_dismiss` e corpo `cast_dismiss_confirm`.
 
 Rotas:
-- Novo: POST `/api/cast/new` `{model?}`; alias só para nova conversa ZeroClaw com seleção explícita; o host resolve `~` como pasta padrão.
+- Sem contato livre: POST `/api/cast/new` `{}`. O host resolve `~` como pasta padrão.
+- Command Code: POST `/api/cast/new` `{runtime:"commandcode",cast?}`; enviar o id do primeiro livre se houver.
 - Contato existente novo: POST `/api/cast/<id>/start` `{mode:"new",model?}`; mesma regra de model e pasta padrão.
 - Novo retomando: POST `/api/cast/new` `{room,session,account}`.
 - Contato existente retomando: POST `/api/cast/<id>/start` `{mode:"resume",room,session,account}`.
@@ -394,7 +393,7 @@ Cores fora do esquema: warningColor dark=`#FFB870`, light=`#8A5100`, decisão po
 | `drawable/ic_model_openai.xml` | 24dp, viewport24; path preto; Simple Icons CC0; linhas1-6 | Badge OpenAI, tint onSurface (`CharacterAvatar.kt:37-46`) |
 | `drawable/ic_verified_user.xml` | 24dp, viewport24; Material Icons Apache2; linhas1-6 | Botão de atenção de aprovação (`CastActions.kt:240-243`) |
 | `drawable/ic_help.xml` | 24dp, viewport24; Material Icons Apache2; linhas1-6 | Botão de atenção de pergunta (`CastActions.kt:240-243`) |
-| `drawable/ic_person_add.xml` | 24dp, viewport24; Material Icons Apache2; linhas1-6 | FAB chamar e linhas Novo nos dois seletores (`CastActions.kt:159-161`, `CastActions.kt:175-177`, `CastActions.kt:199-201`) |
+| `drawable/ic_person_add.xml` | 24dp, viewport24; Material Icons Apache2; linhas1-6 | FAB chamar (`CastActions.kt`) |
 | `drawable/ic_zaplaud.xml` | 108dp/viewport108; fundo #087D66, balão #F5FFF9 e Z/brilho #087D66; linhas1-10 | Ícone da janela e da bandeja no desktop Compose (ver histórico do git) |
 
 Não substituir vetores de marcas por letras: badge possui dimensões, fundo e tint próprios. Demais ícones de tela vêm de Material Icons importados no Kotlin, não desses sete XML. (`ReadingScreen.kt:28-42`; `AsideSheet.kt:13-17`; `CastActions.kt:16-19`.)
@@ -518,9 +517,9 @@ Cast inicial: ana ocupada; bia livre e last apontando histórico ...003; caio li
 | Shake | OMP: menu direto ou long press no anel+confirmação; `deliver fixture:omp` ack confirma; fixture não reduz transcript/contexto automaticamente. |
 | Modelo/raciocínio | Raciocínio OMP pode enviar controle; `deliver fixture:omp` confirma. Menu de modelo só aparece se models não vazia, ausente no seed; exige anúncio via extensão/evento local. |
 | Aside | Abrir menu OMP, perguntar; fixture responde após500ms com primeira parte e completa1500ms depois; seletor Nova conversa/temas, cancelar enquanto running. (`server/test/android-fixture.ts:151-164`.) |
-| Chamar contato | Com spawn permitido, FAB; escolher bia/caio/Novo e pasta; executar `cast-consume`; novo agente aparece. Sem consume job fica pendente. |
-| Dispensar | Abrir contato cast gerenciável, confirmar dismiss, `cast-consume`; agente vira offline. Não presumir que chamar criou provider OMP: consume usa Claude. |
-| Retomar OMP/Novo | **Não coberto por seed direto**. É necessário produzir sessão OMP fechada via extensão/estado adicional; histórico ...003 é Claude e não mostra ação retomar. |
+| Chamar contato | Com spawn permitido e elenco inicial, tocar no FAB: `stats.castRequests` registra um POST `/api/cast/bia/start` sem pasta. `cast-consume` abre o agente. Sem consumo, o pedido fica pendente. |
+| Dispensar | Abrir contato gerenciável, confirmar dispensa, `cast-consume`; agente vira offline. |
+| Retomar OMP | `seed-closed-omp 12345678-1234-1234-1234-123456789abc Retomada` antes do login. Abrir em Recentes e tocar Retomar; verificar room, session e account em `stats.castRequests`. Repetir com `cast-empty` para exercitar `/api/cast/new`. |
 | Session info | Clique cabeçalho; OMP mostra modelo/contexto; detalhes técnicos alternam sem rede. |
 | Settings tema/defaults/notificações | Abrir menu Configurações; testar localmente. Desktop notifica somente com janela em segundo plano. |
 | Roles e resumos | UI rotas reais existem, mas fixture não emula consumidor de jobs de roles nem provedor Tiny. Não prometer conclusão de save/resumo só com stdin; é necessária integração de auxiliar/provedor real adicional. |
