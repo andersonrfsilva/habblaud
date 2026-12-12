@@ -53,6 +53,9 @@ class SessionIdentityTest {
         val item = assertNotNull(parseSessionItem(legacy, "https://example.test", null, 0))
         assertNull(item.modelCatalog)
         assertEquals(listOf("openai/gpt"), item.models)
+        assertTrue(item.nonZdrModels.isEmpty())
+        val inline = wireJson.parseToJsonElement("""{"account":"ac","sessionId":"s","provider":"commandcode","models":["commandcode/a","commandcode/b"],"nonZdrModels":["commandcode/b"]}""").jsonObject
+        assertEquals(setOf("commandcode/b"), assertNotNull(parseSessionItem(inline, "https://example.test", null, 0)).nonZdrModels)
     }
 
     @Test fun closedSummaryDecodesMetadataUsageContextAndTasks() {

@@ -47,6 +47,7 @@ interface ModSession {
   context?: ContextUsage;
   models?: string[];
   modelPrices?: AgentInfo['modelPrices'];
+  nonZdrModels?: string[];
 }
 
 /** Arquivo da sessão `sid` na conta, se o caminho informado pelo mod é dela; `{path}` sem arquivo ainda. */
@@ -178,8 +179,11 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     if (ev.model) mod.model = ev.model;
     if (ev.effort) mod.effort = ev.effort;
     if (ev.context) mod.context = ev.context;
-    if (ev.models) mod.models = ev.models;
-    if (ev.models) mod.modelPrices = ev.prices;
+    if (ev.models) {
+      mod.models = ev.models;
+      mod.modelPrices = ev.prices;
+      mod.nonZdrModels = ev.nonZdrModels;
+    }
     const tool = ev.tool;
     switch (ev.event) {
       case 'heartbeat':
@@ -281,6 +285,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       thinking: mod?.effort ?? current?.effort,
       models: mod?.models,
       modelPrices: mod?.modelPrices,
+      nonZdrModels: mod?.nonZdrModels,
       context: mod?.context,
       stats: current?.stats ?? this.opts.office.get(id)?.stats ?? { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 },
       tasks: [],

@@ -234,6 +234,7 @@ fn model_intelligence(o: &Value) -> BTreeMap<String, u8> {
 pub struct ModelCatalog {
     pub version: String,
     pub models: Vec<String>,
+    pub non_zdr_models: HashSet<String>,
     pub prices: BTreeMap<String, ModelPrice>,
     pub intelligence: BTreeMap<String, u8>,
 }
@@ -242,18 +243,20 @@ impl ModelCatalog {
         Some(Self {
             version: string(value, "version")?,
             models: strings(value, "models"),
+            non_zdr_models: strings(value, "nonZdrModels"),
             prices: model_prices(value),
             intelligence: model_intelligence(value),
         })
     }
     pub fn apply(&self, item: &mut SessionItem) {
         item.models.clone_from(&self.models);
+        item.non_zdr_models.clone_from(&self.non_zdr_models);
         item.model_prices.clone_from(&self.prices);
         item.model_intelligence.clone_from(&self.intelligence);
     }
 }
 
-fn strings(o: &Value, name: &str) -> Vec<String> {
+fn strings<T: FromIterator<String>>(o: &Value, name: &str) -> T {
     o.get(name)
         .and_then(Value::as_array)
         .into_iter()
@@ -542,6 +545,7 @@ pub struct SessionItem {
     pub thinking: Option<String>,
     pub model_catalog: Option<String>,
     pub models: Vec<String>,
+    pub non_zdr_models: HashSet<String>,
     /// Preço (US$ por 1M tokens) de modelos de `models`, informado pelo mod do omp ou do Command Code.
     pub model_prices: BTreeMap<String, ModelPrice>,
     /// Índice de inteligência do Artificial Analysis (0–100) de modelos de `models`.
@@ -631,6 +635,7 @@ impl SessionItem {
             thinking: string(o, "thinking"),
             model_catalog: string(o, "modelCatalog"),
             models: strings(o, "models"),
+            non_zdr_models: strings(o, "nonZdrModels"),
             model_prices: model_prices(o),
             model_intelligence: model_intelligence(o),
             predictions: strings(o, "prediction"),
@@ -2036,6 +2041,27 @@ mod tests {
         let other = SessionItem::parse(origin, &json!({"provider":"zeroclaw","account":"a","sessionId":"s","cwd":"/cwd","projectBinding":{"state":"bound","root":"/other"}}), Some("/legacy".into()), 0, 0).unwrap();
         assert_eq!(other.project.as_deref(), Some("/legacy"));
         assert_eq!(other.resume_project(), Some("/legacy"));
+    }
+
+    #[test]
+    fn non_zdr_models_are_replaced_when_hydrating_a_snapshot() {
+        let raw = json!({"agents":[{
+            "kind":"main","provider":"commandcode","account":"a","sessionId":"s",
+            "models":["p/a","q/a"],"nonZdrModels":["p/a",7]
+        }]});
+        let mut snapshot = Snapshot::parse_at("https://test", &raw.to_string(), 0).unwrap();
+        let item = &mut snapshot.sessions[0];
+        assert_eq!(item.non_zdr_models, HashSet::from(["p/a".to_owned()]));
+        ModelCatalog::parse(&json!({
+            "version":"v2","models":["p/a","q/a"],"nonZdrModels":["q/a"]
+        }))
+        .unwrap()
+        .apply(item);
+        assert_eq!(item.non_zdr_models, HashSet::from(["q/a".to_owned()]));
+        ModelCatalog::parse(&json!({"version":"v3","models":["p/a","q/a"]}))
+            .unwrap()
+            .apply(item);
+        assert!(item.non_zdr_models.is_empty());
     }
 
     #[test]

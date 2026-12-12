@@ -511,6 +511,13 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 val prices = availablePrices
                 val free = stringResource(Res.string.price_free)
                 val intelligence = availableIntelligence
+                val nonZdrModels = if (selected?.key?.provider == "commandcode") catalog?.nonZdrModels ?: selected.nonZdrModels else emptySet()
+                val nonZdrLabel = stringResource(Res.string.model_non_zdr)
+                val byPrice = modelOrderByPrice && prices.isNotEmpty()
+                @Composable fun ModelChoice(model: String, modifier: Modifier = Modifier) {
+                    val name = modelPickerLabel(model, byPrice, nonZdrModels, nonZdrLabel)
+                    Choice(name + modelPriceSuffix(prices[model], free, intelligence[model]), model == currentModel, modifier, enabled = canChangeModel) { chooseModel(model) }
+                }
                 if (prices.isNotEmpty()) {
                     Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(modifier = Modifier.testTag("model-order:provider"), selected = !modelOrderByPrice, onClick = { scope.launch { store.setModelOrderByPrice(false) } }, label = { Text(stringResource(Res.string.models_order_provider)) })
@@ -529,11 +536,11 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
                 )
                 // Preço: lista única sem cabeçalhos, o mesmo recorte (busca e variantes ocultas) da ordem por provedor.
-                if (modelOrderByPrice && prices.isNotEmpty()) modelsByPrice(groups.flatMap { it.latest + it.older }, prices, currentModel).forEach { model ->
-                    Choice(modelLabel(model) + modelPriceSuffix(prices[model], free, intelligence[model]), model == currentModel, enabled = canChangeModel) { chooseModel(model) }
+                if (byPrice) modelsByPrice(groups.flatMap { it.latest + it.older }, prices, currentModel).forEach { model ->
+                    ModelChoice(model)
                 } else groups.forEach { (provider, latest, older) ->
                     Text(providerLabel(provider), Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    latest.forEach { model -> Choice(modelOptionLabel(model) + modelPriceSuffix(prices[model], free, intelligence[model]), model == currentModel, enabled = canChangeModel) { chooseModel(model) } }
+                    latest.forEach { model -> ModelChoice(model) }
                     if (older.isNotEmpty()) {
                         val expanded = expandedProvider == provider
                         DropdownMenuItem(
@@ -542,7 +549,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                             onClick = { expandedProvider = if (expanded) null else provider },
                         )
                         if (expanded) older.forEach { model ->
-                            Choice(modelOptionLabel(model) + modelPriceSuffix(prices[model], free, intelligence[model]), model == currentModel, Modifier.padding(start = 16.dp), enabled = canChangeModel) { chooseModel(model) }
+                            ModelChoice(model, Modifier.padding(start = 16.dp))
                         }
                     }
                 }

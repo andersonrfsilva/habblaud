@@ -42,6 +42,7 @@ data class SessionItem(val key: SessionKey, val agentId: String?, val title: Str
     val modelCatalog: String? = null,
     val resumeProject: String? = project,
     val hasProjectBinding: Boolean = false,
+    val nonZdrModels: Set<String> = emptySet(),
 )
 
 data class ContextParts(

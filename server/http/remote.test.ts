@@ -707,12 +707,12 @@ describe('porta remota', () => {
     const h = await start(['permissions'], { history: true });
     const cookie = await login(h.remoteBase);
     const snapshot = h.hub.current();
-    const agent = { ...snapshot.agents[0], models: ['z', 'a'], modelPrices: { a: { input: 1, output: 2 } } };
+    const agent = { ...snapshot.agents[0], models: ['z', 'a'], nonZdrModels: ['z'], modelPrices: { a: { input: 1, output: 2 } } };
     vi.spyOn(h.hub, 'current').mockReturnValue({ ...snapshot, agents: [agent, { ...agent, id: 'other', models: ['a', 'b'] }] });
     try {
       const get = async (path: string) => request(h.remoteBase, path, { headers: { Cookie: cookie } });
       const catalog = JSON.parse((await get('/api/model-catalog?agent=agent')).body);
-      expect(catalog).toMatchObject({ models: ['z', 'a'], modelPrices: agent.modelPrices });
+      expect(catalog).toMatchObject({ models: ['z', 'a'], nonZdrModels: ['z'], modelPrices: agent.modelPrices });
       expect(typeof catalog.version).toBe('string');
       const union = JSON.parse((await get('/api/model-catalog')).body);
       expect(union.models).toEqual(['a', 'b', 'z']);

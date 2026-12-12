@@ -13,7 +13,8 @@ import { tr } from '../../shared/i18n';
 /** Cliente lento demais (buffer acumulado acima disto) é desconectado; o EventSource reconecta. */
 const MAX_BUFFERED = 8 * 1024 * 1024;
 
-type Catalog = { version: string; models: string[]; modelPrices?: OfficeSnapshot['agents'][number]['modelPrices']; modelIntelligence?: OfficeSnapshot['agents'][number]['modelIntelligence'] };
+type Catalog = { version: string; models: string[] } &
+  Pick<OfficeSnapshot['agents'][number], 'modelPrices' | 'nonZdrModels' | 'modelIntelligence'>;
 
 const catalogs = new WeakMap<string[], Catalog>();
 const versionOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -21,8 +22,15 @@ const versionOf = (value: unknown): string => createHash('sha256').update(JSON.s
 export function agentCatalog(agent: OfficeSnapshot['agents'][number]): Catalog {
   const models = agent.models ?? [];
   const cached = catalogs.get(models);
-  if (cached && cached.modelPrices === agent.modelPrices && cached.modelIntelligence === agent.modelIntelligence) return cached;
-  const data = { models, ...(agent.modelPrices ? { modelPrices: agent.modelPrices } : {}), ...(agent.modelIntelligence ? { modelIntelligence: agent.modelIntelligence } : {}) };
+  const { modelPrices, nonZdrModels, modelIntelligence } = agent;
+  if (cached && cached.modelPrices === modelPrices && cached.nonZdrModels === nonZdrModels &&
+    cached.modelIntelligence === modelIntelligence) return cached;
+  const data = {
+    models,
+    ...(modelPrices ? { modelPrices } : {}),
+    ...(nonZdrModels ? { nonZdrModels } : {}),
+    ...(modelIntelligence ? { modelIntelligence } : {}),
+  };
   const catalog = { version: versionOf(data), ...data };
   catalogs.set(models, catalog);
   return catalog;
@@ -42,7 +50,7 @@ function readerSnapshot(snapshot: OfficeSnapshot): string {
   return frame('snapshot', {
     ...snapshot,
     agents: snapshot.agents.map((agent) => {
-      const { models, modelPrices, modelIntelligence, ...rest } = agent;
+      const { models, modelPrices, nonZdrModels, modelIntelligence, ...rest } = agent;
       return models?.length ? { ...rest, modelCatalog: agentCatalog(agent).version } : rest;
     }),
   });

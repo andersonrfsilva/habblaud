@@ -29,7 +29,7 @@ const fakeFetch: typeof fetch = async (url, init) => {
 
 beforeEach(async () => {
   calls.length = 0;
-  catalog = { data: [{ id: 'Recursive/Flint-v1.0:free', pricing: { inputCost: 0, outputCost: 0 } }, { id: 'claude-sonnet-5-5', pricing: { inputCost: 3, outputCost: 15 } }] };
+  catalog = { data: [{ id: 'Recursive/Flint-v1.0:free', zdr: false, pricing: { inputCost: 0, outputCost: 0 } }, { id: 'claude-sonnet-5-5', zdr: true, pricing: { inputCost: 3, outputCost: 15 } }] };
   route = () => undefined;
   server = http.createServer((req, res) => {
     let raw = '';
@@ -106,6 +106,7 @@ describe('mod do Command Code', () => {
     expect(events()[0]).toMatchObject({ event: 'session_start', sessionId: SID, cwd: '/tmp/cc-teste', cast: 'novo-1a2b3c4d', model: 'stealth/glyph-cluster:free', effort: 'low', context: { tokens: 1_000, window: 256_000 } });
     expect(events().find((e) => e.models)?.models).toEqual(['recursive/flint-v1.0:free', 'stealth/glyph-cluster:free', 'claude-sonnet-5-5']);
     expect(events().find((e) => e.models)?.prices).toEqual({ 'recursive/flint-v1.0:free': { input: 0, output: 0 }, 'claude-sonnet-5-5': { input: 3, output: 15 } });
+    expect(events().find((e) => e.models)?.nonZdrModels).toEqual(['recursive/flint-v1.0:free']);
     // Sem depender do PATH: o mesmo Node e o mesmo script do processo.
     expect(f.cmd.exec).toHaveBeenCalledWith({ command: process.execPath, args: [process.argv[1], '--list-models'] });
     f.fire('tool_queued', { toolCallId: 'c1', toolName: 'shell_command', input: { command: 'ls' } });
@@ -128,9 +129,10 @@ describe('mod do Command Code', () => {
     f.hook('onSessionStart', { source: 'startup', sessionId: SID });
     await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(1));
     expect(events().find((e) => e.models)?.prices).toBeUndefined();
+    expect(events().find((e) => e.models)?.nonZdrModels).toBeUndefined();
 
     calls.length = 0;
-    catalog = { data: [{ id: 'claude-sonnet-5-5', pricing: { inputCost: 3, outputCost: 15 } }] };
+    catalog = { data: [{ id: 'claude-sonnet-5-5', zdr: false, pricing: { inputCost: 3, outputCost: 15 } }] };
     const g = fake();
     let down = true;
     route = (p) => (p === 'POST /api/commandcode/events' && down ? [503, {}] : undefined);
@@ -139,7 +141,7 @@ describe('mod do Command Code', () => {
     down = false;
     g.ticks.at(-1)!();
     await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(2));
-    expect(events().at(-1)).toMatchObject({ event: 'session_start', prices: { 'claude-sonnet-5-5': { input: 3, output: 15 } } });
+    expect(events().at(-1)).toMatchObject({ event: 'session_start', nonZdrModels: ['claude-sonnet-5-5'], prices: { 'claude-sonnet-5-5': { input: 3, output: 15 } } });
   });
 
   it('entrega com o agente parado (inicia o turno) e ocupado (follow-up ou steer), e confirma', async () => {

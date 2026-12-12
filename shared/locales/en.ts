@@ -3702,6 +3702,7 @@ export const EN: Readonly<Record<string, string>> = {
   "Para responder, use o terminal do Command Code": "To reply, use the Command Code terminal",
   "Na fila: esperando o mod do Command Code buscar a mensagem…": "Queued: waiting for the Command Code mod to fetch the message…",
   "grátis": "free",
+  "não-ZDR": "non-ZDR",
   "Preço por 1M tokens: entrada / saída": "Price per 1M tokens: input / output",
   "IA: índice de inteligência do Artificial Analysis (artificialanalysis.ai).": "AI: Artificial Analysis intelligence index (artificialanalysis.ai).",
   "Preço": "Price",

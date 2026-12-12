@@ -13,6 +13,7 @@ import br.com.xlinx.habblaud.data.parseModelPrices
 import br.com.xlinx.habblaud.data.parseModelIntelligence
 import br.com.xlinx.habblaud.data.parseModelCatalog
 import br.com.xlinx.habblaud.data.modelPickerGroups
+import br.com.xlinx.habblaud.data.modelPickerLabel
 import br.com.xlinx.habblaud.data.providerLabel
 import br.com.xlinx.habblaud.data.roleModelGroups
 import br.com.xlinx.habblaud.data.snapshotModels
@@ -27,7 +28,20 @@ class RolesTest {
         assertEquals(listOf("openai/gpt"), catalog.models)
         assertEquals(ModelPrice(1.0, 2.0), catalog.prices["openai/gpt"])
         assertEquals(42, catalog.intelligence["openai/gpt"])
+        assertTrue(catalog.nonZdrModels.isEmpty())
         assertTrue(parseModelCatalog("""{"version":"v2","models":[]}""").prices.isEmpty())
+    }
+
+    @Test fun nonZdrMarkerUsesExactIdsInBothOrdersWithoutChangingTheControlValue() {
+        val id = "commandcode/vendor/gpt-5"
+        val other = "commandcode/other/gpt-5"
+        val catalog = parseModelCatalog("""{"version":"v1","models":["$id","$other"],"nonZdrModels":["$id",null,1]}""")
+        assertEquals(setOf(id), catalog.nonZdrModels)
+        val model = catalog.models.first()
+        assertEquals("GPT-5 · não-ZDR", modelPickerLabel(model, false, catalog.nonZdrModels, "não-ZDR"))
+        assertEquals("Command Code · GPT-5 · não-ZDR", modelPickerLabel(model, true, catalog.nonZdrModels, "não-ZDR"))
+        assertEquals("GPT-5", modelPickerLabel(other, false, catalog.nonZdrModels, "não-ZDR"))
+        assertEquals("""{"model":"$id"}""", buildJsonObject { modelControlFields(model, null) }.toString())
     }
 
     @Test fun modelShortcutsKeepSlotOrderAndSendOnlyExplicitThinking() {

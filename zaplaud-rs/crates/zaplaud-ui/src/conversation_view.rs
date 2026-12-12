@@ -1249,6 +1249,32 @@ fn open_info(window: &AppWindow, runtime: &tokio::runtime::Handle) {
     }
 }
 
+fn model_choice(item: &SessionItem, value: String, by_price: bool) -> crate::ModelChoice {
+    use zaplaud_core::rules::composer::{model_label, model_option_label, model_price_suffix};
+
+    let mut label = if by_price {
+        model_label(&value)
+    } else {
+        model_option_label(&value)
+    };
+    let non_zdr = item.key.provider == "commandcode" && item.non_zdr_models.contains(&value);
+    if non_zdr {
+        label.push_str(" · ");
+        label.push_str(strings::MODEL_NON_ZDR);
+    }
+    label.push_str(&model_price_suffix(
+        item.model_prices.get(&value),
+        strings::PRICE_FREE,
+        item.model_intelligence.get(&value).copied(),
+    ));
+    crate::ModelChoice {
+        label: label.into(),
+        value: value.into(),
+        non_zdr,
+        ..Default::default()
+    }
+}
+
 fn publish_info(
     window: &AppWindow,
     item: &SessionItem,
@@ -1312,20 +1338,7 @@ fn publish_info(
         choices.extend(
             zaplaud_core::rules::composer::models_by_price(&all, &item.model_prices, current_model)
                 .into_iter()
-                .map(|value| crate::ModelChoice {
-                    label: format!(
-                        "{}{}",
-                        zaplaud_core::rules::composer::model_label(&value),
-                        zaplaud_core::rules::composer::model_price_suffix(
-                            item.model_prices.get(&value),
-                            strings::PRICE_FREE,
-                            item.model_intelligence.get(&value).copied()
-                        )
-                    )
-                    .into(),
-                    value: value.into(),
-                    ..Default::default()
-                }),
+                .map(|value| model_choice(item, value, true)),
         );
         Vec::new()
     } else {
@@ -1344,20 +1357,9 @@ fn publish_info(
             (models, Vec::new())
         };
         let option = |value: String, older: bool| crate::ModelChoice {
-            label: format!(
-                "{}{}",
-                zaplaud_core::rules::composer::model_option_label(&value),
-                zaplaud_core::rules::composer::model_price_suffix(
-                    item.model_prices.get(&value),
-                    strings::PRICE_FREE,
-                    item.model_intelligence.get(&value).copied()
-                )
-            )
-            .into(),
-            value: value.into(),
             group: provider.as_str().into(),
             older,
-            ..Default::default()
+            ..model_choice(item, value, false)
         };
         choices.extend(latest.into_iter().map(|value| option(value, false)));
         if !older.is_empty() {
@@ -2070,6 +2072,30 @@ pub(crate) fn open_system(target: &std::ffi::OsStr) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use zaplaud_core::model::SessionKey;
+
+    #[test]
+    fn non_zdr_marker_uses_exact_commandcode_ids_in_both_orders() {
+        let mut item = SessionItem {
+            key: SessionKey {
+                provider: "commandcode".into(),
+                ..Default::default()
+            },
+            non_zdr_models: HashSet::from(["p/a".into()]),
+            model_prices: BTreeMap::from([("p/a".into(), Default::default())]),
+            ..Default::default()
+        };
+        for by_price in [false, true] {
+            let marked = model_choice(&item, "p/a".into(), by_price);
+            assert_eq!(marked.value, "p/a");
+            assert!(marked.label.contains(strings::MODEL_NON_ZDR));
+            assert!(marked.label.contains(strings::PRICE_FREE));
+            let other = model_choice(&item, "q/a".into(), by_price);
+            assert!(!other.label.contains(strings::MODEL_NON_ZDR));
+        }
+        item.key.provider = "omp".into();
+        let omp = model_choice(&item, "p/a".into(), false);
+        assert!(!omp.label.contains(strings::MODEL_NON_ZDR));
+    }
 
     #[test]
     fn find_reveals_code_line_and_paragraph_at_end_of_tall_answer() {

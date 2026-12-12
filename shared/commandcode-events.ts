@@ -53,6 +53,8 @@ export interface CommandCodeEvent {
   models?: string[];
   /** session_start: preço (US$ por 1M tokens) dos ids de `models` que têm preço no catálogo do Command Code. */
   prices?: ModelPrices;
+  /** session_start: só ids cujo catálogo informa zdr: false. Ausência não garante retenção zero. */
+  nonZdrModels?: string[];
   /** heartbeat: o agente está parado (cmd.isIdle()); corrige o estado se um run_start/run_end se perdeu. */
   idle?: boolean;
   /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
@@ -68,7 +70,7 @@ export const COMMANDCODE_TOOL_TEXT_MAX = 2_000;
 
 type Rec = Record<string, unknown>;
 
-const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, idle: true, at: true };
+const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, at: true };
 
 function rec(v: unknown): Rec | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
@@ -103,30 +105,35 @@ export function parseCommandCodeModels(stdout: string): string[] {
 export const COMMANDCODE_CATALOG_URL = 'https://api.commandcode.ai/provider/v1/models?view=client';
 
 /**
- * Preços dos `models` no catálogo (`{data:[{id, pricing:{inputCost, outputCost}}]}` ou a lista pura): o id inteiro sem
- * diferença de caixa, senão o último segmento (`zai-org/glm-5.3` = `zai-org/GLM-5.3`). Catálogo fora do formato = {}.
+ * Preços admitem correspondência pelo último segmento. Retenção exige o id inteiro: provedores
+ * diferentes podem oferecer o mesmo modelo com políticas distintas.
  */
-export function matchCommandCodePrices(models: string[], catalog: unknown): ModelPrices {
+export function matchCommandCodeCatalog(models: string[], catalog: unknown): Pick<CommandCodeEvent, 'prices' | 'nonZdrModels'> {
   const list = Array.isArray(catalog) ? catalog : rec(catalog) && Array.isArray(rec(catalog)!.data) ? (rec(catalog)!.data as unknown[]) : [];
   const full = new Map<string, ModelPrices[string]>();
   const last = new Map<string, ModelPrices[string]>();
+  const nonZdr = new Set<string>();
   for (const item of list) {
     const r = rec(item);
+    if (typeof r?.id !== 'string') continue;
+    const id = r.id.toLowerCase();
+    if (r.zdr === false) nonZdr.add(id);
     const pr = rec(r?.pricing);
     const price = pr && modelPrice({ input: pr.inputCost, output: pr.outputCost });
-    if (typeof r?.id !== 'string' || !price) continue;
-    const id = r.id.toLowerCase();
+    if (!price) continue;
     if (!full.has(id)) full.set(id, price);
     const seg = id.slice(id.lastIndexOf('/') + 1);
     if (!last.has(seg)) last.set(seg, price);
   }
-  const out: ModelPrices = {};
+  const prices: ModelPrices = {};
+  const nonZdrModels: string[] = [];
   for (const m of models) {
     const id = m.toLowerCase();
     const price = full.get(id) ?? last.get(id.slice(id.lastIndexOf('/') + 1));
-    if (price) out[m] = price;
+    if (price) prices[m] = price;
+    if (nonZdr.has(id)) nonZdrModels.push(m);
   }
-  return out;
+  return { ...(Object.keys(prices).length ? { prices } : {}), ...(nonZdrModels.length ? { nonZdrModels } : {}) };
 }
 
 /** Valida o corpo de POST /api/commandcode/events: qualquer campo fora do formato = undefined (400). */
@@ -179,6 +186,12 @@ export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefine
     const prices = out.models && parseModelPrices(r.prices, out.models);
     if (!prices) return undefined;
     out.prices = prices;
+  }
+  if (r.nonZdrModels !== undefined) {
+    if (!out.models || !Array.isArray(r.nonZdrModels) || r.nonZdrModels.length > out.models.length) return undefined;
+    const allowed = new Set(out.models);
+    if (!r.nonZdrModels.every((id) => allowed.delete(id))) return undefined;
+    out.nonZdrModels = r.nonZdrModels;
   }
   if ((out.event === 'tool_running' || out.event === 'tool_done') && !out.tool) return undefined;
   return out;

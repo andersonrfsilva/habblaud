@@ -43,6 +43,10 @@ instalador grava `~/.commandcode/mods/habblaud.ts`, que reexporta o mod deste re
 eventos a `POST /api/commandcode/events` (ver `shared/commandcode-events.ts`) e um batimento a cada 10 s. A rota
 não funciona pela porta remota: exige Host local e, fora do Docker, conexão pelo loopback.
 
+Atualize o servidor antes de abrir sessões com o mod novo: servidores antigos rejeitam `session_start` com
+`nonZdrModels`. A marca «não-ZDR» indica `zdr: false` no catálogo do Command Code, não o estado de `CMD_ZDR`
+da sessão. Sem marca, a retenção pode ser desconhecida.
+
 Com o mod, a sessão entra no início (mesmo antes do primeiro bloco gravado), fica trabalhando de `run_start` a
 `run_end` e sai na hora com o fim da sessão (`/exit`, `/clear`); sem evento por 30 s, ela sai. O mod também:
 

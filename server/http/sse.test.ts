@@ -195,7 +195,7 @@ it('reader recebe marcas e versões de catálogo sem alterar full nem alertas', 
   flag.broken = false;
   office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p', role: 'principal', startedAt: now, status: 'working' });
   const base = hub.current();
-  const agent = { ...base.agents[0], models: ['a'], modelPrices: { a: { input: 1, output: 2 } } };
+  const agent = { ...base.agents[0], models: ['a'], nonZdrModels: ['a'], modelPrices: { a: { input: 1, output: 2 } } };
   let snapshot = { ...base, agents: [agent] };
   vi.spyOn(office, 'commit').mockImplementation(() => ({ changed: true, snapshot, feed: [], notices: [] }));
   const chunks: Record<string, string[]> = { full: [], reader: [], desktop: [], alerts: [] };
@@ -213,10 +213,12 @@ it('reader recebe marcas e versões de catálogo sem alterar full nem alertas', 
   const reader = data('reader').agents[0];
   expect(reader).not.toHaveProperty('models');
   expect(reader).not.toHaveProperty('modelPrices');
+  expect(reader).not.toHaveProperty('nonZdrModels');
   expect(reader).not.toHaveProperty('modelIntelligence');
   expect(typeof reader.modelCatalog).toBe('string');
   expect(data('desktop').agents[0]).toEqual(reader);
   expect(data('full').agents[0].models).toEqual(['a']);
+  expect(data('full').agents[0].nonZdrModels).toEqual(['a']);
   expect(data('alerts').agents[0]).not.toHaveProperty('modelCatalog');
   expect(chunks.reader.join('')).toContain('event: marks');
   expect(chunks.alerts.join('')).not.toContain('event: marks');
@@ -226,6 +228,10 @@ it('reader recebe marcas e versões de catálogo sem alterar full nem alertas', 
   snapshot = { ...snapshot, agents: [{ ...agent, modelPrices: { a: { input: 3, output: 2 } } }] };
   hub.flush();
   expect(data('reader').agents[0].modelCatalog).not.toBe(reader.modelCatalog);
+  const priced = data('reader').agents[0].modelCatalog;
+  snapshot = { ...snapshot, agents: [{ ...snapshot.agents[0], nonZdrModels: [] }] };
+  hub.flush();
+  expect(data('reader').agents[0].modelCatalog).not.toBe(priced);
   vi.spyOn(office, 'commit').mockReturnValueOnce({
     changed: false, snapshot, feed: [], notices: [{ kind: 'wait', agentId: agent.id }, { kind: 'arrive', agentId: agent.id }],
   } as unknown as CommitResult);

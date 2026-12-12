@@ -255,10 +255,12 @@ export interface AgentInfo {
   model?: string;
   /** Nível de raciocínio (thinking) da sessão omp: off, minimal, low, medium, high, xhigh ou max. */
   thinking?: string;
-  /** Modelos que a sessão omp aceita (`provedor/id`), informados pela extensão; só no agente principal. */
+  /** Modelos que a sessão aceita, informados pelo mod (omp ou Command Code); só no agente principal. */
   models?: string[];
   /** Preço (US$ por 1M tokens) de modelos de `models`, informado pelo mod (omp ou Command Code). */
   modelPrices?: Record<string, { input: number; output: number }>;
+  /** IDs de `models` que o Command Code identifica como não-ZDR. */
+  nonZdrModels?: string[];
   /** Índice de inteligência (Artificial Analysis, 0 a 100) de modelos de `models`; só com ARTIFICIAL_ANALYSIS_API_KEY no servidor. */
   modelIntelligence?: Record<string, number>;
   /** Contexto da sessão omp, informado pela extensão. */

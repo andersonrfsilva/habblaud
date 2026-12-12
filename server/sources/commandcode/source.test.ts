@@ -94,6 +94,7 @@ it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe 
     expect(source.applyModEvent(ev('session_start', { sessionFile: join(projects, 'outside', `${SID}.jsonl`) }))).toBe(false);
 
     expect(source.applyModEvent(ev('session_start', { cwd: '/tmp/cc-spike', cast: 'novo-1a2b3c4d', models: ['a/b', 'stealth/glyph-cluster:free'],
+      nonZdrModels: ['stealth/glyph-cluster:free'],
       prices: { 'a/b': { input: 0.15, output: 0.6 } }, model: 'stealth/glyph-cluster:free', effort: 'low' }))).toBe(true);
     expect(office.list()).toMatchObject([{ status: 'idle', roomId: normalizeCwd('/tmp/cc-spike'), cast: 'novo-1a2b3c4d',
       model: 'stealth/glyph-cluster:free', thinking: 'low', models: ['a/b', 'stealth/glyph-cluster:free'] }]);
@@ -121,7 +122,9 @@ it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe 
     expect(office.list()[0].status).toBe('working');
     source.applyModEvent(ev('heartbeat', { context: { tokens: 1_000, window: 256_000 }, effort: 'high' }));
     expect(office.list()[0]).toMatchObject({ context: { tokens: 1_000, window: 256_000 }, thinking: 'high', models: ['a/b', 'stealth/glyph-cluster:free'],
-      modelPrices: { 'a/b': { input: 0.15, output: 0.6 } } });
+      modelPrices: { 'a/b': { input: 0.15, output: 0.6 } }, nonZdrModels: ['stealth/glyph-cluster:free'] });
+    source.applyModEvent(ev('session_start', { models: ['stealth/glyph-cluster:free'] }));
+    expect(office.list()[0]).not.toHaveProperty('nonZdrModels');
     expect(source.applyModEvent(ev('run_end'))).toBe(true);
     expect(office.list()[0].status).toBe('idle');
     // Batimento corrige um run_start/run_end perdido.

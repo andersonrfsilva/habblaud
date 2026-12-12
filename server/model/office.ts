@@ -108,6 +108,7 @@ export interface TranscriptSummary {
   thinking?: string;
   models?: string[];
   modelPrices?: AgentInfo['modelPrices'];
+  nonZdrModels?: string[];
   /** omp: contexto em uso e janela do modelo (extensão). */
   context?: AgentInfo['context'];
   /** omp: sugestões da próxima mensagem (extensão); só no principal. */
@@ -805,9 +806,12 @@ export class Office {
     set('stats', { ...t.stats });
     set('model', t.model);
     set('thinking', t.thinking);
-    if (info.kind === 'main') set('models', t.models);
-    if (info.kind === 'main') set('modelPrices', t.modelPrices);
-    if (info.kind === 'main') set('modelIntelligence', this.intelligence?.(t.models));
+    if (info.kind === 'main') {
+      set('models', t.models);
+      set('modelPrices', t.modelPrices);
+      if (info.provider === 'commandcode') set('nonZdrModels', t.nonZdrModels);
+      set('modelIntelligence', this.intelligence?.(t.models));
+    }
     set('context', t.context);
     if (info.kind === 'main') set('prediction', t.prediction);
     set('gitBranch', t.gitBranch);

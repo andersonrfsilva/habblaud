@@ -29,7 +29,7 @@ export struct InfoRow {
     context-bar: bool, context-parts: [ContextPartRow],
 }
 export struct TaskRow { label: string, marker: string, state: string }
-export struct ModelChoice { value: string, label: string, header: bool, group: string, more: bool, older: bool }
+export struct ModelChoice { value: string, label: string, header: bool, group: string, more: bool, older: bool, non-zdr: bool }
 export global ConversationViewState {
     in property <[ConversationRow]> rows;
     in property <string> notice;
@@ -731,19 +731,23 @@ export component ConversationView inherits Rectangle {
 
 component MenuAction inherits TextButton {
     in property <string> label;
+    in property <bool> multiline;
     in property <string> detail;
     in property <bool> group;
     in property <image> leading-icon;
     text: "";
     accessible-label: root.label + (root.detail == "" ? "" : ", " + root.detail);
     foreground: Theme.on-surface;
-    min-height: 48px;
+    min-height: root.multiline ? max(48px, action-label.preferred-height + 8px) : 48px;
     preferred-height: self.min-height;
     border-radius: 0px;
     VerticalLayout {
         padding-left: root.leading-icon.width > 0 ? 48px : 12px; padding-right: root.group ? 36px : 12px;
         padding-top: 4px; padding-bottom: 4px; spacing: 0px; alignment: center;
-        Text { text: root.label; font-size: 14px; color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(0.38); }
+        action-label := Text {
+            text: root.label; font-size: 14px; wrap: root.multiline ? word-wrap : no-wrap;
+            color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(0.38);
+        }
         if root.detail != "": Text { text: root.detail; font-size: 12px; color: Theme.on-surface-variant; overflow: elide; }
     }
     if root.leading-icon.width > 0: Image { x: 12px; y: (parent.height - 24px) / 2; width: 24px; height: 24px; source: root.leading-icon; colorize: Theme.on-surface-variant; }
@@ -879,6 +883,7 @@ export component ConversationMenu inherits Rectangle {
                     clicked => { ConversationViewState.model-more-group = ConversationViewState.model-more-group == choice.group ? "" : choice.group; }
                 }
                 if !choice.header && !choice.more && (!choice.older || ConversationViewState.model-more-group == choice.group): MenuAction {
+                    multiline: choice.non-zdr;
                     label: (choice.older ? "      " : "") + (choice.value == ConversationViewState.model ? "◉  " : "○  ") + choice.label;
                     clicked => { if ConversationViewState.model-query != "" { ConversationViewState.model-query = ""; ConversationViewState.model-query-changed(""); } ComposerState.command("model", choice.value); ConversationViewState.model-close(); ConversationViewState.menu-open = false; ConversationViewState.menu-page = ""; }
                 }

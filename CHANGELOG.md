@@ -12,6 +12,8 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Command Code:** a lista de modelos no Habblaud e no Zaplaud marca como «não-ZDR» apenas os modelos que o catálogo
+  identifica como incompatíveis com retenção zero. Sem informação do catálogo, o modelo fica sem marca.
 - **Zaplaud (Android, iPad e desktop):** toque em «Sugestões» para ler cada opção por inteiro em uma linha própria.
   Escolher uma opção preenche o rascunho sem enviar.
 - **Zaplaud (Android, iPad e desktop):** «Documentar para encerrar», no menu da conversa OMP, pede ao agente que

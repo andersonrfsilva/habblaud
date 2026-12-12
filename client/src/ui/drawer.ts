@@ -319,6 +319,7 @@ class AgentView {
   /** Só quando o mod mandou preços dos modelos. */
   private modelHint = h('span', { class: 'ui-ctl-hint', text: tr('Preço por 1M tokens: entrada / saída'), hidden: true });
   private modelPrices: ModelPrices = {};
+  private nonZdrModels = new Set<string>();
   private modelIntelligence: Record<string, number> = {};
   /** Provedor | Preço: só com preços; a escolha fica nas preferências (`modelOrder`). */
   private modelOrderBtns = (['provider', 'price'] as const).map((v) =>
@@ -908,11 +909,13 @@ class AgentView {
     const options = current ? models : [...(a.model ? [''] : []), ...models];
     // A lista só é recriada quando as opções mudam (raro): recriar volta a seleção para a primeira opção, e o
     // navegador pode mandá-la como `change` ao fechar uma lista aberta.
-    const key = `${options.join('\n')}|${current}|${a.model ?? ''}|${editable}|${JSON.stringify(a.modelPrices ?? {})}|${JSON.stringify(intelligence)}`;
+    const nonZdr = a.provider === 'commandcode' ? a.nonZdrModels : undefined;
+    const key = `${options.join('\n')}|${current}|${a.model ?? ''}|${editable}|${JSON.stringify(a.modelPrices ?? {})}|${JSON.stringify(intelligence)}|${JSON.stringify(nonZdr)}`;
     if (key !== this.modelOptions) {
       this.modelOptions = key;
       this.modelCurrent = current;
       this.modelPrices = a.modelPrices ?? {};
+      this.nonZdrModels = new Set(nonZdr);
       this.modelIntelligence = intelligence;
       this.modelAllGroups = modelGroups(models, current);
       const total = this.modelAllGroups.reduce((n, g) => n + g.options.length, 0);
@@ -947,7 +950,10 @@ class AgentView {
     const byPrice = this.ctx.prefs.modelOrder === 'price' && Object.keys(this.modelPrices).length > 0;
     this.modelOrderBtns.forEach((b, i) => setAttr(b, 'aria-checked', String((i === 1) === byPrice)));
     const option = (value: string, label: string) =>
-      h('option', { text: label + modelPriceSuffix(this.modelPrices[value], tr('grátis'), this.modelIntelligence[value]), attrs: { value } });
+      h('option', {
+        text: label + (this.nonZdrModels.has(value) ? ` · ${tr('não-ZDR')}` : '') + modelPriceSuffix(this.modelPrices[value], tr('grátis'), this.modelIntelligence[value]),
+        attrs: { value },
+      });
     const labels = new Map(filtered.flatMap((g) => g.options.map((o) => [o.value, `${o.label} (${g.label})`] as const)));
     this.modelSel.replaceChildren(
       ...(current ? [] : [h('option', { text: modelOptionLabel(fallbackModel), attrs: { value: '' } })]),
