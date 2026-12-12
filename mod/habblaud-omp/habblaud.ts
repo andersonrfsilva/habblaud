@@ -1093,10 +1093,6 @@ export function create(pi: OmpApi, deps: Deps): void {
     return sent;
   }
 
-  /** Modelos da sessão atual: lidos no session_start e repetidos no batimento (o Habblaud pode ter reiniciado). */
-  let models: string[] | undefined;
-  let prices: ModelPrices = {};
-
   /** Arquivo e projeto da sessão: vão no session_start e em todo batimento (um Habblaud reiniciado não conhece a
    * sessão, e sem arquivo gravado, antes da 1ª mensagem, só o cwd do evento a coloca no escritório). */
   function location(ctx: OmpContext | undefined): Partial<OmpEvent> {
@@ -1122,20 +1118,20 @@ export function create(pi: OmpApi, deps: Deps): void {
       const list = ctx.models?.list();
       const all = list?.map((m) => `${m.provider}/${m.id}`).filter((m) => m === curRef || !(/:(?:batch|free|extended)$/.test(m) || m.startsWith('openrouter/~')));
       // Mesmo corte do servidor (parseOmpEvent): um preço de id que ele descarta recusaria o evento inteiro.
-      models = all && allowedModels(all, env).filter((m) => m.length <= OMP_MODEL_ID_MAX).slice(0, OMP_MODELS_MAX);
+      const models = all && allowedModels(all, env).filter((m) => m.length <= OMP_MODEL_ID_MAX).slice(0, OMP_MODELS_MAX);
       // O `cost` do catálogo (US$ por 1M tokens), sem a tarifa fora de pico que o omp aplica em alguns modelos.
-      prices = {};
+      const included = new Set(models);
+      const prices: ModelPrices = {};
       for (const m of list ?? []) {
         const id = `${m.provider}/${m.id}`;
-        const price = models?.includes(id) ? modelPrice(m.cost) : undefined;
+        const price = included.has(id) ? modelPrice(m.cost) : undefined;
         if (price && !prices[id]) prices[id] = price;
       }
+      if (models?.length) out.models = models;
+      if (Object.keys(prices).length) out.prices = prices;
     } catch {
-      prices = {};
-      models = undefined; // sem lista de modelos: o seletor da gaveta usa só o atual
+      // Sem catálogo disponível, envie os outros campos da sessão.
     }
-    if (models?.length) out.models = models;
-    if (models?.length && Object.keys(prices).length) out.prices = prices;
     if (env.HABBLAUD_CAST && /^[a-z0-9-]{1,40}$/.test(env.HABBLAUD_CAST)) out.cast = env.HABBLAUD_CAST;
     return out;
   }
@@ -1167,8 +1163,8 @@ export function create(pi: OmpApi, deps: Deps): void {
     if (closed) return;
     if (!heartbeat) {
       heartbeat = setInterval(() => {
-        // Os preços acompanham a lista: o servidor troca os dois juntos a cada evento com `models`.
-        if (sessionId) void emit('heartbeat', sessionId, { ...location(mainCtx), ...(models?.length ? { models, ...(Object.keys(prices).length ? { prices } : {}) } : {}), ...(env.HABBLAUD_CAST && /^[a-z0-9-]{1,40}$/.test(env.HABBLAUD_CAST) ? { cast: env.HABBLAUD_CAST } : {}), ...contextNow() });
+        // O OMP pode concluir a descoberta dos modelos depois do session_start.
+        if (sessionId && mainCtx) void emit('heartbeat', sessionId, { ...sessionFields(mainCtx), ...contextNow() });
       }, OMP_HEARTBEAT_MS);
       heartbeat.unref?.();
     }

@@ -472,15 +472,17 @@ describe('omp extension: mensagens', () => {
     ]);
   });
 
-  it('o batimento repete a lista de modelos e os preços', async () => {
+  it('o batimento atualiza modelos e preços descobertos após o início da sessão', async () => {
     vi.useFakeTimers();
     const t = setup({ home: tmp.dir });
-    const ctx = makeCtx({ models: [{ provider: 'anthropic', id: 'a', cost: { input: 3, output: 15 } }] });
+    const models = [{ provider: 'anthropic', id: 'a', cost: { input: 3, output: 15 } }];
+    const ctx = makeCtx({ models });
     t.fire('session_start', ctx);
+    models[0] = { provider: 'openai-codex', id: 'gpt-6.3-astra', cost: { input: 2, output: 10 } };
     await vi.advanceTimersByTimeAsync(10_500);
     const beat = t.habblaud.of('/api/omp/events').find((c) => c.body?.event === 'heartbeat')?.body;
-    expect(beat?.models).toEqual(['anthropic/a']);
-    expect(beat?.prices).toEqual({ 'anthropic/a': { input: 3, output: 15 } });
+    expect(beat?.models).toEqual(['openai-codex/gpt-6.3-astra']);
+    expect(beat?.prices).toEqual({ 'openai-codex/gpt-6.3-astra': { input: 2, output: 10 } });
     await t.fire('session_shutdown', ctx);
   });
 
