@@ -28,6 +28,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasText
@@ -462,15 +463,26 @@ class FixtureUiInstrumentedTest {
         compose.onNode(hasText(text(R.string.deliveries_blocked)) and hasAnyAncestor(hasTestTag("deliveries-sheet"))).assertIsDisplayed()
     }
 
-    @Test fun ompShowsStopWithoutDeliveryModeSelector() {
+    @Test fun ompStopsWithLongPressWithoutDeliveryModeSelector() {
+        val ompKey = SessionKey(origin, "omp", ".omp", "00000000-0000-4000-8000-000000000002")
+        runBlocking { LocalStateStore(context).updateMessage(ompKey) { it.copy(control = MessageOperation()) } }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         await(R.string.message_text)
         compose.onNodeWithContentDescription(text(R.string.stop_agent)).assertDoesNotExist()
         compose.onNodeWithContentDescription(text(R.string.back_sessions)).performClick()
-        compose.waitUntil(15_000) { compose.onAllNodes(hasText("caderno · trabalhando")).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("caderno · trabalhando").performClick()
-        compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription(text(R.string.stop_agent)) and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription(text(R.string.stop_agent)).assertIsDisplayed().assertIsEnabled()
+        val row = "session-row:omp:${ompKey.sessionId}"
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(row).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithTag(row).performClick()
+        val stop = hasTestTag("message-send") and SemanticsMatcher("stop on long press") {
+            it.config.getOrNull(SemanticsActions.OnLongClick)?.label == text(R.string.stop_agent)
+        }
+        compose.waitUntil(15_000) { compose.onAllNodes(stop).fetchSemanticsNodes().isNotEmpty() }
+        val control = compose.onNode(stop).assertIsDisplayed().assertIsEnabled()
+        control.performTouchInput { click() }
+        compose.onNodeWithText(text(R.string.stop_agent)).assertDoesNotExist()
+        control.performTouchInput { longClick() }
+        compose.onNodeWithText(text(R.string.stop_agent)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.cancel)).performClick()
         compose.onNodeWithText("Acrescentar agora").assertDoesNotExist()
         compose.onNodeWithText("Limites da entrega").assertDoesNotExist()
         compose.onNodeWithText(text(R.string.window_truncated)).assertDoesNotExist()
@@ -497,21 +509,23 @@ class FixtureUiInstrumentedTest {
         }
     }
 
-    @Test fun longPressOnContextRingAsksBeforeShake() {
+    @Test fun longPressOnAttachmentAsksBeforeShakeAndShowsContext() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         await(R.string.message_text)
         compose.onNodeWithContentDescription(text(R.string.back_sessions)).performClick()
-        compose.waitUntil(15_000) { compose.onAllNodes(hasText("caderno · trabalhando")).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("caderno · trabalhando").performClick()
-        val ring = androidx.compose.ui.test.hasContentDescription("Contexto em uso", substring = true)
-        compose.waitUntil(15_000) { compose.onAllNodes(ring).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(ring).performTouchInput { click() }
-        compose.onNodeWithText(text(R.string.shake_confirm)).assertDoesNotExist()
-        compose.onNode(ring).performTouchInput { longClick() }
+        val row = "session-row:omp:00000000-0000-4000-8000-000000000002"
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(row).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithTag(row).performClick()
+        val usage = "Contexto em uso: 60% (120 mil de 200 mil tokens)"
+        val attachment = hasTestTag("composer-attach") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, usage)
+        compose.waitUntil(15_000) { compose.onAllNodes(attachment).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Contexto em uso", substring = true).assertDoesNotExist()
+        compose.onNode(attachment).performTouchInput { longClick() }
         compose.onNodeWithText(text(R.string.shake_confirm)).assertIsDisplayed()
+        compose.onNodeWithText(usage).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.cancel)).performClick()
         compose.onNodeWithText(text(R.string.shake_confirm)).assertDoesNotExist()
-        compose.onNode(ring).performTouchInput { longClick() }
+        compose.onNode(attachment).performTouchInput { longClick() }
         compose.onNodeWithText(text(R.string.confirm)).performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("Shake:", substring = true)).fetchSemanticsNodes().isNotEmpty() }
     }
@@ -921,8 +935,9 @@ class FixtureUiInstrumentedTest {
         runBlocking { LocalStateStore(context).setLastSession(SessionKey(origin, "omp", ".omp", "00000000-0000-4000-8000-000000000002")) }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         await(R.string.message_text)
-        compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Contexto em uso", substring = true)).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription(text(R.string.menu)).performClick()
+        val ompContext = hasTestTag("composer-attach") and SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)
+        compose.waitUntil(15_000) { compose.onAllNodes(ompContext).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasContentDescription(text(R.string.menu)) and !hasTestTag("list-menu")).performClick()
         compose.onNodeWithText(text(R.string.thinking_menu)).performClick()
         InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").close()
         compose.onNodeWithContentDescription(text(R.string.back_sessions)).performClick()
@@ -931,11 +946,12 @@ class FixtureUiInstrumentedTest {
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(row))
         compose.onNodeWithTag(row).performClick()
         await(R.string.message_text)
+        compose.onNode(ompContext).assertDoesNotExist()
         for (context in listOf("zc-context 0", "zc-context 120000")) {
             fixtureCommand(context)
             assertNoZeroClawContext()
         }
-        compose.onNodeWithContentDescription(text(R.string.menu)).performClick()
+        compose.onNode(hasContentDescription(text(R.string.menu)) and !hasTestTag("list-menu")).performClick()
         compose.onNodeWithText(text(R.string.thinking_menu)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.deliver_mode)).assertIsDisplayed()
     }

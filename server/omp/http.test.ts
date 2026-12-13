@@ -30,12 +30,13 @@ afterEach(async () => {
   close = undefined;
 });
 
-async function serve(live?: OmpLive, extra: { office?: Office } = {}): Promise<{ base: string; api: ReturnType<typeof createApiHandler> }> {
+async function serve(live?: OmpLive, extra: { office?: Office; messages?: boolean } = {}) {
   const tmp = tempDir();
   const office = extra.office ?? new Office({ names: new NameStore(null), version: 't', startedAt: 0, accounts: () => [], sources: () => [], accountName: () => undefined });
   const hub = new Hub(office, { throttleMs: 10 });
   const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, onChange: () => {} });
-  const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false, ompLive: live });
+  const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false, ompLive: live,
+    messages: extra.messages ? (_req, res) => { res.writeHead(404).end(); } : undefined });
   const guard = createRequestGuard({ allowedHosts: new Set(['habblaud.lan']) });
   const server = http.createServer((req, res) => {
     if (guard(req, res)) return;
@@ -134,7 +135,7 @@ describe('POST /api/omp/events', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('ponta a ponta: o evento cria o agente omp no Office real, /api/health lista ompEvents e a fonte', async () => {
+  it('ponta a ponta: cria o agente, publica health e serve skills só por GET autorizado para a sessão atual', async () => {
     const tmp = tempDir();
     const dir = join(tmp.dir, '.omp', 'agent');
     mkdirSync(join(dir, 'sessions'), { recursive: true });
@@ -142,12 +143,36 @@ describe('POST /api/omp/events', () => {
     const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, onChange: () => {} });
     const source = new OmpSource({ accounts, office, dirs: [dir], env: {}, home: tmp.dir, watch: false });
     try {
-      const { base } = await serve(source, { office });
+      const { base } = await serve(source, { office, messages: true });
       expect(await request(base, '/api/omp/events', { method: 'POST', body: EVENT })).toMatchObject({ status: 200, json: { ok: true } });
       const agent = office.commit().snapshot.agents.find((a) => a.id === `omp:${EVENT.sessionId}`);
       expect(agent).toMatchObject({ provider: 'omp', status: 'idle', account: '.omp' });
       const health = await request(base, '/api/health');
       expect(health.json).toMatchObject({ ompEvents: true });
+      const id = `omp:${EVENT.sessionId}`;
+      const path = `/api/skills?agent=${id}&expectedSessionId=${EVENT.sessionId}`;
+      const post = (body: unknown) => request(base, '/api/omp/events', { method: 'POST', body });
+      expect(await request(base, path)).toMatchObject({ status: 404, json: { code: 'skills_unavailable' } });
+      expect(await post({ ...EVENT, event: 'heartbeat', skillsExpected: true })).toMatchObject({ json: { ok: true, skillsMissing: true } });
+      expect(await post({ ...EVENT, event: 'skills_catalog', skills: [{ name: 'equipe/checagem', description: 'Revisão', path: '/privado/SKILL.md' }] }))
+        .toMatchObject({ json: { ok: true } });
+      expect(await request(base, path, { headers: { Host: 'habblaud.lan' } })).toMatchObject({ status: 403 });
+      expect(await request(base, path, { method: 'POST', body: {} })).toMatchObject({ status: 405 });
+      expect(await request(base, `/api/skills?agent=${id}`)).toMatchObject({ status: 400 });
+      expect(await request(base, `/api/skills?agent=${id}&expectedSessionId=01a20000-0000-7000-8000-000000000002`))
+        .toMatchObject({ status: 409, json: { code: 'session_changed' } });
+      const response = await fetch(`${base}${path}`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(await response.json()).toEqual({ sessionId: EVENT.sessionId, skills: [{ name: 'equipe/checagem', description: 'Revisão' }] });
+      const snapshot = await request(base, '/api/snapshot');
+      expect(snapshot.json).toMatchObject({ agents: [{ id, skillsAvailable: true }] });
+      expect(snapshot.text).not.toContain('equipe/checagem');
+      expect((await post({ ...EVENT, event: 'heartbeat', skillsExpected: true })).json).toEqual({ ok: true });
+      await post({ ...EVENT, event: 'skills_catalog', skills: [] });
+      expect(await request(base, path)).toMatchObject({ status: 200, json: { sessionId: EVENT.sessionId, skills: [] } });
+      await post({ ...EVENT, event: 'session_shutdown' });
+      expect(await request(base, path)).toMatchObject({ status: 409, json: { code: 'session_changed' } });
     } finally {
       source.stop();
       await close?.();

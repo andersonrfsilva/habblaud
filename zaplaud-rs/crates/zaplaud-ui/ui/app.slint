@@ -14,6 +14,7 @@ export { TranscriptProbe, MarkdownGeometry } from "conversation_view.slint";
 export { MarkdownFind, FindMark, FindCodeMark, FindCodePreview, FindPaint } from "conversation_view.slint";
 export { MarkdownSelection } from "markdown/markdown.slint";
 export { ComposerState, ComposerAttachment } from "composer.slint";
+export { SkillRow } from "composer.slint";
 import { Dialog, TextButton } from "widgets/kit.slint";
 import { CastSheet, CastState } from "cast.slint";
 import { AsideSheet, AsideState } from "aside.slint";
@@ -68,7 +69,7 @@ export component AppWindow inherits Window {
     forward-focus: keys;
     private property <bool> logout-open: ShellState.logout-origin != "";
     private property <bool> message-open: ShellState.message != "";
-    private property <bool> overlay-open: DiagramState.visible || FilesState.visible || DeliveriesState.visible || PermissionState.visible || AsideState.visible || CastState.visible || CastState.confirming || ConversationViewState.menu-open || ConversationViewState.info-open || ComposerState.confirm-visible || ComposerState.shake-confirm || ComposerState.new-confirm || ComposerState.picker-visible || SettingsState.notification-prompt || root.logout-open || root.message-open;
+    private property <bool> overlay-open: DiagramState.visible || FilesState.visible || DeliveriesState.visible || PermissionState.visible || AsideState.visible || CastState.visible || CastState.confirming || ConversationViewState.menu-open || ConversationViewState.info-open || ComposerState.confirm-visible || ComposerState.shake-confirm || ComposerState.new-confirm || ComposerState.picker-visible || ComposerState.skills-open || SettingsState.notification-prompt || root.logout-open || root.message-open;
     private property <bool> settings-open: SettingsState.visible;
     private property <bool> http-open: LoginState.confirm-http;
     changed http-open => { if !self.http-open && LoginState.visible { keys.focus(); } }

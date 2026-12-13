@@ -24,7 +24,8 @@ mod state;
 pub use avatar::AvatarDiskCache;
 pub use cookies::{SecureSessionStorage, SessionPersistence};
 pub use state::{
-    ConversationWrite, LocalStateStore, ReadingState, SessionMarks, StoreError, storage_hash,
+    ConversationWrite, LocalStateStore, ReadingState, SessionMarks, SkillHistory, StoreError,
+    storage_hash,
 };
 
 fn lock_file(file: &fs::File) -> io::Result<()> {

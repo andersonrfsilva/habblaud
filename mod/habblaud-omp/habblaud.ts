@@ -51,7 +51,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_MODEL_ID_MAX, OMP_MODELS_MAX, OMP_NOTICE_ENTRY, OMP_SESSION_ID, type OmpCommand, type OmpEvent, type OmpEventKind } from '../../shared/omp-events';
+import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_MODEL_ID_MAX, OMP_MODELS_MAX, OMP_NOTICE_ENTRY, OMP_SESSION_ID,
+  OMP_SKILLS_MAX, OMP_SKILL_DESCRIPTION_MAX, parseOmpSkillName, type OmpCommand, type OmpEvent, type OmpEventKind, type OmpSkill } from '../../shared/omp-events';
 import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, ASIDE_PROGRESS_MS, clipAnswer, type AsideProgress, type AsideRequest } from '../../shared/asides';
 import { ANSWER_OTHER_MAX, ASK_LABEL_MAX, ASK_MAX_OPTIONS, ASK_MAX_QUESTIONS, ASK_QUESTION_MAX } from '../../shared/ask-limits';
 import { maskSecrets } from '../../shared/activity';
@@ -200,6 +201,7 @@ export interface OmpApi {
   setModel?(model: unknown): Promise<boolean> | boolean;
   setThinkingLevel?(level: string): void;
   getAllTools?(): ToolInfo[];
+  getCommands?(): readonly { source: string; name: string; description?: string }[];
   registerTool?(tool: ToolDefinition): void;
   /** Grava uma entrada `custom` no arquivo da sessão (fora do contexto do modelo). */
   appendEntry?(customType: string, data?: unknown): void;
@@ -1049,6 +1051,7 @@ export function create(pi: OmpApi, deps: Deps): void {
   const decisionMode = env.HABBLAUD_OMP_PERMISSOES === '1';
 
   let sessionId: string | undefined;
+  let catalog = { sent: undefined as string | undefined, pending: false };
   let busy = false;
   /** O contexto da sessão principal (para perguntar se o agente está livre na hora de entregar). */
   let mainCtx: OmpContext | undefined;
@@ -1084,8 +1087,8 @@ export function create(pi: OmpApi, deps: Deps): void {
   let queue: Promise<unknown> = Promise.resolve();
   let queued = 0;
 
-  function emit(event: OmpEventKind, id: string, extra: Partial<OmpEvent> = {}, critical = false): Promise<unknown> {
-    if (queued >= MAX_QUEUE && !critical) return Promise.resolve();
+  function emit(event: OmpEventKind, id: string, extra: Partial<OmpEvent> = {}, critical = false): Promise<Reply | undefined> {
+    if (queued >= MAX_QUEUE && !critical) return Promise.resolve(undefined);
     const body: OmpEvent = { event, sessionId: id, at: deps.now(), ...extra };
     queued++;
     const sent = queue.then(() => request('POST', '/api/omp/events', body)).finally(() => queued--);
@@ -1136,6 +1139,53 @@ export function create(pi: OmpApi, deps: Deps): void {
     return out;
   }
 
+  function syncSkills(id: string, ctx: OmpContext, missing = false): void {
+    const state = catalog;
+    if (!OMP_SESSION_ID.test(id) || state.pending || (!pi.getCommands && state.sent === undefined)) return;
+    let skills: OmpSkill[] | null = null;
+    try {
+      const commands = pi.getCommands?.();
+      if (Array.isArray(commands)) {
+        skills = [];
+        const seen = new Set<string>();
+        // Pior caso em UTF-8/JSON, reservando espaço no POST de 256 KiB para os metadados da sessão.
+        let budget = 224 * 1024;
+        for (const cmd of commands) {
+          if (cmd?.source !== 'skill' || typeof cmd.name !== 'string') continue;
+          const name = parseOmpSkillName(cmd.name.replace(/^skill:/, ''));
+          if (!name || seen.has(name)) continue;
+          seen.add(name);
+          const description = typeof cmd.description === 'string' ? cmd.description
+            .replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+/gu, ' ').trim().slice(0, OMP_SKILL_DESCRIPTION_MAX)
+            .replace(/[\uD800-\uDBFF]$/u, '').trimEnd() : '';
+          budget -= 40 + (name.length + description.length) * 3;
+          if (budget < 0) break;
+          skills.push(description ? { name, description } : { name });
+          if (skills.length === OMP_SKILLS_MAX) break;
+        }
+      }
+    } catch {
+      skills = null;
+    }
+    const signature = JSON.stringify(skills);
+    if ((skills === null && state.sent === undefined) || (signature === state.sent && !(missing && skills))) return;
+    state.pending = true;
+    const { sessionFile } = location(ctx);
+    void emit('skills_catalog', id, { sessionFile, skills }).then((reply) => {
+      state.pending = false;
+      // Se o servidor não aceitou a identidade/protocolo, só tente de novo quando ele pedir ou houver mudança.
+      if (reply && ((reply.status >= 200 && reply.status < 300) || reply.status === 400)) state.sent = signature;
+    });
+  }
+
+  function missingSkills(reply: Reply): boolean {
+    try {
+      return (JSON.parse(reply.text) as Rec | null)?.skillsMissing === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** O id da sessão do contexto; sessão nova (início ou troca dentro do processo) = fecha a anterior e abre a nova. */
   function track(ctx: OmpContext): string | undefined {
     let id: string | undefined;
@@ -1147,13 +1197,15 @@ export function create(pi: OmpApi, deps: Deps): void {
     if (!id) return sessionId;
     if (id === sessionId) mainCtx = ctx;
     if (id !== sessionId) {
-      if (sessionId) void emit('session_shutdown', sessionId);
+      if (sessionId) void emit('session_shutdown', sessionId, {}, true);
       sessionId = id;
+      catalog = { sent: undefined, pending: false };
       mainCtx = ctx;
       deps.shared.mainSessionId = id;
       busy = false;
       aside?.abort.abort();
       void emit('session_start', id, sessionFields(ctx));
+      syncSkills(id, ctx);
       startLoops();
     }
     return id;
@@ -1164,7 +1216,17 @@ export function create(pi: OmpApi, deps: Deps): void {
     if (!heartbeat) {
       heartbeat = setInterval(() => {
         // O OMP pode concluir a descoberta dos modelos depois do session_start.
-        if (sessionId && mainCtx) void emit('heartbeat', sessionId, { ...sessionFields(mainCtx), ...contextNow() });
+        const id = sessionId;
+        const ctx = mainCtx;
+        const state = catalog;
+        if (!id || !ctx) return;
+        const extra = { ...sessionFields(ctx), ...contextNow() };
+        if (pi.getCommands && OMP_SESSION_ID.test(id)) extra.skillsExpected = true;
+        void emit('heartbeat', id, extra).then((reply) => {
+          if (sessionId === id && catalog === state && mainCtx) {
+            syncSkills(id, mainCtx, ok(reply) && missingSkills(reply));
+          }
+        });
       }, OMP_HEARTBEAT_MS);
       heartbeat.unref?.();
     }

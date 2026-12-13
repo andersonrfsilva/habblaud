@@ -144,6 +144,11 @@ afterEach(async () => {
 const post = (s: MessageServer, path: string, body: unknown, headers?: Record<string, string>) => request(s.base, path, { method: 'POST', body, headers });
 const snapshot = async (s: MessageServer) => (await request(s.base, '/api/snapshot')).json as OfficeSnapshot;
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+
+it('skills são indisponíveis com mensagens desligadas mesmo em loopback', async () => {
+  srv = await serveMessages({ enabled: false });
+  expect((await request(srv.base, '/api/skills')).status).toBe(403);
+});
 async function binary(s: MessageServer, data: Buffer, headers: Record<string, string> = {}, chunked = false) {
   const { promise, resolve, reject } = Promise.withResolvers<{ status: number; json: unknown }>();
   const req = http.request(`${s.base}/api/messages/attachments`, { method: 'POST', headers: {

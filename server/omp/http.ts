@@ -24,5 +24,9 @@ export async function handleOmpEvent(req: IncomingMessage, res: ServerResponse, 
       log.warnOnce(`omp-event:${errMsg(err)}`, tr('Eventos do omp: falha ao aplicar um evento ({0}).', [errMsg(err)]));
     }
   }
+  if (ok && event.skillsExpected && deps.live?.needsSkills?.(event)) {
+    sendJson(res, 200, { ok, skillsMissing: true });
+    return;
+  }
   sendJson(res, 200, { ok });
 }

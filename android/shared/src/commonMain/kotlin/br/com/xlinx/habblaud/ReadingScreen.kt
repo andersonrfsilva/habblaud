@@ -14,8 +14,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
@@ -96,7 +94,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -1171,14 +1172,30 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 val agentId = selected.agentId
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val enabled = agentId != null && selected.canMessage && state.messagesAllowed && state.messageGuard && state.connection == "connected"
-                // Toque longo no anel de contexto pede confirmação e manda o shake (o mesmo do menu da sessão).
+                val omp = ompTools(selected.key.provider)
+                val tokens = selected.contextTokens
+                val window = selected.contextWindow
+                val fraction = if (reliableContext(selected.key.provider, tokens, window)) {
+                    (tokens!!.toFloat() / window!!).coerceIn(0f, 1f)
+                } else null
+                val contextLabel = fraction?.let {
+                    stringResource(Res.string.context_usage, (it * 100).toInt(), tokens!! / 1000, window!! / 1000)
+                }
                 var confirmShake by remember(selected.key) { mutableStateOf(false) }
-                val canShake = enabled && selected.key.provider == "omp"
+                val canShake = enabled && omp
                 if (confirmShake && canShake) AlertDialog(
                     onDismissRequest = { confirmShake = false },
                     title = { Text(stringResource(Res.string.shake)) },
-                    text = { Text(stringResource(Res.string.shake_confirm)) },
-                    confirmButton = { TextButton(onClick = { confirmShake = false; controller.messages.shake(agentId!!) }) { Text(stringResource(Res.string.confirm)) } },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(Res.string.shake_confirm))
+                            contextLabel?.let { Text(it) }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = {
+                        confirmShake = false
+                        if (controller.messages.state.value.key == selected.key) controller.messages.shake(agentId!!)
+                    }) { Text(stringResource(Res.string.confirm)) } },
                     dismissButton = { TextButton(onClick = { confirmShake = false }) { Text(stringResource(Res.string.cancel)) } }
                 )
                 composer.progress?.let { Text(stringResource(Res.string.attachment_progress, it), style = MaterialTheme.typography.bodySmall) }
@@ -1197,7 +1214,11 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         onDismissRequest = { controller.messages.dismissControlConfirmation() },
                         title = { Text(stringResource(stopLabel(selected.key.provider))) },
                         text = { Text(stringResource(Res.string.stop_unknown)) },
-                        confirmButton = { TextButton(onClick = { controller.messages.interrupt(agentId!!, confirmed = true) }) { Text(stringResource(Res.string.confirm)) } },
+                        confirmButton = { TextButton(onClick = {
+                            if (!omp || controller.messages.state.value.key == selected.key) {
+                                controller.messages.interrupt(agentId!!, confirmed = true)
+                            }
+                        }) { Text(stringResource(Res.string.confirm)) } },
                         dismissButton = { TextButton(onClick = { controller.messages.dismissControlConfirmation() }) { Text(stringResource(Res.string.cancel)) } }
                     )
                 }
@@ -1239,6 +1260,56 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 val draftText = composer.draft.text
                 val inputValue = if (fieldValue.text == draftText) fieldValue else TextFieldValue(draftText, TextRange(draftText.length))
                 SideEffect { if (inputValue != fieldValue) fieldValue = inputValue }
+                val skillAgent = state.skillAgent(selected)?.takeIf {
+                    selected.key.origin !in needsLogin && !composer.loading && !composer.sending
+                }
+                var skillTrigger by remember(selected.key, skillAgent) { mutableStateOf<Boolean?>(null) }
+                var restoreSkillFocus by remember(selected.key) { mutableStateOf(false) }
+                var skillStorageError by remember(selected.key) { mutableStateOf(false) }
+                LaunchedEffect(restoreSkillFocus) {
+                    if (restoreSkillFocus) {
+                        inputFocus.requestFocus()
+                        restoreSkillFocus = false
+                    }
+                }
+                if (skillStorageError) ChatBanner(stringResource(Res.string.storage_error))
+                if (skillAgent != null) {
+                    val slash = skillTrigger
+                    if (slash != null) {
+                        val account = SkillAccount(selected.key)
+                        val epoch = remember(account) { store.conversationEpoch(account.origin) }
+                        fun persistSkill(update: (SkillHistory) -> SkillHistory) {
+                            scope.launch {
+                                try { store.updateSkillHistory(account, epoch, update) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { skillStorageError = true }
+                            }
+                        }
+                        fun closeSkills() { skillTrigger = null; restoreSkillFocus = true }
+                        SkillPicker(
+                            api = apis.getValue(account.origin), item = selected, agent = skillAgent, store = store,
+                            canInsert = { canInsertSkill(draftText, it, slash) },
+                            onUnauthorized = { onUnauthorized(account.origin) },
+                            onDismiss = ::closeSkills,
+                            onChoose = { name ->
+                                val live = controller.messages.state.value
+                                if (live.key == selected.key && !live.loading && !live.sending &&
+                                    controller.state.value.skillAgent(selected) == skillAgent) {
+                                    skillDraft(live.draft.text, name, slash)?.let { text ->
+                                        fieldValue = TextFieldValue(text, TextRange(text.length))
+                                        controller.messages.edit(text = text)
+                                        persistSkill { it.selected(name) }
+                                        closeSkills()
+                                    }
+                                }
+                            },
+                            onFavorite = { name, favorite -> persistSkill { it.favorite(name, favorite) } },
+                        )
+                    }
+                    TextButton(onClick = { skillStorageError = false; skillTrigger = false }, modifier = Modifier.testTag("skills-open")) {
+                        Text(stringResource(Res.string.skills_title))
+                    }
+                }
                 val showPredictions = state.connection == "connected" && !composer.loading && !composer.sending &&
                     draftText.isEmpty() && composer.draft.attachments.isEmpty() && selected.predictions.isNotEmpty()
                 fun acceptPrediction(text: String) {
@@ -1251,13 +1322,30 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     val attachLabel = stringResource(Res.string.attach_files)
-                    val canSend = enabled && !composer.loading && !composer.sending && composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
-                    fun send() { stickToEnd(); controller.messages.send(agentId) }
+                    val sendLabel = stringResource(Res.string.send_message)
+                    val stopLabel = stringResource(stopLabel(selected.key.provider))
+                    val showStop = supportsSessionControl(selected.key.provider) &&
+                        (selected.status in setOf("working", "busy", "shell") || selected.permission)
+                    val canStop = showStop && enabled && !composer.loading && !composer.sending &&
+                        composer.control?.status !in setOf("queued", "sent")
+                    val canAttach = !composer.loading && composer.draft.attachments.size < MAX_ATTACHMENTS
+                    fun currentSession() = controller.messages.state.value.key == selected.key
+                    fun attach() { if (!omp || currentSession()) { pickerKey = selected.key; picker() } }
+                    fun stop() { if (!omp || currentSession()) controller.messages.interrupt(agentId) }
+                    val canSend = enabled && skillTrigger == null && !composer.loading && !composer.sending && composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
+                    fun send() { if (!omp || currentSession()) { stickToEnd(); controller.messages.send(agentId) } }
                     TextField(
                         inputValue,
                         { value ->
                             fieldValue = value
-                            if (value.text != draftText) controller.messages.edit(text = value.text)
+                            if (value.text != draftText) {
+                                controller.messages.edit(text = value.text)
+                                if (skillAgent != null && !draftText.startsWith('/') && value.text.startsWith('/') &&
+                                    value.text.length <= MESSAGE_TEXT_LIMIT) {
+                                    skillStorageError = false
+                                    skillTrigger = true
+                                }
+                            }
                         },
                         Modifier.weight(1f).testTag("message-input").focusRequester(inputFocus).onPreviewKeyEvent { event ->
                             if (!platformSendsOnEnter() || event.type != KeyEventType.KeyDown || event.isShiftPressed) false
@@ -1275,28 +1363,63 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         },
                         enabled = !composer.loading,
                         label = { Text(stringResource(Res.string.message_text)) },
-                        supportingText = if (composer.draft.text.length >= 18000) { { Text("${composer.draft.text.length}/20000") } } else null,
+                        supportingText = if (composer.draft.text.length >= 18000) { { Text("${composer.draft.text.length}/$MESSAGE_TEXT_LIMIT") } } else null,
                         maxLines = 6,
                         shape = RoundedCornerShape(24.dp),
                         colors = pillFieldColors(),
                         leadingIcon = {
-                            IconButton(onClick = { pickerKey = selected.key; picker() }, enabled = !composer.loading && composer.draft.attachments.size < MAX_ATTACHMENTS, modifier = Modifier.semantics { contentDescription = attachLabel }) { Icon(Icons.Default.AttachFile, contentDescription = null) }
+                            if (omp) {
+                                ComposerGestureButton(
+                                    selected.key, attachLabel, stringResource(Res.string.shake),
+                                    onTap = if (canAttach) ::attach else null,
+                                    onHold = if (fraction != null && canShake) { { if (currentSession()) confirmShake = true } } else null,
+                                    modifier = Modifier.testTag("composer-attach"),
+                                    context = contextLabel,
+                                ) {
+                                    if (fraction != null) ContextRing(fraction, Modifier.size(34.dp))
+                                    Icon(Icons.Default.AttachFile, contentDescription = null,
+                                        tint = LocalContentColor.current.let { if (canAttach) it else it.copy(alpha = 0.38f) })
+                                }
+                            } else {
+                                IconButton(onClick = ::attach, enabled = canAttach, modifier = Modifier.semantics { contentDescription = attachLabel }) { Icon(Icons.Default.AttachFile, contentDescription = null) }
+                            }
                         },
-                        trailingIcon = if (reliableContext(selected.key.provider, selected.contextTokens, selected.contextWindow)) { { ContextRing(selected.contextTokens!!, selected.contextWindow!!, if (canShake) { { confirmShake = true } } else null) } } else null,
+                        trailingIcon = if (!omp && fraction != null && contextLabel != null) { {
+                            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                                ContextRing(fraction, Modifier.size(20.dp).semantics { contentDescription = contextLabel })
+                            }
+                        } } else null,
                     )
-                    if (supportsSessionControl(selected.key.provider) && (selected.status in setOf("working", "busy", "shell") || selected.permission)) {
-                        val stopLabel = stringResource(stopLabel(selected.key.provider))
-                        FilledIconButton(
-                            onClick = { controller.messages.interrupt(agentId) },
-                            enabled = enabled && !composer.loading && !composer.sending && composer.control?.status !in setOf("queued", "sent"),
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-                            modifier = Modifier.semantics { contentDescription = stopLabel },
+                    if (omp) {
+                        val colors = IconButtonDefaults.filledIconButtonColors()
+                        ComposerGestureButton(
+                            selected.key, sendLabel, stopLabel,
+                            onTap = if (canSend) ::send else null,
+                            onHold = if (canStop) ::stop else null,
+                            modifier = Modifier.testTag("message-send"),
                         ) {
-                            Icon(Icons.Default.Stop, contentDescription = null)
+                            Box(Modifier.size(40.dp).background(
+                                if (canSend) colors.containerColor else colors.disabledContainerColor, CircleShape,
+                            ), contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null,
+                                    tint = if (canSend) colors.contentColor else colors.disabledContentColor)
+                            }
+                            if (canStop) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(8.dp)
+                                .background(MaterialTheme.colorScheme.error, RoundedCornerShape(1.dp)))
                         }
+                    } else {
+                        if (showStop) {
+                            FilledIconButton(
+                                onClick = ::stop,
+                                enabled = canStop,
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                                modifier = Modifier.semantics { contentDescription = stopLabel },
+                            ) {
+                                Icon(Icons.Default.Stop, contentDescription = null)
+                            }
+                        }
+                        FilledIconButton(onClick = ::send, enabled = canSend, modifier = Modifier.testTag("message-send").semantics { contentDescription = sendLabel }) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null) }
                     }
-                    val sendLabel = stringResource(Res.string.send_message)
-                    FilledIconButton(onClick = ::send, enabled = canSend, modifier = Modifier.testTag("message-send").semantics { contentDescription = sendLabel }) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null) }
                 }
                 }
             }
@@ -1345,27 +1468,51 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     }
 }
 
-/** Anel do contexto em uso (tokens / janela do modelo). Com [onLongPress], o toque longo pede o shake. */
 @Composable
-private fun ContextRing(tokens: Long, window: Long, onLongPress: (() -> Unit)?) {
-    val fraction = (tokens.toFloat() / window).coerceIn(0f, 1f)
+internal fun ComposerGestureButton(
+    session: SessionKey,
+    tapLabel: String,
+    holdLabel: String,
+    onTap: (() -> Unit)?,
+    onHold: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    context: String? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val enabled = onTap != null || onHold != null
+    Box(modifier.size(48.dp).semantics(mergeDescendants = true) {}.clearAndSetSemantics {
+        role = Role.Button
+        contentDescription = if (onTap == null && onHold != null) holdLabel else tapLabel
+        if (!enabled) disabled()
+        if (onTap != null) onClick(label = tapLabel) { onTap(); true }
+        if (onHold != null) onLongClick(label = holdLabel) { onHold(); true }
+        if (context != null) stateDescription = context
+    }) {
+        // Changing the session or availability cancels an in-flight press.
+        key(session, onTap != null, onHold != null) {
+            Box(Modifier.fillMaxSize().clip(CircleShape).combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                // Always recognize a hold, even if it must produce no action.
+                onLongClick = { onHold?.invoke() },
+                hapticFeedbackEnabled = onHold != null,
+                onClick = { onTap?.invoke() },
+            ), contentAlignment = Alignment.Center, content = content)
+        }
+    }
+}
+
+@Composable
+private fun ContextRing(fraction: Float, modifier: Modifier) {
     val pct = (fraction * 100).toInt()
     val color = when { pct >= 80 -> MaterialTheme.colorScheme.error; pct >= 50 -> warningColor(); else -> MaterialTheme.colorScheme.primary }
-    val label = stringResource(Res.string.context_usage, pct, tokens / 1000, window / 1000)
-    val shakeLabel = stringResource(Res.string.shake)
-    val haptics = LocalHapticFeedback.current
-    // Área de toque de 40 dp em volta do anel de 20 dp; o leitor de tela ganha a mesma ação como "ação de toque longo".
-    Box(Modifier.size(40.dp).then(if (onLongPress == null) Modifier else Modifier
-        .pointerInput(onLongPress) { detectTapGestures(onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLongPress() }) }
-        .semantics { onLongClick(label = shakeLabel) { onLongPress(); true } }), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(
-            progress = { fraction },
-            modifier = Modifier.size(20.dp).semantics { contentDescription = label },
-            color = color,
-            trackColor = MaterialTheme.colorScheme.outlineVariant,
-            strokeWidth = 2.5.dp,
-        )
-    }
+    CircularProgressIndicator(
+        progress = { fraction },
+        modifier = modifier,
+        color = color,
+        trackColor = MaterialTheme.colorScheme.outlineVariant,
+        strokeWidth = 2.5.dp,
+    )
 }
 
 @Composable

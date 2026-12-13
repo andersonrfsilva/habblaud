@@ -39,6 +39,7 @@ internal fun messageDelivery(provider: String?, preference: String): String? = w
 
 private const val DOCUMENT_CLOSE_REVISION = -1L
 private const val DOCUMENT_CLOSE_TEXT = "Documente o que fizemos nesta sessão seguindo skill://documentar-para-encerrar. Mantenha a sessão aberta para eu encerrar manualmente."
+internal const val MESSAGE_TEXT_LIMIT = 20000
 
 internal fun JsonObjectBuilder.modelControlFields(model: String, thinking: String?) {
     put("model", model)
@@ -144,7 +145,7 @@ class MessageController(
     fun close() { generation++; poll?.cancel(); controlPoll?.cancel(); mutable.value = ComposerState() }
     fun edit(text: String = state.value.draft.text, files: List<Attachment> = state.value.draft.attachments) {
         val key = state.value.key ?: return
-        if (state.value.loading || text.length > 20000) return
+        if (state.value.loading || text.length > MESSAGE_TEXT_LIMIT) return
         if (text == state.value.draft.text && files == state.value.draft.attachments) return
         val draft = MessageDraft(text, state.value.draft.revision + 1, files)
         drafts[key] = draft
@@ -207,7 +208,7 @@ class MessageController(
         if (!visible || current.loading || key in sending || !eligible(key, agentId)) return
         if (documentAndClose) {
             if (key.provider != "omp") return
-        } else if ((current.draft.text.isBlank() && current.draft.attachments.isEmpty()) || current.draft.text.length > 20000 || current.unavailable.isNotEmpty()) return
+        } else if ((current.draft.text.isBlank() && current.draft.attachments.isEmpty()) || current.draft.text.length > MESSAGE_TEXT_LIMIT || current.unavailable.isNotEmpty()) return
         val uncertain = if (documentAndClose) current.showUnknownOperation else current.needsResendConfirmation
         if (uncertain && !confirmed) { mutable.value = current.copy(error = if (documentAndClose) "confirm-close" else "confirm"); return }
         val draft = if (documentAndClose) MessageDraft(DOCUMENT_CLOSE_TEXT, DOCUMENT_CLOSE_REVISION) else current.draft

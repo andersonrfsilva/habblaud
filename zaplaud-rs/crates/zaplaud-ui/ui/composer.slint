@@ -4,6 +4,7 @@ import { ListState } from "list.slint";
 import { MaterialIcons } from "widgets/material-icons.slint";
 export struct ComposerAttachment { uri: string, name: string, error: bool, label: string }
 export struct ComposerPrediction { text: string, label: string }
+export struct SkillRow { name: string, description: string, section: string, favorite: bool }
 export global ComposerState {
     in-out property <bool> visible;
     in-out property <string> text;
@@ -11,6 +12,7 @@ export global ComposerState {
     in-out property <[ComposerPrediction]> predictions;
     in-out property <string> prediction-title;
     in-out property <string> draft-key;
+    in-out property <int> gesture-epoch;
     in-out property <int> input-revision;
     in-out property <string> placeholder;
     in-out property <bool> loading;
@@ -66,26 +68,72 @@ export global ComposerState {
     in-out property <string> picker-text;
     callback picker-submit(string);
     callback picker-dismiss();
+    in-out property <bool> skills-enabled;
+    in-out property <bool> skills-slash;
+    in-out property <bool> skills-open;
+    in-out property <bool> skills-loading;
+    in-out property <bool> skills-error;
+    in-out property <string> skills-limit;
+    in-out property <bool> skills-focus;
+    in-out property <[SkillRow]> skill-rows;
+    in-out property <string> skills-title;
+    in-out property <string> skills-search;
+    in-out property <string> skills-empty;
+    in-out property <string> skills-error-label;
+    in-out property <string> skills-retry-label;
+    in-out property <string> skills-favorite-label;
+    in-out property <string> skills-unfavorite-label;
+    callback skills-show(string, bool);
+    callback skills-dismiss();
+    callback skills-retry();
+    callback skills-filter(string);
+    callback skills-pick(string, string, string);
+    callback skills-toggle(string);
     in-out property <bool> app-visible: ListState.app-visible;
     changed app-visible => { visibility-changed(self.app-visible); }
     callback visibility-changed(bool);
     callback edited(string);
-    callback send();
+    callback send(string);
     callback retry();
     callback scroll-to-end();
-    callback stop();
-    callback attach();
+    callback stop(string);
+    callback attach(string);
+    callback shake(string);
     callback remove(string);
     callback mode(int);
     callback command(string, string);
-    callback confirm();
+    callback confirm(string);
     callback dismiss();
+}
+component ContextRing inherits Rectangle {
+    width: 20px; height: self.width;
+    border-radius: self.width / 2;
+    border-width: 2.5px; border-color: Theme.outline-variant;
+    Path {
+        x: 1.25px; y: 1.25px; width: parent.width - 2.5px; height: parent.height - 2.5px;
+        viewbox-width: 20; viewbox-height: 20;
+        stroke: ComposerState.context-fraction >= 0.8 ? Theme.error : ComposerState.context-fraction >= 0.5 ? StatusColors.warning : Theme.primary;
+        stroke-width: 2.5px; commands: ComposerState.context-path; fill: transparent;
+    }
 }
 export component ComposerPane inherits Rectangle {
     visible: ComposerState.visible;
     vertical-stretch: 0;
     preferred-height: ComposerState.visible ? content.preferred-height : 0px;
     min-height: ComposerState.visible ? content.preferred-height : 0px;
+    private property <bool> gestures-active: ComposerState.app-visible && !ComposerState.loading
+        && !ComposerState.skills-open && !ComposerState.confirm-visible && !ComposerState.shake-confirm
+        && !ComposerState.picker-visible && !ComposerState.new-confirm;
+    private property <bool> restore-skill-focus: ComposerState.skills-focus;
+    changed restore-skill-focus => { skill-focus-timer.start(); }
+    skill-focus-timer := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            self.stop();
+            if !ComposerState.loading && !ComposerState.skills-open { field.focus-end(); }
+        }
+    }
     // A sugestão vira rascunho (não é enviada); o cursor vai para o fim para editar.
     function use-prediction(text: string) {
         ComposerState.text = text;
@@ -158,14 +206,31 @@ export component ComposerPane inherits Rectangle {
                 preferred-height: field.preferred-height;
                 min-height: field.preferred-height;
                 HorizontalLayout { spacing: 0px;
-                    VerticalLayout { alignment: center; IconButton { icon: MaterialIcons.attach-file; label: ComposerState.attach-label; enabled: ComposerState.attach-enabled; clicked => { ComposerState.attach(); } } }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            icon: MaterialIcons.attach-file; label: ComposerState.attach-label; enabled: ComposerState.attach-enabled;
+                            hold-gesture: ComposerState.omp-tools;
+                            hold-enabled: ComposerState.omp-tools && ComposerState.context-visible && ComposerState.can-shake;
+                            hold-label: ComposerState.shake-title;
+                            gesture-epoch: ComposerState.gesture-epoch;
+                            gesture-active: !ComposerState.omp-tools || root.gestures-active;
+                            accessible-description: ComposerState.omp-tools && ComposerState.context-visible
+                                ? ComposerState.context-label + (self.hold-enabled ? ". " + self.hold-label : "") : "";
+                            clicked => { ComposerState.attach(ComposerState.draft-key); }
+                            held => { ComposerState.shake-confirm = true; }
+                            if ComposerState.omp-tools && ComposerState.context-visible: ContextRing {
+                                x: 3px; y: 3px; width: 34px;
+                            }
+                        }
+                    }
                     field := TextField {
                         min-width: 80px; horizontal-stretch: 1;
                         text <=> ComposerState.text; placeholder: ComposerState.placeholder;
                         multiline: true; max-lines: 6; sends-on-enter: true;
-                        enabled: !ComposerState.loading;
+                        enabled: !ComposerState.loading && !ComposerState.skills-open;
                         edited(value) => { ComposerState.input-revision += 1; ComposerState.edited(value); }
-                        accepted => { if ComposerState.send-enabled { ComposerState.send(); } }
+                        accepted => { if ComposerState.send-enabled && !ComposerState.skills-open { ComposerState.send(ComposerState.draft-key); } }
                         // Tab com a caixa vazia aceita a primeira sugestão; fora disso, o Tab segue normal.
                         input-key-pressed(event) => {
                             if event.text == Key.Tab && !event.modifiers.shift && ComposerState.text == "" && !ComposerState.sending && ComposerState.predictions.length > 0 {
@@ -175,43 +240,67 @@ export component ComposerPane inherits Rectangle {
                             return reject;
                         }
                     }
-                    if ComposerState.context-visible: VerticalLayout { alignment: center;
-                    Rectangle {
-                        width: 40px; height: 40px;
-                        accessible-role: button; accessible-label: ComposerState.context-label;
-                        Rectangle { x: 10px; y: 10px; width: 20px; height: 20px; border-radius: 10px; border-width: 2.5px; border-color: Theme.outline-variant; }
-                        Path {
-                            x: 10px; y: 10px; width: 20px; height: 20px;
-                            stroke: ComposerState.context-fraction >= 0.8 ? Theme.error : ComposerState.context-fraction >= 0.5 ? StatusColors.warning : Theme.primary;
-                            stroke-width: 2.5px;
-                            commands: ComposerState.context-path;
-                            fill: transparent;
+                    if ComposerState.context-visible && !ComposerState.omp-tools: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 40px; height: 40px;
+                            accessible-role: button; accessible-label: ComposerState.context-label;
+                            ContextRing { x: 10px; y: 10px; }
                         }
-                        hold := Timer { interval: 1s; running: ring-touch.pressed; triggered => { ComposerState.shake-confirm = true; } }
-                        ring-touch := TouchArea {
-                            enabled: ComposerState.can-shake && ComposerState.omp-tools;
-                            pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.right { ComposerState.shake-confirm = true; } }
-                        }
-                    }
                     }
                 }
             }
-            if ComposerState.stop-visible: VerticalLayout { alignment: center; IconButton { icon: MaterialIcons.stop; label: ComposerState.stop-label; background: ComposerState.stop-enabled ? Theme.error : Theme.on-surface.with-alpha(0.12); foreground: ComposerState.stop-enabled ? Theme.on-error : Theme.on-surface.with-alpha(0.38); enabled: ComposerState.stop-enabled; clicked => { ComposerState.stop(); } } }
-            if ComposerState.sending: VerticalLayout { alignment: center; ProgressRing { width: 40px; height: 40px; } }
-            if !ComposerState.sending: VerticalLayout { alignment: center; IconButton { icon: MaterialIcons.send; label: ComposerState.send-label; background: ComposerState.send-enabled ? Theme.primary : Theme.on-surface.with-alpha(0.12); foreground: ComposerState.send-enabled ? Theme.on-primary : Theme.on-surface.with-alpha(0.38); enabled: ComposerState.send-enabled; clicked => { ComposerState.send(); } } }
+            if ComposerState.skills-enabled: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Chip {
+                    enabled: !ComposerState.loading && !ComposerState.sending && !ComposerState.skills-open;
+                    text: ComposerState.skills-title;
+                    clicked => { ComposerState.skills-show(ComposerState.draft-key, false); }
+                }
+            }
+            if ComposerState.omp-tools: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: MaterialIcons.send; label: ComposerState.send-label;
+                    enabled: ComposerState.send-enabled && !ComposerState.skills-open;
+                    hold-gesture: true;
+                    hold-enabled: ComposerState.stop-visible && ComposerState.stop-enabled;
+                    hold-label: ComposerState.stop-label;
+                    accessible-description: self.hold-enabled && self.enabled ? self.hold-label : "";
+                    gesture-epoch: ComposerState.gesture-epoch;
+                    gesture-active: root.gestures-active;
+                    icon-size: ComposerState.sending ? 0px : 24px;
+                    background: self.enabled ? Theme.primary : Theme.on-surface.with-alpha(0.12);
+                    foreground: self.enabled ? Theme.on-primary : Theme.on-surface.with-alpha(0.38);
+                    clicked => { ComposerState.send(ComposerState.draft-key); }
+                    held => { ComposerState.stop(ComposerState.draft-key); }
+                    if self.hold-enabled: Rectangle {
+                        x: 27px; y: 25px; width: 8px; height: 8px;
+                        border-radius: 1px; background: Theme.error;
+                        border-width: 1px; border-color: Theme.surface;
+                    }
+                    if ComposerState.sending: ProgressRing { width: 40px; height: 40px; }
+                }
+            }
+            if !ComposerState.omp-tools && ComposerState.stop-visible: VerticalLayout { alignment: center; IconButton { icon: MaterialIcons.stop; label: ComposerState.stop-label; background: ComposerState.stop-enabled ? Theme.error : Theme.on-surface.with-alpha(0.12); foreground: ComposerState.stop-enabled ? Theme.on-error : Theme.on-surface.with-alpha(0.38); enabled: ComposerState.stop-enabled; clicked => { ComposerState.stop(ComposerState.draft-key); } } }
+            if !ComposerState.omp-tools && ComposerState.sending: VerticalLayout { alignment: center; ProgressRing { width: 40px; height: 40px; } }
+            if !ComposerState.omp-tools && !ComposerState.sending: VerticalLayout { alignment: center; IconButton { icon: MaterialIcons.send; label: ComposerState.send-label; background: ComposerState.send-enabled ? Theme.primary : Theme.on-surface.with-alpha(0.12); foreground: ComposerState.send-enabled ? Theme.on-primary : Theme.on-surface.with-alpha(0.38); enabled: ComposerState.send-enabled && !ComposerState.skills-open; clicked => { ComposerState.send(ComposerState.draft-key); } } }
         }
         if ComposerState.character-count != "": Text { text: ComposerState.character-count; color: Theme.on-surface-variant; font-size: 12px; }
     }
 }
 export component ComposerDialogs inherits Rectangle {
-    visible: ComposerState.confirm-visible || ComposerState.shake-confirm || ComposerState.new-confirm || ComposerState.picker-visible;
+    visible: ComposerState.confirm-visible || ComposerState.shake-confirm || ComposerState.new-confirm || ComposerState.picker-visible || ComposerState.skills-open;
     if ComposerState.confirm-visible: Dialog {
         title: ComposerState.confirm-title; text: ComposerState.confirm-text; confirm: ComposerState.confirm-label; cancel: ComposerState.cancel-label;
-        confirmed => { ComposerState.confirm(); } dismissed => { ComposerState.dismiss(); }
+        confirmed => { ComposerState.confirm(ComposerState.draft-key); } dismissed => { ComposerState.dismiss(); }
     }
     if ComposerState.shake-confirm: Dialog {
-        title: ComposerState.shake-title; text: ComposerState.shake-text; confirm: ComposerState.confirm-label; cancel: ComposerState.cancel-label;
-        confirmed => { ComposerState.shake-confirm = false; ComposerState.command("shake", ""); }
+        title: ComposerState.shake-title;
+        text: ComposerState.shake-text + (ComposerState.context-visible ? "\n\n" + ComposerState.context-label : "");
+        confirm: ComposerState.confirm-label; cancel: ComposerState.cancel-label;
+        confirmed => { ComposerState.shake-confirm = false; ComposerState.shake(ComposerState.draft-key); }
         dismissed => { ComposerState.shake-confirm = false; }
     }
     if ComposerState.new-confirm: Dialog {
@@ -226,5 +315,65 @@ export component ComposerDialogs inherits Rectangle {
         if ComposerState.error != "": Text { text: ComposerState.error; wrap: word-wrap; color: Theme.error; font-size: 12px; }
         confirmed => { ComposerState.picker-submit(ComposerState.picker-text); }
         dismissed => { ComposerState.picker-dismiss(); }
+    }
+    if ComposerState.skills-open: Dialog {
+        title: ComposerState.skills-title;
+        dialog-width: 520px;
+        focus-on-init: false;
+        cancel: ComposerState.cancel-label;
+        dismissed => {
+            ComposerState.skills-open = false;
+            ComposerState.skills-dismiss();
+            ComposerState.skills-focus = !ComposerState.skills-focus;
+        }
+        if ComposerState.skills-loading: ProgressRing { label: ComposerState.skills-title; }
+        TextField {
+            placeholder: ComposerState.skills-search;
+            outlined: true;
+            autofocus: true;
+            edited(value) => { ComposerState.skills-filter(value); }
+            accepted => { ComposerState.skills-pick("", ComposerState.text, ComposerState.draft-key); }
+        }
+        if ComposerState.skills-error: Banner {
+            text: ComposerState.skills-error-label;
+            severity: "error";
+            action: ComposerState.skills-retry-label;
+            activated => { ComposerState.skills-retry(); }
+        }
+        if ComposerState.skills-limit != "": Text { text: ComposerState.skills-limit; color: Theme.error; }
+        if !ComposerState.skills-loading && !ComposerState.skills-error && ComposerState.skill-rows.length == 0: Text {
+            text: ComposerState.skills-empty;
+            color: Theme.on-surface-variant;
+        }
+        if ComposerState.skill-rows.length > 0: ScrollContainer {
+            height: min(230px, rows.preferred-height);
+            content-width: self.visible-width; content-height: rows.preferred-height;
+            accessible-role: list; accessible-label: ComposerState.skills-title;
+            rows := VerticalLayout {
+                spacing: 4px;
+                for skill in ComposerState.skill-rows: VerticalLayout {
+                    if skill.section != "": Text { text: skill.section; color: Theme.primary; }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Chip {
+                            text: skill.name;
+                            horizontal-stretch: 1;
+                            clicked => { ComposerState.skills-pick(skill.name, ComposerState.text, ComposerState.draft-key); }
+                        }
+                        Chip {
+                            text: skill.favorite ? "★" : "☆";
+                            width: 48px;
+                            accessible-label: (skill.favorite ? ComposerState.skills-unfavorite-label : ComposerState.skills-favorite-label) + " " + skill.name;
+                            clicked => { ComposerState.skills-toggle(skill.name); }
+                        }
+                    }
+                    if skill.description != "": Text {
+                        text: skill.description;
+                        color: Theme.on-surface-variant;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
     }
 }

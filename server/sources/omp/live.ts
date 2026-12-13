@@ -1,6 +1,6 @@
 // Eventos da extensão do Habblaud no omp (a parte "ao vivo" da fonte do omp): a extensão manda cada evento para
 // POST /api/omp/events e a rota repassa aqui. A fonte do omp (sources/omp/source.ts) implementa.
-import type { OmpEvent } from '../../../shared/omp-events';
+import type { OmpEvent, OmpSkill } from '../../../shared/omp-events';
 
 export interface OmpLive {
   /**
@@ -9,4 +9,7 @@ export interface OmpLive {
    * explique (sem o projeto, não há sala).
    */
   applyEvent(ev: OmpEvent): boolean;
+  /** Catálogo efêmero, apenas com uma sessão principal da extensão ativa. */
+  skillsOf?(agentId: string): readonly OmpSkill[] | undefined;
+  needsSkills?(event: OmpEvent): boolean;
 }

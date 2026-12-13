@@ -114,6 +114,19 @@ pub fn encode_name(value: &str) -> String {
     encoded
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Skill {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SkillCatalog {
+    session_id: String,
+    skills: Vec<Skill>,
+}
+
 impl HabblaudApi {
     async fn json(&self, path: &str, body: Option<Value>) -> Result<Value, Error> {
         Ok(serde_json::from_str(
@@ -134,6 +147,41 @@ impl HabblaudApi {
         );
         ModelCatalog::parse(&self.json(&path, None).await?)
             .ok_or(Error::InvalidResponse("model catalog"))
+    }
+    pub async fn skills(&self, agent_id: &str, session_id: &str) -> Result<Vec<Skill>, Error> {
+        let path = format!(
+            "/api/skills?agent={}&expectedSessionId={}",
+            encode_name(agent_id),
+            encode_name(session_id)
+        );
+        let catalog: SkillCatalog = serde_json::from_str(&self.request(&path, None).await?)?;
+        if catalog.session_id != session_id {
+            return Err(Error::InvalidResponse("skill catalog session"));
+        }
+        let mut names = std::collections::HashSet::new();
+        if catalog.skills.len() > 256
+            || catalog.skills.iter().any(|skill| {
+                skill.name.encode_utf16().count() > 160
+                    || skill.name.split('/').count() > 2
+                    || skill.name.split('/').any(|part| {
+                        matches!(part, "" | "." | "..")
+                            || part.chars().any(|ch| {
+                                if ch.is_ascii() {
+                                    !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | '.' | ':' | '-' | '~')
+                                } else {
+                                    ch.is_control() || ch.is_whitespace()
+                                }
+                            })
+                    })
+                    || skill.description.as_ref().is_some_and(|text| {
+                        text.encode_utf16().count() > 256 || text.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+                    })
+                    || !names.insert(&skill.name)
+            })
+        {
+            return Err(Error::InvalidResponse("skill catalog"));
+        }
+        Ok(catalog.skills)
     }
     pub async fn snapshot(&self) -> Result<Snapshot, Error> {
         Ok(Snapshot::parse(

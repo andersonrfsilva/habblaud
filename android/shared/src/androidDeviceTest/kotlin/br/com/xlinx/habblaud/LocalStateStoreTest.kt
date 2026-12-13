@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import br.com.xlinx.habblaud.data.LocalStateStore
 import br.com.xlinx.habblaud.data.SessionKey
+import br.com.xlinx.habblaud.data.SkillAccount
+import br.com.xlinx.habblaud.data.SkillHistory
 import br.com.xlinx.habblaud.data.localState
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -47,6 +49,13 @@ class LocalStateStoreTest {
                 store.setSessionDeliverAs(key, "steer")
                 store.setSeenReplies(key.origin, mapOf(store.seenId(key) to 123L))
             }
+            val otherAccount = SkillAccount(a.copy(account = "other"))
+            val removedEpoch = store.conversationEpoch(a.origin)
+            store.updateSkillHistory(SkillAccount(a), removedEpoch) { it.favorite("team/one", true) }
+            store.updateSkillHistory(otherAccount, removedEpoch) { it.selected("team/two") }
+            store.updateSkillHistory(SkillAccount(b), store.conversationEpoch(b.origin)) { it.selected("team/three") }
+            assertEquals(SkillHistory(recent = listOf("team/two")), store.skillHistory(otherAccount))
+            assertEquals(SkillHistory(favorites = setOf("team/one")), store.skillHistory(SkillAccount(a)))
             store.setLastSession(b)
             store.removeServer(a.origin)
             val reopened = LocalStateStore(context)
@@ -57,6 +66,12 @@ class LocalStateStoreTest {
             assertEquals("prompts", reopened.sessionView(b))
             assertEquals("steer", reopened.sessionDeliverAs(b))
             assertEquals(mapOf(store.seenId(b) to 123L), reopened.seenReplies(b.origin))
+            assertEquals(SkillHistory(), reopened.skillHistory(SkillAccount(a)))
+            assertEquals(SkillHistory(), reopened.skillHistory(otherAccount))
+            assertEquals(SkillHistory(recent = listOf("team/three")), reopened.skillHistory(SkillAccount(b)))
+            reopened.addServer(a.origin)
+            store.updateSkillHistory(SkillAccount(a), removedEpoch) { it.selected("team/stale") }
+            assertEquals(SkillHistory(), reopened.skillHistory(SkillAccount(a)))
             assertEquals(b, reopened.lastSession())
             val names = context.localState.data.first().asMap().keys.map { it.name }
             val tag = hash(a.origin).take(16)

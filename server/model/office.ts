@@ -107,6 +107,7 @@ export interface TranscriptSummary {
   model?: string;
   thinking?: string;
   models?: string[];
+  skillsAvailable?: true;
   modelPrices?: AgentInfo['modelPrices'];
   nonZdrModels?: string[];
   /** omp: contexto em uso e janela do modelo (extensão). */
@@ -651,6 +652,7 @@ export class Office {
     info.status = 'offline';
     info.statusSince = now;
     delete info.waitingFor;
+    delete info.skillsAvailable;
     // Os shells morrem com a sessão.
     delete info.shells;
     delete rec.shellWait;
@@ -798,6 +800,7 @@ export class Office {
       if (info.provider === 'omp') {
         set('cwd', t.cwd);
         set('projectBinding', t.projectBinding);
+        set('skillsAvailable', t.skillsAvailable);
       }
       set('title', t.title);
       if (changed && this.deps.roomTitles) this.recomputeRoomNames();

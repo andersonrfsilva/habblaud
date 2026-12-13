@@ -18,6 +18,35 @@ fn key(origin: &str) -> SessionKey {
 }
 
 #[test]
+fn skill_history_is_scoped_to_server_account_and_removed_with_server() -> Result<(), StoreError> {
+    let root = tempfile::tempdir()?;
+    let s = store(root.path());
+    let a = key("https://one.invalid");
+    let b = key("https://two.invalid");
+    let other = SessionKey { account: "other".into(), ..a.clone() };
+    let next = SessionKey { session_id: "next".into(), ..a.clone() };
+    for k in [&a, &b] { s.add_server(&k.origin)?; }
+    s.update_skill_history(&a, |h| {
+        h.toggle("time/ação".into());
+        for name in ["a", "b", "c", "d", "e", "f", "c"] { h.select(name.into()); }
+    })?;
+    s.update_skill_history(&b, |h| h.toggle("other-server".into()))?;
+    let s = store(root.path());
+    let history = s.skill_history(&next)?;
+    assert_eq!(history.favorites, ["time/ação"]);
+    assert_eq!(history.recent, ["c", "f", "e", "d", "b"]);
+    assert_eq!(s.skill_history(&other)?, Default::default());
+    assert_eq!(s.skill_history(&b)?.favorites, ["other-server"]);
+    assert!(s.update_skill_history(&next, |h| h.toggle("time/ação".into()))?.favorites.is_empty());
+    s.remove_server(&a.origin)?;
+    assert!(s.update_skill_history(&a, |h| h.select("late".into())).is_err());
+    s.add_server(&a.origin)?;
+    assert_eq!(s.skill_history(&a)?, Default::default());
+    assert_eq!(s.skill_history(&b)?.favorites, ["other-server"]);
+    Ok(())
+}
+
+#[test]
 fn model_shortcuts_survive_restart_and_server_removal() -> Result<(), StoreError> {
     let root = tempfile::tempdir()?;
     let state = store(root.path());

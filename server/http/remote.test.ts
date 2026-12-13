@@ -760,11 +760,14 @@ describe('porta remota', () => {
     const c1 = await login(withMessages.remoteBase);
     expect(JSON.parse((await request(withMessages.remoteBase, '/api/access', { headers: { Cookie: c1 } })).body).messageSessionGuard).toBe(true);
     expect((await request(withMessages.remoteBase, '/api/messages', { method: 'POST', headers: { Cookie: c1 }, body: {} })).status).toBe(200);
+    expect((await request(withMessages.remoteBase, '/api/skills')).status).toBe(401);
+    expect((await request(withMessages.remoteBase, '/api/skills', { headers: { Cookie: c1 } })).status).toBe(400);
     expect((await request(withMessages.remoteBase, '/api/permissions/p1/decision', { method: 'POST', headers: { Cookie: c1 }, body: {} })).status).toBe(403);
     const viewOnly = await start([]);
     const c2 = await login(viewOnly.remoteBase);
     expect(JSON.parse((await request(viewOnly.remoteBase, '/api/access', { headers: { Cookie: c2 } })).body).messageSessionGuard).toBe(false);
     expect((await request(viewOnly.remoteBase, '/api/permissions/p1/decision', { method: 'POST', headers: { Cookie: c2 }, body: {} })).status).toBe(403);
+    expect((await request(viewOnly.remoteBase, '/api/skills', { headers: { Cookie: c2, Host: 'localhost' } })).status).toBe(403);
     expect((await request(viewOnly.remoteBase, '/api/snapshot', { headers: { Cookie: c2 } })).status).toBe(200);
   });
 

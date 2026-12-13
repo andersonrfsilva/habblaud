@@ -257,6 +257,20 @@ actual class LocalStateStore(private val context: Context) : MessageStore {
         }
     }
 
+    private fun skillHistoryKey(key: SkillAccount) = stringPreferencesKey("skills_${tag(key.origin)}_${tag(key.account)}")
+
+    internal actual suspend fun skillHistory(key: SkillAccount): SkillHistory =
+        decodeSkillHistory(context.localState.data.first()[skillHistoryKey(key)]?.let(wireJson::parseToJsonElement))
+
+    internal actual suspend fun updateSkillHistory(key: SkillAccount, epoch: Long, update: (SkillHistory) -> SkillHistory) {
+        val name = skillHistoryKey(key)
+        context.localState.edit { data ->
+            if (key.origin !in serverList(data) || conversationEpoch(key.origin) != epoch) return@edit
+            val next = update(decodeSkillHistory(data[name]?.let(wireJson::parseToJsonElement)))
+            data[name] = encodeSkillHistory(next).toString()
+        }
+    }
+
     actual suspend fun removeServer(origin: String) = withContext(kotlinx.coroutines.NonCancellable) {
         migrateServers()
         coordinator.lock.withLock {
@@ -264,7 +278,7 @@ actual class LocalStateStore(private val context: Context) : MessageStore {
             context.localState.edit { data ->
                 data[serversKey] = org.json.JSONArray(serverList(data) - origin).toString()
                 data.asMap().keys.toList().forEach { key ->
-                    if (listOf("message_", "view_", "deliver_", "marks_").any { key.name.startsWith(it + tag(origin) + "_") } || key.name == seenKey(origin).name) {
+                    if (listOf("message_", "view_", "deliver_", "marks_", "skills_").any { key.name.startsWith(it + tag(origin) + "_") } || key.name == seenKey(origin).name) {
                         data.remove(stringPreferencesKey(key.name))
                     }
                 }

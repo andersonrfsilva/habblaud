@@ -108,6 +108,8 @@ expect class LocalStateStore() : MessageStore {
     suspend fun servers(): List<String>
     suspend fun addServer(origin: String)
     suspend fun removeServer(origin: String)
+    internal suspend fun skillHistory(key: SkillAccount): SkillHistory
+    internal suspend fun updateSkillHistory(key: SkillAccount, epoch: Long, update: (SkillHistory) -> SkillHistory)
     suspend fun notificationsEnabled(): Boolean
     suspend fun notificationPreference(): Boolean?
     suspend fun setNotificationsEnabled(enabled: Boolean)

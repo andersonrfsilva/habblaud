@@ -79,6 +79,28 @@ export component IconButton inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
     in property <color> foreground: Theme.on-surface-variant;
+    in property <bool> hold-gesture;
+    in property <bool> hold-enabled;
+    in property <bool> gesture-active: true;
+    in property <int> gesture-epoch;
+    in property <length> icon-size: 24px;
+    in property <string> hold-label;
+    callback held();
+    private property <bool> interactive: root.gesture-active && (root.enabled || root.hold-enabled);
+    private property <bool> armed;
+    private property <int> press-epoch;
+    private property <bool> current-press: root.armed && root.press-epoch == root.gesture-epoch;
+    private property <bool> hold-available;
+    changed gesture-active => { root.armed = false; }
+    Timer {
+        interval: 1s;
+        // A long press consumes the click even when there is no available hold action.
+        running: root.hold-gesture && area.pressed && root.current-press;
+        triggered => {
+            root.armed = false;
+            if root.hold-available && root.hold-enabled && root.gesture-active { root.held(); }
+        }
+    }
     callback clicked();
     width: 40px; height: 40px; border-radius: 20px;
     Rectangle {
@@ -86,15 +108,51 @@ export component IconButton inherits Rectangle {
         background: area.pressed ? root.foreground.with-alpha(0.12) : area.has-hover ? root.foreground.with-alpha(0.08) : transparent;
         border-width: icon-keys.has-focus ? 2px : 0px; border-color: Theme.primary;
     }
-    Image { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 24px; height: 24px; source: root.icon; colorize: root.enabled ? root.foreground : Theme.on-surface.with-alpha(0.38); }
+    Image { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: root.icon-size; height: root.icon-size; source: root.icon; colorize: root.enabled ? root.foreground : Theme.on-surface.with-alpha(0.38); }
     forward-focus: icon-keys;
     icon-keys := FocusScope {
-        enabled: root.enabled;
-        key-pressed(event) => { if event.text == " " || event.text == Key.Return { root.clicked(); return accept; } return reject; }
+        enabled: root.interactive;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                if root.hold-gesture && event.modifiers.shift {
+                    if root.hold-enabled { root.held(); }
+                } else if root.enabled { root.clicked(); }
+                else if root.hold-enabled { root.held(); }
+                return accept;
+            }
+            return reject;
+        }
     }
-    area := TouchArea { enabled: root.enabled; clicked => { icon-keys.focus(); root.clicked(); } }
-    accessible-role: button; accessible-label: root.label; accessible-enabled: root.enabled;
-    accessible-action-default => { if root.enabled { root.clicked(); } }
+    area := TouchArea {
+        enabled: root.interactive;
+        pointer-event(event) => {
+            if !root.hold-gesture { return; }
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.press-epoch = root.gesture-epoch;
+                root.armed = true;
+                root.hold-available = root.hold-enabled;
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.armed = false;
+                if root.hold-enabled { root.held(); }
+            } else if event.kind == PointerEventKind.cancel || event.kind == PointerEventKind.up {
+                root.armed = false;
+            }
+        }
+        moved => {
+            if root.hold-gesture && (self.mouse-x < 0px || self.mouse-y < 0px || self.mouse-x >= self.width || self.mouse-y >= self.height) {
+                root.armed = false;
+            }
+        }
+        clicked => { if (!root.hold-gesture || root.current-press) && root.enabled { icon-keys.focus(); root.clicked(); } }
+    }
+    accessible-role: button; accessible-label: root.enabled || !root.hold-enabled ? root.label : root.hold-label;
+    accessible-enabled: root.interactive;
+    accessible-action-default => {
+        if !root.interactive { return; }
+        if root.enabled { root.clicked(); }
+        else if root.hold-enabled { root.held(); }
+    }
+    @children
 }
 export component Fab inherits IconButton { width: 56px; height: 56px; border-radius: 16px; background: Theme.primary-container; foreground: Theme.on-primary-container; }
 export component TextField inherits Rectangle {
@@ -305,12 +363,13 @@ export component Dialog inherits Rectangle {
     in property <string> confirm;
     in property <string> cancel;
     in property <length> dialog-width: min(560px, max(280px, max(title-metrics.preferred-width, text-metrics.preferred-width) + 48px));
+    in property <bool> focus-on-init: true;
     title-metrics := Text { visible: false; text: root.title; font-size: 24px; }
     text-metrics := Text { visible: false; text: root.text; font-size: 14px; }
     callback confirmed(); callback dismissed();
     background: Theme.scrim.with-alpha(0.6);
     accessible-role: groupbox; accessible-label: root.title;
-    init => { dialog-keys.focus(); }
+    init => { if root.focus-on-init { dialog-keys.focus(); } }
     forward-focus: dialog-keys;
     public function focus-dialog() { dialog-keys.focus(); }
     dialog-keys := FocusScope {

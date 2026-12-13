@@ -99,6 +99,30 @@ async fn model_catalog_encodes_agent_and_preserves_metadata() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn skill_catalog_binds_session_and_distinguishes_empty_changed_and_unavailable() -> TestResult {
+    let invalid_name = serde_json::json!({"sessionId":"s/1","skills":[{"name":"é".repeat(161)}]}).to_string();
+    let (origin, task) = server(vec![
+        response(200, "", r#"{"sessionId":"s/1","skills":[{"name":"time/ação","description":"Revisão"}]}"#),
+        response(200, "", r#"{"sessionId":"s/1","skills":[]}"#),
+        response(200, "", r#"{"sessionId":"old","skills":[{"name":"old"}]}"#),
+        response(200, "", &invalid_name),
+        response(409, "", r#"{"code":"session_changed","error":"mudou"}"#),
+        response(404, "", r#"{"code":"skills_unavailable","error":"indisponível"}"#),
+    ]).await?;
+    let api = HabblaudApi::new(&origin)?;
+    let catalog = api.skills("agent&á", "s/1").await?;
+    assert_eq!(catalog[0].name, "time/ação");
+    assert_eq!(catalog[0].description.as_deref(), Some("Revisão"));
+    assert!(api.skills("agent&á", "s/1").await?.is_empty());
+    assert!(matches!(api.skills("agent&á", "s/1").await, Err(Error::InvalidResponse("skill catalog session"))));
+    assert!(matches!(api.skills("agent&á", "s/1").await, Err(Error::InvalidResponse("skill catalog"))));
+    assert!(matches!(api.skills("agent&á", "s/1").await, Err(Error::Api { status: 409, code: Some(code), .. }) if code == "session_changed"));
+    assert!(matches!(api.skills("agent&á", "s/1").await, Err(Error::Api { status: 404, code: Some(code), .. }) if code == "skills_unavailable"));
+    assert!(task.await?.iter().all(|r| r.starts_with("GET /api/skills?agent=agent%26%C3%A1&expectedSessionId=s%2F1 ")));
+    Ok(())
+}
+
 fn truncated_response(status: u16) -> String {
     format!(
         "HTTP/1.1 {status} Test\r\nConnection: close\r\nContent-Length: 64\r\nRetry-After: 7\r\n\r\n{{\"error\":"

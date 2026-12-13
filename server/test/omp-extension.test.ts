@@ -196,6 +196,57 @@ describe('omp extension: eventos', () => {
     expect([...setup({ home: tmp.dir, env: { HABBLAUD_OMP_PERMISSOES: '1' } }).handlers.keys()]).toContain('tool_call');
   });
 
+  it('skills: publica só metadados do principal, atualiza mudanças e repõe catálogo perdido', async () => {
+    vi.useFakeTimers();
+    const id = '01a20000-0000-7000-8000-000000000001';
+    const next = '01a20000-0000-7000-8000-000000000002';
+    const ctx = makeCtx({ id });
+    let commands = [
+      { source: 'skill', name: 'skill:equipe/revisão~2', description: 'Revisar\nem dupla', path: '/privado/SKILL.md' },
+      { source: 'skill', name: 'skill:equipe/revisão~2' },
+      { source: 'skill', name: 'skill:skill:dupla' },
+      { source: 'skill', name: 'skill:../segredo' },
+      { source: 'prompt', name: 'skill:segredo', description: 'não publicar' },
+    ];
+    let missing = false;
+    const t = setup({
+      home: tmp.dir,
+      pi: { getCommands: () => commands },
+      answer: (c) => c.body?.event === 'heartbeat' && missing ? { status: 200, json: { ok: true, skillsMissing: true } } : undefined,
+    });
+    const events = () => t.habblaud.of('/api/omp/events').map((call) => call.body);
+    const catalogs = () => events().filter((body) => body?.event === 'skills_catalog');
+    t.fire('session_start', makeCtx({ id: next, kind: 'sub' }));
+    t.fire('session_start', ctx);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(catalogs().map((e) => [e?.sessionId, e?.skills])).toEqual([[id, [
+      { name: 'equipe/revisão~2', description: 'Revisar em dupla' }, { name: 'skill:dupla' },
+    ]]]);
+    expect(events().filter((e) => e?.event === 'heartbeat').every((e) => !Object.hasOwn(e!, 'skills'))).toBe(true);
+    missing = true;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(catalogs()).toHaveLength(2);
+    missing = false;
+    commands = [];
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(catalogs().at(-1)?.skills).toEqual([]);
+    const nextCtx = makeCtx({ id: next });
+    t.fire('session_switch', nextCtx);
+    await t.fire('session_shutdown', nextCtx);
+    expect(catalogs().map((e) => e?.sessionId)).toEqual([id, id, id, next]);
+    expect(t.sent).toEqual([]);
+  });
+
+  it('skills: extensão antiga ou getCommands com falha não anuncia catálogo vazio', async () => {
+    for (const pi of [{}, { getCommands: () => { throw new Error('indisponível'); } }]) {
+      const t = setup({ home: tmp.dir, pi });
+      const ctx = makeCtx({ id: '01a20000-0000-7000-8000-000000000001' });
+      t.fire('session_start', ctx);
+      await t.fire('session_shutdown', ctx);
+      expect(t.habblaud.of('/api/omp/events').map((c) => c.body?.event)).toEqual(['session_start', 'session_shutdown']);
+    }
+  });
+
   it('cada evento chega com o id da sessão, na ordem; subagente e erro de rede não chegam ao omp', async () => {
     const t = setup({ home: tmp.dir, env: { HABBLAUD_PORT: '4999' }, answer: (c) => (c.path === '/api/omp/events' && c.body?.event === 'tool_end' ? 'down' : undefined) });
     const ctx = makeCtx();

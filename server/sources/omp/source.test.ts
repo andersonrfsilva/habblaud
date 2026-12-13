@@ -498,6 +498,45 @@ describe('fonte do omp: eventos da extensão', () => {
     expect(c.agent()!.models).toEqual(['anthropic/a']);
   });
 
+  it('isola catálogo de skills por sessão e conta e não deixa evento antigo reabrir sessão', () => {
+    const c = setup({ agents: 2 });
+    const next = '01a20000-0000-7000-8000-000000000002';
+    const a = c.path();
+    const b = c.path(next, 1);
+    c.event({ event: 'session_start', sessionFile: a });
+    c.event({ event: 'session_start', sessionId: next, sessionFile: b });
+    const skills = [{ name: 'conta-a' }];
+    const event = { event: 'skills_catalog', skills } as const;
+    expect(c.event(event)).toBe(false);
+    expect(c.event({ ...event, sessionFile: c.path(SID, 1) })).toBe(false);
+    expect(c.event({ ...event, sessionFile: a })).toBe(true);
+    expect(c.event({ ...event, sessionId: next, sessionFile: b, skills: [{ name: 'conta-b' }] })).toBe(true);
+    expect(c.source.skillsOf(KEY)).toEqual(skills);
+    expect(c.source.skillsOf(`omp:${next}`)).toEqual([{ name: 'conta-b' }]);
+    expect(c.agent()).toMatchObject({ skillsAvailable: true });
+    expect(c.agent()).not.toHaveProperty('skills');
+    c.event({ event: 'session_shutdown' });
+    expect(c.event({ ...event, sessionFile: a })).toBe(false);
+    expect(c.source.skillsOf(KEY)).toBeUndefined();
+    expect(c.agent()?.skillsAvailable).toBeUndefined();
+    expect(c.source.skillsOf(`omp:${next}`)).toEqual([{ name: 'conta-b' }]);
+  });
+
+  it('limpa skills no batimento perdido, inclusive quando o próximo batimento chega antes do polling', () => {
+    const c = setup();
+    c.event({ event: 'session_start' });
+    c.event({ event: 'skills_catalog', skills: [] });
+    expect(c.source.skillsOf(KEY)).toEqual([]);
+    c.advance(OMP_HEARTBEAT_LOST_MS + 1);
+    expect(c.source.skillsOf(KEY)).toBeUndefined();
+    c.event({ event: 'heartbeat' });
+    expect(c.agent()?.skillsAvailable).toBeUndefined();
+    c.event({ event: 'skills_catalog', skills: [] });
+    expect(c.source.skillsOf(KEY)).toEqual([]);
+    c.event({ event: 'skills_catalog', skills: null });
+    expect(c.agent()?.skillsAvailable).toBeUndefined();
+  });
+
   it('agent_start/agent_end mudam o status; tool_start vira atividade imediata; tool_end não muda nada', () => {
     const c = setup();
     c.event({ event: 'session_start' });

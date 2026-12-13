@@ -94,3 +94,24 @@ describe('projectBinding', () => {
     expect(parseOmpEvent(event)?.projectBinding).toBeUndefined();
   });
 });
+
+describe('parseOmpEvent: skills', () => {
+  const event = { ...base, event: 'skills_catalog', sessionId: '01a20000-0000-7000-8000-000000000001' };
+
+  it('preserva referências e descarta dados alheios ao catálogo (inclusive caminhos)', () => {
+    expect(parseOmpEvent({ ...event, skills: [{ name: 'equipe/revisão:2', description: 'Verifica', path: '/segredo', text: 'prompt' }] })?.skills)
+      .toEqual([{ name: 'equipe/revisão:2', description: 'Verifica' }]);
+    expect(parseOmpEvent({ ...event, skills: [] })?.skills).toEqual([]);
+    expect(parseOmpEvent({ ...event, skills: null })?.skills).toBeNull();
+    expect(parseOmpEvent({ ...event, event: 'heartbeat', skills: [{ name: 'valid' }] })?.skills).toBeUndefined();
+  });
+
+  it('rejeita identidade e catálogos fora do contrato', () => {
+    expect(parseOmpEvent({ ...event, sessionId: 'inválida', skills: [] })).toBeUndefined();
+    for (const skills of [
+      undefined, [{ name: 'x/y/z' }], [{ name: 'x/%2e' }], [{ name: '..' }], [{ name: 'x'.repeat(161) }],
+      [{ name: 'x', description: 'texto\ninjetado' }], [{ name: 'x', description: 'x'.repeat(257) }],
+      [{ name: 'x' }, { name: 'x' }], Array.from({ length: 257 }, (_, i) => ({ name: `x-${i}` })),
+    ]) expect(parseOmpEvent({ ...event, skills })).toBeUndefined();
+  });
+});

@@ -128,6 +128,40 @@ fn open_conversation(data: &Map<String, Value>) -> Option<SessionKey> {
 pub fn storage_hash(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SkillHistory {
+    pub favorites: Vec<String>,
+    pub recent: Vec<String>,
+}
+
+impl SkillHistory {
+    fn decode(value: Option<&Value>) -> Self {
+        let names = |field| {
+            value.and_then(|v| v.get(field)).and_then(Value::as_array)
+                .into_iter().flatten().filter_map(Value::as_str).map(str::to_owned)
+        };
+        Self { favorites: names("favorites").collect(), recent: names("recent").take(5).collect() }
+    }
+
+    pub fn select(&mut self, name: String) {
+        self.recent.retain(|old| old != &name);
+        self.recent.insert(0, name);
+        self.recent.truncate(5);
+    }
+
+    pub fn toggle(&mut self, name: String) {
+        if let Some(index) = self.favorites.iter().position(|old| old == &name) {
+            self.favorites.remove(index);
+        } else {
+            self.favorites.push(name);
+        }
+    }
+}
+
+fn skill_history_key(key: &SessionKey) -> String {
+    format!("skills_{}_{}", tag(&key.origin), storage_hash(&key.account))
+}
 fn tag(origin: &str) -> String {
     storage_hash(origin)[..16].to_owned()
 }
@@ -386,6 +420,34 @@ impl LocalStateStore {
             true,
         )
     }
+    pub fn skill_history(&self, key: &SessionKey) -> Result<SkillHistory> {
+        self.state(
+            |d| {
+                require(d, &key.origin)?;
+                Ok(SkillHistory::decode(d.get(&skill_history_key(key))))
+            },
+            false,
+        )
+    }
+
+    pub fn update_skill_history(
+        &self,
+        key: &SessionKey,
+        update: impl FnOnce(&mut SkillHistory),
+    ) -> Result<SkillHistory> {
+        self.state(
+            |d| {
+                require(d, &key.origin)?;
+                let storage_key = skill_history_key(key);
+                let mut history = SkillHistory::decode(d.get(&storage_key));
+                update(&mut history);
+                d.insert(storage_key, json!({"favorites": history.favorites, "recent": history.recent}));
+                Ok(history)
+            },
+            true,
+        )
+    }
+
     pub fn message(&self, key: &SessionKey) -> Result<MessageLocalState> {
         self.state(
             |d| Ok(message_decode(d.get(&hash("message_", key)?))),
@@ -931,7 +993,7 @@ impl LocalStateStore {
                 );
                 let t = tag(origin);
                 d.retain(|k, _| {
-                    !(["message_", "view_", "deliver_", "marks_", "reading_"]
+                    !(["message_", "view_", "deliver_", "marks_", "reading_", "skills_"]
                         .iter()
                         .any(|p| k.starts_with(&format!("{p}{t}_")))
                         || k == &format!("seen_replies_{t}"))

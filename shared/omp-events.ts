@@ -16,6 +16,7 @@ export const OMP_EVENT_KINDS = [
   'session_shutdown',
   'sub_context',
   'prediction',
+  'skills_catalog',
 ] as const;
 
 export type OmpEventKind = (typeof OMP_EVENT_KINDS)[number];
@@ -60,6 +61,10 @@ export interface OmpEvent {
   context?: ContextUsage;
   /** prediction: sugestões do omp para a próxima mensagem, a mais provável primeiro; vazio = a sugestão saiu. */
   predictions?: string[];
+  /** skills_catalog: null revoga a capacidade; [] é um catálogo disponível e vazio. */
+  skills?: OmpSkill[] | null;
+  /** heartbeat: pede nova sincronização se o servidor perdeu o catálogo. */
+  skillsExpected?: true;
 }
 
 const ID_MAX = 200;
@@ -71,6 +76,21 @@ export const OMP_MODELS_MAX = MODELS_MAX;
 /** O omp oferece até 4 sugestões, de uma linha e no máximo 500 caracteres cada. */
 const PREDICTIONS_MAX = 4;
 const PREDICTION_MAX = 500;
+
+export interface OmpSkill {
+  name: string;
+  description?: string;
+}
+
+export const OMP_SKILLS_MAX = 256;
+export const OMP_SKILL_DESCRIPTION_MAX = 256;
+
+export function parseOmpSkillName(name: unknown): string | undefined {
+  if (typeof name !== 'string' || name.length > 160 ||
+      !/^[\p{L}\p{M}\p{N}_.:~-]+(?:\/[\p{L}\p{M}\p{N}_.:~-]+)?$/u.test(name) ||
+      name.split('/').some((part) => part === '.' || part === '..')) return undefined;
+  return name;
+}
 
 type Rec = Record<string, unknown>;
 
@@ -146,6 +166,28 @@ export function parseOmpEvent(raw: unknown): OmpEvent | undefined {
     const predictions = r.predictions.map((p) => str(p, PREDICTION_MAX));
     if (predictions.some((p) => p === undefined || /[\r\n]/.test(p))) return undefined;
     out.predictions = predictions as string[];
+  }
+  if (r.event === 'heartbeat' && r.skillsExpected === true) out.skillsExpected = true;
+  if (r.event === 'skills_catalog') {
+    if (!OMP_SESSION_ID.test(sessionId) || (r.sessionFile !== undefined && !sessionFile)) return undefined;
+    if (r.skills === null) out.skills = null;
+    else {
+      if (!Array.isArray(r.skills) || r.skills.length > OMP_SKILLS_MAX) return undefined;
+      const seen = new Set<string>();
+      out.skills = [];
+      for (const skill of r.skills) {
+        const name = parseOmpSkillName(skill?.name);
+        if (!name || seen.has(name)) return undefined;
+        seen.add(name);
+        const description = skill.description;
+        if (description === undefined) out.skills.push({ name });
+        else {
+          if (typeof description !== 'string' || description.length > OMP_SKILL_DESCRIPTION_MAX ||
+              /[\p{Cc}\p{Zl}\p{Zp}]/u.test(description) || !description.trim()) return undefined;
+          out.skills.push({ name, description });
+        }
+      }
+    }
   }
   return out;
 }

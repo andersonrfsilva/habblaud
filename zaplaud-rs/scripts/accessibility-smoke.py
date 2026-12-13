@@ -29,6 +29,7 @@ class Tree:
             'atspi_accessible_get_child_count': ([C.c_void_p, C.c_void_p], C.c_int),
             'atspi_accessible_get_child_at_index': ([C.c_void_p, C.c_int, C.c_void_p], C.c_void_p),
             'atspi_accessible_get_name': ([C.c_void_p, C.c_void_p], C.c_void_p),
+            'atspi_accessible_get_description': ([C.c_void_p, C.c_void_p], C.c_void_p),
             'atspi_accessible_get_role_name': ([C.c_void_p, C.c_void_p], C.c_void_p),
             'atspi_accessible_get_text_iface': ([C.c_void_p], C.c_void_p),
             'atspi_text_get_text': ([C.c_void_p, C.c_int, C.c_int, C.c_void_p], C.c_void_p),
@@ -56,7 +57,8 @@ class Tree:
             if not node or depth > 30:
                 return
             result.append({'role': string(self.atspi.atspi_accessible_get_role_name, node),
-                           'name': string(self.atspi.atspi_accessible_get_name, node)})
+                           'name': string(self.atspi.atspi_accessible_get_name, node),
+                           'description': string(self.atspi.atspi_accessible_get_description, node)})
             if result[-1]['role'] == 'entry':
                 interface = self.atspi.atspi_accessible_get_text_iface(node)
                 if interface:
@@ -88,6 +90,7 @@ def main():
     parser.add_argument('--display', default='localhost:89')
     parser.add_argument('--port', type=int, default=14789)
     parser.add_argument('--theme', choices=['light', 'dark'], default='light')
+    parser.add_argument('--composer-gestures', action='store_true')
     parser.add_argument('--inside-bus', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.inside_bus:
@@ -96,7 +99,8 @@ def main():
                        XDG_DATA_HOME=home + '/data', XDG_CACHE_HOME=home + '/cache')
             return subprocess.call(['dbus-run-session', '--', sys.executable, __file__,
                                     '--binary', str(Path(args.binary).resolve()), '--display', args.display,
-                                    '--port', str(args.port), '--theme', args.theme, '--inside-bus'], env=env)
+                                    '--port', str(args.port), '--theme', args.theme, '--inside-bus']
+                                   + (['--composer-gestures'] if args.composer_gestures else []), env=env)
     subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.a11y.Bus',
                     '--object-path', '/org/a11y/bus', '--method', 'org.freedesktop.DBus.Properties.Set',
                     'org.a11y.Status', 'IsEnabled', '<true>'], check=True)
@@ -114,12 +118,35 @@ def main():
             return lambda nodes: all(any(node['name'] == label for node in nodes) for label in required)
         result['login'] = tree.require(labels('Zaplaud', 'Endereço do servidor', 'Usuário', 'Senha', 'Entrar'), 'Login sem nomes')
         session.login()
-        result['list'] = tree.require(lambda nodes: any(node['role'] == 'list item' and 'parado' in node['name'] for node in nodes), 'Linha sem título/estado')
+        if not args.composer_gestures:
+            result['list'] = tree.require(lambda nodes: any(node['role'] == 'list item' and 'parado' in node['name'] for node in nodes), 'Linha sem título/estado')
+            keyboard.command(session.fixture, 'reply fixture:claude')
+            result['unread'] = tree.require(lambda nodes: any(node['role'] == 'list item' and 'parado' in node['name'] and 'não lida' in node['name'] for node in nodes), 'Linha sem título/estado/não lidas')
         d = session.desktop
-        keyboard.command(session.fixture, 'reply fixture:claude')
-        result['unread'] = tree.require(lambda nodes: any(node['role'] == 'list item' and 'parado' in node['name'] and 'não lida' in node['name'] for node in nodes), 'Linha sem título/estado/não lidas')
         session.open_omp()
-        result['conversation'] = tree.require(lambda nodes: any('Resposta OMP fictícia' in node['name'] for node in nodes) and any(node['role'] == 'entry' and node['name'] == 'Mensagem' for node in nodes) and labels('Enviar', 'Anexar arquivos (até 5)')(nodes), 'Bolhas/compositor sem texto')
+        result['conversation'] = tree.require(
+            lambda nodes: any('Resposta OMP fictícia' in node['name'] for node in nodes)
+            and any(node['role'] == 'entry' and node['name'] == 'Mensagem' for node in nodes)
+            and any(node['role'] == 'button' and node['name'] == 'Parar agente' for node in nodes)
+            and any(node['name'] == 'Anexar arquivos (até 5)' and '60%' in node['description'] for node in nodes),
+            'Bolhas/compositor OMP sem texto, ação de parada ou descrição de contexto',
+        )
+        if args.composer_gestures:
+            d.click(650, 728)
+            keyboard.type_text(d, 'teste')
+            result['send-stop'] = tree.require(
+                lambda nodes: any(node['role'] == 'button' and node['name'] == 'Enviar'
+                                  and node['description'] == 'Parar agente' for node in nodes),
+                'Ação secundária de parada sem descrição',
+            )
+            keyboard.composer_pointer(d, 395, button=3)
+            result['shake'] = tree.require(
+                lambda nodes: any('60% (120 mil de 200 mil tokens)' in node['name'] for node in nodes)
+                and labels('Cancelar', 'Confirmar')(nodes),
+                'Confirmação de shake sem dados de contexto ou ações',
+            )
+            print(json.dumps({'passed': list(result), 'theme': args.theme}))
+            return 0
         result['task-progress'] = tree.require(
             lambda nodes: any(node['role'] == 'button' and node['name'] == '1/4 · Montar a maquete' for node in nodes),
             'Progresso das tarefas sem nome ou ação',

@@ -19,6 +19,8 @@ use zaplaud_core::{
 };
 use zaplaud_store::LocalStateStore;
 
+mod skills;
+
 static COMPOSER_ACTIONS: std::sync::OnceLock<mpsc::UnboundedSender<Action>> =
     std::sync::OnceLock::new();
 
@@ -270,11 +272,13 @@ impl Backend for NativeBackend {
     }
 }
 enum Action {
-    Edit(String),
-    Send(bool),
+    Edit(String, String),
+    Skills(skills::Input),
+    Send(String),
     DocumentClose(String),
     Retry,
-    Stop(bool),
+    Stop(String),
+    Shake(String),
     Command(String, String),
     Shortcut(String, i32),
     ShortcutsChanged,
@@ -284,13 +288,13 @@ enum Action {
         Result<Arc<ModelCatalog>, zaplaud_core::Error>,
     ),
     Remove(String),
-    Attach,
+    Attach(String),
     DropFiles(SessionKey, Vec<std::path::PathBuf>),
     Paths(String),
     PickerDismiss,
     Mode(i32),
     Dismiss,
-    Confirm,
+    Confirm(String),
     Visibility(bool),
     Flush(tokio::sync::oneshot::Sender<Result<(), String>>),
 }
@@ -319,10 +323,20 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     global.set_picker_hint(crate::native_strings::PICKER_PATHS_HINT.into());
     let (actions, mut receiver) = mpsc::unbounded_channel();
     let _ = COMPOSER_ACTIONS.set(actions.clone());
+    skills::bind(window, &global, &actions);
     {
         let actions = actions.clone();
+        let weak = window.as_weak();
         global.on_edited(move |value| {
-            let _ = actions.send(Action::Edit(value.into()));
+            let Some(window) = weak.upgrade() else { return; };
+            let global = window.global::<ComposerState>();
+            let leading_slash = value.starts_with('/');
+            let key = global.get_draft_key();
+            let _ = actions.send(Action::Edit(key.to_string(), value.into()));
+            if leading_slash && !global.get_skills_slash() && global.get_skills_enabled() {
+                global.invoke_skills_show(key, true);
+            }
+            global.set_skills_slash(leading_slash);
         });
     }
     {
@@ -345,8 +359,8 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     }
     {
         let actions = actions.clone();
-        global.on_send(move || {
-            let _ = actions.send(Action::Send(false));
+        global.on_send(move |key| {
+            let _ = actions.send(Action::Send(key.into()));
         });
     }
     {
@@ -363,14 +377,14 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     }
     {
         let actions = actions.clone();
-        global.on_stop(move || {
-            let _ = actions.send(Action::Stop(false));
+        global.on_stop(move |key| {
+            let _ = actions.send(Action::Stop(key.into()));
         });
     }
     {
         let actions = actions.clone();
-        global.on_attach(move || {
-            let _ = actions.send(Action::Attach);
+        global.on_attach(move |key| {
+            let _ = actions.send(Action::Attach(key.into()));
         });
     }
     {
@@ -383,6 +397,12 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let actions = actions.clone();
         global.on_picker_dismiss(move || {
             let _ = actions.send(Action::PickerDismiss);
+        });
+    }
+    {
+        let actions = actions.clone();
+        global.on_shake(move |key| {
+            let _ = actions.send(Action::Shake(key.into()));
         });
     }
     {
@@ -415,8 +435,8 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     }
     {
         let actions = actions.clone();
-        global.on_confirm(move || {
-            let _ = actions.send(Action::Confirm);
+        global.on_confirm(move |key| {
+            let _ = actions.send(Action::Confirm(key.into()));
         });
     }
     let weak = window.as_weak();
@@ -436,11 +456,13 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
         let mut picker = None::<tokio::task::JoinHandle<()>>;
         let mut new_target: Option<(SessionKey, String)> = None;
         let mut catalog_inflight: Option<(SessionKey, String)> = None;
+        let mut skills = skills::Picker::default();
         if app_visible { let _ = controller.events.send(Event::Start); }
         loop {
             tokio::select! {
                 result = snapshots.recv() => match result {
                     Ok(value) => {
+                        skills.sync(&weak, &value);
                         if new_target.as_ref().is_some_and(|(previous, _)| !value.servers.iter().any(|s| s.api.origin() == previous.origin && !s.needs_login)) {
                             new_target = None;
                         }
@@ -462,6 +484,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             if let Some(job) = picker.take() { job.abort(); }
                             update_ui(&weak, |window| {
                                 let global = window.global::<ComposerState>();
+                                global.set_gesture_epoch(global.get_gesture_epoch().wrapping_add(1));
                                 global.set_picker_visible(false);
                                 global.set_shake_confirm(false);
                                 global.set_new_confirm(false);
@@ -523,6 +546,15 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 action = receiver.recv() => {
                     let Some(action) = action else { break; };
                     let action = match action {
+                        Action::Skills(input) => {
+                            let available = {
+                                let state = controller.states.borrow();
+                                state.visible && !state.composer.loading && !state.composer.sending
+                                    && selected.as_ref().is_some_and(|item| state.composer.key.as_ref() == Some(&item.key))
+                            };
+                            skills.handle(input, &weak, &catalog_actions, &store, available).await;
+                            continue;
+                        }
                         Action::CatalogLoaded(key, version, result) => {
                             if catalog_inflight.as_ref() == Some(&(key.clone(), version.clone())) {
                                 catalog_inflight = None;
@@ -577,18 +609,30 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     }
                     let Some(item) = &selected else { continue; };
                     let state = controller.states.borrow().clone();
+                    if let Action::Send(key) | Action::Stop(key) | Action::Attach(key) | Action::Shake(key) | Action::Confirm(key) = &action
+                        && (SessionKey::deserialize(key).ok().as_ref() != Some(&item.key)
+                            || state.composer.key.as_ref() != Some(&item.key)
+                            || !snapshot.read().is_ok_and(|current| current.as_ref()
+                                .and_then(|current| current.selected.as_ref())
+                                .is_some_and(|selected| selected.key == item.key)))
+                    {
+                        continue;
+                    }
                     let agent_id = item.agent_id.clone().unwrap_or_default();
                     let eligible = backend.eligible(&item.key, &agent_id);
                     let event = match action {
-                        Action::Edit(text) => Some(Event::Edit { text, attachments: state.composer.draft.attachments.clone() }),
-                        Action::Flush(_) | Action::ShortcutsChanged | Action::CatalogLoaded(..) => unreachable!(),
+                        Action::Edit(key, text) if SessionKey::deserialize(&key).ok().as_ref() == Some(&item.key)
+                            && state.composer.key.as_ref() == Some(&item.key) => Some(Event::Edit { text, attachments: state.composer.draft.attachments.clone() }),
+                        Action::Edit(..) => None,
+                        Action::Flush(_) | Action::ShortcutsChanged | Action::CatalogLoaded(..) | Action::Skills(..) => unreachable!(),
                         Action::Retry if state.composer.error.as_deref() == Some("document_send") => Some(Event::DocumentClose { agent_id, confirmed: false, eligible }),
                         Action::Retry => Some(Event::Send { agent_id, confirmed: false, eligible }),
-                        Action::Send(confirmed) => Some(Event::Send { agent_id, confirmed, eligible }),
+                        Action::Send(_) => Some(Event::Send { agent_id, confirmed: false, eligible }),
                         Action::DocumentClose(key) if SessionKey::deserialize(&key).ok().as_ref() == Some(&item.key)
                             && state.composer.key.as_ref() == Some(&item.key) => Some(Event::DocumentClose { agent_id, confirmed: false, eligible }),
                         Action::DocumentClose(_) => None,
-                        Action::Stop(confirmed) => Some(Event::Interrupt { agent_id, confirmed, eligible }),
+                        Action::Stop(_) => Some(Event::Interrupt { agent_id, confirmed: false, eligible }),
+                        Action::Shake(_) => Some(Event::Command { agent_id, kind: "shake".into(), value: String::new(), thinking: None, eligible }),
                         Action::Command(kind, _) if kind == "new" && eligible && composer::deliver_modes_available(item) && composer::supports_new_session(&item.key.provider)
                             && !state.composer.loading && !state.composer.sending
                             && !state.composer.control.as_ref().is_some_and(|c| matches!(c.status.as_str(), "queued" | "sent")) => {
@@ -626,12 +670,12 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             let _ = controller.events.send(Event::DismissControlConfirmation);
                             Some(Event::DismissConfirmation)
                         }
-                        Action::Confirm => if state.composer.control_error.as_deref() == Some("confirm") {
+                        Action::Confirm(_) => if state.composer.control_error.as_deref() == Some("confirm") {
                             Some(if new_target.is_some() { Event::NewSession { agent_id, confirmed: true, eligible } } else { Event::Interrupt { agent_id, confirmed: true, eligible } })
                         } else if state.composer.error.as_deref() == Some("confirm_document") {
                             Some(Event::DocumentClose { agent_id, confirmed: true, eligible })
                         } else { Some(Event::Send { agent_id, confirmed: true, eligible }) },
-                        Action::Attach => {
+                        Action::Attach(_) => {
                             if picker.as_ref().is_some_and(|job| !job.is_finished()) { continue; }
                             let sender = controller.events.clone(); let key = item.key.clone(); let before = state.composer.draft.attachments.clone(); let weak = weak.clone();
                             picker = Some(tokio::spawn(async move {
@@ -991,6 +1035,7 @@ fn publish(
             global.set_draft_key(key.into());
             global.set_input_revision(revision);
             if global.get_text().as_str() != composer.draft.text {
+                global.set_skills_slash(composer.draft.text.starts_with('/'));
                 global.set_text(composer.draft.text.clone().into());
             }
         }

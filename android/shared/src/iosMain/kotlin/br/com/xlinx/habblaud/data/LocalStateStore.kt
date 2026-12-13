@@ -151,12 +151,24 @@ actual class LocalStateStore actual constructor() : MessageStore {
             }
         }
     }
+    private fun skillHistoryKey(key: SkillAccount) = "skills_${tag(key.origin)}_${tag(key.account)}"
+
+    internal actual suspend fun skillHistory(key: SkillAccount): SkillHistory =
+        read { decodeSkillHistory(it[skillHistoryKey(key)]) }
+
+    internal actual suspend fun updateSkillHistory(key: SkillAccount, epoch: Long, update: (SkillHistory) -> SkillHistory) =
+        change { data ->
+            if (key.origin !in origins(data) || conversationEpoch(key.origin) != epoch) return@change
+            val name = skillHistoryKey(key)
+            data[name] = encodeSkillHistory(update(decodeSkillHistory(data[name])))
+        }
+
     actual suspend fun removeServer(origin: String) = withContext(NonCancellable) {
         StateDisk.lock.withLock {
             val data = readState()
             val tag = tag(origin)
             data["servers"] = JsonArray(origins(data).filterNot { it == origin }.map(::JsonPrimitive))
-            data.keys.filter { key -> listOf("message_", "view_", "deliver_", "marks_").any { key.startsWith("${it}${tag}_") } || key == "seen_replies_$tag" }.forEach { data.remove(it) }
+            data.keys.filter { key -> listOf("message_", "view_", "deliver_", "marks_", "skills_").any { key.startsWith("${it}${tag}_") } || key == "seen_replies_$tag" }.forEach { data.remove(it) }
             val last = data.string("last_session")?.let { runCatching { SessionKey.deserialize(it) }.getOrNull() }
             if (last?.origin == origin) data.remove("last_session")
             StateDisk.save(data)

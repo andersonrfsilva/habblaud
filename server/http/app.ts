@@ -11,6 +11,7 @@ import { handleCodexEvent } from '../codex/http';
 import { createHookAuthenticator, NONCE_HEADER, PROOF_HEADER } from '../codex/key';
 import { handleCommandCodeEvent } from '../commandcode/http';
 import { handleOmpEvent } from '../omp/http';
+import { OMP_SESSION_ID } from '../../shared/omp-events';
 import type { DayStatsService } from '../history/daystats';
 import type { Office } from '../model/office';
 import type { CodexLive } from '../sources/codex/live';
@@ -181,6 +182,7 @@ const MESSAGES_OFF = (): string =>
 function isMessagesPath(path: string): boolean {
   return (
     path === '/api/messages' ||
+    path === '/api/skills' ||
     path.startsWith('/api/messages/') ||
     path === '/api/mod/inbox' ||
     path === '/api/mod/inbox/ack' ||
@@ -994,6 +996,24 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         });
       } else if (!trusted(req, 'messages')) {
         sendJson(res, 403, { error: denied(req, tr('mensagens só são mandadas pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
+      } else if (path === '/api/skills' && method !== 'GET') {
+        methodNotAllowed(res, 'GET');
+      } else if (path === '/api/skills') {
+        const id = url.searchParams.get('agent');
+        const expected = url.searchParams.get('expectedSessionId');
+        if (!id || id.length > 200 || !expected || !OMP_SESSION_ID.test(expected)) {
+          sendJson(res, 400, { error: tr('agente ou sessão inválida') });
+          return true;
+        }
+        const agent = office.get(id);
+        if (agent ? agent.sessionId !== expected || (agent.provider === 'omp' && agent.kind === 'main' && agent.status === 'offline') :
+            id === `omp:${expected}`) {
+          sendJson(res, 409, { code: 'session_changed', error: tr('a conversa do agente mudou') });
+          return true;
+        }
+        const skills = agent?.provider === 'omp' && agent.kind === 'main' && deps.ompLive?.skillsOf?.(id);
+        if (skills) sendJson(res, 200, { sessionId: expected, skills });
+        else sendJson(res, 404, { code: 'skills_unavailable', error: tr('catálogo de skills indisponível') });
       } else {
         deps.messages(req, res, path);
       }

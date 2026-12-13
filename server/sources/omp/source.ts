@@ -25,10 +25,10 @@
 // (usage.ts). Uma consulta em voo por vez; troca de provedor lê na hora; falha tenta de novo em USAGE_RETRY_MS.
 import { existsSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Activity, AgentStatus, SourceInfo } from '../../../shared/types';
 import { tr } from '../../../shared/i18n';
-import { OMP_HEARTBEAT_LOST_MS, type OmpEvent } from '../../../shared/omp-events';
+import { OMP_HEARTBEAT_LOST_MS, type OmpEvent, type OmpSkill } from '../../../shared/omp-events';
 import type { ActivityDescription } from '../../../shared/activity';
 import type { DetectedAccount } from '../../accounts/detect';
 import type { AccountEntry, AccountsService } from '../../accounts/service';
@@ -38,7 +38,7 @@ import type { AgentSource } from '../source';
 import { FileTail } from '../tail';
 import type { TerminalParser } from '../terminal';
 import { detectOmpAccounts, OMP_SESSIONS_DIR } from './accounts';
-import { LivenessCache, OmpIndex, readOmpHead, statFile, subagentsOf, type OmpFile } from './files';
+import { LivenessCache, OmpIndex, parseSessionName, readOmpHead, statFile, subagentsOf, type OmpFile } from './files';
 import type { OmpLive } from './live';
 import { createOmpTerminalParser } from './terminal';
 import { createOmpState, describeOmpTool, describeOmpWait, parseOmpLine, projectDir, shortModel, type OmpLineResult, type OmpState } from './parser';
@@ -145,6 +145,8 @@ interface Tracker {
   /** Modelos informados pela extensão no session_start. */
   models?: string[];
   modelPrices?: OmpEvent['prices'];
+  skills?: OmpSkill[];
+  skillsSince?: number;
   /** Contexto em uso e janela do modelo (extensão: batimento, agent_end ou sub_context). */
   context?: OmpEvent['context'];
   /** Sugestões da próxima mensagem (extensão); somem quando o próximo turno começa. */
@@ -238,6 +240,29 @@ export class OmpSource implements AgentSource, OmpLive {
   transcriptPathOf(agentId: string): string | undefined {
     const t = this.trackers.get(agentId);
     return t?.inOffice ? t.path : undefined;
+  }
+
+  skillsOf(agentId: string): readonly OmpSkill[] | undefined {
+    const t = this.trackers.get(agentId);
+    const agent = this.opts.office.get(agentId);
+    if (!this.stopped && t?.kind === 'main' && t.inOffice && t.closedAt === undefined &&
+        this.beatRecent(t, this.now()) && agent && agent.status !== 'offline' && agent.account === t.acc.id) return t.skills;
+    return undefined;
+  }
+
+  needsSkills(ev: OmpEvent): boolean {
+    const t = this.trackers.get(mainKey(ev.sessionId.toLowerCase()));
+    return !!t && !t.skills && this.acceptsSkills(t, ev, this.now());
+  }
+
+  private acceptsSkills(t: Tracker, ev: OmpEvent, now: number): boolean {
+    if (this.stopped || t.closedAt !== undefined || !t.inOffice || !this.beatRecent(t, now) ||
+        ev.at < (t.skillsSince ?? -Infinity)) return false;
+    if (!ev.sessionFile) return this.accs.length === 1;
+    const file = resolve(ev.sessionFile);
+    if (parseSessionName(basename(file)) !== t.sessionId || !t.path || file !== resolve(t.path)) return false;
+    const sessionPath = relative(resolve(t.acc.dir, OMP_SESSIONS_DIR), file);
+    return !isAbsolute(sessionPath) && !sessionPath.startsWith(`..${sep}`);
   }
 
   terminalParser(agentId: string): TerminalParser | undefined {
@@ -552,6 +577,7 @@ export class OmpSource implements AgentSource, OmpLive {
 
   /** Sai do escritório: o principal encerra; o subagente entrega (se ainda não tinha entregado). */
   private leave(t: Tracker): void {
+    delete t.skills;
     if (!t.inOffice) return;
     const office = this.opts.office;
     if (t.kind === 'sub') {
@@ -705,6 +731,7 @@ export class OmpSource implements AgentSource, OmpLive {
     if (t.kind === 'main') {
       summary.cwd = t.head?.header?.cwd ?? t.eventCwd;
       summary.projectBinding = t.projectBinding;
+      if (t.skills) summary.skillsAvailable = true;
     }
     if (s.title) summary.title = s.title;
     const model = shortModel(s.model);
@@ -772,6 +799,13 @@ export class OmpSource implements AgentSource, OmpLive {
     const fileAccount = ev.sessionFile && this.accs.find((a) =>
       normalizeSessionPath(ev.sessionFile!).startsWith(`${normalizeSessionPath(join(a.dir, OMP_SESSIONS_DIR))}/`));
     if (fileAccount && t && fileAccount !== t.acc) return false;
+    if (ev.event === 'skills_catalog') {
+      if (!t || !this.acceptsSkills(t, ev, now) || ev.skills === undefined) return false;
+      t.skills = ev.skills ?? undefined;
+      t.skillsSince = ev.at;
+      this.applySummary(t);
+      return true;
+    }
     if (ev.event === 'heartbeat' && t?.closeReason === 'shutdown') return true; // batimento atrasado de quem já saiu
     if (ev.event === 'prediction' && !t?.inOffice) return false; // sugestão sem sessão no escritório: nada a mostrar
     if (!t) {
@@ -796,6 +830,10 @@ export class OmpSource implements AgentSource, OmpLive {
         if (!t.inOffice) this.trackers.delete(key);
         return false;
       }
+    }
+    if (!this.beatRecent(t, now) || ev.event === 'session_start') {
+      delete t.skills;
+      t.skillsSince = ev.at;
     }
     t.extSeen = true;
     if (ev.cast && ev.cast !== t.cast) {

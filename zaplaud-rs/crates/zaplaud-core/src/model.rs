@@ -545,6 +545,8 @@ pub struct SessionItem {
     pub thinking: Option<String>,
     pub model_catalog: Option<String>,
     pub models: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skills_available: bool,
     pub non_zdr_models: HashSet<String>,
     /// Preço (US$ por 1M tokens) de modelos de `models`, informado pelo mod do omp ou do Command Code.
     pub model_prices: BTreeMap<String, ModelPrice>,
@@ -635,6 +637,10 @@ impl SessionItem {
             thinking: string(o, "thinking"),
             model_catalog: string(o, "modelCatalog"),
             models: strings(o, "models"),
+            skills_available: is_omp
+                && string(o, "kind").as_deref() == Some("main")
+                && string(o, "parentId").is_none()
+                && o.get("skillsAvailable").and_then(Value::as_bool) == Some(true),
             non_zdr_models: strings(o, "nonZdrModels"),
             model_prices: model_prices(o),
             model_intelligence: model_intelligence(o),

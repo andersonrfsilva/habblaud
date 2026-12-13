@@ -401,4 +401,13 @@
     <string name="model_shortcut_clear">Limpar atalho</string>
     <string name="model_shortcuts_hint">Aparecem no cabeçalho das conversas do omp. Tocar troca o modelo e o raciocínio da sessão.</string>
     <string name="model_shortcut_use">Trocar para %1$s</string>
+    <string name="skills_title">Skills</string>
+    <string name="skills_search">Buscar skills</string>
+    <string name="skills_favorites">Favoritas</string>
+    <string name="skills_recent">Recentes</string>
+    <string name="skills_empty">Nenhuma skill encontrada</string>
+    <string name="skills_error">Não foi possível carregar as skills</string>
+    <string name="skills_retry">Tentar de novo</string>
+    <string name="skills_favorite">Favoritar</string>
+    <string name="skills_unfavorite">Remover das favoritas</string>
 </resources>
