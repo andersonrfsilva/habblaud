@@ -9,6 +9,24 @@ import kotlin.test.*
 class SkillTest {
     private val key = SessionKey("https://example.test", "omp", "acct", "current")
 
+    @Test fun completionsKeepExactLinesAndRejectUnsafeOrStaleResults() {
+        val response = """{"sessionId":"current","hint":"<nome>","items":[
+            {"label":"A","text":"/mcp test  A "},
+            {"label":"B","text":"/mcp2 test B"},
+            {"label":"C","text":"/mcp test\nC"},
+            {"label":"D","text":"/mcp ${"x".repeat(19996)}"},
+            {"label":"${"e".repeat(513)}","text":"/mcp test E"}
+        ]}"""
+        val result = parseCompletions(response, "current", "/mcp test  ")
+        assertEquals("<nome>", result.hint)
+        assertEquals("/mcp test  A ", result.items.single().completionText)
+        assertFailsWith<IllegalArgumentException> { parseCompletions(response, "another", "/mcp test  ") }
+        val many = List(101) { """{"label":"$it","text":"/mcp $it"}""" }.joinToString()
+        assertFailsWith<IllegalArgumentException> {
+            parseCompletions("""{"sessionId":"current","items":[$many]}""", "current", "/mcp ")
+        }
+    }
+
     @Test fun commandsPreserveSurroundingTextAndIgnorePaths() {
         val text = "🙂 revise /im  pedido"
         val command = assertNotNull(skillCommand(text, text.indexOf("  ")))

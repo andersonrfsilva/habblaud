@@ -634,6 +634,30 @@ describe('omp extension: mensagens', () => {
     });
   });
 
+  it('sugere argumentos sem executar, preserva espaços e descarta linhas que trocam o comando', async () => {
+    const ctx = makeCtx({ tui: true });
+    ctx.ui.getBuiltinSlashCommands = () => [{ name: 'mcp' }];
+    ctx.ui.submitSlashCommand = vi.fn(() => true);
+    const item = { label: 'docs', description: 'Documentação', text: '/mcp test docs ' };
+    ctx.ui.completeSlashArguments = vi.fn(async () => ({
+      hint: '<servidor>', items: [item, { ...item, text: '/exit ' }, { ...item, text: '/mcp test\n/exit' }],
+    }));
+    const t = setup({
+      home: tmp.dir,
+      answer: c => c.path === '/api/mod/inbox' && c.body?.completions === true ?
+        { status: 200, json: { messages: [], completion: { id: 'q1', slash: '/mcp test ' } } } : undefined,
+    });
+    t.fire('session_start', ctx);
+    await vi.waitFor(() => expect(t.habblaud.of('/api/mod/inbox/ack').length).toBeGreaterThan(0));
+    await t.fire('session_shutdown', ctx);
+    expect(ctx.ui.completeSlashArguments).toHaveBeenCalledWith('/mcp test ');
+    expect(t.habblaud.of('/api/mod/inbox/ack')[0].body).toEqual({
+      session: 'sess-1', results: [], completion: { id: 'q1', items: [item], hint: '<servidor>' },
+    });
+    expect(ctx.ui.submitSlashCommand).not.toHaveBeenCalled();
+    expect(t.sent).toEqual([]);
+  });
+
   it('publica comandos da TUI e extensões e entrega a linha sem enviar ao modelo ou simular Enter', async () => {
     const ctx = makeCtx({ tui: true, id: '01a20000-0000-7000-8000-000000000002' });
     ctx.ui.getBuiltinSlashCommands = () => [{ name: 'compact', description: 'Reduzir\ncontexto' }];

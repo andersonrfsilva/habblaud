@@ -76,6 +76,46 @@ internal fun SkillPicker(
     var history by remember(saved) { mutableStateOf(saved) }
     val query = token.query
     val rows = remember(catalog, history, token) { catalog.suggestions(query, history, token.start == 0) }
+    return PickerRows(rows, query, modifier, history, canInsert, onDismiss, onChoose) { name, favorite ->
+        history = history.favorite(name, favorite)
+        onFavorite(name, favorite)
+    }
+}
+
+@Composable
+internal fun CompletionPicker(
+    api: HabblaudApi, session: SessionKey, agent: String, slash: String, modifier: Modifier,
+    onDismiss: () -> Unit, onChoose: (String) -> Unit,
+): ((Key) -> Boolean)? {
+    var result by remember(api, session, agent, slash) { mutableStateOf<SlashCompletions?>(null) }
+    LaunchedEffect(api, session, agent, slash) {
+        kotlinx.coroutines.delay(180)
+        try {
+            val response = api.completions(agent, session, slash)
+            ensureActive()
+            result = response
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Older servers may not support completions. Manual editing remains available.
+        }
+    }
+    val suggestions = result ?: return null
+    suggestions.hint?.let {
+        Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    }
+    if (suggestions.items.isEmpty()) return null
+    return PickerRows(suggestions.items, slash, modifier, null, { true }, onDismiss,
+        { onChoose(requireNotNull(it.completionText)) })
+}
+
+@Composable
+private fun PickerRows(
+    rows: List<Skill>, query: String, modifier: Modifier, history: SkillHistory?,
+    canInsert: (Skill) -> Boolean, onDismiss: () -> Unit, onChoose: (Skill) -> Unit,
+    onFavorite: ((String, Boolean) -> Unit)? = null,
+): (Key) -> Boolean {
     var index by remember(rows, query) { mutableIntStateOf(rows.indexOfFirst(canInsert).coerceAtLeast(0)) }
     PlatformBackHandler(enabled = true, onBack = onDismiss)
     // Android may dispatch Back only to the IME while it is visible.
@@ -94,7 +134,7 @@ internal fun SkillPicker(
                 it.index == index && it.offset >= 0 && it.offset + it.size <= list.layoutInfo.viewportEndOffset
             }) list.scrollToItem(index)
     }
-    val label = stringResource(Res.string.skills_title)
+    val label = stringResource(if (history == null) Res.string.command_arguments_title else Res.string.skills_title)
     Surface(modifier.fillMaxWidth().heightIn(max = 196.dp).testTag("skill-suggestions").semantics {
         contentDescription = label
         liveRegion = LiveRegionMode.Polite
@@ -103,7 +143,7 @@ internal fun SkillPicker(
             rows.isEmpty() -> Text(stringResource(Res.string.skills_empty), Modifier.padding(12.dp))
             else -> LazyColumn(state = list) {
                 itemsIndexed(rows, key = { _, skill -> skill.tag }) { position, skill ->
-                    val favorite = skill.name in history.favorites
+                    val favorite = history?.favorites?.contains(skill.name) == true
                     Surface(color = if (position == index) MaterialTheme.colorScheme.secondaryContainer
                         else MaterialTheme.colorScheme.surfaceContainer) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -113,16 +153,16 @@ internal fun SkillPicker(
                                 modifier = Modifier.weight(1f).testTag(skill.tag).semantics { selected = position == index },
                             ) {
                                 Column(Modifier.fillMaxWidth()) {
-                                    Text(stringResource(if (skill.command) Res.string.command_row else Res.string.skill_row, skill.name),
+                                    Text(if (skill.completionText != null) skill.name else
+                                        stringResource(if (skill.command) Res.string.command_row else Res.string.skill_row, skill.name),
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     skill.description?.let {
-                                        Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                        Text(it, style = MaterialTheme.typography.bodySmall, maxLines = if (history == null) 3 else 1,
                                             overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
-                            if (!skill.command) IconButton(onClick = {
-                                history = history.favorite(skill.name, !favorite)
+                            if (!skill.command && onFavorite != null) IconButton(onClick = {
                                 onFavorite(skill.name, !favorite)
                             }, modifier = Modifier.testTag("skill-star:${skill.name}")) {
                                 val action = stringResource(if (favorite) Res.string.skills_unfavorite else Res.string.skills_favorite)

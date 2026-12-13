@@ -144,7 +144,55 @@ pub struct SkillCatalog {
     pub commands: Vec<Skill>,
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct Completion {
+    pub label: String,
+    pub description: Option<String>,
+    pub text: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Completions {
+    session_id: String,
+    pub items: Vec<Completion>,
+    pub hint: Option<String>,
+}
+
+fn single_line(value: &str, max: usize) -> bool {
+    !value.trim().is_empty() && value.encode_utf16().count() <= max
+        && !value.contains(char::is_control) && !value.contains(['\u{2028}', '\u{2029}'])
+}
+
 impl HabblaudApi {
+    pub async fn completions(&self, agent_id: &str, session_id: &str, slash: &str) -> Result<Completions, Error> {
+        let Some((command, _)) = slash.split_once(' ') else {
+            return Err(Error::InvalidResponse("completion query"));
+        };
+        if !command.starts_with('/') || command.len() == 1 || command.contains(char::is_whitespace)
+            || !single_line(slash, 20_000)
+        {
+            return Err(Error::InvalidResponse("completion query"));
+        }
+        let body = json!({"agentId": agent_id, "expectedSessionId": session_id, "slash": slash});
+        let raw = self.request("/api/messages/completions", Some(&body)).await?;
+        let result: Completions = serde_json::from_str(&raw)?;
+        let mut bytes = result.hint.as_deref().unwrap_or_default().len();
+        if result.session_id != session_id || result.items.len() > 100
+            || result.hint.as_ref().is_some_and(|s| !single_line(s, 512))
+            || result.items.iter().any(|item| {
+                bytes += item.text.len() + item.label.len() + item.description.as_deref().unwrap_or_default().len();
+                bytes > 180 * 1024 || !single_line(&item.label, 512)
+                    || item.description.as_ref().is_some_and(|s| !single_line(s, 512))
+                    || !single_line(&item.text, 20_000)
+                    || item.text.split(' ').next() != Some(command)
+            })
+        {
+            return Err(Error::InvalidResponse("completions"));
+        }
+        Ok(result)
+    }
+
     async fn json(&self, path: &str, body: Option<Value>) -> Result<Value, Error> {
         Ok(serde_json::from_str(
             &self.request(path, body.as_ref()).await?,

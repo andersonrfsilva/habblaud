@@ -75,6 +75,10 @@ export global ComposerState {
     in-out property <int> skill-cursor;
     in-out property <string> skill-query;
     in-out property <bool> skills-open;
+    in-out property <bool> completing;
+    in-out property <int> completion-id;
+    in-out property <string> completion-hint;
+    callback complete-arguments(string);
     in-out property <string> slash-notice;
     in-out property <bool> slash-blocked;
     in-out property <bool> skills-loading;
@@ -151,6 +155,7 @@ export component ComposerPane inherits Rectangle {
             action: ComposerState.skills-error ? ComposerState.skills-retry-label : "";
             activated => { ComposerState.skills-retry(); field.focus(); }
         }
+        if ComposerState.completion-hint != "": Banner { text: ComposerState.completion-hint; }
         if ComposerState.error != "": Banner { text: ComposerState.error; severity: "error"; action: ComposerState.retry-label; activated => { ComposerState.retry(); } }
         if ComposerState.attachments.length > 0: ScrollContainer {
             height: 36px;
@@ -293,6 +298,11 @@ export component ComposerPane inherits Rectangle {
                         text <=> ComposerState.text; placeholder: ComposerState.placeholder;
                         multiline: true; max-lines: 6; sends-on-enter: true;
                         enabled: !ComposerState.loading;
+                        changed cursor-offset => {
+                            if ComposerState.completing && self.cursor-offset != ComposerState.skill-cursor {
+                                ComposerState.skills-dismiss();
+                            }
+                        }
                         edited(value) => { ComposerState.input-revision += 1; ComposerState.edited(value, self.cursor-offset); }
                         accepted => {
                             if ComposerState.skills-open { root.pick(ComposerState.skill-index); }
@@ -300,6 +310,10 @@ export component ComposerPane inherits Rectangle {
                         }
                         // Tab com a caixa vazia aceita a primeira sugestão; fora disso, o Tab segue normal.
                         input-key-pressed(event) => {
+                            if ComposerState.skills-open && ComposerState.skill-rows.length > 0 && event.text == Key.Tab && !event.modifiers.shift {
+                                root.pick(ComposerState.skill-index);
+                                return accept;
+                            }
                             if ComposerState.skills-open && (event.text == Key.DownArrow || event.text == Key.UpArrow) {
                                 ComposerState.skill-index = clamp(ComposerState.skill-index + (event.text == Key.DownArrow ? 1 : -1), 0, max(0, ComposerState.skill-rows.length - 1));
                                 return accept;

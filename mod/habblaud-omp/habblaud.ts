@@ -127,6 +127,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 // ---------------------------------------------------------------------------------------------
 
 type Rec = Record<string, unknown>;
+type ArgumentItem = { label: string; text: string; description?: string };
 
 export interface OmpContext {
   hasUI: boolean;
@@ -146,6 +147,7 @@ export interface OmpContext {
     setEditorText?(text: string): void;
     getEditorText?(): string;
     getBuiltinSlashCommands?(): readonly OmpSkill[];
+    completeSlashArguments?(line: string): Promise<{ items: ArgumentItem[]; hint?: string; modelArgument?: boolean }>;
     submitSlashCommand?(line: string): boolean;
   };
   models?: { list(): { provider: string; id: string; cost?: { input?: number; output?: number } }[]; resolve?(spec: string): unknown; current?(): { provider: string; id: string; api?: string } | undefined };
@@ -371,7 +373,7 @@ export interface AckResult {
  * Lê a resposta de POST /api/mod/inbox; fora do formato = undefined (vale "fora do ar"). Item sem id fica de fora (não
  * há como confirmá-lo); com id e sem texto, entra com texto vazio, para ser confirmado como falha.
  */
-export function parseInbox(text: string): InboxMessage[] | undefined {
+export function parseInbox(text: string, onCompletion?: (id: string, slash: string) => void): InboxMessage[] | undefined {
   let j: unknown;
   try {
     j = JSON.parse(text);
@@ -381,6 +383,10 @@ export function parseInbox(text: string): InboxMessage[] | undefined {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return undefined;
   const list = (j as Rec).messages;
   if (!Array.isArray(list)) return undefined;
+  const query = (j as Rec).completion as Rec | undefined;
+  if (typeof query?.id === 'string' && query.id && query.id.length <= 200 && typeof query.slash === 'string') {
+    onCompletion?.(query.id, query.slash);
+  }
   const out: InboxMessage[] = [];
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
@@ -1065,6 +1071,7 @@ export function create(pi: OmpApi, deps: Deps): void {
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let inboxTimer: ReturnType<typeof setTimeout> | undefined;
   let inboxStarted = false;
+  let completingUntil = 0;
   const warned = new Set<string>();
 
   // ---- rede ----------------------------------------------------------------------------------
@@ -1667,6 +1674,41 @@ export function create(pi: OmpApi, deps: Deps): void {
     }
   }
 
+  // Consulta efêmera: não entra na fila de mensagens, não segura os acks nem altera o editor.
+  async function complete(session: string, id: string, slash: string): Promise<void> {
+    const ctx = mainCtx;
+    const name = ompSlashName(slash);
+    if (closed || session !== sessionId || !ctx?.ui.completeSlashArguments || !name || !slash.includes(' ')) return;
+    const items: ArgumentItem[] = [];
+    let hint: string | undefined;
+    try {
+      if (!slashCommands(ctx, pi.getCommands?.() ?? [])?.some(cmd => cmd.name === name)) return;
+      const result = await ctx.ui.completeSlashArguments(slash);
+      const clean = (s?: string) => s?.replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+/gu, ' ').trim()
+        .slice(0, 512).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() || undefined;
+      hint = clean(result.hint);
+      let bytes = 0;
+      for (const row of result.items) {
+        if (ompSlashName(row.text) !== name || !row.text.startsWith(`/${name} `)) continue;
+        if (result.modelArgument && !allowedModels([row.text.slice(name.length + 2).trim()], env).length) continue;
+        const label = clean(row.label);
+        if (!label) continue;
+        const item = { label, text: row.text, description: clean(row.description) };
+        bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+        if (bytes > 176 * 1024) break;
+        items.push(item);
+        if (items.length === 100) break;
+      }
+    } catch {
+      // Um provedor de extensão pode falhar; o usuário ainda pode digitar o argumento.
+      items.length = 0;
+      hint = undefined;
+    }
+    if (!closed && session === sessionId) {
+      await request('POST', '/api/mod/inbox/ack', { session, results: [], completion: { id, items, hint } });
+    }
+  }
+
   /** Uma rodada: pergunta, entrega, confirma. Uma por vez (o próximo agendamento só sai no fim). */
   async function inboxRound(): Promise<void> {
     let next = busy ? INBOX_BUSY_MS : INBOX_IDLE_MS;
@@ -1675,8 +1717,13 @@ export function create(pi: OmpApi, deps: Deps): void {
       if (!session) {
         next = INBOX_IDLE_MS;
       } else {
-        const res = await request('POST', '/api/mod/inbox', { session });
-        const messages = ok(res) ? parseInbox(res.text) : undefined;
+        const completions = mainCtx?.mode === 'tui' && !!mainCtx.ui.completeSlashArguments;
+        const res = await request('POST', '/api/mod/inbox', completions ? { session, completions } : { session });
+        const messages = ok(res) ? parseInbox(res.text, (id, slash) => {
+          completingUntil = Date.now() + 4_000;
+          void complete(session, id, slash);
+        }) : undefined;
+        if (Date.now() < completingUntil) next = 200;
         if (!messages) next = INBOX_OFFLINE_MS;
         else if (messages.length) {
           const results = await deliver(session, messages);

@@ -222,6 +222,7 @@ describe('trava das rotas', () => {
   const ROUTES: Array<[string, string]> = [
     ['POST', '/api/messages'],
     ['POST', '/api/messages/control'],
+    ['POST', '/api/messages/completions'],
     ['POST', '/api/messages/attachments'],
     ['GET', '/api/messages/x'],
     ['POST', '/api/mod/inbox'],
@@ -262,6 +263,105 @@ describe('trava das rotas', () => {
     expect((await post(srv, '/api/mod/inbox', { session: SESSION }, { Origin: 'https://evil.example' })).status).toBe(403);
     expect((await post(srv, '/api/messages', { agentId: MAIN, text: 'oi' }, { Origin: 'https://evil.example' })).status).toBe(403);
     expect((await post(srv, '/api/messages/attachments', {}, { Origin: 'https://evil.example' })).status).toBe(403);
+  });
+});
+
+describe('sugestões efêmeras do omp', () => {
+  const path = '/api/messages/completions';
+  const session = '0199b0c0-1234-7abc-8def-0123456789ab';
+  const agentId = `.omp:${session}`;
+  const input = { agentId, expectedSessionId: session, slash: '/compact  ' };
+  const item = { label: 'resumo', description: 'Manter resumo', text: '/compact  resumo ' };
+
+  async function start() {
+    srv = await serveMessages();
+    srv.office.addMain({ id: agentId, provider: 'omp', account: '.omp', sessionId: session, cwd: '/p/loja', role: 'Agente principal', startedAt: 0, status: 'idle' });
+    return srv;
+  }
+
+  async function take(s: MessageServer, slash: string) {
+    return vi.waitFor(async () => {
+      const { json } = await post(s, '/api/mod/inbox', { session, completions: true });
+      expect(json).toEqual({ messages: [], completion: { id: expect.any(String), slash } });
+      // Forma e tipo conferidos pelo toEqual acima.
+      const poll = json as { completion: { id: string } };
+      return poll.completion.id;
+    });
+  }
+
+  it('exige sessão presente, catálogo, linha de argumentos e nenhuma ação adicional', async () => {
+    const s = await start();
+    expect((await request(s.base, path)).status).toBe(405);
+    expect((await post(s, path, input)).status).toBe(409);
+    await post(s, '/api/mod/inbox', { session });
+    for (const slash of ['/compact', ' /compact ', '/compact \n', '/compact \u2028', '/compact ' + 'x'.repeat(20_000)]) {
+      expect((await post(s, path, { ...input, slash })).status).toBe(400);
+    }
+    expect((await post(s, path, { ...input, stop: true })).status).toBe(400);
+    expect((await post(s, path, { ...input, expectedSessionId: undefined })).status).toBe(400);
+    expect((await post(s, path, { ...input, expectedSessionId: ZC_SESSION })).status).toBe(409);
+    expect((await post(s, path, { ...input, slash: '/new ' })).status).toBe(409);
+    expect(s.registry!.size).toBe(0);
+  });
+
+  it('entrega uma vez, só com opt-in na sessão certa; filtra o retorno sem entrar na fila', async () => {
+    const s = await start();
+    await post(s, '/api/mod/inbox', { session });
+    const response = post(s, path, input);
+    for (const poll of [{ session }, { session, completions: 1 }, { session: SESSION, completions: true }, { session, account: 'acc', completions: true }]) {
+      expect((await post(s, '/api/mod/inbox', poll)).json).toEqual({ messages: [] });
+    }
+    const id = await take(s, input.slash);
+    expect((await post(s, '/api/mod/inbox', { session, completions: true })).json).toEqual({ messages: [] });
+    const ack = '/api/mod/inbox/ack';
+    await post(s, ack, { session: SESSION, results: [], completion: { id, items: [] } });
+    const items = [null, { ...item, label: 'x'.repeat(513) }, { ...item, description: '\n' },
+      { ...item, text: '/compact x\u0000' }, { ...item, text: '/new ' }, { ...item, text: '/compact ' + 'x'.repeat(20_000) },
+      { ...item, secret: true }];
+    const hint = '<instruções>';
+    expect((await post(s, ack, { session, results: [], completion: { id, items, hint } })).json).toEqual({ ok: true });
+    expect(await response).toMatchObject({ status: 200, json: { sessionId: session, items: [item], hint } });
+    expect((await response).json).toEqual({ sessionId: session, items: [item], hint });
+    expect(s.registry!.size).toBe(0);
+  });
+
+  it('limita itens e bytes UTF-8 sem interferir na confirmação de mensagens', async () => {
+    const s = await start();
+    await post(s, '/api/mod/inbox', { session });
+    const sent = await post(s, '/api/messages', { agentId, text: 'teste' });
+    const message = sent.json as OutboxMessage;
+    await post(s, '/api/mod/inbox', { session });
+    const response = post(s, path, input);
+    const id = await take(s, input.slash);
+    const results = [{ id: message.id, ok: true }];
+    const completion = { id, items: Array(101).fill(item), hint: 'x'.repeat(513) };
+    await post(s, '/api/mod/inbox/ack', { session, results, completion });
+    expect((await response).json).toEqual({ sessionId: session, items: Array(100).fill(item) });
+    expect(s.registry!.get(message.id)?.status).toBe('delivered');
+    const large = { ...item, text: input.slash + 'á'.repeat(10_000) };
+    const next = post(s, path, input);
+    const nextId = await take(s, input.slash);
+    await post(s, '/api/mod/inbox/ack', { session, results: [], completion: { id: nextId, items: Array(10).fill(large) } });
+    expect((await next).json).toEqual({ sessionId: session, items: Array(9).fill(large) });
+  });
+
+  it('descarta retorno antigo, aceita dica sem itens e invalida a sessão encerrada', async () => {
+    const s = await start();
+    await post(s, '/api/mod/inbox', { session });
+    const old = post(s, path, input);
+    const oldId = await take(s, input.slash);
+    const current = post(s, path, { ...input, slash: item.text });
+    expect((await old).json).toEqual({ sessionId: session, items: [] });
+    const id = await take(s, item.text);
+    const ack = '/api/mod/inbox/ack';
+    await post(s, ack, { session, results: [], completion: { id: oldId, items: [item] } });
+    await post(s, ack, { session, results: [], completion: { id, items: [], hint: '<tema>' } });
+    expect((await current).json).toEqual({ sessionId: session, items: [], hint: '<tema>' });
+    const closing = post(s, path, input);
+    const lastId = await take(s, input.slash);
+    s.office.closeMain(agentId);
+    await post(s, ack, { session, results: [], completion: { id: lastId, items: [item] } });
+    expect((await closing).status).toBe(409);
   });
 });
 

@@ -1045,6 +1045,9 @@ fn publish(
                 skills::restore(&global, &composer.draft.text, omp);
             }
         }
+        if global.get_completing() && (composer.loading || composer.sending || !composer.draft.attachments.is_empty()) {
+            global.invoke_skills_dismiss();
+        }
         global.set_loading(composer.loading);
         global.set_sending(composer.sending);
         global.set_send_enabled(

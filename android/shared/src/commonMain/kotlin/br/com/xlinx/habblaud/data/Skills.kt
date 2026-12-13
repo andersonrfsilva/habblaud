@@ -3,8 +3,10 @@ package br.com.xlinx.habblaud.data
 import io.ktor.http.encodeURLParameter
 import kotlinx.serialization.json.*
 
-internal data class Skill(val name: String, val description: String? = null, val command: Boolean = false) {
-    val tag get() = if (command) "command:$name" else "skill:$name"
+internal data class Skill(
+    val name: String, val description: String? = null, val command: Boolean = false, val completionText: String? = null,
+) {
+    val tag get() = if (completionText != null) "completion:$completionText" else if (command) "command:$name" else "skill:$name"
 }
 internal data class SkillAccount(val origin: String, val account: String) {
     constructor(key: SessionKey) : this(key.origin, key.account)
@@ -28,6 +30,37 @@ internal suspend fun HabblaudApi.skills(agent: String, session: SessionKey): Lis
     request("/api/skills?agent=${agent.encodeURLParameter()}&expectedSessionId=${session.sessionId.encodeURLParameter()}"),
     session.sessionId,
 )
+
+internal data class SlashCompletions(val items: List<Skill>, val hint: String?)
+
+internal suspend fun HabblaudApi.completions(agent: String, session: SessionKey, slash: String): SlashCompletions {
+    val response = request("/api/messages/completions", buildJsonObject {
+        put("agentId", agent)
+        put("expectedSessionId", session.sessionId)
+        put("slash", slash)
+    })
+    return parseCompletions(response, session.sessionId, slash)
+}
+
+internal fun parseCompletions(body: String, sessionId: String, slash: String): SlashCompletions {
+    require(body.length <= 180 * 1024 && body.encodeToByteArray().size <= 180 * 1024)
+    val response = wireJson.parseToJsonElement(body).jsonObject
+    require(response["sessionId"].strictString() == sessionId)
+    val rows = response.getValue("items").jsonArray
+    require(rows.size <= 100)
+    val prefix = slash.substringBefore(' ') + " "
+    fun JsonElement?.displayText() = strictString()?.takeIf {
+        it.length <= 512 && it.isNotBlank() && it.none(::lineControl)
+    }
+    val items = rows.mapNotNull { entry ->
+        val row = entry as? JsonObject ?: return@mapNotNull null
+        val label = row["label"].displayText() ?: return@mapNotNull null
+        val text = row["text"].strictString() ?: return@mapNotNull null
+        if (!text.startsWith(prefix) || !validSlash(text) || text == slash) return@mapNotNull null
+        Skill(label, row["description"].displayText(), command = true, completionText = text)
+    }.distinctBy { it.completionText }
+    return SlashCompletions(items, response["hint"].displayText())
+}
 
 internal fun parseSkills(body: String, expectedSessionId: String): List<Skill> {
     val response = wireJson.parseToJsonElement(body).jsonObject

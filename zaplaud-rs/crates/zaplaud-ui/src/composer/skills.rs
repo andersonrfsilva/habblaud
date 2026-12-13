@@ -93,8 +93,43 @@ fn complete(name: &str, body: &str, cursor: i32) -> Option<Result<(String, i32),
     Some(if len > 20_000 { Err(len) } else { Ok((text, name.len() as i32 + 2)) })
 }
 
+fn argument_command(text: &str, cursor: i32) -> Option<&str> {
+    if cursor as usize != text.len() { return None; }
+    let (name, _) = text.strip_prefix('/')?.split_once(' ')?;
+    (!name.is_empty() && !name.contains(char::is_whitespace)
+        && !text.contains(char::is_control) && !text.contains(['\u{2028}', '\u{2029}'])
+        && utf16_len(text) <= 20_000).then_some(name)
+}
+
+fn completion_row(item: zaplaud_core::api::Completion) -> SkillRow {
+    SkillRow {
+        name: item.text.into(),
+        label: item.label.into(),
+        description: item.description.unwrap_or_default().into(),
+        is_command: true,
+        ..Default::default()
+    }
+}
+
 pub(super) fn filter(global: &ComposerState<'_>, text: &str, cursor: i32) {
     if !global.get_skills_enabled() || global.get_loading() || global.get_sending() { return; }
+    if argument_command(text, cursor).is_some()
+        && global.get_skill_prefix().is_empty() && global.get_attachments().row_count() == 0
+    {
+        global.set_skills_open(false);
+        global.set_completing(true);
+        global.set_completion_id(global.get_completion_id().wrapping_add(1));
+        global.set_completion_hint("".into());
+        global.set_skill_cursor(cursor);
+        global.set_skill_rows(ModelRc::default());
+        global.invoke_complete_arguments(text.into());
+        return;
+    }
+    if global.get_completing() { global.invoke_skills_dismiss(); }
+    filter_token(global, text, cursor);
+}
+
+fn filter_token(global: &ComposerState<'_>, text: &str, cursor: i32) {
     let Some(query) = command(text, cursor) else {
         global.invoke_skills_dismiss();
         return;
@@ -122,6 +157,7 @@ fn insert(prefix: &str, name: &str, body: &str, cursor: i32) -> Option<Result<(S
 }
 
 pub(super) enum Input {
+    Arguments(String, i32, String),
     Open(String, String),
     Close,
     Retry,
@@ -138,6 +174,15 @@ pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &Unb
     global.set_skills_retry_label(strings::SKILLS_RETRY.into());
     global.set_skills_favorite_label(strings::SKILLS_FAVORITE.into());
     global.set_skills_unfavorite_label(strings::SKILLS_UNFAVORITE.into());
+    let tx = actions.clone();
+    let weak = window.as_weak();
+    global.on_complete_arguments(move |text| {
+        let Some(window) = weak.upgrade() else { return; };
+        let global = window.global::<ComposerState>();
+        let _ = tx.send(Action::Skills(Input::Arguments(
+            global.get_draft_key().into(), global.get_completion_id(), text.into(),
+        )));
+    });
     let tx = actions.clone();
     let weak = window.as_weak();
     global.on_skills_filter(move |query| {
@@ -158,7 +203,9 @@ pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &Unb
     global.on_skills_dismiss(move || {
         let Some(window) = weak.upgrade() else { return; };
         let global = window.global::<ComposerState>();
-        if global.get_skills_open() {
+        if global.get_skills_open() || global.get_completing() {
+            global.set_completing(false);
+            global.set_completion_hint("".into());
             global.set_skills_open(false);
             let _ = tx.send(Action::Skills(Input::Close));
         }
@@ -180,7 +227,11 @@ pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &Unb
                 global.set_skills_limit(strings::SLASH_INVALID.into());
                 return cursor;
             }
-            complete(&row.name, &global.get_text(), cursor)
+            if global.get_completing() {
+                Some(Ok((row.name.to_string(), row.name.len() as i32)))
+            } else {
+                complete(&row.name, &global.get_text(), cursor)
+            }
         } else {
             insert(&global.get_skill_prefix(), &row.name, &global.get_text(), cursor)
         };
@@ -194,7 +245,8 @@ pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &Unb
                 global.invoke_skills_dismiss();
                 restore(&global, &text, true);
                 global.set_input_revision(global.get_input_revision().wrapping_add(1));
-                global.invoke_edited(global.get_text(), -1);
+                let next = if row.is_command && text.contains(' ') { offset } else { -1 };
+                global.invoke_edited(global.get_text(), next);
                 if !row.is_command && let Ok(key) = SessionKey::deserialize(&global.get_draft_key()) {
                     let _ = tx.send(Action::Skills(Input::Remember(key, row.name.into())));
                 }
@@ -224,6 +276,8 @@ pub(super) struct Picker {
     history: SkillHistory,
     generation: u64,
     request: Option<JoinHandle<()>>,
+    pending: Option<(i32, String)>,
+    completion: Option<JoinHandle<()>>,
 }
 
 impl Picker {
@@ -241,6 +295,8 @@ impl Picker {
         update_ui(weak, move |w| {
             let global = w.global::<ComposerState>();
             global.set_skills_open(false);
+            global.set_completing(false);
+            global.set_completion_hint("".into());
             global.set_skills_enabled(enabled);
             global.set_slash_notice("".into());
             global.set_slash_blocked(false);
@@ -250,6 +306,8 @@ impl Picker {
     }
 
     fn close(&mut self) {
+        self.pending = None;
+        if let Some(job) = self.completion.take() { job.abort(); }
         self.generation = self.generation.wrapping_add(1);
         if let Some(job) = self.request.take() { job.abort(); }
         self.open = false;
@@ -268,7 +326,7 @@ impl Picker {
         let query = self.query.clone();
         update_ui(weak, move |w| {
             let global = w.global::<ComposerState>();
-            if global.get_skills_open() && global.get_skill_query() == query {
+            if global.get_skills_open() && !global.get_completing() && global.get_skill_query() == query {
                 let mut rows = skills;
                 if global.get_skill_cursor() as usize == query.len() + 1
                     && global.get_skill_prefix().is_empty() && global.get_attachments().row_count() == 0
@@ -351,8 +409,67 @@ impl Picker {
         })
     }
 
+    fn suggest(&mut self, weak: &slint::Weak<AppWindow>) {
+        let Some((target, api)) = &self.context else { return; };
+        let Some((id, text)) = self.pending.take() else { return; };
+        let name = argument_command(&text, text.len() as i32);
+        let known = self.catalog.as_ref().is_some_and(|catalog| {
+            catalog.commands.iter().any(|command| Some(command.name.as_str()) == name)
+        });
+        let target = target.clone();
+        let api = api.clone();
+        let weak = weak.clone();
+        self.completion = Some(tokio::spawn(async move {
+            let result = if known {
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                api.completions(&target.agent, &target.session, &text).await.ok()
+            } else {
+                None
+            };
+            update_ui(&weak, move |w| {
+                let global = w.global::<ComposerState>();
+                if !global.get_completing() || global.get_completion_id() != id
+                    || global.get_text() != text || global.get_loading() || global.get_sending()
+                    || !global.get_skill_prefix().is_empty() || global.get_attachments().row_count() != 0
+                    || SessionKey::deserialize(&global.get_draft_key()).ok().as_ref() != Some(&target.key)
+                {
+                    return;
+                }
+                let Some(result) = result else {
+                    global.set_completing(false);
+                    if !known { filter_token(&global, &text, global.get_skill_cursor()); }
+                    return;
+                };
+                if let Some(hint) = result.hint { global.set_completion_hint(hint.into()); }
+                if result.items.is_empty() {
+                    global.set_completing(!global.get_completion_hint().is_empty());
+                    return;
+                }
+                let rows: Vec<_> = result.items.into_iter().map(completion_row).collect();
+                global.set_skill_rows(ModelRc::new(VecModel::from(rows)));
+                global.set_skill_index(0);
+                global.set_skills_limit("".into());
+                global.set_skills_error(false);
+                global.set_skills_loading(false);
+                global.set_skills_open(true);
+            });
+        }));
+    }
+
     pub(super) async fn handle(&mut self, input: Input, weak: &slint::Weak<AppWindow>, tx: &UnboundedSender<Action>, store: &LocalStateStore, available: bool) {
         match input {
+            Input::Arguments(key, id, text) if available && self.context.as_ref().is_some_and(|(t, _)| {
+                SessionKey::deserialize(&key).ok().as_ref() == Some(&t.key)
+            }) => {
+                self.open = false;
+                if let Some(job) = self.completion.take() { job.abort(); }
+                self.pending = Some((id, text));
+                if self.catalog.is_some() || self.failed {
+                    self.suggest(weak);
+                } else if self.request.is_none() {
+                    self.load(weak, tx, store);
+                }
+            }
             Input::Close => self.close(),
             Input::Remember(key, name) => {
                 let store = store.clone();
@@ -392,6 +509,7 @@ impl Picker {
                         });
                     }
                 }
+                self.suggest(weak);
             }
             Input::Toggle(name) if self.open && self.catalog.as_ref().is_some_and(|c| c.skills.iter().any(|s| s.name == name)) => {
                 let Some((target, _)) = &self.context else { return; };
@@ -500,6 +618,32 @@ mod tests {
         assert_eq!(insert("", "a", &format!("/ {draft}"), 1), Some(Err(20_001)));
         assert_eq!(insert("", "a", &format!("/ {draft}x"), 1), Some(Err(20_002)));
         assert_eq!(insert("", "a", &format!("/ {}x", &draft[4..]), 1).unwrap().unwrap().0.encode_utf16().count(), 20_000);
+    }
+
+    #[test]
+    fn slash_completions_keep_nested_text_distinct_from_display_labels() {
+        let row = completion_row(zaplaud_core::api::Completion {
+            label: "ação".into(),
+            description: Some("Detalhes".into()),
+            text: "/mcp test ação  ".into(),
+        });
+        assert!(row.is_command);
+        assert_eq!(row.label.as_str(), "ação");
+        assert_eq!(row.description.as_str(), "Detalhes");
+        assert_eq!(row.name.as_str(), "/mcp test ação  ");
+        assert_eq!(argument_command(&row.name, row.name.len() as i32), Some("mcp"));
+        assert_eq!(argument_command("/mcp test", 5), None);
+        for text in [" /mcp ", "use /mcp ", "/mcp", "/mcp \nx", "/mcp \u{2028}", "/mcp \t"] {
+            assert_eq!(argument_command(text, text.len() as i32), None);
+        }
+        let limit = format!("/x  {}", "😀".repeat(9998));
+        assert_eq!(argument_command(&limit, limit.len() as i32), Some("x"));
+        let over = limit + "x";
+        assert_eq!(argument_command(&over, over.len() as i32), None);
+        let mut picker = Picker::default();
+        picker.pending = Some((1, "/mcp ".into()));
+        picker.close();
+        assert!(picker.pending.is_none());
     }
 
     #[test]

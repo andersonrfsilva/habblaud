@@ -22,6 +22,52 @@ class SkillPickerInstrumentedTest {
     @get:Rule val compose = createComposeRule()
 
     @OptIn(ExperimentalTestApi::class)
+    @Test fun commandArgumentsUseExactDraftAndChainWithoutSending() {
+        initializeStorage(ApplicationProvider.getApplicationContext<Context>())
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"sessionId":"s","items":[{"label":"test","description":"Testar servidor","text":"/mcp test  "}]}"""))
+            server.enqueue(MockResponse().setBody("""{"sessionId":"s","items":[{"label":"alpha","text":"/mcp test  alpha "}]}"""))
+            server.enqueue(MockResponse().setBody("""{"sessionId":"s","items":[],"hint":"<opção>"}"""))
+            HabblaudApi(server.url("/").toString().removeSuffix("/")).use { api ->
+                val session = SessionKey(api.origin, "omp", "account", "s")
+                compose.setContent {
+                    MaterialTheme {
+                        var draft by remember { mutableStateOf("") }
+                        var open by remember { mutableStateOf(false) }
+                        Column {
+                            val handle = if (open) CompletionPicker(api, session, "agent:a+b", draft, Modifier,
+                                onDismiss = { open = false }, onChoose = { draft = it }) else null
+                            TextField(draft, { draft = it; open = true }, Modifier.testTag("input").onPreviewKeyEvent {
+                                it.type == KeyEventType.KeyDown && handle?.invoke(it.key) == true
+                            })
+                        }
+                    }
+                }
+                fun awaitText(text: String) = compose.waitUntil(5_000) {
+                    compose.onAllNodesWithText(text).fetchSemanticsNodes().size == 1
+                }
+                val input = compose.onNodeWithTag("input")
+                input.performClick().performTextInput("/mcp ")
+                awaitText("Testar servidor")
+                compose.onNodeWithText("test").performClick()
+                awaitText("alpha")
+                input.assertTextContains("/mcp test  ").performKeyInput { pressKey(Key.Enter) }
+                awaitText("<opção>")
+                input.assertTextContains("/mcp test  alpha ")
+                compose.onNodeWithTag("skill-suggestions").assertDoesNotExist()
+                assertEquals(3, server.requestCount)
+                for (line in listOf("/mcp ", "/mcp test  ", "/mcp test  alpha ")) {
+                    val request = server.takeRequest()
+                    assertEquals("POST", request.method)
+                    assertEquals("/api/messages/completions", request.path)
+                    assertEquals(wireJson.parseToJsonElement("""{"agentId":"agent:a+b","expectedSessionId":"s","slash":"$line"}"""),
+                        wireJson.parseToJsonElement(request.body.readUtf8()))
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
     @Test fun cancelAndKeyboardSelectionKeepDraftUntilReferenceIsChosen() {
         initializeStorage(ApplicationProvider.getApplicationContext<Context>())
         val store = LocalStateStore()

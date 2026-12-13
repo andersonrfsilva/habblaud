@@ -95,7 +95,7 @@ export component AppWindow inherits Window {
                 else if LoginState.visible && LoginState.can-cancel { LoginState.cancel(); }
                 else if SettingsState.visible { SettingsState.close(); }
                 else if ConversationViewState.find-open { ConversationViewState.find-close(); }
-                else if ComposerState.skills-open { ComposerState.skills-dismiss(); }
+                else if ComposerState.skills-open || ComposerState.completing { ComposerState.skills-dismiss(); }
                 else if ConversationViewState.tasks-visible { ConversationViewState.tasks-open = false; }
                 else if ConversationState.selected { ConversationState.close(); ListState.focus-request += 1; }
                 else if ListState.search-open { ListState.query = ""; ListState.search-open = false; ListState.changed(); }

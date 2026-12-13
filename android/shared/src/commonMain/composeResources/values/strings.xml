@@ -402,6 +402,7 @@
     <string name="model_shortcuts_hint">Aparecem no cabeçalho das conversas do omp. Tocar troca o modelo e o raciocínio da sessão.</string>
     <string name="model_shortcut_use">Trocar para %1$s</string>
     <string name="skills_title">Skills e comandos</string>
+    <string name="command_arguments_title">Argumentos do comando</string>
     <string name="skill_row">Skill · %1$s</string>
     <string name="command_row">Comando · /%1$s</string>
     <string name="slash_command">Comando OMP</string>

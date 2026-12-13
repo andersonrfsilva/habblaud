@@ -354,6 +354,11 @@ export class MessageRegistry {
     return present(a) && a.kind === 'main';
   }
 
+  canComplete(agentId: string, session: string): boolean {
+    const agent = this.opts.office.get(agentId);
+    return agent?.provider === 'omp' && agent.sessionId === session && this.canMessage(agentId);
+  }
+
   /** Há como entregar ao Codex: o binário no modo Node ou o auxiliar do host visto há pouco. */
   codexAvailable(): boolean {
     const c = this.opts.codex;
@@ -531,7 +536,7 @@ export class MessageRegistry {
    * Rodada do plugin: marca a presença da sessão e entrega as próximas mensagens do agente dela (marcando-as
    * `sent`). Sessão sem agente principal conhecido: nenhuma mensagem. Corpo inválido: lança InvalidRequest.
    */
-  inbox(raw: unknown): InboxMessage[] {
+  inbox(raw: unknown, onCompletions?: (agentId: string, session: string) => void): InboxMessage[] {
     const r = rec(raw);
     const session = shortStr(r?.session, ID_MAX);
     if (!r || !session) throw new InvalidRequest('esperado {session, account?}');
@@ -548,6 +553,7 @@ export class MessageRegistry {
     this.seen.set(agent.id, now);
     // Só a mudança de presença mexe no snapshot (a rodada se repete a cada 2 s).
     if (!was) this.opts.office.markDirty();
+    if (r.completions === true && agent.provider === 'omp') onCompletions?.(agent.id, session);
 
     const out: InboxMessage[] = [];
     let blocked = false;

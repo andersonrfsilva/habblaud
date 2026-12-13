@@ -760,6 +760,7 @@ describe('porta remota', () => {
     const c1 = await login(withMessages.remoteBase);
     expect(JSON.parse((await request(withMessages.remoteBase, '/api/access', { headers: { Cookie: c1 } })).body).messageSessionGuard).toBe(true);
     expect((await request(withMessages.remoteBase, '/api/messages', { method: 'POST', headers: { Cookie: c1 }, body: {} })).status).toBe(200);
+    expect((await request(withMessages.remoteBase, '/api/messages/completions', { method: 'POST', headers: { Cookie: c1 }, body: {} })).status).toBe(403);
     expect((await request(withMessages.remoteBase, '/api/skills')).status).toBe(401);
     expect((await request(withMessages.remoteBase, '/api/skills', { headers: { Cookie: c1 } })).status).toBe(400);
     expect((await request(withMessages.remoteBase, '/api/permissions/p1/decision', { method: 'POST', headers: { Cookie: c1 }, body: {} })).status).toBe(403);

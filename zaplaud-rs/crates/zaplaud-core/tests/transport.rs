@@ -100,6 +100,35 @@ async fn model_catalog_encodes_agent_and_preserves_metadata() -> TestResult {
 }
 
 #[tokio::test]
+async fn slash_completions_preserve_spaces_and_reject_invalid_replacements() -> TestResult {
+    let (origin, task) = server(vec![
+        response(200, "", r#"{"sessionId":"s","items":[{"label":"test","description":"Verificar","text":"/mcp test  "}],"hint":"<ação>"}"#),
+        response(200, "", r#"{"sessionId":"s","items":[],"hint":"<ação>"}"#),
+        response(200, "", r#"{"sessionId":"old","items":[]}"#),
+        response(200, "", r#"{"sessionId":"s","items":[{"label":"x","text":"/mcpx test"}]}"#),
+        response(200, "", r#"{"sessionId":"s","items":[{"label":"x","text":"/mcp \n"}]}"#),
+        response(200, "", r#"{"sessionId":"s","items":[],"hint":"a\tb"}"#),
+        response(404, "", r#"{"error":"not found"}"#),
+    ]).await?;
+    let api = HabblaudApi::new(&origin)?;
+    let query = || api.completions("a", "s", "/mcp  ");
+    let result = query().await?;
+    assert_eq!(result.items[0].text, "/mcp test  ");
+    assert_eq!(result.items[0].description.as_deref(), Some("Verificar"));
+    assert_eq!(query().await?.hint.as_deref(), Some("<ação>"));
+    for _ in 0..4 {
+        assert!(matches!(query().await, Err(Error::InvalidResponse("completions"))));
+    }
+    assert!(matches!(query().await, Err(Error::Api { status: 404, .. })));
+    for request in task.await? {
+        assert!(request.starts_with("POST /api/messages/completions "));
+        let body: serde_json::Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1)?;
+        assert_eq!(body, serde_json::json!({"agentId":"a","expectedSessionId":"s","slash":"/mcp  "}));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn skill_catalog_binds_session_and_distinguishes_empty_changed_and_unavailable() -> TestResult {
     let invalid_name = serde_json::json!({"sessionId":"s/1","skills":[{"name":"é".repeat(161)}]}).to_string();
     let (origin, task) = server(vec![
