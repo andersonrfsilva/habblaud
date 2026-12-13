@@ -4,8 +4,8 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tokio::{sync::mpsc::UnboundedSender, task::JoinHandle};
 use zaplaud_core::{
     Error,
-    api::{HabblaudApi, Skill, valid_skill_name},
-    model::{ReadingState, SessionKey},
+    api::{HabblaudApi, Skill, SkillCatalog, valid_skill_name},
+    model::{MessageDraft, ReadingState, SessionKey},
     rules::{composer::can_send, utf16_len},
 };
 use zaplaud_store::SkillHistory;
@@ -65,6 +65,34 @@ fn command(text: &str, cursor: i32) -> Option<&str> {
     (!query.starts_with(['.', '~']) && !query.contains(['/', '\\'])).then_some(query)
 }
 
+fn candidate(text: &str) -> Option<&str> {
+    let name = text.strip_prefix('/')?.split(char::is_whitespace).next()?;
+    (!name.is_empty() && !name.starts_with('/') && !name.contains('\\')).then_some(name)
+}
+
+fn slash(draft: &MessageDraft, commands: &[Skill]) -> Result<bool, &'static str> {
+    let text = &draft.text;
+    let (_, body) = split_draft(text, true);
+    let Some(name) = candidate(body) else { return Ok(false); };
+    if !commands.iter().any(|entry| entry.name == name) { return Ok(false); }
+    if body.len() != text.len() || !draft.attachments.is_empty()
+        || text.contains(char::is_control) || text.contains(['\u{2028}', '\u{2029}'])
+        || utf16_len(text) > 20_000
+    {
+        return Err(strings::SLASH_INVALID);
+    }
+    Ok(true)
+}
+
+fn complete(name: &str, body: &str, cursor: i32) -> Option<Result<(String, i32), usize>> {
+    let query = command(body, cursor)?;
+    if cursor as usize != query.len() + 1 { return None; }
+    let rest = &body[cursor as usize..];
+    let text = format!("/{name} {}", rest.strip_prefix(' ').unwrap_or(rest));
+    let len = utf16_len(&text);
+    Some(if len > 20_000 { Err(len) } else { Ok((text, name.len() as i32 + 2)) })
+}
+
 pub(super) fn filter(global: &ComposerState<'_>, text: &str, cursor: i32) {
     if !global.get_skills_enabled() || global.get_loading() || global.get_sending() { return; }
     let Some(query) = command(text, cursor) else {
@@ -100,7 +128,7 @@ pub(super) enum Input {
     Filter(String),
     Toggle(String),
     Remember(SessionKey, String),
-    Loaded(u64, Result<(Vec<Skill>, SkillHistory), Error>),
+    Loaded(u64, Result<(SkillCatalog, SkillHistory), Error>),
 }
 
 pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &UnboundedSender<Action>) {
@@ -147,7 +175,16 @@ pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &Unb
         let cursor = global.get_skill_cursor();
         if !global.get_skills_open() || global.get_sending() || global.get_loading() { return cursor; }
         let Some(row) = global.get_skill_rows().row_data(index as usize) else { return cursor; };
-        let Some(result) = insert(&global.get_skill_prefix(), &row.name, &global.get_text(), cursor) else { return cursor; };
+        let result = if row.is_command {
+            if !global.get_skill_prefix().is_empty() || global.get_attachments().row_count() != 0 {
+                global.set_skills_limit(strings::SLASH_INVALID.into());
+                return cursor;
+            }
+            complete(&row.name, &global.get_text(), cursor)
+        } else {
+            insert(&global.get_skill_prefix(), &row.name, &global.get_text(), cursor)
+        };
+        let Some(result) = result else { return cursor; };
         match result {
             Err(len) => {
                 global.set_skills_limit(format!("{len}/20000").into());
@@ -158,7 +195,7 @@ pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &Unb
                 restore(&global, &text, true);
                 global.set_input_revision(global.get_input_revision().wrapping_add(1));
                 global.invoke_edited(global.get_text(), -1);
-                if let Ok(key) = SessionKey::deserialize(&global.get_draft_key()) {
+                if !row.is_command && let Ok(key) = SessionKey::deserialize(&global.get_draft_key()) {
                     let _ = tx.send(Action::Skills(Input::Remember(key, row.name.into())));
                 }
                 offset
@@ -181,27 +218,35 @@ pub(super) struct Picker {
     context: Option<(Target, HabblaudApi)>,
     open: bool,
     query: String,
-    catalog: Vec<Skill>,
+    catalog: Option<SkillCatalog>,
+    failed: bool,
+    notice: Option<Result<bool, &'static str>>,
     history: SkillHistory,
     generation: u64,
     request: Option<JoinHandle<()>>,
 }
 
 impl Picker {
-    pub(super) fn sync(&mut self, weak: &slint::Weak<AppWindow>, snapshot: &AppSnapshot) {
+    pub(super) fn sync(&mut self, weak: &slint::Weak<AppWindow>, snapshot: &AppSnapshot) -> bool {
         let next = context(snapshot);
         if next.as_ref().map(|(t, _)| t) == self.context.as_ref().map(|(t, _)| t) {
-            return;
+            return false;
         }
         self.close();
+        self.catalog = None;
+        self.notice = None;
+        self.failed = false;
         let enabled = next.is_some();
         self.context = next;
         update_ui(weak, move |w| {
             let global = w.global::<ComposerState>();
             global.set_skills_open(false);
             global.set_skills_enabled(enabled);
+            global.set_slash_notice("".into());
+            global.set_slash_blocked(false);
             global.set_skill_rows(ModelRc::default());
         });
+        enabled
     }
 
     fn close(&mut self) {
@@ -209,20 +254,30 @@ impl Picker {
         if let Some(job) = self.request.take() { job.abort(); }
         self.open = false;
         self.query.clear();
-        self.catalog.clear();
-        self.history = SkillHistory::default();
     }
 
     fn accepts(&self, generation: u64) -> bool {
-        self.open && self.generation == generation
+        (self.open || self.request.is_some()) && self.generation == generation
     }
 
     fn publish_rows(&self, weak: &slint::Weak<AppWindow>) {
-        let rows = rows(&self.catalog, &self.history, &self.query);
+        if !self.open { return; }
+        let Some(catalog) = &self.catalog else { return; };
+        let skills = rows(&catalog.skills, &self.history, &self.query);
+        let commands = command_rows(&catalog.commands, &self.query);
         let query = self.query.clone();
         update_ui(weak, move |w| {
             let global = w.global::<ComposerState>();
             if global.get_skills_open() && global.get_skill_query() == query {
+                let mut rows = skills;
+                if global.get_skill_cursor() as usize == query.len() + 1
+                    && global.get_skill_prefix().is_empty() && global.get_attachments().row_count() == 0
+                {
+                    rows.extend(commands);
+                    if let Some(index) = rows.iter().position(|row| row.is_command && row.name.as_str() == query) {
+                        rows[..=index].rotate_right(1);
+                    }
+                }
                 global.set_skill_index(0);
                 global.set_skill_rows(ModelRc::new(VecModel::from(rows)));
             }
@@ -232,7 +287,8 @@ impl Picker {
     fn load(&mut self, weak: &slint::Weak<AppWindow>, tx: &UnboundedSender<Action>, store: &LocalStateStore) {
         let Some((target, api)) = self.context.clone() else { return; };
         if let Some(job) = self.request.take() { job.abort(); }
-        self.catalog.clear();
+        self.catalog = None;
+        self.failed = false;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         let tx = tx.clone();
@@ -254,6 +310,47 @@ impl Picker {
         }));
     }
 
+    fn classify(&self, key: &SessionKey, draft: &MessageDraft) -> Result<bool, &'static str> {
+        if !self.context.as_ref().is_some_and(|(target, _)| &target.key == key)
+            || !(draft.text.starts_with('/') || draft.text.starts_with("Use skill://"))
+        {
+            return Ok(false);
+        }
+        match &self.catalog {
+            Some(catalog) => slash(draft, &catalog.commands),
+            None if candidate(split_draft(&draft.text, true).1).is_none() => Ok(false),
+            None if self.failed => Err(strings::SKILLS_ERROR),
+            None => Err(""),
+        }
+    }
+
+    pub(super) fn inspect(&mut self, state: &super::State, weak: &slint::Weak<AppWindow>, tx: &UnboundedSender<Action>, store: &LocalStateStore) {
+        let Some(key) = state.composer.key.as_ref() else { return; };
+        let result = self.classify(key, &state.composer.draft);
+        if result == Err("") && self.request.is_none() {
+            self.load(weak, tx, store);
+        }
+        if self.notice == Some(result) { return; }
+        self.notice = Some(result);
+        update_ui(weak, move |w| {
+            let global = w.global::<ComposerState>();
+            global.set_slash_blocked(result.is_err());
+            global.set_slash_notice(match result {
+                Ok(true) => strings::SLASH_HINT,
+                Ok(false) => "",
+                Err(message) => message,
+            }.into());
+        });
+    }
+
+    pub(super) fn send(&self, key: &SessionKey, draft: &MessageDraft, agent_id: String, confirmed: bool, eligible: bool) -> Option<super::Event> {
+        Some(if self.classify(key, draft).ok()? {
+            super::Event::Slash { agent_id, confirmed, eligible, text: draft.text.clone() }
+        } else {
+            super::Event::Send { agent_id, confirmed, eligible }
+        })
+    }
+
     pub(super) async fn handle(&mut self, input: Input, weak: &slint::Weak<AppWindow>, tx: &UnboundedSender<Action>, store: &LocalStateStore, available: bool) {
         match input {
             Input::Close => self.close(),
@@ -264,13 +361,13 @@ impl Picker {
             Input::Open(key, query) if available && !self.open && self.context.as_ref().is_some_and(|(t, _)| SessionKey::deserialize(&key).ok().as_ref() == Some(&t.key)) => {
                 self.open = true;
                 self.query = query;
-                self.load(weak, tx, store);
+                if self.request.is_none() { self.load(weak, tx, store); }
             }
             Input::Open(..) if !self.open => update_ui(weak, |w| {
                 let global = w.global::<ComposerState>();
                 global.set_skills_open(false);
             }),
-            Input::Retry if self.open && self.request.is_none() => self.load(weak, tx, store),
+            Input::Retry if self.request.is_none() => self.load(weak, tx, store),
             Input::Filter(query) if self.open => {
                 self.query = query;
                 self.publish_rows(weak);
@@ -279,12 +376,13 @@ impl Picker {
                 self.request = None;
                 match result {
                     Ok((catalog, history)) => {
-                        self.catalog = catalog;
+                        self.catalog = Some(catalog);
                         self.history = history;
                         self.publish_rows(weak);
                         update_ui(weak, |w| w.global::<ComposerState>().set_skills_loading(false));
                     }
                     Err(error) => {
+                        self.failed = true;
                         let changed = matches!(error, Error::Api { status: 409, code: Some(code), .. } if code == "session_changed");
                         update_ui(weak, move |w| {
                             let global = w.global::<ComposerState>();
@@ -295,7 +393,7 @@ impl Picker {
                     }
                 }
             }
-            Input::Toggle(name) if self.open && self.catalog.iter().any(|s| s.name == name) => {
+            Input::Toggle(name) if self.open && self.catalog.as_ref().is_some_and(|c| c.skills.iter().any(|s| s.name == name)) => {
                 let Some((target, _)) = &self.context else { return; };
                 let key = target.key.clone();
                 let store = store.clone();
@@ -356,10 +454,26 @@ fn rows(catalog: &[Skill], history: &SkillHistory, query: &str) -> Vec<SkillRow>
         previous = group;
         Some(SkillRow {
             name: skill.name.as_str().into(),
+            label: strings::SKILL_ROW.replace("%1$s", &skill.name).into(),
+            is_command: false,
             description: skill.description.as_deref().unwrap_or("").into(),
             section: section.into(),
             favorite: history.favorites.contains(&skill.name),
         })
+    }).collect()
+}
+
+fn command_rows(commands: &[Skill], query: &str) -> Vec<SkillRow> {
+    let query = query.trim().to_lowercase();
+    commands.iter().filter(|entry| {
+        query.is_empty() || entry.name.to_lowercase().contains(&query)
+            || entry.description.as_ref().is_some_and(|d| d.to_lowercase().contains(&query))
+    }).map(|entry| SkillRow {
+        name: entry.name.as_str().into(),
+        label: strings::COMMAND_ROW.replace("%1$s", &entry.name).into(),
+        description: entry.description.as_deref().unwrap_or("").into(),
+        is_command: true,
+        ..Default::default()
     }).collect()
 }
 
@@ -437,6 +551,33 @@ mod tests {
         reading.messages_allowed = true;
         reading.connection = "disconnected".into();
         assert!(target(&reading, &key).is_none());
+    }
+
+    #[test]
+    fn slash_picker_distinguishes_commands_and_preserves_arguments() {
+        let entries = [Skill { name: "ext:run".into(), description: Some("Ação".into()) }];
+        let commands = command_rows(&entries, "ação");
+        let skills = rows(&entries, &SkillHistory::default(), "ação");
+        assert!(commands[0].is_command && !skills[0].is_command);
+        assert_ne!(commands[0].label, skills[0].label);
+        assert_eq!(complete("ext:run", "/ex", 3), Some(Ok(("/ext:run ".into(), 9))));
+        assert_eq!(complete("ext:run", "/ex argumento", 3), Some(Ok(("/ext:run argumento".into(), 9))));
+        assert_eq!(complete("ext:run", "use /ex", 7), None);
+    }
+
+    #[test]
+    fn slash_requires_exact_catalog_name_and_an_unmixed_single_line() {
+        let entries = [Skill { name: "ext:run".into(), description: None }];
+        let check = |text: &str| slash(&MessageDraft { text: text.into(), ..Default::default() }, &entries);
+        assert_eq!(check("/ext:run"), Ok(true));
+        assert_eq!(check("/ext:run /tmp/a"), Ok(true));
+        for text in ["/ext", "/ext:run/file", "/tmp/a", "use /ext:run", " /ext:run", "/EXT:RUN"] {
+            assert_eq!(check(text), Ok(false));
+        }
+        for text in ["/ext:run\nx", "/ext:run \u{1b}", "/ext:run\targ", "Use skill://foo\n/ext:run"] {
+            assert_eq!(check(text), Err(strings::SLASH_INVALID));
+        }
+        assert_eq!(check(&format!("/ext:run {}", "😀".repeat(10_000))), Err(strings::SLASH_INVALID));
     }
 
     #[test]

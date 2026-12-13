@@ -274,7 +274,7 @@ impl Backend for NativeBackend {
 enum Action {
     Edit(String, String),
     Skills(skills::Input),
-    Send(String),
+    Send(String, String),
     DocumentClose(String),
     Retry,
     Stop(String),
@@ -355,8 +355,12 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     }
     {
         let actions = actions.clone();
+        let weak = window.as_weak();
         global.on_send(move |key| {
-            let _ = actions.send(Action::Send(key.into()));
+            let Some(window) = weak.upgrade() else { return; };
+            let global = window.global::<ComposerState>();
+            let text = skills::canonical(&global, &global.get_text());
+            let _ = actions.send(Action::Send(key.into(), text));
         });
     }
     {
@@ -458,7 +462,9 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
             tokio::select! {
                 result = snapshots.recv() => match result {
                     Ok(value) => {
-                        skills.sync(&weak, &value);
+                        if skills.sync(&weak, &value) {
+                            skills.inspect(&controller.states.borrow(), &weak, &catalog_actions, &store);
+                        }
                         if new_target.as_ref().is_some_and(|(previous, _)| !value.servers.iter().any(|s| s.api.origin() == previous.origin && !s.needs_login)) {
                             new_target = None;
                         }
@@ -525,6 +531,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                 result = controller.states.changed() => {
                     if result.is_err() { break; }
                     let state = controller.states.borrow_and_update().clone();
+                    skills.inspect(&state, &weak, &catalog_actions, &store);
                     if new_target.as_ref().is_some_and(|(previous, _)| state.composer.key.as_ref() == Some(previous))
                         && (state.composer.control_error.is_some() || state.composer.control.as_ref().is_some_and(|c| c.status == "failed")) {
                         new_target = None;
@@ -549,6 +556,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                                     && selected.as_ref().is_some_and(|item| state.composer.key.as_ref() == Some(&item.key))
                             };
                             skills.handle(input, &weak, &catalog_actions, &store, available).await;
+                            skills.inspect(&controller.states.borrow(), &weak, &catalog_actions, &store);
                             continue;
                         }
                         Action::CatalogLoaded(key, version, result) => {
@@ -605,7 +613,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     }
                     let Some(item) = &selected else { continue; };
                     let state = controller.states.borrow().clone();
-                    if let Action::Send(key) | Action::Stop(key) | Action::Attach(key) | Action::Shake(key) | Action::Confirm(key) = &action
+                    if let Action::Send(key, _) | Action::Stop(key) | Action::Attach(key) | Action::Shake(key) | Action::Confirm(key) = &action
                         && (SessionKey::deserialize(key).ok().as_ref() != Some(&item.key)
                             || state.composer.key.as_ref() != Some(&item.key)
                             || !snapshot.read().is_ok_and(|current| current.as_ref()
@@ -622,8 +630,8 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                         Action::Edit(..) => None,
                         Action::Flush(_) | Action::ShortcutsChanged | Action::CatalogLoaded(..) | Action::Skills(..) => unreachable!(),
                         Action::Retry if state.composer.error.as_deref() == Some("document_send") => Some(Event::DocumentClose { agent_id, confirmed: false, eligible }),
-                        Action::Retry => Some(Event::Send { agent_id, confirmed: false, eligible }),
-                        Action::Send(_) => Some(Event::Send { agent_id, confirmed: false, eligible }),
+                        Action::Send(_, text) if text != state.composer.draft.text => None,
+                        Action::Retry | Action::Send(..) => skills.send(&item.key, &state.composer.draft, agent_id, false, eligible),
                         Action::DocumentClose(key) if SessionKey::deserialize(&key).ok().as_ref() == Some(&item.key)
                             && state.composer.key.as_ref() == Some(&item.key) => Some(Event::DocumentClose { agent_id, confirmed: false, eligible }),
                         Action::DocumentClose(_) => None,
@@ -670,7 +678,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                             Some(if new_target.is_some() { Event::NewSession { agent_id, confirmed: true, eligible } } else { Event::Interrupt { agent_id, confirmed: true, eligible } })
                         } else if state.composer.error.as_deref() == Some("confirm_document") {
                             Some(Event::DocumentClose { agent_id, confirmed: true, eligible })
-                        } else { Some(Event::Send { agent_id, confirmed: true, eligible }) },
+                        } else { skills.send(&item.key, &state.composer.draft, agent_id, true, eligible) },
                         Action::Attach(_) => {
                             if picker.as_ref().is_some_and(|job| !job.is_finished()) { continue; }
                             let sender = controller.events.clone(); let key = item.key.clone(); let before = state.composer.draft.attachments.clone(); let weak = weak.clone();
@@ -709,7 +717,7 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                         Action::PickerDismiss => { update_ui(&weak, |window| window.global::<ComposerState>().set_picker_visible(false)); None }
                         Action::Visibility(visible) => Some(if visible { Event::Start } else { Event::Stop }),
                     };
-                    if matches!(&event, Some(Event::Send { .. })) { update_ui(&weak, |window| window.global::<ComposerState>().invoke_scroll_to_end()); }
+                    if matches!(&event, Some(Event::Send { .. } | Event::Slash { .. })) { update_ui(&weak, |window| window.global::<ComposerState>().invoke_scroll_to_end()); }
                     if let Some(event) = event { let _ = controller.events.send(event); }
                 }
             }

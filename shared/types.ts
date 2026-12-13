@@ -1005,12 +1005,13 @@ export interface PtyInfo {
 /**
  * Pedido de controle da sessão omp (POST /api/messages/control): troca de modelo e/ou raciocínio, um comando
  * (OMP_COMMANDS), `stop` (interrompe o turno em andamento) ou `resume` (id da sessão que o agente passa a rodar,
- * como o `/resume <id>` do omp). `stop` e `resume` vão sozinhos.
+ * como o `/resume <id>` do omp). `stop`, `resume` e `slash` (linha do catálogo da sessão) vão sozinhos.
  */
 export interface OmpControl {
   model?: string;
   thinking?: string;
   command?: string;
+  slash?: string;
   stop?: boolean;
   resume?: string;
 }

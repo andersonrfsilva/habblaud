@@ -29,34 +29,17 @@ import kotlinx.coroutines.ensureActive
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun SkillPicker(
+internal fun rememberSkillCatalog(
     api: HabblaudApi,
     item: SessionItem,
     agent: String,
     store: LocalStateStore,
-    query: String,
-    modifier: Modifier,
-    canInsert: (String) -> Boolean,
     onUnauthorized: () -> Unit,
-    onDismiss: () -> Unit,
-    onChoose: (String) -> Unit,
-    onFavorite: (String, Boolean) -> Unit,
-): (Key) -> Boolean {
+): Pair<List<Skill>, SkillHistory>? {
     var attempt by remember { mutableIntStateOf(0) }
     var catalog by remember { mutableStateOf<List<Skill>?>(null) }
     var history by remember { mutableStateOf(SkillHistory()) }
     var failed by remember { mutableStateOf(false) }
-    PlatformBackHandler(enabled = true, onBack = onDismiss)
-    // Android may dispatch Back only to the IME while it is visible.
-    val ime = WindowInsets.ime
-    val density = LocalDensity.current
-    LaunchedEffect(ime, density) {
-        var shown = false
-        snapshotFlow { ime.getBottom(density) > 0 }.collect { visible ->
-            if (shown && !visible) onDismiss()
-            shown = visible
-        }
-    }
     LaunchedEffect(attempt) {
         try {
             val skills = api.skills(agent, item.key)
@@ -72,8 +55,39 @@ internal fun SkillPicker(
             if (e is ApiException && e.status == 401) onUnauthorized()
         }
     }
-    val rows = remember(catalog, history, query) { catalog.orEmpty().suggestions(query, history) }
-    var index by remember(rows, query) { mutableIntStateOf(rows.indexOfFirst { canInsert(it.name) }.coerceAtLeast(0)) }
+    if (failed) Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(Res.string.skills_error), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = { failed = false; attempt++ }) { Text(stringResource(Res.string.skills_retry)) }
+    } else if (catalog == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    return catalog?.let { it to history }
+}
+
+@Composable
+internal fun SkillPicker(
+    catalog: List<Skill>,
+    saved: SkillHistory,
+    token: SkillCommand,
+    modifier: Modifier,
+    canInsert: (Skill) -> Boolean,
+    onDismiss: () -> Unit,
+    onChoose: (Skill) -> Unit,
+    onFavorite: (String, Boolean) -> Unit,
+): (Key) -> Boolean {
+    var history by remember(saved) { mutableStateOf(saved) }
+    val query = token.query
+    val rows = remember(catalog, history, token) { catalog.suggestions(query, history, token.start == 0) }
+    var index by remember(rows, query) { mutableIntStateOf(rows.indexOfFirst(canInsert).coerceAtLeast(0)) }
+    PlatformBackHandler(enabled = true, onBack = onDismiss)
+    // Android may dispatch Back only to the IME while it is visible.
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(ime, density) {
+        var shown = false
+        snapshotFlow { ime.getBottom(density) > 0 }.collect { visible ->
+            if (shown && !visible) onDismiss()
+            shown = visible
+        }
+    }
     val list = rememberLazyListState()
     LaunchedEffect(rows, query, index) {
         if (rows.isNotEmpty() && list.layoutInfo.visibleItemsInfo.none {
@@ -86,32 +100,28 @@ internal fun SkillPicker(
         liveRegion = LiveRegionMode.Polite
     }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         when {
-            failed -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(Res.string.skills_error), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = { failed = false; attempt++ }) { Text(stringResource(Res.string.skills_retry)) }
-            }
-            catalog == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
             rows.isEmpty() -> Text(stringResource(Res.string.skills_empty), Modifier.padding(12.dp))
             else -> LazyColumn(state = list) {
-                itemsIndexed(rows, key = { _, skill -> skill.name }) { position, skill ->
+                itemsIndexed(rows, key = { _, skill -> skill.tag }) { position, skill ->
                     val favorite = skill.name in history.favorites
                     Surface(color = if (position == index) MaterialTheme.colorScheme.secondaryContainer
                         else MaterialTheme.colorScheme.surfaceContainer) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
-                                onClick = { onChoose(skill.name) }, enabled = canInsert(skill.name),
+                                onClick = { onChoose(skill) }, enabled = canInsert(skill),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.weight(1f).testTag("skill:${skill.name}").semantics { selected = position == index },
+                                modifier = Modifier.weight(1f).testTag(skill.tag).semantics { selected = position == index },
                             ) {
                                 Column(Modifier.fillMaxWidth()) {
-                                    Text(skill.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(stringResource(if (skill.command) Res.string.command_row else Res.string.skill_row, skill.name),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     skill.description?.let {
                                         Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                                             overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
-                            IconButton(onClick = {
+                            if (!skill.command) IconButton(onClick = {
                                 history = history.favorite(skill.name, !favorite)
                                 onFavorite(skill.name, !favorite)
                             }, modifier = Modifier.testTag("skill-star:${skill.name}")) {
@@ -130,7 +140,7 @@ internal fun SkillPicker(
             Key.DirectionDown -> { if (index < rows.lastIndex) index++; true }
             Key.DirectionUp -> { if (index > 0) index--; true }
             Key.Enter, Key.NumPadEnter -> {
-                rows.getOrNull(index)?.name?.takeIf(canInsert)?.let(onChoose)
+                rows.getOrNull(index)?.takeIf(canInsert)?.let(onChoose)
                 true
             }
             else -> false

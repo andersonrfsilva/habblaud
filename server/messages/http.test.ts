@@ -100,6 +100,11 @@ async function serveMessages(opts: { enabled?: boolean; demo?: boolean; zeroclaw
     version: 't',
     inDocker: false,
     terminal: true,
+    ompLive: {
+      applyEvent: () => false,
+      skillsOf: () => [],
+      commandsOf: id => office.get(id)?.provider === 'omp' ? [{ name: 'compact' }] : undefined,
+    },
     messages: registry ? createMessageRoutes(registry) : undefined,
   });
   const guard = createRequestGuard({ allowedHosts: new Set(['habblaud.lan']) });
@@ -312,6 +317,22 @@ describe('rotas', () => {
     const full = await post(srv, '/api/messages', { agentId: MAIN, text: 'demais' });
     expect(full.status).toBe(429);
     expect(full.json).toMatchObject({ error: expect.stringMatching(/5 mensagens/) });
+  });
+
+  it('o comando anunciado em /api/skills chega ao OMP como controle e não como prompt', async () => {
+    srv = await serveMessages();
+    const session = '0199b0c0-1234-7abc-8def-0123456789ab';
+    const agentId = `.omp:${session}`;
+    srv.office.addMain({ id: agentId, provider: 'omp', account: '.omp', sessionId: session, cwd: '/p/loja', role: 'Agente principal', startedAt: 0, status: 'idle' });
+    await post(srv, '/api/mod/inbox', { session });
+    const catalog = await request(srv.base, `/api/skills?agent=${agentId}&expectedSessionId=${session}`);
+    expect(catalog.json).toEqual({ sessionId: session, skills: [], commands: [{ name: 'compact' }] });
+    const slash = '/compact manter prazos';
+    const ok = await post(srv, '/api/messages/control', { agentId, expectedSessionId: session, slash });
+    expect(ok.status).toBe(201);
+    expect((await post(srv, '/api/mod/inbox', { session })).json).toEqual({
+      messages: [{ id: (ok.json as OutboxMessage).id, text: '', control: { slash } }],
+    });
   });
 
   it('control: 400 (thinking inválido), 404, 409 (Claude) e 201 (omp) com control na caixa de entrada', async () => {

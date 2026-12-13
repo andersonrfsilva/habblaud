@@ -11,5 +11,6 @@ export interface OmpLive {
   applyEvent(ev: OmpEvent): boolean;
   /** Catálogo efêmero, apenas com uma sessão principal da extensão ativa. */
   skillsOf?(agentId: string): readonly OmpSkill[] | undefined;
+  commandsOf?(agentId: string): readonly OmpSkill[] | undefined;
   needsSkills?(event: OmpEvent): boolean;
 }

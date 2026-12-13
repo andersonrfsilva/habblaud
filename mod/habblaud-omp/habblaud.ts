@@ -52,6 +52,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_MODEL_ID_MAX, OMP_MODELS_MAX, OMP_NOTICE_ENTRY, OMP_SESSION_ID,
+  OMP_COMMANDS_MAX, ompSlashName, parseOmpCommandName,
   OMP_SKILLS_MAX, OMP_SKILL_DESCRIPTION_MAX, parseOmpSkillName, type OmpCommand, type OmpEvent, type OmpEventKind, type OmpSkill } from '../../shared/omp-events';
 import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, ASIDE_PROGRESS_MS, clipAnswer, type AsideProgress, type AsideRequest } from '../../shared/asides';
 import { ANSWER_OTHER_MAX, ASK_LABEL_MAX, ASK_MAX_OPTIONS, ASK_MAX_QUESTIONS, ASK_QUESTION_MAX } from '../../shared/ask-limits';
@@ -144,6 +145,8 @@ export interface OmpContext {
     notify(message: string, type?: 'info' | 'warning' | 'error'): void;
     setEditorText?(text: string): void;
     getEditorText?(): string;
+    getBuiltinSlashCommands?(): readonly OmpSkill[];
+    submitSlashCommand?(line: string): boolean;
   };
   models?: { list(): { provider: string; id: string; cost?: { input?: number; output?: number } }[]; resolve?(spec: string): unknown; current?(): { provider: string; id: string; api?: string } | undefined };
   /**
@@ -353,7 +356,7 @@ export interface InboxMessage {
   text: string;
   deliverAs?: unknown;
   /** Troca de modelo e/ou raciocínio, um comando do omp, STOP ou /resume (POST /api/messages/control): sem texto. */
-  control?: { model?: string; thinking?: string; command?: string; stop?: boolean; resume?: string };
+  control?: { model?: string; thinking?: string; command?: string; slash?: string; stop?: boolean; resume?: string };
   /** Pergunta do bate-papo paralelo (a janela lateral do terminal do Habblaud): sem texto; a extensão a inicia e confirma na hora. */
   aside?: AsideRequest;
 }
@@ -400,6 +403,7 @@ export function parseInbox(text: string): InboxMessage[] | undefined {
       if (typeof c.model === 'string' && c.model) msg.control.model = c.model;
       if (typeof c.thinking === 'string' && c.thinking) msg.control.thinking = c.thinking;
       if (typeof c.command === 'string' && c.command) msg.control.command = c.command;
+      if ('slash' in c) msg.control.slash = typeof c.slash === 'string' ? c.slash : '';
       if (c.stop === true) msg.control.stop = true;
       if (typeof c.resume === 'string' && c.resume) msg.control.resume = c.resume;
     }
@@ -1139,39 +1143,71 @@ export function create(pi: OmpApi, deps: Deps): void {
     return out;
   }
 
+  function slashCommands(ctx: OmpContext, dynamic: readonly { source: string; name: string; description?: string }[]): OmpSkill[] | undefined {
+    if (ctx.mode !== 'tui' || !ctx.ui.submitSlashCommand || !ctx.ui.getBuiltinSlashCommands) return undefined;
+    const entries = new Map<string, OmpSkill>();
+    for (const cmd of [...ctx.ui.getBuiltinSlashCommands(), ...dynamic.filter(c => c.source === 'extension' || c.source === 'prompt')]) {
+      const name = parseOmpCommandName(cmd.name);
+      if (!name || entries.has(name)) continue;
+      entries.set(name, catalogItem(name, cmd.description));
+      if (entries.size === OMP_COMMANDS_MAX) break;
+    }
+    return [...entries.values()];
+  }
+
+  function catalogItem(name: string, raw?: string): OmpSkill {
+    const description = typeof raw === 'string' ? raw.replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+/gu, ' ').trim()
+      .slice(0, OMP_SKILL_DESCRIPTION_MAX).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() : '';
+    return description ? { name, description } : { name };
+  }
+
   function syncSkills(id: string, ctx: OmpContext, missing = false): void {
     const state = catalog;
     if (!OMP_SESSION_ID.test(id) || state.pending || (!pi.getCommands && state.sent === undefined)) return;
     let skills: OmpSkill[] | null = null;
+    let commands: OmpSkill[] | undefined;
     try {
-      const commands = pi.getCommands?.();
-      if (Array.isArray(commands)) {
+      const dynamic = pi.getCommands?.();
+      if (Array.isArray(dynamic)) {
+        commands = slashCommands(ctx, dynamic);
         skills = [];
         const seen = new Set<string>();
-        // Pior caso em UTF-8/JSON, reservando espaço no POST de 256 KiB para os metadados da sessão.
-        let budget = 224 * 1024;
-        for (const cmd of commands) {
+        for (const cmd of dynamic) {
           if (cmd?.source !== 'skill' || typeof cmd.name !== 'string') continue;
           const name = parseOmpSkillName(cmd.name.replace(/^skill:/, ''));
           if (!name || seen.has(name)) continue;
           seen.add(name);
-          const description = typeof cmd.description === 'string' ? cmd.description
-            .replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+/gu, ' ').trim().slice(0, OMP_SKILL_DESCRIPTION_MAX)
-            .replace(/[\uD800-\uDBFF]$/u, '').trimEnd() : '';
-          budget -= 40 + (name.length + description.length) * 3;
-          if (budget < 0) break;
-          skills.push(description ? { name, description } : { name });
+          skills.push(catalogItem(name, cmd.description));
           if (skills.length === OMP_SKILLS_MAX) break;
+        }
+        // Preserve os nomes antes das descrições no limite de 256 KiB do evento.
+        let budget = 224 * 1024;
+        for (const items of [commands, skills]) {
+          if (!items) continue;
+          for (const [index, item] of items.entries()) {
+            budget -= 12 + Buffer.byteLength(JSON.stringify(item.name));
+            if (budget < 0) { items.length = index; break; }
+          }
+        }
+        for (const items of [skills, commands]) {
+          if (!items) continue;
+          for (const item of items) {
+            if (!item.description) continue;
+            const size = 15 + Buffer.byteLength(JSON.stringify(item.description));
+            if (size > budget) delete item.description;
+            else budget -= size;
+          }
         }
       }
     } catch {
       skills = null;
+      commands = undefined;
     }
-    const signature = JSON.stringify(skills);
+    const signature = JSON.stringify({ skills, commands });
     if ((skills === null && state.sent === undefined) || (signature === state.sent && !(missing && skills))) return;
     state.pending = true;
     const { sessionFile } = location(ctx);
-    void emit('skills_catalog', id, { sessionFile, skills }).then((reply) => {
+    void emit('skills_catalog', id, { sessionFile, skills, commands }).then((reply) => {
       state.pending = false;
       // Se o servidor não aceitou a identidade/protocolo, só tente de novo quando ele pedir ou houver mudança.
       if (reply && ((reply.status >= 200 && reply.status < 300) || reply.status === 400)) state.sent = signature;
@@ -1580,6 +1616,21 @@ export function create(pi: OmpApi, deps: Deps): void {
   /** Troca o modelo e/ou o raciocínio, roda um comando, retoma outra sessão ou interrompe o turno. O arquivo da sessão ganha model_change/thinking_level_change, que o Habblaud já lê. */
   async function applyControl(id: string, control: NonNullable<InboxMessage['control']>): Promise<AckResult> {
     try {
+      if (control.slash !== undefined) {
+        const name = ompSlashName(control.slash);
+        const ctx = mainCtx;
+        if (!ctx || !name || Object.keys(control).length !== 1 ||
+            !slashCommands(ctx, pi.getCommands?.() ?? [])?.some(cmd => cmd.name === name)) {
+          return { id, ok: false, error: 'comando indisponível nesta sessão do omp' };
+        }
+        if (!idleNow()) return { id, ok: false, error: 'o agente está trabalhando: espere o turno acabar' };
+        if ((name === 'model' || name === 'models') && env.HABBLAUD_OMP_MODELS?.trim()) {
+          const model = control.slash.slice(name.length + 1).trim();
+          if (model) return applyControl(id, { model });
+        }
+        return ctx.ui.submitSlashCommand?.(control.slash) ? { id, ok: true } :
+          { id, ok: false, error: 'confira o terminal do omp: o editor principal precisa estar vazio e em foco' };
+      }
       if (control.stop) return stopTurn(id);
       if (control.resume) return OMP_SESSION_ID.test(control.resume) ? typeCommands(id, [`/resume ${control.resume}`]) : { id, ok: false, error: 'id de sessão inválido' };
       if (control.command) return Object.hasOwn(OMP_COMMANDS, control.command) ? typeCommands(id, OMP_COMMANDS[control.command as OmpCommand]) : { id, ok: false, error: 'comando desconhecido' };

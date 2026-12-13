@@ -360,10 +360,18 @@ class MessageController(
     /** /compact do Command Code (só com o agente parado; o servidor recusa durante uma etapa). */
     fun compact(agentId: String) = ompControl(agentId, "compact") { put("command", "compact") }
 
+    internal fun slash(agentId: String, catalog: List<Skill>, draft: MessageDraft) {
+        val current = state.value
+        if (current.loading || current.sending || current.draft != draft || draft.attachments.isNotEmpty() ||
+            !catalog.hasCommand(slashName(draft.text)) || !validSlash(draft.text)) return
+        ompControl(agentId, "slash", draft) { put("slash", draft.text.trimEnd(' ')) }
+    }
+
     /** Pedido de controle à sessão omp, acompanhado até ela confirmar ou recusar. Sem retry automático. */
-    private fun ompControl(agentId: String, kind: String, fields: JsonObjectBuilder.() -> Unit) {
+    private fun ompControl(agentId: String, kind: String, slashDraft: MessageDraft? = null, fields: JsonObjectBuilder.() -> Unit) {
         val key = state.value.key ?: return
-        if (kind !in controlKinds(key.provider) || !visible || !eligible(key, agentId) || state.value.controlPending) return
+        val supported = if (kind == "slash") key.provider == "omp" else kind in controlKinds(key.provider)
+        if (!supported || !visible || !eligible(key, agentId) || state.value.controlPending) return
         mutable.value = state.value.copy(commandResult = CommandResult(kind, "pending"))
         scope.launch {
             val result = try {
@@ -387,7 +395,10 @@ class MessageController(
                 } else if (e is ApiException && e.status == 401) unauthorized()
                 if (e is ApiException && e.status in 400..499) "failed" else "unknown"
             }
-            if (state.value.key == key) mutable.value = state.value.copy(commandResult = CommandResult(kind, result))
+            if (state.value.key == key) {
+                if (result == "sent" && slashDraft != null && state.value.draft == slashDraft) edit(text = "")
+                mutable.value = state.value.copy(commandResult = CommandResult(kind, result))
+            }
         }.also(::trackCommand)
     }
     fun dismissCommandResult() { mutable.value = mutable.value.copy(commandResult = null) }

@@ -1238,23 +1238,9 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 }), Modifier.testTag("message-status-${operation.status}")) }
                 composer.commandResult?.let { result ->
                     LaunchedEffect(result) { if (result.status == "sent") { kotlinx.coroutines.delay(4000); controller.messages.dismissCommandResult() } }
-                    val what = stringResource(when (result.kind) { "model" -> Res.string.model_menu; "thinking" -> Res.string.thinking_menu; "compact" -> Res.string.compact; else -> Res.string.shake_short })
+                    val what = stringResource(when (result.kind) { "model" -> Res.string.model_menu; "thinking" -> Res.string.thinking_menu; "compact" -> Res.string.compact; "slash" -> Res.string.slash_command; else -> Res.string.shake_short })
                     ChatBanner(stringResource(when (result.status) { "pending" -> Res.string.command_pending; "sent" -> Res.string.command_sent; "failed" -> Res.string.command_failed; else -> Res.string.command_unknown }, what))
                 }
-                composer.error?.let { error -> if (error != "confirm" && error != "confirm-close") {
-                    Text(stringResource(when (error) { "storage" -> Res.string.storage_error; "attachment" -> Res.string.attachment_error; "attachments_expired" -> Res.string.attachments_expired; else -> Res.string.message_send_error }), color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { stickToEnd(); if (error == "send-close") controller.messages.documentAndClose(agentId) else controller.messages.send(agentId) },
-                        enabled = enabled && !composer.loading && !composer.sending && (error == "send-close" || (composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())))) {
-                        Text(stringResource(Res.string.confirm))
-                    }
-                } }
-                if (composer.error in setOf("confirm", "confirm-close") && agentId != null) AlertDialog(
-                    onDismissRequest = { controller.messages.dismissConfirmation() },
-                    title = { Text(stringResource(Res.string.message_retry_title)) },
-                    text = { Text(stringResource(Res.string.message_retry_warning)) },
-                    confirmButton = { TextButton(onClick = { stickToEnd(); if (composer.error == "confirm-close") controller.messages.documentAndClose(agentId, confirmed = true) else controller.messages.send(agentId, confirmed = true) }) { Text(stringResource(Res.string.confirm)) } },
-                    dismissButton = { TextButton(onClick = { controller.messages.dismissConfirmation() }) { Text(stringResource(Res.string.cancel)) } }
-                )
                 val inputFocus = remember(selected.key) { FocusRequester() }
                 var fieldValue by remember(selected.key) { mutableStateOf(TextFieldValue()) }
                 val draftText = composer.draft.text
@@ -1269,6 +1255,47 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 var editingSkill by remember(selected.key, skillAgent) { mutableStateOf(false) }
                 val command = if (editingSkill && inputValue.selection.collapsed)
                     skillCommand(inputValue.text, inputValue.selection.end) else null
+                val candidate = if (skillAgent != null) slashName(draft.body) else null
+                val loaded = if (skillAgent != null && (command != null || candidate != null)) {
+                    key(selected.key, skillAgent) {
+                        rememberSkillCatalog(apis.getValue(selected.key.origin), selected, skillAgent, store) {
+                            onUnauthorized(selected.key.origin)
+                        }
+                    }
+                } else null
+                val catalog = loaded?.first.orEmpty()
+                val slash = catalog.hasCommand(candidate)
+                val resolving = candidate != null && loaded == null
+                val validCommand = (candidate != null || command?.start == 0) && draft.names.isEmpty() &&
+                    composer.draft.attachments.isEmpty() && validSlash(draft.body)
+                if (slash) ChatBanner(stringResource(if (validCommand) Res.string.slash_hint else Res.string.slash_invalid))
+                val nested = if (editingSkill && command == null && candidate != null &&
+                    inputValue.selection.collapsed && inputValue.selection.end == candidate.length + 1 &&
+                    catalog.any { it.command && it.name.startsWith(candidate, ignoreCase = true) })
+                    SkillCommand(0, candidate) else null
+                val token = (command ?: nested)?.takeUnless { slash && it.start != 0 }
+                fun sendDraft(confirmed: Boolean = false) {
+                    val live = controller.messages.state.value
+                    if (live.key != selected.key || live.draft != composer.draft || resolving ||
+                        controller.state.value.skillAgent(selected) != skillAgent) return
+                    stickToEnd()
+                    if (slash) controller.messages.slash(agentId, catalog, composer.draft)
+                    else controller.messages.send(agentId, confirmed)
+                }
+                composer.error?.let { error -> if (error != "confirm" && error != "confirm-close") {
+                    Text(stringResource(when (error) { "storage" -> Res.string.storage_error; "attachment" -> Res.string.attachment_error; "attachments_expired" -> Res.string.attachments_expired; else -> Res.string.message_send_error }), color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { if (error == "send-close") { stickToEnd(); controller.messages.documentAndClose(agentId) } else sendDraft() },
+                        enabled = enabled && !composer.loading && !composer.sending && (error == "send-close" || (composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())))) {
+                        Text(stringResource(Res.string.confirm))
+                    }
+                } }
+                if (composer.error in setOf("confirm", "confirm-close") && agentId != null) AlertDialog(
+                    onDismissRequest = { controller.messages.dismissConfirmation() },
+                    title = { Text(stringResource(Res.string.message_retry_title)) },
+                    text = { Text(stringResource(Res.string.message_retry_warning)) },
+                    confirmButton = { TextButton(onClick = { if (composer.error == "confirm-close") { stickToEnd(); controller.messages.documentAndClose(agentId, confirmed = true) } else sendDraft(confirmed = true) }) { Text(stringResource(Res.string.confirm)) } },
+                    dismissButton = { TextButton(onClick = { controller.messages.dismissConfirmation() }) { Text(stringResource(Res.string.cancel)) } }
+                )
                 var skillStorageError by remember(selected.key) { mutableStateOf(false) }
                 fun editSkill(next: SkillDraft, cursor: Int) {
                     editingSkill = false
@@ -1277,7 +1304,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     inputFocus.requestFocus()
                 }
                 if (skillStorageError) ChatBanner(stringResource(Res.string.storage_error))
-                val skillKey = if (skillAgent != null && command != null) {
+                val skillKey = if (skillAgent != null && token != null && loaded != null) {
                     key(selected.key, skillAgent) {
                         val account = SkillAccount(selected.key)
                         val epoch = remember(account) { store.conversationEpoch(account.origin) }
@@ -1288,18 +1315,22 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                 catch (_: Exception) { skillStorageError = true }
                             }
                         }
-                        val currentCommand = command
+                        val currentCommand = token
                         SkillPicker(
-                            api = apis.getValue(account.origin), item = selected, agent = skillAgent, store = store,
-                            query = currentCommand.query, modifier = Modifier.weight(1f, fill = false),
-                            canInsert = { draft.fits(currentCommand, it) },
-                            onUnauthorized = { onUnauthorized(account.origin) },
+                            catalog, loaded.second, currentCommand, Modifier.weight(1f, fill = false),
+                            canInsert = {
+                                if (it.command) validCommand && draft.insertCommand(currentCommand, it.name) != null
+                                else draft.fits(currentCommand, it.name)
+                            },
                             onDismiss = { editingSkill = false },
-                            onChoose = { name ->
+                            onChoose = { entry ->
+                                val name = entry.name
                                 val live = controller.messages.state.value
                                 if (live.key == selected.key && live.draft.text == draftText && !live.loading && !live.sending &&
                                     controller.state.value.skillAgent(selected) == skillAgent) {
-                                    draft.choose(currentCommand, name)?.let { next ->
+                                    if (entry.command && live.draft.attachments.isEmpty()) {
+                                        draft.insertCommand(currentCommand, name)?.let { editSkill(it, name.length + 2) }
+                                    } else if (!entry.command) draft.choose(currentCommand, name)?.let { next ->
                                         editSkill(next, currentCommand.start)
                                         persistSkill { it.selected(name) }
                                     }
@@ -1332,12 +1363,14 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         (selected.status in setOf("working", "busy", "shell") || selected.permission)
                     val canStop = showStop && enabled && !composer.loading && !composer.sending &&
                         composer.control?.status !in setOf("queued", "sent")
-                    val canAttach = !composer.loading && composer.draft.attachments.size < MAX_ATTACHMENTS
+                    val canAttach = !slash && !composer.loading && composer.draft.attachments.size < MAX_ATTACHMENTS
                     fun currentSession() = controller.messages.state.value.key == selected.key
                     fun attach() { if (!omp || currentSession()) { pickerKey = selected.key; picker() } }
                     fun stop() { if (!omp || currentSession()) controller.messages.interrupt(agentId) }
-                    val canSend = enabled && skillKey == null && !composer.loading && !composer.sending && composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
-                    fun send() { if (!omp || currentSession()) { stickToEnd(); controller.messages.send(agentId) } }
+                    val canSend = enabled && !resolving && (if (slash) validCommand && !composer.controlPending else skillKey == null) &&
+                        !composer.loading && !composer.sending && composer.unavailable.isEmpty() &&
+                        (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
+                    fun send() { if (canSend) sendDraft() }
                     TextField(
                         inputValue,
                         { value ->
@@ -1346,7 +1379,8 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                 fieldValue = value
                                 controller.messages.edit(text = draft.encode(value.text))
                                 editingSkill = skillAgent != null && value.selection.collapsed &&
-                                    skillCommand(value.text, value.selection.end) != null
+                                    (skillCommand(value.text, value.selection.end) != null ||
+                                        (value.text.startsWith('/') && value.selection.end == value.text.length))
                                 skillStorageError = false
                             }
                         },

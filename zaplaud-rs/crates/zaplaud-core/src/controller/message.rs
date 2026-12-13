@@ -314,7 +314,7 @@ async fn execute(
         | Effect::Interrupt { token, body }
         | Effect::OmpControl { token, body } => {
             let control = session_control;
-            let path = if control || command {
+            let path = if control || command || body.get("slash").is_some() {
                 "/api/messages/control"
             } else {
                 "/api/messages"
@@ -563,6 +563,22 @@ mod tests {
             })
             .unwrap();
     }
+    #[tokio::test(start_paused = true)]
+    async fn slash_uses_only_control_fields_and_clears_accepted_draft() {
+        let fake = Arc::new(Fake::default());
+        let controller = ready(fake.clone()).await;
+        let text = "/ext:run um  dois ".to_owned();
+        controller.events.send(Event::Edit { text: text.clone(), attachments: vec![] }).unwrap();
+        controller.events.send(Event::Slash {
+            agent_id: "agent".into(), confirmed: false, eligible: true, text,
+        }).unwrap();
+        settle().await;
+        assert_eq!(fake.calls.lock().unwrap()[0], ("/api/messages/control".into(), Some(json!({
+            "agentId": "agent", "expectedSessionId": "first", "slash": "/ext:run um  dois"
+        }))));
+        assert!(controller.states.borrow().composer.draft.text.is_empty());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn model_shortcut_posts_model_and_optional_thinking_once() {
         for thinking in [None, Some("high")] {

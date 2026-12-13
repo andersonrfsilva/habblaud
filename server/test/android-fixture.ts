@@ -315,6 +315,8 @@ printf 'um exemplo fictício de linha longa para testar a rolagem horizontal no 
     ompLive: {
       applyEvent: () => false,
       skillsOf: id => id === ompAgent?.id && office.get(id)?.skillsAvailable ? skills : undefined,
+      commandsOf: id => id === ompAgent?.id && office.get(id)?.skillsAvailable ?
+        [{ name: 'compact', description: 'Compactar o contexto' }, { name: 'review', description: 'Revisar no terminal' }] : undefined,
     },
     office, hub, accounts, sources: () => zeroclaw.sources(), version: 'android-fixture', inDocker: false, terminal: true, terminals, sessions: history, messages: createMessageRoutes(messages), asides: { page: createAsideRoutes(asides), progress: (req, res) => handleAsideProgress(req, res, asides) }, permissions: createPermissionRoutes(permissions), get castLauncher() { return late.launcher; }, get summaries() { return runtime === 'zeroclaw' || httpSummariesEnabled ? summaries : undefined; }, spawnFolders: async () => projects.map(name => ({ name, path: `/fixture/${name}`, lastAt: Date.now(), sessions: 1 })), browse: filesRoots ? { roots: () => filesRoots } : undefined, remote: { is: isRemoteRequest, allows: feature => allowed.has(feature) } });
   const passwordHashText = await hashPassword('android-test');

@@ -32,7 +32,7 @@ function fail(res: ServerResponse, err: unknown): void {
   else sendJson(res, 500, { error: tr('erro interno') });
 }
 
-export function createMessageRoutes(registry: MessageRegistry): (req: IncomingMessage, res: ServerResponse, path: string) => void {
+export function createMessageRoutes(registry: MessageRegistry) {
   const reply = (res: ServerResponse, r: ReturnType<MessageRegistry['send']>) => {
     if ('message' in r) return sendJson(res, 201, r.message);
     switch (r.error) {
@@ -46,7 +46,6 @@ export function createMessageRoutes(registry: MessageRegistry): (req: IncomingMe
   };
 
   const send = async (req: IncomingMessage, res: ServerResponse) => reply(res, registry.send(await readJson(req)));
-  const control = async (req: IncomingMessage, res: ServerResponse) => reply(res, registry.control(await readJson(req)));
   const upload = async (req: IncomingMessage, res: ServerResponse) => {
     const result = await registry.uploadAttachment(req);
     sendJson(res, 201, result);
@@ -75,10 +74,10 @@ export function createMessageRoutes(registry: MessageRegistry): (req: IncomingMe
     handler(req, res).catch((err) => fail(res, err));
   };
 
-  return (req, res, path) => {
+  return (req: IncomingMessage, res: ServerResponse, path: string, commandsOf?: Parameters<MessageRegistry['control']>[1]) => {
     if (path === '/api/messages') return post(req, res, send);
     if (path === '/api/messages/attachments') return post(req, res, upload);
-    if (path === '/api/messages/control') return post(req, res, control);
+    if (path === '/api/messages/control') return post(req, res, async () => reply(res, registry.control(await readJson(req), commandsOf)));
     if (path === '/api/mod/inbox') return post(req, res, inbox);
     if (path === '/api/mod/inbox/ack') return post(req, res, ack);
     if (path === '/api/codex/bridge/poll') return post(req, res, codexPoll);

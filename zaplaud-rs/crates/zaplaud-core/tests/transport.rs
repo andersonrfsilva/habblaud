@@ -103,20 +103,24 @@ async fn model_catalog_encodes_agent_and_preserves_metadata() -> TestResult {
 async fn skill_catalog_binds_session_and_distinguishes_empty_changed_and_unavailable() -> TestResult {
     let invalid_name = serde_json::json!({"sessionId":"s/1","skills":[{"name":"é".repeat(161)}]}).to_string();
     let (origin, task) = server(vec![
-        response(200, "", r#"{"sessionId":"s/1","skills":[{"name":"time/ação","description":"Revisão"}]}"#),
+        response(200, "", r#"{"sessionId":"s/1","skills":[{"name":"time/ação","description":"Revisão"}],"commands":[{"name":"time/ação"},{"name":"ext:run"}]}"#),
         response(200, "", r#"{"sessionId":"s/1","skills":[]}"#),
         response(200, "", r#"{"sessionId":"old","skills":[{"name":"old"}]}"#),
         response(200, "", &invalid_name),
+        response(200, "", r#"{"sessionId":"s/1","skills":[],"commands":[{"name":"foo bar"}]}"#),
         response(409, "", r#"{"code":"session_changed","error":"mudou"}"#),
         response(404, "", r#"{"code":"skills_unavailable","error":"indisponível"}"#),
     ]).await?;
     let api = HabblaudApi::new(&origin)?;
     let catalog = api.skills("agent&á", "s/1").await?;
-    assert_eq!(catalog[0].name, "time/ação");
-    assert_eq!(catalog[0].description.as_deref(), Some("Revisão"));
-    assert!(api.skills("agent&á", "s/1").await?.is_empty());
+    assert_eq!(catalog.skills[0].name, "time/ação");
+    assert_eq!(catalog.skills[0].description.as_deref(), Some("Revisão"));
+    assert_eq!(catalog.commands[1].name, "ext:run");
+    let old = api.skills("agent&á", "s/1").await?;
+    assert!(old.skills.is_empty() && old.commands.is_empty());
     assert!(matches!(api.skills("agent&á", "s/1").await, Err(Error::InvalidResponse("skill catalog session"))));
     assert!(matches!(api.skills("agent&á", "s/1").await, Err(Error::InvalidResponse("skill catalog"))));
+    assert!(matches!(api.skills("agent&á", "s/1").await, Err(Error::InvalidResponse("command catalog"))));
     assert!(matches!(api.skills("agent&á", "s/1").await, Err(Error::Api { status: 409, code: Some(code), .. }) if code == "session_changed"));
     assert!(matches!(api.skills("agent&á", "s/1").await, Err(Error::Api { status: 404, code: Some(code), .. }) if code == "skills_unavailable"));
     assert!(task.await?.iter().all(|r| r.starts_with("GET /api/skills?agent=agent%26%C3%A1&expectedSessionId=s%2F1 ")));

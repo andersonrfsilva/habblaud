@@ -459,6 +459,22 @@ describe('MessageRegistry: agentes do omp', () => {
     expect(snapAgent(office, OMP_A)?.recent ?? []).toEqual([]);
   });
 
+  it('só enfileira uma linha do catálogo autorizado para a sessão indicada', () => {
+    const { registry } = setupOmp();
+    registry.inbox({ session: OMP_SESSION });
+    const body = { agentId: OMP_A, expectedSessionId: OMP_SESSION, slash: '/compact manter  detalhes' };
+    const catalog = (id: string) => id === OMP_A ? [{ name: 'compact' }] : undefined;
+    for (const patch of [{ expectedSessionId: undefined }, { command: 'new' }, { stop: true }, { attachments: [] },
+      { slash: '/compact\n/new' }, { slash: '/compact\u001b' }, { slash: '/compact ' + 'x'.repeat(20000) }]) {
+      expect(() => registry.control({ ...body, ...patch }, catalog)).toThrow();
+    }
+    expect(registry.control(body)).toMatchObject({ error: 'unavailable' });
+    expect(registry.control({ ...body, slash: '/compactar' }, catalog)).toMatchObject({ error: 'unavailable' });
+    expect(registry.control({ ...body, expectedSessionId: 'outra' }, catalog)).toMatchObject({ code: 'session_changed' });
+    const id = sent(registry.control(body, catalog));
+    expect(registry.inbox({ session: OMP_SESSION })).toEqual([{ id, text: '', control: { slash: body.slash } }]);
+  });
+
   it('control com comando (/new, /shake) entra na caixa como control.command', () => {
     const { registry } = setupOmp();
     registry.inbox({ session: OMP_SESSION });

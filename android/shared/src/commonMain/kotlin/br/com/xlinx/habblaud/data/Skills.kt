@@ -3,7 +3,9 @@ package br.com.xlinx.habblaud.data
 import io.ktor.http.encodeURLParameter
 import kotlinx.serialization.json.*
 
-internal data class Skill(val name: String, val description: String? = null)
+internal data class Skill(val name: String, val description: String? = null, val command: Boolean = false) {
+    val tag get() = if (command) "command:$name" else "skill:$name"
+}
 internal data class SkillAccount(val origin: String, val account: String) {
     constructor(key: SessionKey) : this(key.origin, key.account)
 }
@@ -30,17 +32,59 @@ internal suspend fun HabblaudApi.skills(agent: String, session: SessionKey): Lis
 internal fun parseSkills(body: String, expectedSessionId: String): List<Skill> {
     val response = wireJson.parseToJsonElement(body).jsonObject
     if (response["sessionId"].strictString() != expectedSessionId) throw ApiException(409, code = "session_changed")
-    val entries = response.getValue("skills").jsonArray
-    require(entries.size <= 256)
-    return entries.map { entry ->
-        val row = entry.jsonObject
-        val name = requireNotNull(row["name"].strictString())
-        require(validSkillName(name))
-        val description = row["description"].strictString()?.takeIf {
-            it.length <= 256 && it.none { ch -> ch == '\n' || ch == '\r' || ch == '\u2028' || ch == '\u2029' }
+    fun entries(rows: JsonArray, command: Boolean): List<Skill> {
+        require(rows.size <= if (command) 512 else 256)
+        return rows.map { entry ->
+            val row = entry.jsonObject
+            val name = requireNotNull(row["name"].strictString())
+            require(if (command) validCommandName(name) else validSkillName(name))
+            val description = row["description"].strictString()?.takeIf {
+                it.length <= 256 && it.none(::lineControl)
+            }
+            Skill(name, description, command)
+        }.distinctBy { it.name }
+    }
+    val skills = entries(response.getValue("skills").jsonArray, false)
+    return skills + (response["commands"]?.let { entries(it.jsonArray, true) } ?: emptyList())
+}
+
+private fun lineControl(ch: Char) = ch.isISOControl() || ch == '\u2028' || ch == '\u2029'
+private val forbiddenCommandChars = Regex("[\\p{Cc}\\p{Cf}\\p{Cs}\\u2028\\u2029]")
+private fun validCommandName(name: String) = name.length in 1..160 &&
+    name.none { it == '\\' || it.isWhitespace() } && !forbiddenCommandChars.containsMatchIn(name) &&
+    name.split('/').none { it.isEmpty() || it in dotSegments }
+
+internal fun slashName(body: String): String? {
+    if (!body.startsWith('/')) return null
+    var end = 1
+    while (end < body.length && !body[end].isWhitespace() && !lineControl(body[end])) {
+        if (end > 160) return null
+        end++
+    }
+    return body.substring(1, end).takeIf(::validCommandName)
+}
+
+internal fun SkillDraft.insertCommand(token: SkillCommand, name: String): SkillDraft? {
+    if (token.start != 0 || names.isNotEmpty()) return null
+    val tail = body.drop(1 + token.query.length).trimStart(' ')
+    if (name.length + 2 + tail.length > MESSAGE_TEXT_LIMIT) return null
+    return copy(body = "/$name $tail")
+}
+
+internal fun validSlash(text: String) = text.length <= MESSAGE_TEXT_LIMIT && !forbiddenCommandChars.containsMatchIn(text)
+
+internal fun List<Skill>.hasCommand(name: String?) = name != null && any { it.command && it.name == name }
+
+internal fun List<Skill>.suggestions(query: String, history: SkillHistory, includeCommands: Boolean = true): List<Skill> {
+    val matches = filter { (includeCommands || !it.command) && (query.isEmpty() || it.matches(query)) }
+    if (query.isNotEmpty()) return matches.sortedBy { if (it.name == query) 0 else 1 }
+    return matches.sortedBy {
+        when {
+            it.command -> 5
+            it.name in history.favorites -> -1
+            else -> history.recent.indexOf(it.name).let { index -> if (index < 0) 6 else index }
         }
-        Skill(name, description)
-    }.distinctBy { it.name }
+    }
 }
 
 private const val SKILL_REFERENCE = "Use skill://"
@@ -90,15 +134,6 @@ internal fun decodeSkillDraft(text: String): SkillDraft {
         start = end + 1
     }
     return SkillDraft(names.toList(), text.substring(start))
-}
-
-internal fun List<Skill>.suggestions(query: String, history: SkillHistory): List<Skill> {
-    if (query.isNotEmpty()) return filter { it.matches(query) }
-    return sortedBy {
-        if (it.name in history.favorites) -1 else history.recent.indexOf(it.name).let { index ->
-            if (index < 0) Int.MAX_VALUE else index
-        }
-    }
 }
 
 internal fun Skill.matches(query: String): Boolean = name.contains(query, ignoreCase = true) ||

@@ -39,6 +39,35 @@ class SkillTest {
         assertNull(draft.choose(command, "xx"))
     }
 
+    @Test fun commandsAreDistinctFromSkillsAndRunOnlyOnExactLeadingNames() {
+        val catalog = parseSkills("""{"sessionId":"current","skills":[{"name":"review"}],"commands":[{"name":"review"},{"name":"ext/run"},{"name":"?"}]}""", "current")
+        val history = SkillHistory(favorites = setOf("review"))
+        assertEquals(listOf("skill:review", "command:review"), catalog.suggestions("review", history).map { it.tag })
+        assertEquals(listOf(Skill("review")), catalog.suggestions("", history, includeCommands = false))
+        assertEquals(Skill("review"), catalog.suggestions("", history).first())
+        for (body in listOf("/ext/run abc", "/review", "/? ")) assertTrue(catalog.hasCommand(slashName(body)))
+        for (body in listOf(" /review", "use /review", "/Review", "/rev", "/review/file", "/tmp/a", "//review"))
+            assertFalse(catalog.hasCommand(slashName(body)))
+        assertFalse(parseSkills("""{"sessionId":"current","skills":[{"name":"review"}]}""", "current").hasCommand("review"))
+        assertFailsWith<IllegalArgumentException> {
+            parseSkills("""{"sessionId":"current","skills":[],"commands":[{"name":"bad/../name"}]}""", "current")
+        }
+    }
+
+    @Test fun choosingOnlyCompletesACommandAndPreservesArguments() {
+        val token = SkillCommand(0, "re")
+        val draft = decodeSkillDraft("/re")
+        assertEquals("/review ", draft.insertCommand(token, "review")?.encode())
+        assertEquals("/review a b", draft.copy(body = "/re a b").insertCommand(token, "review")?.encode())
+        assertNull(draft.copy(names = listOf("chip")).insertCommand(token, "review"))
+        assertNull(draft.insertCommand(token.copy(start = 1), "review"))
+        val limit = "/x " + "a".repeat(MESSAGE_TEXT_LIMIT - 5) + "🙂"
+        assertTrue(validSlash(limit))
+        assertFalse(validSlash(limit + "a"))
+        for (bad in listOf("\n", "\r", "\t", "\u0000", "\u0085", "\u2028", "\u2029", "\u200B"))
+            assertFalse(validSlash("/review ${bad}arg"))
+    }
+
     @Test fun catalogRejectsLateResponsesAndPathLikeNamesButAllowsEmpty() {
         assertTrue(parseSkills("""{"sessionId":"current","skills":[]}""", "current").isEmpty())
         assertEquals("session_changed", assertFailsWith<ApiException> {

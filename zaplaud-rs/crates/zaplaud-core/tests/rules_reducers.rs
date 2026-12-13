@@ -244,6 +244,25 @@ impl Harness {
     }
 }
 #[test]
+fn slash_rejects_attachments_non_omp_and_stale_drafts() {
+    for (provider, text, attachments) in [
+        ("omp", "/cmd", vec![file("uri")]),
+        ("claude", "/cmd", vec![]),
+        ("omp", "/different", vec![]),
+    ] {
+        let mut h = Harness::default();
+        h.open(SessionKey { provider: provider.into(), ..key("one") });
+        h.event(c::Event::Edit { text: text.into(), attachments });
+        let effects = h.event(c::Event::Slash {
+            agent_id: "agent".into(), confirmed: false, eligible: true, text: "/cmd".into(),
+        });
+        assert!(effects.is_empty());
+        assert!(!h.state.composer.sending);
+        assert_eq!(h.state.composer.draft.text, text);
+    }
+}
+
+#[test]
 fn kotlin_accepted_is_not_delivered_and_new_draft_survives() {
     let mut h = Harness::default();
     h.open(key("one"));

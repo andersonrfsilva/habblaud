@@ -4,7 +4,7 @@ import { ListState } from "list.slint";
 import { MaterialIcons } from "widgets/material-icons.slint";
 export struct ComposerAttachment { uri: string, name: string, error: bool, label: string }
 export struct ComposerPrediction { text: string, label: string }
-export struct SkillRow { name: string, description: string, section: string, favorite: bool }
+export struct SkillRow { name: string, label: string, description: string, section: string, favorite: bool, is-command: bool }
 export global ComposerState {
     in-out property <bool> visible;
     in-out property <string> text;
@@ -75,6 +75,8 @@ export global ComposerState {
     in-out property <int> skill-cursor;
     in-out property <string> skill-query;
     in-out property <bool> skills-open;
+    in-out property <string> slash-notice;
+    in-out property <bool> slash-blocked;
     in-out property <bool> skills-loading;
     in-out property <bool> skills-error;
     in-out property <string> skills-limit;
@@ -143,6 +145,12 @@ export component ComposerPane inherits Rectangle {
         if ComposerState.control-status != "": Banner { text: ComposerState.control-status; }
         if ComposerState.status != "": Banner { accessible-role: text; accessible-label: ComposerState.status-id; text: ComposerState.status; }
         if ComposerState.command-status != "": Banner { text: ComposerState.command-status; }
+        if ComposerState.slash-notice != "" && (!ComposerState.skills-open || !ComposerState.slash-blocked): Banner {
+            text: ComposerState.slash-notice;
+            severity: ComposerState.slash-blocked ? "error" : "info";
+            action: ComposerState.skills-error ? ComposerState.skills-retry-label : "";
+            activated => { ComposerState.skills-retry(); field.focus(); }
+        }
         if ComposerState.error != "": Banner { text: ComposerState.error; severity: "error"; action: ComposerState.retry-label; activated => { ComposerState.retry(); } }
         if ComposerState.attachments.length > 0: ScrollContainer {
             height: 36px;
@@ -217,13 +225,13 @@ export component ComposerPane inherits Rectangle {
                         Chip {
                             height: 46px; min-width: 0px; horizontal-stretch: 1;
                             selected: index == ComposerState.skill-index;
-                            accessible-label: "/" + skill.name; accessible-description: skill.description;
+                            accessible-label: skill.label; accessible-description: skill.description;
                             accessible-checked: self.selected;
                             border-color: self.selected ? Theme.primary : transparent;
                             Text {
                                 x: 12px; y: 0px; width: parent.width - 24px; height: skill.description == "" ? 46px : 25px;
                                 vertical-alignment: center; overflow: elide;
-                                text: "/" + skill.name + (skill.section == "" ? "" : " · " + skill.section);
+                                text: skill.label + (skill.section == "" ? "" : " · " + skill.section);
                                 color: Theme.on-surface; font-size: 14px; font-weight: 500;
                             }
                             Text {
@@ -233,7 +241,7 @@ export component ComposerPane inherits Rectangle {
                             }
                             clicked => { root.pick(index); }
                         }
-                        Chip {
+                        if !skill.is-command: Chip {
                             width: 44px; height: 44px; text: skill.favorite ? "★" : "☆";
                             selected: skill.favorite; text-size: 19px;
                             accessible-label: (skill.favorite ? ComposerState.skills-unfavorite-label : ComposerState.skills-favorite-label) + " " + skill.name;
@@ -288,7 +296,7 @@ export component ComposerPane inherits Rectangle {
                         edited(value) => { ComposerState.input-revision += 1; ComposerState.edited(value, self.cursor-offset); }
                         accepted => {
                             if ComposerState.skills-open { root.pick(ComposerState.skill-index); }
-                            else if ComposerState.send-enabled { ComposerState.send(ComposerState.draft-key); }
+                            else if ComposerState.send-enabled && !ComposerState.slash-blocked { ComposerState.send(ComposerState.draft-key); }
                         }
                         // Tab com a caixa vazia aceita a primeira sugestão; fora disso, o Tab segue normal.
                         input-key-pressed(event) => {
@@ -317,7 +325,8 @@ export component ComposerPane inherits Rectangle {
                 alignment: center;
                 IconButton {
                     icon: MaterialIcons.send; label: ComposerState.send-label;
-                    enabled: ComposerState.send-enabled && !ComposerState.skills-open;
+                    enabled: ComposerState.send-enabled && !ComposerState.slash-blocked
+                        && (!ComposerState.skills-open || ComposerState.slash-notice != "");
                     hold-gesture: true;
                     hold-enabled: ComposerState.stop-visible && ComposerState.stop-enabled;
                     hold-label: ComposerState.stop-label;

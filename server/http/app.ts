@@ -66,7 +66,8 @@ export interface ApiDeps {
    * do Codex em /api/codex/bridge/*, server/messages/http.ts). Só existem com ServerConfig.messages (a trava do
    * terminal e HABBLAUD_MENSAGENS); a trava do Host local é conferida aqui antes de chamá-las.
    */
-  messages?: (req: IncomingMessage, res: ServerResponse, path: string) => void;
+  messages?: (req: IncomingMessage, res: ServerResponse, path: string,
+    commandsOf?: (id: string) => readonly { name: string }[] | undefined) => void;
   /**
    * Bate-papo paralelo com o agente do omp (server/asides/http.ts): `page` serve /api/asides (a janela lateral do
    * terminal) e `progress` recebe a resposta da extensão em POST /api/omp/aside. Só existem com as mensagens ligadas
@@ -1012,8 +1013,12 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
           return true;
         }
         const skills = agent?.provider === 'omp' && agent.kind === 'main' && deps.ompLive?.skillsOf?.(id);
-        if (skills) sendJson(res, 200, { sessionId: expected, skills });
-        else sendJson(res, 404, { code: 'skills_unavailable', error: tr('catálogo de skills indisponível') });
+        if (skills) {
+          const commands = trusted(req, 'terminal') ? deps.ompLive?.commandsOf?.(id) : undefined;
+          sendJson(res, 200, { sessionId: expected, skills, commands });
+        } else sendJson(res, 404, { code: 'skills_unavailable', error: tr('catálogo de skills indisponível') });
+      } else if (path === '/api/messages/control' && trusted(req, 'terminal')) {
+        deps.messages(req, res, path, id => deps.ompLive?.commandsOf?.(id));
       } else {
         deps.messages(req, res, path);
       }

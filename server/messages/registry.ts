@@ -20,7 +20,7 @@
 import { randomBytes } from 'node:crypto';
 import { truncate } from '../../shared/activity';
 import { describeMessage, MESSAGE_MAX, MESSAGE_ATTACHMENTS_MAX, OMP_DELIVERY_MODES, OMP_THINKING_LEVELS, type OmpDeliverAs } from '../../shared/messages';
-import { OMP_COMMANDS, OMP_SESSION_ID } from '../../shared/omp-events';
+import { OMP_COMMANDS, OMP_SESSION_ID, ompSlashName } from '../../shared/omp-events';
 import { COMMANDCODE_COMMANDS, COMMANDCODE_EFFORT_LEVELS } from '../../shared/commandcode-events';
 import type { AsideRequest } from '../../shared/asides';
 import type { Activity, AgentInfo, InboxMessage, OmpControl, OutboxMessage } from '../../shared/types';
@@ -222,6 +222,13 @@ export function parseControl(raw: unknown, commandcode = false): { agentId: stri
   const agentId = shortStr(r?.agentId, ID_MAX);
   if (!r || !agentId) throw new InvalidRequest('esperado {agentId, model?, thinking?, command?}, {agentId, stop: true} ou {agentId, resume}');
   const expected = expectedSessionId(r);
+  if (r.slash !== undefined) {
+    if (commandcode || !expected || typeof r.slash !== 'string' || !ompSlashName(r.slash) ||
+        Object.keys(r).some(key => !['agentId', 'expectedSessionId', 'slash'].includes(key))) {
+      throw new InvalidRequest(tr('comando inválido'));
+    }
+    return { agentId, expectedSessionId: expected, slash: r.slash };
+  }
   const others = (key: 'stop' | 'resume') => ['model', 'thinking', 'command', 'stop', 'resume'].some((k) => k !== key && r[k] !== undefined);
   if (r.stop !== undefined) {
     if (r.stop !== true || others('stop')) throw new InvalidRequest('esperado {agentId, stop: true}, sem outras trocas');
@@ -425,7 +432,7 @@ export class MessageRegistry {
    * ou pelo terminal: entra na mesma fila das mensagens (a extensão aplica e confirma), só para agentes do omp. Mesmos
    * resultados de `send`.
    */
-  control(raw: unknown): SendResult {
+  control(raw: unknown, commandsOf?: (id: string) => readonly { name: string }[] | undefined): SendResult {
     const input = rec(raw);
     const target = typeof input?.agentId === 'string' ? this.opts.office.get(input.agentId.trim()) : undefined;
     if (target?.provider === 'zeroclaw') {
@@ -442,6 +449,12 @@ export class MessageRegistry {
     const agent = real ?? demo;
     if (!agent) return { error: 'not-found' };
     if (expectedTarget !== undefined && expectedTarget !== agent.sessionId) return { error: 'unavailable', reason: ERR_SESSION_CHANGED, code: 'session_changed' };
+    if (change.slash) {
+      const name = ompSlashName(change.slash);
+      if (agent.provider !== 'omp' || agent.kind !== 'main' || !commandsOf?.(agentId)?.some(cmd => cmd.name === name)) {
+        return { error: 'unavailable', reason: tr('comando inválido') };
+      }
+    }
     if (agent.provider === 'zeroclaw') {
       if (Object.keys(change).length !== 1 || !(change.stop === true || change.command === 'new')) return { error: 'unavailable', reason: ERR_ZEROCLAW_CONTROL };
       const reason = this.zeroClawReason(agent, true);

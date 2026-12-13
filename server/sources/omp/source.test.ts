@@ -509,15 +509,19 @@ describe('fonte do omp: eventos da extensão', () => {
     const event = { event: 'skills_catalog', skills } as const;
     expect(c.event(event)).toBe(false);
     expect(c.event({ ...event, sessionFile: c.path(SID, 1) })).toBe(false);
-    expect(c.event({ ...event, sessionFile: a })).toBe(true);
+    const commands = [{ name: '?' }];
+    expect(c.event({ ...event, sessionFile: a, commands })).toBe(true);
+    expect(c.source.commandsOf(KEY)).toEqual(commands);
     expect(c.event({ ...event, sessionId: next, sessionFile: b, skills: [{ name: 'conta-b' }] })).toBe(true);
     expect(c.source.skillsOf(KEY)).toEqual(skills);
     expect(c.source.skillsOf(`omp:${next}`)).toEqual([{ name: 'conta-b' }]);
+    expect(c.source.commandsOf(`omp:${next}`)).toBeUndefined();
     expect(c.agent()).toMatchObject({ skillsAvailable: true });
     expect(c.agent()).not.toHaveProperty('skills');
     c.event({ event: 'session_shutdown' });
     expect(c.event({ ...event, sessionFile: a })).toBe(false);
     expect(c.source.skillsOf(KEY)).toBeUndefined();
+    expect(c.source.commandsOf(KEY)).toBeUndefined();
     expect(c.agent()?.skillsAvailable).toBeUndefined();
     expect(c.source.skillsOf(`omp:${next}`)).toEqual([{ name: 'conta-b' }]);
   });
@@ -525,15 +529,19 @@ describe('fonte do omp: eventos da extensão', () => {
   it('limpa skills no batimento perdido, inclusive quando o próximo batimento chega antes do polling', () => {
     const c = setup();
     c.event({ event: 'session_start' });
-    c.event({ event: 'skills_catalog', skills: [] });
+    c.event({ event: 'skills_catalog', skills: [], commands: [{ name: 'help' }] });
     expect(c.source.skillsOf(KEY)).toEqual([]);
     c.advance(OMP_HEARTBEAT_LOST_MS + 1);
     expect(c.source.skillsOf(KEY)).toBeUndefined();
+    expect(c.source.commandsOf(KEY)).toBeUndefined();
     c.event({ event: 'heartbeat' });
+    expect(c.source.commandsOf(KEY)).toBeUndefined();
     expect(c.agent()?.skillsAvailable).toBeUndefined();
-    c.event({ event: 'skills_catalog', skills: [] });
+    c.event({ event: 'skills_catalog', skills: [], commands: [] });
+    expect(c.source.commandsOf(KEY)).toEqual([]);
     expect(c.source.skillsOf(KEY)).toEqual([]);
     c.event({ event: 'skills_catalog', skills: null });
+    expect(c.source.commandsOf(KEY)).toBeUndefined();
     expect(c.agent()?.skillsAvailable).toBeUndefined();
   });
 

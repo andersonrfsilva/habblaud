@@ -135,11 +135,13 @@ pub fn valid_skill_name(name: &str) -> bool {
         })
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillCatalog {
+pub struct SkillCatalog {
     session_id: String,
-    skills: Vec<Skill>,
+    pub skills: Vec<Skill>,
+    #[serde(default)]
+    pub commands: Vec<Skill>,
 }
 
 impl HabblaudApi {
@@ -163,7 +165,7 @@ impl HabblaudApi {
         ModelCatalog::parse(&self.json(&path, None).await?)
             .ok_or(Error::InvalidResponse("model catalog"))
     }
-    pub async fn skills(&self, agent_id: &str, session_id: &str) -> Result<Vec<Skill>, Error> {
+    pub async fn skills(&self, agent_id: &str, session_id: &str) -> Result<SkillCatalog, Error> {
         let path = format!(
             "/api/skills?agent={}&expectedSessionId={}",
             encode_name(agent_id),
@@ -185,7 +187,21 @@ impl HabblaudApi {
         {
             return Err(Error::InvalidResponse("skill catalog"));
         }
-        Ok(catalog.skills)
+        names.clear();
+        if catalog.commands.len() > 512 || catalog.commands.iter().any(|entry| {
+            let name = &entry.name;
+            name.encode_utf16().count() > 160
+                || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+                || name.contains(|c: char| c == '\\' || c.is_whitespace() || c.is_control())
+                || !names.insert(name)
+                || entry.description.as_ref().is_some_and(|text| {
+                    text.trim().is_empty() || text.encode_utf16().count() > 256
+                        || text.contains(char::is_control) || text.contains(['\u{2028}', '\u{2029}'])
+                })
+        }) {
+            return Err(Error::InvalidResponse("command catalog"));
+        }
+        Ok(catalog)
     }
     pub async fn snapshot(&self) -> Result<Snapshot, Error> {
         Ok(Snapshot::parse(

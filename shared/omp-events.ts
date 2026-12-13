@@ -63,6 +63,8 @@ export interface OmpEvent {
   predictions?: string[];
   /** skills_catalog: null revoga a capacidade; [] é um catálogo disponível e vazio. */
   skills?: OmpSkill[] | null;
+  /** Ausente em extensões antigas; nomes sem a barra inicial. */
+  commands?: OmpSkill[];
   /** heartbeat: pede nova sincronização se o servidor perdeu o catálogo. */
   skillsExpected?: true;
 }
@@ -83,6 +85,7 @@ export interface OmpSkill {
 }
 
 export const OMP_SKILLS_MAX = 256;
+export const OMP_COMMANDS_MAX = 512;
 export const OMP_SKILL_DESCRIPTION_MAX = 256;
 
 export function parseOmpSkillName(name: unknown): string | undefined {
@@ -90,6 +93,38 @@ export function parseOmpSkillName(name: unknown): string | undefined {
       !/^[\p{L}\p{M}\p{N}_.:~-]+(?:\/[\p{L}\p{M}\p{N}_.:~-]+)?$/u.test(name) ||
       name.split('/').some((part) => part === '.' || part === '..')) return undefined;
   return name;
+}
+
+export function parseOmpCommandName(name: unknown): string | undefined {
+  if (typeof name !== 'string' || name.length > 160 || /[\\\s\p{Cc}\p{Cf}\p{Cs}]/u.test(name) ||
+      name.split('/').some(part => !part || part === '.' || part === '..')) return undefined;
+  return name;
+}
+
+export function ompSlashName(line: unknown): string | undefined {
+  if (typeof line !== 'string' || line.length > 20_000 || !line.startsWith('/') ||
+      /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(line)) return undefined;
+  const space = line.indexOf(' ');
+  return parseOmpCommandName(line.slice(1, space === -1 ? undefined : space));
+}
+
+function parseCatalog(items: unknown, max: number, parseName: typeof parseOmpSkillName): OmpSkill[] | undefined {
+  if (!Array.isArray(items) || items.length > max) return undefined;
+  const seen = new Set<string>();
+  const result: OmpSkill[] = [];
+  for (const item of items) {
+    const name = parseName(item?.name);
+    if (!name || seen.has(name)) return undefined;
+    seen.add(name);
+    const description = item.description;
+    if (description === undefined) result.push({ name });
+    else {
+      if (typeof description !== 'string' || description.length > OMP_SKILL_DESCRIPTION_MAX ||
+          /[\p{Cc}\p{Zl}\p{Zp}]/u.test(description) || !description.trim()) return undefined;
+      result.push({ name, description });
+    }
+  }
+  return result;
 }
 
 type Rec = Record<string, unknown>;
@@ -170,22 +205,13 @@ export function parseOmpEvent(raw: unknown): OmpEvent | undefined {
   if (r.event === 'heartbeat' && r.skillsExpected === true) out.skillsExpected = true;
   if (r.event === 'skills_catalog') {
     if (!OMP_SESSION_ID.test(sessionId) || (r.sessionFile !== undefined && !sessionFile)) return undefined;
-    if (r.skills === null) out.skills = null;
+    if (r.skills === null && r.commands === undefined) out.skills = null;
     else {
-      if (!Array.isArray(r.skills) || r.skills.length > OMP_SKILLS_MAX) return undefined;
-      const seen = new Set<string>();
-      out.skills = [];
-      for (const skill of r.skills) {
-        const name = parseOmpSkillName(skill?.name);
-        if (!name || seen.has(name)) return undefined;
-        seen.add(name);
-        const description = skill.description;
-        if (description === undefined) out.skills.push({ name });
-        else {
-          if (typeof description !== 'string' || description.length > OMP_SKILL_DESCRIPTION_MAX ||
-              /[\p{Cc}\p{Zl}\p{Zp}]/u.test(description) || !description.trim()) return undefined;
-          out.skills.push({ name, description });
-        }
+      out.skills = parseCatalog(r.skills, OMP_SKILLS_MAX, parseOmpSkillName);
+      if (!out.skills) return undefined;
+      if (r.commands !== undefined) {
+        out.commands = parseCatalog(r.commands, OMP_COMMANDS_MAX, parseOmpCommandName);
+        if (!out.commands) return undefined;
       }
     }
   }

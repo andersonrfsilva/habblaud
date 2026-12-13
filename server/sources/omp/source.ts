@@ -145,7 +145,7 @@ interface Tracker {
   /** Modelos informados pela extensão no session_start. */
   models?: string[];
   modelPrices?: OmpEvent['prices'];
-  skills?: OmpSkill[];
+  catalog?: { skills: OmpSkill[]; commands?: OmpSkill[] };
   skillsSince?: number;
   /** Contexto em uso e janela do modelo (extensão: batimento, agent_end ou sub_context). */
   context?: OmpEvent['context'];
@@ -243,16 +243,24 @@ export class OmpSource implements AgentSource, OmpLive {
   }
 
   skillsOf(agentId: string): readonly OmpSkill[] | undefined {
+    return this.catalogOf(agentId)?.skills;
+  }
+
+  commandsOf(agentId: string): readonly OmpSkill[] | undefined {
+    return this.catalogOf(agentId)?.commands;
+  }
+
+  private catalogOf(agentId: string): Tracker['catalog'] {
     const t = this.trackers.get(agentId);
     const agent = this.opts.office.get(agentId);
     if (!this.stopped && t?.kind === 'main' && t.inOffice && t.closedAt === undefined &&
-        this.beatRecent(t, this.now()) && agent && agent.status !== 'offline' && agent.account === t.acc.id) return t.skills;
+        this.beatRecent(t, this.now()) && agent && agent.status !== 'offline' && agent.account === t.acc.id) return t.catalog;
     return undefined;
   }
 
   needsSkills(ev: OmpEvent): boolean {
     const t = this.trackers.get(mainKey(ev.sessionId.toLowerCase()));
-    return !!t && !t.skills && this.acceptsSkills(t, ev, this.now());
+    return !!t && !t.catalog && this.acceptsSkills(t, ev, this.now());
   }
 
   private acceptsSkills(t: Tracker, ev: OmpEvent, now: number): boolean {
@@ -577,7 +585,7 @@ export class OmpSource implements AgentSource, OmpLive {
 
   /** Sai do escritório: o principal encerra; o subagente entrega (se ainda não tinha entregado). */
   private leave(t: Tracker): void {
-    delete t.skills;
+    delete t.catalog;
     if (!t.inOffice) return;
     const office = this.opts.office;
     if (t.kind === 'sub') {
@@ -731,7 +739,7 @@ export class OmpSource implements AgentSource, OmpLive {
     if (t.kind === 'main') {
       summary.cwd = t.head?.header?.cwd ?? t.eventCwd;
       summary.projectBinding = t.projectBinding;
-      if (t.skills) summary.skillsAvailable = true;
+      if (t.catalog) summary.skillsAvailable = true;
     }
     if (s.title) summary.title = s.title;
     const model = shortModel(s.model);
@@ -801,7 +809,7 @@ export class OmpSource implements AgentSource, OmpLive {
     if (fileAccount && t && fileAccount !== t.acc) return false;
     if (ev.event === 'skills_catalog') {
       if (!t || !this.acceptsSkills(t, ev, now) || ev.skills === undefined) return false;
-      t.skills = ev.skills ?? undefined;
+      t.catalog = ev.skills === null ? undefined : { skills: ev.skills, commands: ev.commands };
       t.skillsSince = ev.at;
       this.applySummary(t);
       return true;
@@ -832,7 +840,7 @@ export class OmpSource implements AgentSource, OmpLive {
       }
     }
     if (!this.beatRecent(t, now) || ev.event === 'session_start') {
-      delete t.skills;
+      delete t.catalog;
       t.skillsSince = ev.at;
     }
     t.extSeen = true;

@@ -5,7 +5,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { OmpEvent } from '../../shared/omp-events';
+import { ompSlashName, type OmpEvent } from '../../shared/omp-events';
 import { AccountsService } from '../accounts/service';
 import { createApiHandler } from '../http/app';
 import { createRequestGuard } from '../http/guard';
@@ -36,7 +36,11 @@ async function serve(live?: OmpLive, extra: { office?: Office; messages?: boolea
   const hub = new Hub(office, { throttleMs: 10 });
   const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, onChange: () => {} });
   const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false, ompLive: live,
-    messages: extra.messages ? (_req, res) => { res.writeHead(404).end(); } : undefined });
+    remote: { is: req => req.headers['x-test-remote'] === '1', allows: feature => feature === 'messages' },
+    messages: extra.messages ? (_req, res, path, commandsOf) => {
+      if (path !== '/api/messages/control') return res.writeHead(404).end();
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ commands: commandsOf?.(`omp:${EVENT.sessionId}`) }));
+    } : undefined });
   const guard = createRequestGuard({ allowedHosts: new Set(['habblaud.lan']) });
   const server = http.createServer((req, res) => {
     if (guard(req, res)) return;
@@ -54,6 +58,15 @@ async function serve(live?: OmpLive, extra: { office?: Office; messages?: boolea
     });
   return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, api };
 }
+
+it('extrai só o comando de uma linha OMP, sem aceitar controles nem exceder 20.000 UTF16', () => {
+  expect(ompSlashName('/?')).toBe('?');
+  expect(ompSlashName('/equipe/revisar /tmp/arquivo')).toBe('equipe/revisar');
+  expect(ompSlashName('/a ' + 'x'.repeat(19_997))).toBe('a');
+  for (const invalid of [null, 'help', ' /help', '/ a', '/a\n/b', '/a \u2028', '/a \ud800', '/a ' + 'x'.repeat(19_996) + '😀']) {
+    expect(ompSlashName(invalid)).toBeUndefined();
+  }
+});
 
 describe('POST /api/omp/events', () => {
   it('repassa o evento validado à fonte do omp e devolve {ok}', async () => {
@@ -154,7 +167,10 @@ describe('POST /api/omp/events', () => {
       const post = (body: unknown) => request(base, '/api/omp/events', { method: 'POST', body });
       expect(await request(base, path)).toMatchObject({ status: 404, json: { code: 'skills_unavailable' } });
       expect(await post({ ...EVENT, event: 'heartbeat', skillsExpected: true })).toMatchObject({ json: { ok: true, skillsMissing: true } });
-      expect(await post({ ...EVENT, event: 'skills_catalog', skills: [{ name: 'equipe/checagem', description: 'Revisão', path: '/privado/SKILL.md' }] }))
+      const commands = [{ name: '?' }, { name: 'ext:revisão', description: 'Revisar' }, { name: 'dir/file' }];
+      expect(await post({ ...EVENT, event: 'skills_catalog',
+        skills: [{ name: 'equipe/checagem', description: 'Revisão', path: '/privado/SKILL.md' }],
+        commands: commands.map(command => ({ ...command, path: '/privado/ext.ts' })) }))
         .toMatchObject({ json: { ok: true } });
       expect(await request(base, path, { headers: { Host: 'habblaud.lan' } })).toMatchObject({ status: 403 });
       expect(await request(base, path, { method: 'POST', body: {} })).toMatchObject({ status: 405 });
@@ -164,13 +180,27 @@ describe('POST /api/omp/events', () => {
       const response = await fetch(`${base}${path}`);
       expect(response.status).toBe(200);
       expect(response.headers.get('Cache-Control')).toBe('no-store');
-      expect(await response.json()).toEqual({ sessionId: EVENT.sessionId, skills: [{ name: 'equipe/checagem', description: 'Revisão' }] });
+      expect(await response.json()).toEqual({ sessionId: EVENT.sessionId, skills: [{ name: 'equipe/checagem', description: 'Revisão' }], commands });
+      const remote = await request(base, path, { headers: { 'x-test-remote': '1' } });
+      expect(remote.json).toEqual({ sessionId: EVENT.sessionId, skills: [{ name: 'equipe/checagem', description: 'Revisão' }] });
+      const control = { method: 'POST', body: {} };
+      expect((await request(base, '/api/messages/control', control)).json).toEqual({ commands });
+      expect((await request(base, '/api/messages/control', { ...control, headers: { 'x-test-remote': '1' } })).json).toEqual({});
       const snapshot = await request(base, '/api/snapshot');
       expect(snapshot.json).toMatchObject({ agents: [{ id, skillsAvailable: true }] });
       expect(snapshot.text).not.toContain('equipe/checagem');
+      expect(snapshot.text).not.toContain('ext:revisão');
+      for (const invalid of [
+        null, [{ name: '/help' }], [{ name: 'dir/../file' }], [{ name: 'dir/' }], [{ name: 'a b' }], [{ name: 'a\u001b' }],
+        [{ name: 'help', description: '\n' }], [{ name: '?' }, { name: '?' }],
+        Array.from({ length: 513 }, (_, i) => ({ name: `cmd-${i}` })),
+      ]) {
+        expect(await post({ ...EVENT, event: 'skills_catalog', skills: [], commands: invalid })).toMatchObject({ status: 400 });
+      }
+      expect((await request(base, path)).json).toMatchObject({ commands });
       expect((await post({ ...EVENT, event: 'heartbeat', skillsExpected: true })).json).toEqual({ ok: true });
       await post({ ...EVENT, event: 'skills_catalog', skills: [] });
-      expect(await request(base, path)).toMatchObject({ status: 200, json: { sessionId: EVENT.sessionId, skills: [] } });
+      expect((await request(base, path)).json).toEqual({ sessionId: EVENT.sessionId, skills: [] });
       await post({ ...EVENT, event: 'session_shutdown' });
       expect(await request(base, path)).toMatchObject({ status: 409, json: { code: 'session_changed' } });
     } finally {

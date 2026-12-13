@@ -634,6 +634,32 @@ describe('omp extension: mensagens', () => {
     });
   });
 
+  it('publica comandos da TUI e extensões e entrega a linha sem enviar ao modelo ou simular Enter', async () => {
+    const ctx = makeCtx({ tui: true, id: '01a20000-0000-7000-8000-000000000002' });
+    ctx.ui.getBuiltinSlashCommands = () => [{ name: 'compact', description: 'Reduzir\ncontexto' }];
+    const submit = vi.fn(() => true);
+    ctx.ui.submitSlashCommand = submit;
+    const lines = ['/compact manter  datas', '/equipe arg', '/meu-prompt', '/removido', '/equipe\n/new', '/skill:beta'];
+    const t = setup({
+      home: tmp.dir,
+      pi: { getCommands: () => [
+        { source: 'extension', name: 'equipe' }, { source: 'prompt', name: 'meu-prompt' },
+        { source: 'extension', name: 'compact' }, { source: 'skill', name: 'skill:beta' },
+      ] },
+      answer: inbox(lines.map((slash, i) => ({ id: String(i), text: '', control: { slash } }))),
+    });
+    t.fire('session_start', ctx);
+    await vi.waitFor(() => expect(t.habblaud.of('/api/mod/inbox/ack')).toHaveLength(1));
+    await t.fire('session_shutdown', ctx);
+    const catalog = t.habblaud.of('/api/omp/events').find(c => c.body?.event === 'skills_catalog')?.body;
+    expect(catalog?.commands).toEqual([{ name: 'compact', description: 'Reduzir contexto' }, { name: 'equipe' }, { name: 'meu-prompt' }]);
+    expect(catalog?.skills).toEqual([{ name: 'beta' }]);
+    expect(submit.mock.calls).toEqual(lines.slice(0, 3).map(line => [line]));
+    expect(t.enters()).toBe(0);
+    expect(t.sent).toEqual([]);
+    expect(t.habblaud.of('/api/mod/inbox/ack')[0].body?.results).toMatchObject(lines.map((_, i) => ({ ok: i < 3 })));
+  });
+
   it('comando: digita no editor e aperta Enter só com a tela do omp, o agente livre e o editor vazio', async () => {
     const cases: Array<[CtxOpts, { ok: boolean; error?: string }, number]> = [
       [{ tui: true }, { ok: true }, 1],

@@ -52,6 +52,42 @@ class MessageSendTest {
 
     private suspend fun open(c: MessageController, key: SessionKey) { c.start(); c.open(key); waitFor { !c.state.value.loading } }
 
+    @Test fun slashUsesOnlyControlAndClearsOnlyTheDeliveredDraft() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val c = controller(this, MemoryStore(), server)
+            val catalog = listOf(Skill("run", command = true), Skill("review"))
+            fun submit() = c.slash("agent", catalog, c.state.value.draft)
+            open(c, a.copy(provider = "commandcode"))
+            c.edit("/run"); submit()
+            open(c, a)
+            for (text in listOf("/review", "/run\nnext", "Use skill://review\n/run", "/run/path")) {
+                c.edit(text); submit()
+            }
+            c.edit("/run", listOf(Attachment("uri", "file", "text/plain", 1L, false))); submit()
+            assertNull(c.state.value.commandResult)
+            c.edit("/run a b", emptyList())
+            server.enqueue(MockResponse().setBody("""{"id":"cmd","status":"delivered"}"""))
+            submit(); submit()
+            waitFor { c.state.value.commandResult?.status == "sent" }
+            assertEquals("", c.state.value.draft.text)
+            val request = server.takeRequest()
+            assertEquals("/api/messages/control", request.path)
+            assertEquals("""{"agentId":"agent","slash":"/run a b","expectedSessionId":"one"}""", request.body.readUtf8())
+            c.edit("/run ")
+            server.enqueue(MockResponse().setBody("""{"id":"cmd2","status":"failed"}"""))
+            submit()
+            waitFor { c.state.value.commandResult?.status == "failed" }
+            assertEquals("/run ", c.state.value.draft.text)
+            server.enqueue(MockResponse().setBody("""{"id":"cmd3","status":"delivered"}"""))
+            submit(); c.edit("outro pedido")
+            waitFor { c.state.value.commandResult?.status == "sent" }
+            assertEquals("outro pedido", c.state.value.draft.text)
+            assertEquals(3, server.requestCount)
+            c.stop()
+        }
+    }
+
     @Test fun acceptedIsNotDeliveredAndNewDraftSurvives() = runBlocking {
         val server = MockWebServer(); server.start()
         val store = MemoryStore()

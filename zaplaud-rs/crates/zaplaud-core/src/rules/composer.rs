@@ -813,6 +813,7 @@ struct PendingSend {
     ids: Vec<String>,
     last_progress: i64,
     mode: String,
+    slash: bool,
     stage: SendStage,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -933,6 +934,12 @@ pub enum Event {
         agent_id: String,
         confirmed: bool,
         eligible: bool,
+    },
+    Slash {
+        agent_id: String,
+        confirmed: bool,
+        eligible: bool,
+        text: String,
     },
     DocumentClose {
         agent_id: String,
@@ -1089,6 +1096,14 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
     let mut effects = Vec::new();
     let new_session = matches!(&event, Event::NewSession { .. });
     let document_close = matches!(&event, Event::DocumentClose { .. });
+    let slash = matches!(&event, Event::Slash { .. });
+    if let Event::Slash { text, .. } = &event
+        && (text != &state.composer.draft.text || !text.starts_with('/')
+            || text.contains(char::is_control) || text.contains(['\u{2028}', '\u{2029}'])
+            || !state.composer.draft.attachments.is_empty())
+    {
+        return (state, effects);
+    }
     match event {
         Event::Start => {
             if !state.visible {
@@ -1351,6 +1366,11 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
             agent_id,
             confirmed,
             eligible,
+        } | Event::Slash {
+            agent_id,
+            confirmed,
+            eligible,
+            ..
         } | Event::DocumentClose {
             agent_id,
             confirmed,
@@ -1362,7 +1382,7 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                     && !state.composer.loading
                     && !state.composer.sending
                     && eligible
-                    && (!document_close || key.provider == "omp")
+                    && (!(document_close || slash) || key.provider == "omp")
                     && (document_close
                         || (!(kotlin_blank(&draft.text) && draft.attachments.is_empty())
                             && utf16_len(&draft.text) <= 20_000
@@ -1393,6 +1413,7 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                                 previous: state.composer.operation.clone(),
                                 ids: Vec::new(),
                                 last_progress: 0,
+                                slash,
                                 mode: if document_close {
                                     "followUp".into()
                                 } else if state.deliver_as.is_empty() {
@@ -1473,6 +1494,15 @@ pub fn reduce(mut state: State, event: Event) -> (State, Vec<Effect>) {
                     }
                 } else if send.stage == SendStage::CheckingDispatch {
                     send.stage = SendStage::Dispatched;
+                    if send.slash {
+                        let body = json!({
+                            "agentId": send.agent_id,
+                            "expectedSessionId": send.key.session_id,
+                            "slash": send.draft.text.trim_end_matches(' '),
+                        });
+                        effects.push(Effect::SendMessage { token, body });
+                        return (state, effects);
+                    }
                     let mut body = json!({ "agentId": send.agent_id, "text": send.draft.text, "expectedSessionId": send.key.session_id });
                     if let Some(mode) = deliver_as(&send.key.provider, &send.mode) {
                         body["deliverAs"] = json!(mode);

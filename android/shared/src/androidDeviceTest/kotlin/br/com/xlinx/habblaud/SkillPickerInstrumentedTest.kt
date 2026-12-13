@@ -26,8 +26,8 @@ class SkillPickerInstrumentedTest {
         initializeStorage(ApplicationProvider.getApplicationContext<Context>())
         val store = LocalStateStore()
         MockWebServer().use { server ->
-            val response = """{"sessionId":"session/1","skills":[{"name":"equipe/revisão","description":"Revisão textual"}]}"""
-            repeat(2) { server.enqueue(MockResponse().setBody(response)) }
+            val response = """{"sessionId":"session/1","skills":[{"name":"equipe/revisão","description":"Revisão textual"}],"commands":[{"name":"textual"}]}"""
+            repeat(3) { server.enqueue(MockResponse().setBody(response)) }
             HabblaudApi(server.url("/").toString().removeSuffix("/")).use { api ->
                 val key = SessionKey(api.origin, "omp", "account", "session/1")
                 val item = SessionItem(key, "agent:a+b", "Fixture", null, null, null)
@@ -37,12 +37,19 @@ class SkillPickerInstrumentedTest {
                         var open by remember { mutableStateOf(false) }
                         Column {
                             val command = skillCommand(draft, draft.length)
-                            val handle = if (open && command != null) SkillPicker(
-                                api, item, item.agentId!!, store, command.query, Modifier,
-                                canInsert = { decodeSkillDraft(draft).fits(command, it) },
-                                onUnauthorized = { error("unexpected unauthorized response") },
+                            val loaded = if (open && command != null) rememberSkillCatalog(api, item, item.agentId!!, store) {
+                                error("unexpected unauthorized response")
+                            } else null
+                            val handle = if (loaded != null && command != null) SkillPicker(
+                                loaded.first, loaded.second, command, Modifier,
+                                canInsert = { decodeSkillDraft(draft).fits(command, it.name) },
                                 onDismiss = { open = false },
-                                onChoose = { draft = requireNotNull(decodeSkillDraft(draft).choose(command, it)).encode(); open = false },
+                                onChoose = {
+                                    val current = decodeSkillDraft(draft)
+                                    draft = requireNotNull(if (it.command) current.insertCommand(command, it.name)
+                                        else current.choose(command, it.name)).encode()
+                                    open = false
+                                },
                                 onFavorite = { _, _ -> },
                             ) else null
                             TextField(draft, { draft = it; open = true }, Modifier.testTag("input").onPreviewKeyEvent {
@@ -60,10 +67,19 @@ class SkillPickerInstrumentedTest {
                 input.assertIsFocused().performKeyInput { pressKey(Key.Escape) }
                 input.assertTextContains("pedido /").performTextInput("TEXTUAL")
                 awaitSkill()
+                compose.onNodeWithTag("command:textual").assertDoesNotExist()
                 input.performKeyInput { pressKey(Key.Enter) }
                 input.assertTextContains("Use skill://equipe/revisão\npedido ")
                 compose.onNodeWithTag("skill-suggestions").assertDoesNotExist()
-                assertEquals(2, server.requestCount)
+                input.performTextReplacement("/tex")
+                compose.waitUntil(5_000) {
+                    compose.onAllNodesWithTag("command:textual").fetchSemanticsNodes().size == 1
+                }
+                compose.onNodeWithTag("skill-star:textual").assertDoesNotExist()
+                compose.onNodeWithTag("command:textual").performClick()
+                input.assertTextContains("/textual ")
+                compose.onNodeWithTag("skill-suggestions").assertDoesNotExist()
+                assertEquals(3, server.requestCount)
                 val request = server.takeRequest().requestUrl!!
                 assertEquals("agent:a+b", request.queryParameter("agent"))
                 assertEquals("session/1", request.queryParameter("expectedSessionId"))
