@@ -12,6 +12,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud com OMP:** digite `/` na mensagem para ver skills favoritas e recentes. Digite mais para filtrar.
+  Toque numa sugestão ou use as setas e Enter para selecioná-la sem enviar. Combine várias skills na mesma
+  mensagem ou remova uma pelo ×. Esc fecha as sugestões sem apagar o rascunho.
 - **Command Code:** a lista de modelos no Habblaud e no Zaplaud marca como «não-ZDR» apenas os modelos que o catálogo
   identifica como incompatíveis com retenção zero. Sem informação do catálogo, o modelo fica sem marca.
 - **Zaplaud (Android, iPad e desktop):** toque em «Sugestões» para ler cada opção por inteiro em uma linha própria.
@@ -30,6 +33,9 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud com OMP:** toque na seta para enviar ou, quando aparecer o quadrado vermelho, segure para parar
+  o agente. Toque no clipe para anexar ou segure para conferir o uso do contexto em percentual e tokens
+  antes de confirmar o shake.
 - **Zaplaud (Android, iPad e desktop):** ao abrir ou continuar uma sessão, o app escolhe o primeiro contato
   livre sem mostrar a lista. Na retomada, dá preferência ao contato original. Se ninguém estiver livre,
   o servidor sorteia um novo contato.
@@ -52,6 +58,8 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud desktop:** o título de Tarefas e o botão de fechar ficam no topo do painel de subagentes,
+  inclusive em janelas estreitas.
 - **Zaplaud (Android e iPad):** o menu da conversa e seus submenus abrem no topo. «Modelo» e «Dispensar
   contato» ficam visíveis, mas desativados, enquanto aguardam os dados do servidor.
 - **Zaplaud desktop:** o menu da conversa exibe os nomes completos das ações mesmo na largura mínima.
