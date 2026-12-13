@@ -2,10 +2,12 @@ package br.com.xlinx.habblaud
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.TextField
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.*
-import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -31,31 +33,36 @@ class SkillPickerInstrumentedTest {
                 val item = SessionItem(key, "agent:a+b", "Fixture", null, null, null)
                 compose.setContent {
                     MaterialTheme {
+                        var draft by remember { mutableStateOf("") }
                         var open by remember { mutableStateOf(false) }
-                        var draft by remember { mutableStateOf("/pedido") }
-                        TextButton(onClick = { open = true }) { Text(draft) }
-                        if (open) SkillPicker(
-                            api, item, item.agentId!!, store,
-                            canInsert = { canInsertSkill(draft, it, true) },
-                            onUnauthorized = { error("unexpected unauthorized response") },
-                            onDismiss = { open = false },
-                            onChoose = { draft = requireNotNull(skillDraft(draft, it, true)); open = false },
-                            onFavorite = { _, _ -> },
-                        )
+                        Column {
+                            val command = skillCommand(draft, draft.length)
+                            val handle = if (open && command != null) SkillPicker(
+                                api, item, item.agentId!!, store, command.query, Modifier,
+                                canInsert = { decodeSkillDraft(draft).fits(command, it) },
+                                onUnauthorized = { error("unexpected unauthorized response") },
+                                onDismiss = { open = false },
+                                onChoose = { draft = requireNotNull(decodeSkillDraft(draft).choose(command, it)).encode(); open = false },
+                                onFavorite = { _, _ -> },
+                            ) else null
+                            TextField(draft, { draft = it; open = true }, Modifier.testTag("input").onPreviewKeyEvent {
+                                it.type == KeyEventType.KeyDown && handle?.invoke(it.key) == true
+                            })
+                        }
                     }
                 }
-                fun open() {
-                    compose.onNodeWithText("/pedido").performClick()
-                    compose.waitUntil(5_000) { compose.onAllNodesWithText("equipe/revisão").fetchSemanticsNodes().size == 1 }
+                val input = compose.onNodeWithTag("input")
+                input.performClick().performTextInput("pedido /")
+                fun awaitSkill() = compose.waitUntil(5_000) {
+                    compose.onAllNodesWithTag("skill:equipe/revisão").fetchSemanticsNodes().size == 1
                 }
-                open()
-                compose.onNodeWithText("Cancelar").performClick()
-                compose.onNodeWithText("/pedido").assertExists()
-                open()
-                compose.onNodeWithText("Buscar skills").performTextInput("TEXTUAL")
-                compose.onNodeWithText("Buscar skills").performKeyInput { pressKey(Key.Enter) }
-                compose.onNodeWithText("Use skill://equipe/revisão\npedido").assertExists()
-                compose.onNodeWithText("Buscar skills").assertDoesNotExist()
+                awaitSkill()
+                input.assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+                input.assertTextContains("pedido /").performTextInput("TEXTUAL")
+                awaitSkill()
+                input.performKeyInput { pressKey(Key.Enter) }
+                input.assertTextContains("Use skill://equipe/revisão\npedido ")
+                compose.onNodeWithTag("skill-suggestions").assertDoesNotExist()
                 assertEquals(2, server.requestCount)
                 val request = server.takeRequest().requestUrl!!
                 assertEquals("agent:a+b", request.queryParameter("agent"))

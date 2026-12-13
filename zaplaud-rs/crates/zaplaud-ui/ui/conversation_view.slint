@@ -383,6 +383,7 @@ component TasksPanel inherits Rectangle {
     accessible-role: groupbox; accessible-label: ConversationViewState.tasks-title;
     TouchArea {}
     header := HorizontalLayout {
+        y: 0px; width: parent.width;
         height: 40px; padding-left: 12px; spacing: 4px;
         Text {
             text: ConversationViewState.tasks-title; color: Theme.primary;

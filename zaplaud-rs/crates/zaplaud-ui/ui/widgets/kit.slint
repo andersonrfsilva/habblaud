@@ -173,6 +173,8 @@ export component TextField inherits Rectangle {
     init => { if root.autofocus { input.focus(); } }
     /// Foco com o cursor no fim do texto (texto preenchido pelo app, como uma sugestão aceita).
     public function focus-end() { input.focus(); input.select-all(); input.clear-selection(); }
+    out property <int> cursor-offset: input.cursor-position-byte-offset;
+    public function focus-at(offset: int) { input.focus(); input.set-selection-offsets(offset, offset); }
     callback edited(string);
     callback accepted();
     callback input-key-pressed(KeyEvent) -> EventResult;

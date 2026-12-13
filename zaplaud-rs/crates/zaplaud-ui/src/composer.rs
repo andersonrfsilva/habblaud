@@ -327,16 +327,12 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
     {
         let actions = actions.clone();
         let weak = window.as_weak();
-        global.on_edited(move |value| {
+        global.on_edited(move |value, cursor| {
             let Some(window) = weak.upgrade() else { return; };
             let global = window.global::<ComposerState>();
-            let leading_slash = value.starts_with('/');
-            let key = global.get_draft_key();
-            let _ = actions.send(Action::Edit(key.to_string(), value.into()));
-            if leading_slash && !global.get_skills_slash() && global.get_skills_enabled() {
-                global.invoke_skills_show(key, true);
-            }
-            global.set_skills_slash(leading_slash);
+            let text = skills::canonical(&global, value.as_str());
+            let _ = actions.send(Action::Edit(global.get_draft_key().into(), text));
+            skills::filter(&global, value.as_str(), cursor);
         });
     }
     {
@@ -1030,13 +1026,15 @@ fn publish(
         // Uma resposta de disco anterior não pode reposicionar o cursor nem apagar teclas recém-digitadas.
         if global.get_draft_key().as_str() != key
             || revision_is_current(revision, global.get_input_revision())
-            || global.get_text().as_str().encode_utf16().count() > 20000
+            || global.get_skill_prefix().encode_utf16().count() + global.get_text().encode_utf16().count() > 20000
         {
+            let changed = global.get_draft_key().as_str() != key;
             global.set_draft_key(key.into());
             global.set_input_revision(revision);
-            if global.get_text().as_str() != composer.draft.text {
-                global.set_skills_slash(composer.draft.text.starts_with('/'));
-                global.set_text(composer.draft.text.clone().into());
+            if changed || composer.draft.text.strip_prefix(global.get_skill_prefix().as_str()) != Some(global.get_text().as_str()) {
+                global.invoke_skills_dismiss();
+                let omp = composer.key.as_ref().is_some_and(|k| k.provider == "omp");
+                skills::restore(&global, &composer.draft.text, omp);
             }
         }
         global.set_loading(composer.loading);

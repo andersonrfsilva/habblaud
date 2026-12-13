@@ -45,15 +45,60 @@ internal fun parseSkills(body: String, expectedSessionId: String): List<Skill> {
 
 private const val SKILL_REFERENCE = "Use skill://"
 
-internal fun canInsertSkill(text: String, name: String, slash: Boolean): Boolean {
-    val triggerLength = if (slash && text.startsWith('/')) 1 else 0
-    return text.length - triggerLength <= MESSAGE_TEXT_LIMIT - SKILL_REFERENCE.length - name.length - 1
+internal data class SkillCommand(val start: Int, val query: String)
+
+internal fun skillCommand(text: String, cursor: Int): SkillCommand? {
+    if (cursor == 0 || text[cursor - 1].isWhitespace() || cursor < text.length && !text[cursor].isWhitespace()) return null
+    var start = cursor - 1
+    while (start > 0 && !text[start - 1].isWhitespace()) {
+        if (cursor - start > 160) return null
+        start--
+    }
+    if (text[start] != '/') return null
+    val query = text.substring(start + 1, cursor)
+    if (query.startsWith('.') || query.startsWith('~') || '/' in query || '\\' in query) return null
+    return SkillCommand(start, query)
 }
 
-internal fun skillDraft(text: String, name: String, slash: Boolean): String? {
-    if (!canInsertSkill(text, name, slash)) return null
-    val request = if (slash) text.removePrefix("/") else text
-    return "$SKILL_REFERENCE$name\n$request"
+internal data class SkillDraft(val names: List<String>, val body: String) {
+    fun encode(text: String = body): String = if (names.isEmpty()) text else buildString {
+        for (name in names) append(SKILL_REFERENCE).append(name).append('\n')
+        append(text)
+    }
+
+    fun fits(command: SkillCommand, name: String) = name in names ||
+        names.sumOf { SKILL_REFERENCE.length + it.length + 1 } + body.length - command.query.length +
+            SKILL_REFERENCE.length + name.length <= MESSAGE_TEXT_LIMIT
+
+    fun choose(command: SkillCommand, name: String): SkillDraft? {
+        if (!fits(command, name)) return null
+        return SkillDraft(if (name in names) names else names + name,
+            body.removeRange(command.start, command.start + command.query.length + 1))
+    }
+}
+
+internal fun decodeSkillDraft(text: String): SkillDraft {
+    if (!text.startsWith(SKILL_REFERENCE)) return SkillDraft(emptyList(), text)
+    val names = linkedSetOf<String>()
+    var start = 0
+    while (text.startsWith(SKILL_REFERENCE, start)) {
+        val end = text.indexOf('\n', start)
+        if (end < 0) break
+        val name = text.substring(start + SKILL_REFERENCE.length, end)
+        if (!validSkillName(name)) break
+        names.add(name)
+        start = end + 1
+    }
+    return SkillDraft(names.toList(), text.substring(start))
+}
+
+internal fun List<Skill>.suggestions(query: String, history: SkillHistory): List<Skill> {
+    if (query.isNotEmpty()) return filter { it.matches(query) }
+    return sortedBy {
+        if (it.name in history.favorites) -1 else history.recent.indexOf(it.name).let { index ->
+            if (index < 0) Int.MAX_VALUE else index
+        }
+    }
 }
 
 internal fun Skill.matches(query: String): Boolean = name.contains(query, ignoreCase = true) ||

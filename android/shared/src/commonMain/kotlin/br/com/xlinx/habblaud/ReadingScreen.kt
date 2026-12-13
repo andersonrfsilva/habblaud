@@ -1258,24 +1258,27 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 val inputFocus = remember(selected.key) { FocusRequester() }
                 var fieldValue by remember(selected.key) { mutableStateOf(TextFieldValue()) }
                 val draftText = composer.draft.text
-                val inputValue = if (fieldValue.text == draftText) fieldValue else TextFieldValue(draftText, TextRange(draftText.length))
+                val draft = remember(omp, draftText) {
+                    if (omp) decodeSkillDraft(draftText) else SkillDraft(emptyList(), draftText)
+                }
+                val inputValue = if (fieldValue.text == draft.body) fieldValue else TextFieldValue(draft.body, TextRange(draft.body.length))
                 SideEffect { if (inputValue != fieldValue) fieldValue = inputValue }
                 val skillAgent = state.skillAgent(selected)?.takeIf {
                     selected.key.origin !in needsLogin && !composer.loading && !composer.sending
                 }
-                var skillTrigger by remember(selected.key, skillAgent) { mutableStateOf<Boolean?>(null) }
-                var restoreSkillFocus by remember(selected.key) { mutableStateOf(false) }
+                var editingSkill by remember(selected.key, skillAgent) { mutableStateOf(false) }
+                val command = if (editingSkill && inputValue.selection.collapsed)
+                    skillCommand(inputValue.text, inputValue.selection.end) else null
                 var skillStorageError by remember(selected.key) { mutableStateOf(false) }
-                LaunchedEffect(restoreSkillFocus) {
-                    if (restoreSkillFocus) {
-                        inputFocus.requestFocus()
-                        restoreSkillFocus = false
-                    }
+                fun editSkill(next: SkillDraft, cursor: Int) {
+                    editingSkill = false
+                    fieldValue = TextFieldValue(next.body, TextRange(cursor))
+                    controller.messages.edit(text = next.encode())
+                    inputFocus.requestFocus()
                 }
                 if (skillStorageError) ChatBanner(stringResource(Res.string.storage_error))
-                if (skillAgent != null) {
-                    val slash = skillTrigger
-                    if (slash != null) {
+                val skillKey = if (skillAgent != null && command != null) {
+                    key(selected.key, skillAgent) {
                         val account = SkillAccount(selected.key)
                         val epoch = remember(account) { store.conversationEpoch(account.origin) }
                         fun persistSkill(update: (SkillHistory) -> SkillHistory) {
@@ -1285,30 +1288,31 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                 catch (_: Exception) { skillStorageError = true }
                             }
                         }
-                        fun closeSkills() { skillTrigger = null; restoreSkillFocus = true }
+                        val currentCommand = command
                         SkillPicker(
                             api = apis.getValue(account.origin), item = selected, agent = skillAgent, store = store,
-                            canInsert = { canInsertSkill(draftText, it, slash) },
+                            query = currentCommand.query, modifier = Modifier.weight(1f, fill = false),
+                            canInsert = { draft.fits(currentCommand, it) },
                             onUnauthorized = { onUnauthorized(account.origin) },
-                            onDismiss = ::closeSkills,
+                            onDismiss = { editingSkill = false },
                             onChoose = { name ->
                                 val live = controller.messages.state.value
-                                if (live.key == selected.key && !live.loading && !live.sending &&
+                                if (live.key == selected.key && live.draft.text == draftText && !live.loading && !live.sending &&
                                     controller.state.value.skillAgent(selected) == skillAgent) {
-                                    skillDraft(live.draft.text, name, slash)?.let { text ->
-                                        fieldValue = TextFieldValue(text, TextRange(text.length))
-                                        controller.messages.edit(text = text)
+                                    draft.choose(currentCommand, name)?.let { next ->
+                                        editSkill(next, currentCommand.start)
                                         persistSkill { it.selected(name) }
-                                        closeSkills()
                                     }
                                 }
                             },
                             onFavorite = { name, favorite -> persistSkill { it.favorite(name, favorite) } },
                         )
                     }
-                    TextButton(onClick = { skillStorageError = false; skillTrigger = false }, modifier = Modifier.testTag("skills-open")) {
-                        Text(stringResource(Res.string.skills_title))
-                    }
+                } else null
+                if (draft.names.isNotEmpty()) SkillChips(draft.names) { name ->
+                    val live = controller.messages.state.value
+                    if (live.key == selected.key && live.draft.text == draftText && !live.loading && !live.sending)
+                        editSkill(draft.copy(names = draft.names - name), inputValue.selection.end)
                 }
                 val showPredictions = state.connection == "connected" && !composer.loading && !composer.sending &&
                     draftText.isEmpty() && composer.draft.attachments.isEmpty() && selected.predictions.isNotEmpty()
@@ -1332,23 +1336,24 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     fun currentSession() = controller.messages.state.value.key == selected.key
                     fun attach() { if (!omp || currentSession()) { pickerKey = selected.key; picker() } }
                     fun stop() { if (!omp || currentSession()) controller.messages.interrupt(agentId) }
-                    val canSend = enabled && skillTrigger == null && !composer.loading && !composer.sending && composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
+                    val canSend = enabled && skillKey == null && !composer.loading && !composer.sending && composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
                     fun send() { if (!omp || currentSession()) { stickToEnd(); controller.messages.send(agentId) } }
                     TextField(
                         inputValue,
                         { value ->
-                            fieldValue = value
-                            if (value.text != draftText) {
-                                controller.messages.edit(text = value.text)
-                                if (skillAgent != null && !draftText.startsWith('/') && value.text.startsWith('/') &&
-                                    value.text.length <= MESSAGE_TEXT_LIMIT) {
-                                    skillStorageError = false
-                                    skillTrigger = true
-                                }
+                            if (value.text == draft.body) fieldValue = value
+                            else if (currentSession() && value.text.length <= MESSAGE_TEXT_LIMIT - (draftText.length - draft.body.length)) {
+                                fieldValue = value
+                                controller.messages.edit(text = draft.encode(value.text))
+                                editingSkill = skillAgent != null && value.selection.collapsed &&
+                                    skillCommand(value.text, value.selection.end) != null
+                                skillStorageError = false
                             }
                         },
                         Modifier.weight(1f).testTag("message-input").focusRequester(inputFocus).onPreviewKeyEvent { event ->
-                            if (!platformSendsOnEnter() || event.type != KeyEventType.KeyDown || event.isShiftPressed) false
+                            if (event.type != KeyEventType.KeyDown || event.isShiftPressed) false
+                            else if (skillKey?.invoke(event.key) == true) true
+                            else if (!platformSendsOnEnter()) false
                             else when {
                                 event.key == Key.Tab && showPredictions && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed -> {
                                     acceptPrediction(selected.predictions.first())
@@ -1361,10 +1366,12 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                 else -> false
                             }
                         },
+                        keyboardOptions = if (skillKey != null) KeyboardOptions(imeAction = ImeAction.Search) else KeyboardOptions.Default,
+                        keyboardActions = KeyboardActions(onSearch = { skillKey?.invoke(Key.Enter) }),
                         enabled = !composer.loading,
                         label = { Text(stringResource(Res.string.message_text)) },
                         supportingText = if (composer.draft.text.length >= 18000) { { Text("${composer.draft.text.length}/$MESSAGE_TEXT_LIMIT") } } else null,
-                        maxLines = 6,
+                        maxLines = if (skillKey != null) 2 else 6,
                         shape = RoundedCornerShape(24.dp),
                         colors = pillFieldColors(),
                         leadingIcon = {

@@ -8,6 +8,11 @@ import android.content.res.Configuration
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -724,6 +729,64 @@ class FixtureUiInstrumentedTest {
         assertEquals("decided", result.getString("status"))
         assertEquals("answer", result.getString("behavior"))
         assertEquals(JSONArray("""[{"question":0,"options":[1]},{"question":1,"options":[0,2]},{"question":2,"other":"texto livre"}]""").toString(), result.getJSONArray("answers").toString())
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun inlineSkillsKeepFocusAndOnlySendOnTap() {
+        val key = SessionKey(origin, "omp", ".omp", "00000000-0000-4000-8000-000000000002")
+        compose.withFixture { LocalStateStore(context).setLastSession(key) }
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        await(R.string.message_text)
+        compose.waitUntil(15_000) { compose.onAllNodes(hasText("Resposta OMP fictícia")).fetchSemanticsNodes().isNotEmpty() }
+        val input = compose.onNodeWithTag("message-input")
+        val panel = compose.onNodeWithTag("skill-suggestions")
+        fun waitSkill(name: String) = compose.waitUntil(15_000) {
+            compose.onAllNodesWithTag("skill:$name").fetchSemanticsNodes().isNotEmpty()
+        }
+        fun posts() = fixture("/api/fixture/stats").getJSONObject("posts").getInt("/api/messages")
+        val before = posts()
+        fun awaitKeyboard() = compose.waitUntil(15_000) {
+            var visible = false
+            scenario!!.onActivity {
+                visible = ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+            visible
+        }
+        input.performTouchInput { click() }
+        awaitKeyboard()
+        input.performTextInput("revise /im")
+        waitSkill("improve")
+        input.assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+        panel.assertDoesNotExist()
+        input.assertTextContains("revise /im").performTextInput("p")
+        waitSkill("improve")
+        scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        panel.assertDoesNotExist()
+        input.assertTextContains("revise /imp").performTextInput("r")
+        waitSkill("improve-ui")
+        input.performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithTag("skill:improve-ui").assertIsSelected()
+        input.performKeyInput { pressKey(Key.Enter) }
+        input.assertIsFocused().assertTextContains("revise ")
+        compose.onNodeWithTag("skill-chip:improve-ui").assertIsDisplayed()
+        input.performTextInput("/des")
+        waitSkill("design")
+        compose.onNodeWithTag("skill-star:design").performTouchInput { click() }
+        compose.onNodeWithTag("skill:design").performTouchInput { click() }
+        awaitKeyboard()
+        input.assertIsFocused().assertTextContains("revise ")
+        compose.onNodeWithTag("skill-chip:design").assertIsDisplayed()
+        compose.onNodeWithTag("skill-chip:improve-ui").performTouchInput { click() }
+        compose.onNodeWithTag("skill-chip:improve-ui").assertDoesNotExist()
+        input.assertIsFocused().performTextInput("/")
+        waitSkill("design")
+        compose.onNodeWithTag("skill:design").assertIsSelected()
+        input.performKeyInput { pressKey(Key.Enter) }
+        compose.onAllNodesWithTag("skill-chip:design").assertCountEquals(1)
+        assertEquals(before, posts())
+        compose.onNodeWithTag("message-send").performTouchInput { click() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("skill-chip:design").fetchSemanticsNodes().isEmpty() }
+        assertEquals(before + 1, posts())
     }
 
     @Test fun uncertainSendAsksBeforeResending() {

@@ -9,17 +9,34 @@ import kotlin.test.*
 class SkillTest {
     private val key = SessionKey("https://example.test", "omp", "acct", "current")
 
-    @Test fun insertsUnicodeNamespaceWithoutReplacingTheRequest() {
-        assertEquals("Use skill://agência/revisão-final\n", skillDraft("", "agência/revisão-final", false))
-        assertEquals("Use skill://agência/revisão-final\n  pedido\n🙂", skillDraft("/  pedido\n🙂", "agência/revisão-final", true))
-        assertEquals("Use skill://pasta/revisão\n/verbatim", skillDraft("/verbatim", "pasta/revisão", false))
+    @Test fun commandsPreserveSurroundingTextAndIgnorePaths() {
+        val text = "🙂 revise /im  pedido"
+        val command = assertNotNull(skillCommand(text, text.indexOf("  ")))
+        assertEquals("im", command.query)
+        val draft = decodeSkillDraft("Use skill://one\n$text")
+        val next = assertNotNull(draft.choose(command, "agência/revisão-final"))
+        assertEquals("Use skill://one\nUse skill://agência/revisão-final\n🙂 revise   pedido", next.encode())
+        assertEquals(next, decodeSkillDraft(next.encode()))
+        assertEquals(listOf("one"), draft.choose(command, "one")?.names)
+        for (literal in listOf("http://example.org", "/tmp/arq", "//host", "a/b", "/im ", "branch:/x"))
+            assertNull(skillCommand(literal, literal.length))
+        assertNull(skillCommand("/tmp/arq", 4))
+        assertEquals("Use skill://../bad\npedido", decodeSkillDraft("Use skill://../bad\npedido").body)
+    }
+
+    @Test fun slashOrdersFavoritesThenRecentWithoutDuplicates() {
+        val skills = listOf(Skill("one", "Redação"), Skill("two"), Skill("three"))
+        val history = SkillHistory(setOf("three"), listOf("two", "three"))
+        assertEquals(listOf("three", "two", "one"), skills.suggestions("", history).map { it.name })
+        assertEquals(listOf(skills.first()), skills.suggestions("DAÇÃO", history))
     }
 
     @Test fun referenceCountsTowardTheSameLimitWithoutTruncatingTheDraft() {
         val text = "🙂".repeat((MESSAGE_TEXT_LIMIT - "Use skill://x\n".length) / 2)
-        assertEquals(MESSAGE_TEXT_LIMIT, assertNotNull(skillDraft("/$text", "x", true)).length)
-        assertNull(skillDraft("/$text", "x", false))
-        assertNull(skillDraft(text + "a", "x", false))
+        val command = assertNotNull(skillCommand("/ $text", 1))
+        val draft = decodeSkillDraft("/ " + text.drop(2) + "a")
+        assertEquals(MESSAGE_TEXT_LIMIT, assertNotNull(draft.choose(command, "x")).encode().length)
+        assertNull(draft.choose(command, "xx"))
     }
 
     @Test fun catalogRejectsLateResponsesAndPathLikeNamesButAllowsEmpty() {
@@ -69,10 +86,11 @@ class SkillTest {
 
     @Test fun draftEditPreservesAttachmentsAndSelectionRequiresExplicitSend() = runTest {
         val attachment = Attachment("fixture", "file.txt", "text/plain", 1, true)
-        var local = MessageLocalState(MessageDraft("/pedido", attachments = listOf(attachment)))
+        val local = mutableMapOf(key to MessageLocalState(MessageDraft("pedido /set", attachments = listOf(attachment))))
         val store = object : MessageStore {
-            override suspend fun message(key: SessionKey) = local
-            override suspend fun updateMessage(key: SessionKey, update: (MessageLocalState) -> MessageLocalState) = update(local).also { local = it }
+            override suspend fun message(key: SessionKey) = local[key] ?: MessageLocalState()
+            override suspend fun updateMessage(key: SessionKey, update: (MessageLocalState) -> MessageLocalState) =
+                update(message(key)).also { local[key] = it }
         }
         val posts = mutableListOf<String>()
         val controller = MessageController({ _, body ->
@@ -83,10 +101,17 @@ class SkillTest {
         controller.open(key)
         controller.state.first { !it.loading }
         val before = controller.state.value.draft
-        assertEquals("/pedido", before.text)
+        assertEquals("pedido /set", before.text)
         assertEquals(listOf(attachment), before.attachments)
-        val inserted = assertNotNull(skillDraft(before.text, "team/setup", true))
+        val inserted = assertNotNull(decodeSkillDraft(before.text).choose(
+            assertNotNull(skillCommand(before.text, before.text.length)), "team/setup")).encode()
+        assertEquals("Use skill://team/setup\npedido ", inserted)
         controller.edit(text = inserted)
+        controller.open(key.copy(sessionId = "other"))
+        assertEquals("", controller.state.first { !it.loading }.draft.text)
+        controller.open(key)
+        val restored = controller.state.first { !it.loading }.draft
+        assertEquals(SkillDraft(listOf("team/setup"), "pedido "), decodeSkillDraft(restored.text))
         assertEquals(listOf(attachment), controller.state.value.draft.attachments)
         assertTrue(posts.isEmpty())
         controller.edit(files = emptyList()) // The host fixture is not a real upload.

@@ -69,30 +69,32 @@ export global ComposerState {
     callback picker-submit(string);
     callback picker-dismiss();
     in-out property <bool> skills-enabled;
-    in-out property <bool> skills-slash;
+    in-out property <string> skill-prefix;
+    in-out property <[string]> selected-skills;
+    in-out property <int> skill-index;
+    in-out property <int> skill-cursor;
+    in-out property <string> skill-query;
     in-out property <bool> skills-open;
     in-out property <bool> skills-loading;
     in-out property <bool> skills-error;
     in-out property <string> skills-limit;
-    in-out property <bool> skills-focus;
     in-out property <[SkillRow]> skill-rows;
     in-out property <string> skills-title;
-    in-out property <string> skills-search;
     in-out property <string> skills-empty;
     in-out property <string> skills-error-label;
     in-out property <string> skills-retry-label;
     in-out property <string> skills-favorite-label;
     in-out property <string> skills-unfavorite-label;
-    callback skills-show(string, bool);
     callback skills-dismiss();
     callback skills-retry();
     callback skills-filter(string);
-    callback skills-pick(string, string, string);
+    callback skills-pick(int) -> int;
+    callback skills-remove(string);
     callback skills-toggle(string);
     in-out property <bool> app-visible: ListState.app-visible;
     changed app-visible => { visibility-changed(self.app-visible); }
     callback visibility-changed(bool);
-    callback edited(string);
+    callback edited(string, int);
     callback send(string);
     callback retry();
     callback scroll-to-end();
@@ -124,21 +126,14 @@ export component ComposerPane inherits Rectangle {
     private property <bool> gestures-active: ComposerState.app-visible && !ComposerState.loading
         && !ComposerState.skills-open && !ComposerState.confirm-visible && !ComposerState.shake-confirm
         && !ComposerState.picker-visible && !ComposerState.new-confirm;
-    private property <bool> restore-skill-focus: ComposerState.skills-focus;
-    changed restore-skill-focus => { skill-focus-timer.start(); }
-    skill-focus-timer := Timer {
-        interval: 1ms;
-        running: false;
-        triggered => {
-            self.stop();
-            if !ComposerState.loading && !ComposerState.skills-open { field.focus-end(); }
-        }
+    function pick(index: int) {
+        field.focus-at(ComposerState.skills-pick(index));
     }
     // A sugestão vira rascunho (não é enviada); o cursor vai para o fim para editar.
     function use-prediction(text: string) {
         ComposerState.text = text;
         ComposerState.input-revision += 1;
-        ComposerState.edited(text);
+        ComposerState.edited(text, -1);
         field.focus-end();
     }
     content := VerticalLayout {
@@ -160,7 +155,7 @@ export component ComposerPane inherits Rectangle {
                 }
             }
         }
-        if ComposerState.predictions.length > 0 && ComposerState.text == "" && !ComposerState.sending: VerticalLayout {
+        if ComposerState.predictions.length > 0 && ComposerState.text == "" && ComposerState.selected-skills.length == 0 && !ComposerState.sending: VerticalLayout {
             HorizontalLayout {
                 height: 36px; spacing: 6px;
                 toggle := Chip {
@@ -198,6 +193,67 @@ export component ComposerPane inherits Rectangle {
                 }
             }
         }
+        if ComposerState.skills-open: VerticalLayout {
+            if ComposerState.skills-loading: ProgressRing { label: ComposerState.skills-title; }
+            if ComposerState.skills-error: Banner {
+                text: ComposerState.skills-error-label; severity: "error"; action: ComposerState.skills-retry-label;
+                activated => { ComposerState.skills-retry(); field.focus(); }
+            }
+            if ComposerState.skills-limit != "": Text { text: ComposerState.skills-limit; color: Theme.error; }
+            if !ComposerState.skills-loading && !ComposerState.skills-error && ComposerState.skill-rows.length == 0: Text {
+                text: ComposerState.skills-empty; color: Theme.on-surface-variant;
+            }
+            if ComposerState.skill-rows.length > 0: ScrollContainer {
+                height: min(4, ComposerState.skill-rows.length) * 48px;
+                content-width: self.visible-width - 10px; content-height: ComposerState.skill-rows.length * 48px;
+                accessible-role: list; accessible-label: ComposerState.skills-title;
+                private property <int> active: ComposerState.skill-index;
+                changed active => {
+                    self.content-y = clamp(self.content-y, -self.active * 48px, self.visible-height - (self.active + 1) * 48px);
+                }
+                VerticalLayout {
+                    for skill[index] in ComposerState.skill-rows: HorizontalLayout {
+                        height: 48px; spacing: 4px;
+                        Chip {
+                            height: 46px; min-width: 0px; horizontal-stretch: 1;
+                            selected: index == ComposerState.skill-index;
+                            accessible-label: "/" + skill.name; accessible-description: skill.description;
+                            accessible-checked: self.selected;
+                            border-color: self.selected ? Theme.primary : transparent;
+                            Text {
+                                x: 12px; y: 0px; width: parent.width - 24px; height: skill.description == "" ? 46px : 25px;
+                                vertical-alignment: center; overflow: elide;
+                                text: "/" + skill.name + (skill.section == "" ? "" : " · " + skill.section);
+                                color: Theme.on-surface; font-size: 14px; font-weight: 500;
+                            }
+                            Text {
+                                x: 12px; y: 23px; width: parent.width - 24px; height: 19px;
+                                text: skill.description; overflow: elide;
+                                color: Theme.on-surface-variant; font-size: 12px;
+                            }
+                            clicked => { root.pick(index); }
+                        }
+                        Chip {
+                            width: 44px; height: 44px; text: skill.favorite ? "★" : "☆";
+                            selected: skill.favorite; text-size: 19px;
+                            accessible-label: (skill.favorite ? ComposerState.skills-unfavorite-label : ComposerState.skills-favorite-label) + " " + skill.name;
+                            clicked => { ComposerState.skills-toggle(skill.name); field.focus(); }
+                        }
+                    }
+                }
+            }
+        }
+        if ComposerState.selected-skills.length > 0: ScrollContainer {
+            height: 38px;
+            content-width: chips.preferred-width;
+            chips := HorizontalLayout { spacing: 6px; alignment: start;
+                for name in ComposerState.selected-skills: Chip {
+                    text: "/" + name + " ×"; selected: true; accessible-label: self.text;
+                    enabled: !ComposerState.loading && !ComposerState.sending;
+                    clicked => { ComposerState.skills-remove(name); field.focus(); }
+                }
+            }
+        }
         HorizontalLayout {
             spacing: 4px;
             Rectangle {
@@ -228,12 +284,19 @@ export component ComposerPane inherits Rectangle {
                         min-width: 80px; horizontal-stretch: 1;
                         text <=> ComposerState.text; placeholder: ComposerState.placeholder;
                         multiline: true; max-lines: 6; sends-on-enter: true;
-                        enabled: !ComposerState.loading && !ComposerState.skills-open;
-                        edited(value) => { ComposerState.input-revision += 1; ComposerState.edited(value); }
-                        accepted => { if ComposerState.send-enabled && !ComposerState.skills-open { ComposerState.send(ComposerState.draft-key); } }
+                        enabled: !ComposerState.loading;
+                        edited(value) => { ComposerState.input-revision += 1; ComposerState.edited(value, self.cursor-offset); }
+                        accepted => {
+                            if ComposerState.skills-open { root.pick(ComposerState.skill-index); }
+                            else if ComposerState.send-enabled { ComposerState.send(ComposerState.draft-key); }
+                        }
                         // Tab com a caixa vazia aceita a primeira sugestão; fora disso, o Tab segue normal.
                         input-key-pressed(event) => {
-                            if event.text == Key.Tab && !event.modifiers.shift && ComposerState.text == "" && !ComposerState.sending && ComposerState.predictions.length > 0 {
+                            if ComposerState.skills-open && (event.text == Key.DownArrow || event.text == Key.UpArrow) {
+                                ComposerState.skill-index = clamp(ComposerState.skill-index + (event.text == Key.DownArrow ? 1 : -1), 0, max(0, ComposerState.skill-rows.length - 1));
+                                return accept;
+                            }
+                            if event.text == Key.Tab && !event.modifiers.shift && ComposerState.text == "" && ComposerState.selected-skills.length == 0 && !ComposerState.sending && ComposerState.predictions.length > 0 {
                                 root.use-prediction(ComposerState.predictions[0].text);
                                 return accept;
                             }
@@ -248,15 +311,6 @@ export component ComposerPane inherits Rectangle {
                             ContextRing { x: 10px; y: 10px; }
                         }
                     }
-                }
-            }
-            if ComposerState.skills-enabled: VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Chip {
-                    enabled: !ComposerState.loading && !ComposerState.sending && !ComposerState.skills-open;
-                    text: ComposerState.skills-title;
-                    clicked => { ComposerState.skills-show(ComposerState.draft-key, false); }
                 }
             }
             if ComposerState.omp-tools: VerticalLayout {
@@ -291,7 +345,7 @@ export component ComposerPane inherits Rectangle {
     }
 }
 export component ComposerDialogs inherits Rectangle {
-    visible: ComposerState.confirm-visible || ComposerState.shake-confirm || ComposerState.new-confirm || ComposerState.picker-visible || ComposerState.skills-open;
+    visible: ComposerState.confirm-visible || ComposerState.shake-confirm || ComposerState.new-confirm || ComposerState.picker-visible;
     if ComposerState.confirm-visible: Dialog {
         title: ComposerState.confirm-title; text: ComposerState.confirm-text; confirm: ComposerState.confirm-label; cancel: ComposerState.cancel-label;
         confirmed => { ComposerState.confirm(ComposerState.draft-key); } dismissed => { ComposerState.dismiss(); }
@@ -315,65 +369,5 @@ export component ComposerDialogs inherits Rectangle {
         if ComposerState.error != "": Text { text: ComposerState.error; wrap: word-wrap; color: Theme.error; font-size: 12px; }
         confirmed => { ComposerState.picker-submit(ComposerState.picker-text); }
         dismissed => { ComposerState.picker-dismiss(); }
-    }
-    if ComposerState.skills-open: Dialog {
-        title: ComposerState.skills-title;
-        dialog-width: 520px;
-        focus-on-init: false;
-        cancel: ComposerState.cancel-label;
-        dismissed => {
-            ComposerState.skills-open = false;
-            ComposerState.skills-dismiss();
-            ComposerState.skills-focus = !ComposerState.skills-focus;
-        }
-        if ComposerState.skills-loading: ProgressRing { label: ComposerState.skills-title; }
-        TextField {
-            placeholder: ComposerState.skills-search;
-            outlined: true;
-            autofocus: true;
-            edited(value) => { ComposerState.skills-filter(value); }
-            accepted => { ComposerState.skills-pick("", ComposerState.text, ComposerState.draft-key); }
-        }
-        if ComposerState.skills-error: Banner {
-            text: ComposerState.skills-error-label;
-            severity: "error";
-            action: ComposerState.skills-retry-label;
-            activated => { ComposerState.skills-retry(); }
-        }
-        if ComposerState.skills-limit != "": Text { text: ComposerState.skills-limit; color: Theme.error; }
-        if !ComposerState.skills-loading && !ComposerState.skills-error && ComposerState.skill-rows.length == 0: Text {
-            text: ComposerState.skills-empty;
-            color: Theme.on-surface-variant;
-        }
-        if ComposerState.skill-rows.length > 0: ScrollContainer {
-            height: min(230px, rows.preferred-height);
-            content-width: self.visible-width; content-height: rows.preferred-height;
-            accessible-role: list; accessible-label: ComposerState.skills-title;
-            rows := VerticalLayout {
-                spacing: 4px;
-                for skill in ComposerState.skill-rows: VerticalLayout {
-                    if skill.section != "": Text { text: skill.section; color: Theme.primary; }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        Chip {
-                            text: skill.name;
-                            horizontal-stretch: 1;
-                            clicked => { ComposerState.skills-pick(skill.name, ComposerState.text, ComposerState.draft-key); }
-                        }
-                        Chip {
-                            text: skill.favorite ? "★" : "☆";
-                            width: 48px;
-                            accessible-label: (skill.favorite ? ComposerState.skills-unfavorite-label : ComposerState.skills-favorite-label) + " " + skill.name;
-                            clicked => { ComposerState.skills-toggle(skill.name); }
-                        }
-                    }
-                    if skill.description != "": Text {
-                        text: skill.description;
-                        color: Theme.on-surface-variant;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-        }
     }
 }

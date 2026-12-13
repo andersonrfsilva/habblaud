@@ -1,10 +1,10 @@
 use super::{Action, AppSnapshot, AppWindow, ComposerState, LocalStateStore, strings, update_ui};
 use crate::SkillRow;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tokio::{sync::mpsc::UnboundedSender, task::JoinHandle};
 use zaplaud_core::{
     Error,
-    api::{HabblaudApi, Skill},
+    api::{HabblaudApi, Skill, valid_skill_name},
     model::{ReadingState, SessionKey},
     rules::{composer::can_send, utf16_len},
 };
@@ -32,29 +32,79 @@ fn context(snapshot: &AppSnapshot) -> Option<(Target, HabblaudApi)> {
     Some((target(&server.reading, key)?, server.api.clone()))
 }
 
-fn insert(name: &str, draft: &str, slash: bool) -> Result<String, usize> {
-    let draft = if slash { draft.strip_prefix('/').unwrap_or(draft) } else { draft };
-    let len = "Use skill://\n".len() + utf16_len(name) + utf16_len(draft);
-    if len > 20_000 {
-        return Err(len);
+fn split_draft(mut text: &str, omp: bool) -> (Vec<SharedString>, &str) {
+    let mut names = Vec::new();
+    if omp {
+        while let Some((name, rest)) = text.strip_prefix("Use skill://").and_then(|s| s.split_once('\n')) {
+            if !valid_skill_name(name) || names.iter().any(|n: &SharedString| n == name) { break; }
+            names.push(name.into());
+            text = rest;
+        }
     }
-    Ok(format!("Use skill://{name}\n{draft}"))
+    (names, text)
+}
+
+pub(super) fn restore(global: &ComposerState<'_>, text: &str, omp: bool) {
+    let (names, body) = split_draft(text, omp);
+    global.set_skill_prefix(text[..text.len() - body.len()].into());
+    global.set_selected_skills(ModelRc::new(VecModel::from(names)));
+    global.set_text(body.into());
+}
+
+pub(super) fn canonical(global: &ComposerState<'_>, body: &str) -> String {
+    let mut text = String::from(global.get_skill_prefix());
+    text.push_str(body);
+    text
+}
+
+fn command(text: &str, cursor: i32) -> Option<&str> {
+    let before = text.get(..cursor as usize)?;
+    if text[cursor as usize..].starts_with(|ch: char| !ch.is_whitespace()) { return None; }
+    let token = before.rsplit(char::is_whitespace).next()?;
+    let query = token.strip_prefix('/')?;
+    (!query.starts_with(['.', '~']) && !query.contains(['/', '\\'])).then_some(query)
+}
+
+pub(super) fn filter(global: &ComposerState<'_>, text: &str, cursor: i32) {
+    if !global.get_skills_enabled() || global.get_loading() || global.get_sending() { return; }
+    let Some(query) = command(text, cursor) else {
+        global.invoke_skills_dismiss();
+        return;
+    };
+    global.set_skill_cursor(cursor);
+    global.set_skills_limit("".into());
+    global.set_skill_index(0);
+    global.set_skill_query(query.into());
+    global.set_skill_rows(ModelRc::default());
+    global.invoke_skills_filter(query.into());
+}
+
+fn insert(prefix: &str, name: &str, body: &str, cursor: i32) -> Option<Result<(String, i32), usize>> {
+    let query = command(body, cursor)?;
+    let start = cursor as usize - query.len() - 1;
+    let rest = &body[cursor as usize..];
+    let mut text = prefix.to_owned();
+    if !prefix.lines().any(|line| line.strip_prefix("Use skill://") == Some(name)) {
+        text.push_str(&format!("Use skill://{name}\n"));
+    }
+    text.push_str(&body[..start]);
+    text.push_str(rest);
+    let len = utf16_len(&text);
+    Some(if len > 20_000 { Err(len) } else { Ok((text, start as i32)) })
 }
 
 pub(super) enum Input {
-    Open(String, bool),
+    Open(String, String),
     Close,
     Retry,
     Filter(String),
     Toggle(String),
-    Pick(Option<String>, String, String),
     Remember(SessionKey, String),
     Loaded(u64, Result<(Vec<Skill>, SkillHistory), Error>),
 }
 
 pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &UnboundedSender<Action>) {
     global.set_skills_title(strings::SKILLS_TITLE.into());
-    global.set_skills_search(strings::SKILLS_SEARCH.into());
     global.set_skills_empty(strings::SKILLS_EMPTY.into());
     global.set_skills_error_label(strings::SKILLS_ERROR.into());
     global.set_skills_retry_label(strings::SKILLS_RETRY.into());
@@ -62,13 +112,12 @@ pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &Unb
     global.set_skills_unfavorite_label(strings::SKILLS_UNFAVORITE.into());
     let tx = actions.clone();
     let weak = window.as_weak();
-    global.on_skills_show(move |key, slash| {
+    global.on_skills_filter(move |query| {
         let Some(window) = weak.upgrade() else { return; };
         let global = window.global::<ComposerState>();
-        if !global.get_skills_enabled() || global.get_skills_open() || global.get_loading() || global.get_sending() || key.is_empty() {
-            return;
-        }
-        if tx.send(Action::Skills(Input::Open(key.into(), slash))).is_ok() {
+        if global.get_skills_open() {
+            let _ = tx.send(Action::Skills(Input::Filter(query.into())));
+        } else if tx.send(Action::Skills(Input::Open(global.get_draft_key().into(), query.into()))).is_ok() {
             global.set_skills_loading(true);
             global.set_skills_error(false);
             global.set_skills_limit("".into());
@@ -77,17 +126,53 @@ pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &Unb
         }
     });
     let tx = actions.clone();
-    global.on_skills_dismiss(move || { let _ = tx.send(Action::Skills(Input::Close)); });
+    let weak = window.as_weak();
+    global.on_skills_dismiss(move || {
+        let Some(window) = weak.upgrade() else { return; };
+        let global = window.global::<ComposerState>();
+        if global.get_skills_open() {
+            global.set_skills_open(false);
+            let _ = tx.send(Action::Skills(Input::Close));
+        }
+    });
     let tx = actions.clone();
     global.on_skills_retry(move || { let _ = tx.send(Action::Skills(Input::Retry)); });
     let tx = actions.clone();
-    global.on_skills_filter(move |q| { let _ = tx.send(Action::Skills(Input::Filter(q.into()))); });
-    let tx = actions.clone();
     global.on_skills_toggle(move |name| { let _ = tx.send(Action::Skills(Input::Toggle(name.into()))); });
     let tx = actions.clone();
-    global.on_skills_pick(move |name, draft, key| {
-        let name = (!name.is_empty()).then(|| name.into());
-        let _ = tx.send(Action::Skills(Input::Pick(name, draft.into(), key.into())));
+    let weak = window.as_weak();
+    global.on_skills_pick(move |index| {
+        let window = weak.unwrap();
+        let global = window.global::<ComposerState>();
+        let cursor = global.get_skill_cursor();
+        if !global.get_skills_open() || global.get_sending() || global.get_loading() { return cursor; }
+        let Some(row) = global.get_skill_rows().row_data(index as usize) else { return cursor; };
+        let Some(result) = insert(&global.get_skill_prefix(), &row.name, &global.get_text(), cursor) else { return cursor; };
+        match result {
+            Err(len) => {
+                global.set_skills_limit(format!("{len}/20000").into());
+                cursor
+            }
+            Ok((text, offset)) => {
+                global.invoke_skills_dismiss();
+                restore(&global, &text, true);
+                global.set_input_revision(global.get_input_revision().wrapping_add(1));
+                global.invoke_edited(global.get_text(), -1);
+                if let Ok(key) = SessionKey::deserialize(&global.get_draft_key()) {
+                    let _ = tx.send(Action::Skills(Input::Remember(key, row.name.into())));
+                }
+                offset
+            }
+        }
+    });
+    let weak = window.as_weak();
+    global.on_skills_remove(move |name| {
+        let window = weak.unwrap();
+        let global = window.global::<ComposerState>();
+        let prefix = global.get_skill_prefix().replace(&format!("Use skill://{name}\n"), "");
+        restore(&global, &(prefix + global.get_text().as_str()), true);
+        global.set_input_revision(global.get_input_revision().wrapping_add(1));
+        global.invoke_edited(global.get_text(), -1);
     });
 }
 
@@ -95,7 +180,6 @@ pub(super) fn bind(window: &AppWindow, global: &ComposerState<'_>, actions: &Unb
 pub(super) struct Picker {
     context: Option<(Target, HabblaudApi)>,
     open: bool,
-    slash: bool,
     query: String,
     catalog: Vec<Skill>,
     history: SkillHistory,
@@ -135,9 +219,11 @@ impl Picker {
 
     fn publish_rows(&self, weak: &slint::Weak<AppWindow>) {
         let rows = rows(&self.catalog, &self.history, &self.query);
+        let query = self.query.clone();
         update_ui(weak, move |w| {
             let global = w.global::<ComposerState>();
-            if global.get_skills_open() {
+            if global.get_skills_open() && global.get_skill_query() == query {
+                global.set_skill_index(0);
                 global.set_skill_rows(ModelRc::new(VecModel::from(rows)));
             }
         });
@@ -175,15 +261,14 @@ impl Picker {
                 let store = store.clone();
                 let _ = tokio::task::spawn_blocking(move || store.update_skill_history(&key, |h| h.select(name))).await;
             }
-            Input::Open(key, slash) if available && !self.open && self.context.as_ref().is_some_and(|(t, _)| SessionKey::deserialize(&key).ok().as_ref() == Some(&t.key)) => {
+            Input::Open(key, query) if available && !self.open && self.context.as_ref().is_some_and(|(t, _)| SessionKey::deserialize(&key).ok().as_ref() == Some(&t.key)) => {
                 self.open = true;
-                self.slash = slash;
+                self.query = query;
                 self.load(weak, tx, store);
             }
             Input::Open(..) if !self.open => update_ui(weak, |w| {
                 let global = w.global::<ComposerState>();
                 global.set_skills_open(false);
-                global.set_skills_focus(!global.get_skills_focus());
             }),
             Input::Retry if self.open && self.request.is_none() => self.load(weak, tx, store),
             Input::Filter(query) if self.open => {
@@ -221,37 +306,6 @@ impl Picker {
                     update_ui(weak, |w| w.global::<ComposerState>().set_skills_error(true));
                 }
             }
-            Input::Pick(name, draft, draft_key) if available && self.open => {
-                let Some((target, _)) = &self.context else { return; };
-                if SessionKey::deserialize(&draft_key).ok().as_ref() != Some(&target.key) { return; }
-                let skill = match name {
-                    Some(name) => self.catalog.iter().find(|skill| skill.name == name),
-                    None => matching(&self.catalog, &self.history, &self.query).next().map(|(skill, _)| skill),
-                };
-                let Some(skill) = skill else { return; };
-                let name = skill.name.clone();
-                let text = match insert(&name, &draft, self.slash) {
-                    Ok(text) => text,
-                    Err(len) => {
-                        update_ui(weak, move |w| w.global::<ComposerState>().set_skills_limit(format!("{len}/20000").into()));
-                        return;
-                    }
-                };
-                let key = target.key.clone();
-                let tx = tx.clone();
-                self.close();
-                update_ui(weak, move |w| {
-                    let global = w.global::<ComposerState>();
-                    if !global.get_skills_open() { return; }
-                    global.set_skills_open(false);
-                    global.set_skills_focus(!global.get_skills_focus());
-                    if global.get_draft_key().as_str() != draft_key || global.get_text().as_str() != draft { return; }
-                    global.set_text(text.clone().into());
-                    global.set_input_revision(global.get_input_revision().wrapping_add(1));
-                    global.invoke_edited(text.into());
-                    let _ = tx.send(Action::Skills(Input::Remember(key, name)));
-                });
-            }
             _ => {}
         }
     }
@@ -273,6 +327,7 @@ fn matching<'a>(
             history
                 .recent
                 .iter()
+                .filter(|name| !history.favorites.contains(name))
                 .filter_map(find)
                 .map(|skill| (skill, strings::SKILLS_RECENT)),
         )
@@ -319,12 +374,32 @@ mod tests {
 
     #[test]
     fn skill_reference_preserves_draft_and_enforces_utf16_limit() {
-        assert_eq!(insert("time/ação", "", false), Ok("Use skill://time/ação\n".into()));
-        assert_eq!(insert("time/ação", "/argumento 😀\nsegunda linha", true), Ok("Use skill://time/ação\nargumento 😀\nsegunda linha".into()));
-        assert_eq!(insert("skill", "/literal", false), Ok("Use skill://skill\n/literal".into()));
+        let prefix = "Use skill://time/ação\n";
+        let body = "revise /im depois 😀";
+        let (text, cursor) = insert(prefix, "improve", body, 10).unwrap().unwrap();
+        assert_eq!(text, "Use skill://time/ação\nUse skill://improve\nrevise  depois 😀");
+        assert_eq!(cursor, 7);
+        assert_eq!(split_draft(&text, true).1, "revise  depois 😀");
+        assert_eq!(split_draft(&text, false).1, text);
+        assert_eq!(insert(prefix, "time/ação", "/", 1).unwrap().unwrap().0, prefix);
         let draft = "😀".repeat((20_000 - 14) / 2);
-        assert_eq!(insert("a", &draft, false).unwrap().encode_utf16().count(), 20_000);
-        assert_eq!(insert("a", &(draft + "é"), false), Err(20_001));
+        assert_eq!(insert("", "a", &format!("/ {draft}"), 1), Some(Err(20_001)));
+        assert_eq!(insert("", "a", &format!("/ {draft}x"), 1), Some(Err(20_002)));
+        assert_eq!(insert("", "a", &format!("/ {}x", &draft[4..]), 1).unwrap().unwrap().0.encode_utf16().count(), 20_000);
+    }
+
+    #[test]
+    fn skill_command_requires_token_boundary_and_valid_prefix() {
+        for text in ["https://site/im", "dir/im", "//host", "foo /im ", "/tmp\\x", "/tmp/arq", "/.config", "/~user", "/time/"] {
+            assert_eq!(command(text, text.len() as i32), None);
+        }
+        for text in ["Use skill://../a\n", "Use skill://x y\n", "Use skill://a"] {
+            assert_eq!(split_draft(text, true).1, text);
+        }
+        assert_eq!(command("😀 /im", 8), Some("im"));
+        assert_eq!(command("/ação", 7), Some("ação"));
+        assert_eq!(command("revise /imtexto", 10), None);
+        assert_eq!(insert("", "improve", "revise /imtexto", 10), None);
     }
 
     #[test]
@@ -339,7 +414,7 @@ mod tests {
         };
         let all = rows(&catalog, &history, "");
         assert_eq!(all.iter().map(|r| (r.name.as_str(), r.section.as_str(), r.favorite)).collect::<Vec<_>>(),
-            [("outra", strings::SKILLS_FAVORITES, true), ("outra", strings::SKILLS_RECENT, true), ("time/ação", "", false)]);
+            [("outra", strings::SKILLS_FAVORITES, true), ("time/ação", strings::SKILLS_RECENT, false)]);
         assert_eq!(rows(&catalog, &history, " TÉCNICA ")[0].name, "time/ação");
         assert!(rows(&catalog, &history, "não-existe").is_empty());
     }
@@ -369,12 +444,10 @@ mod tests {
         let mut picker = Picker::default();
         picker.open = true;
         picker.generation = 7;
-        let draft = "/pedido";
         assert!(picker.accepts(7));
         picker.close();
         assert!(!picker.accepts(7));
         picker.open = true;
         assert!(!picker.accepts(7));
-        assert_eq!(insert("a", draft, false), Ok("Use skill://a\n/pedido".into()));
     }
 }

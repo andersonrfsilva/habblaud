@@ -200,6 +200,7 @@ printf 'um exemplo fictício de linha longa para testar a rolagem horizontal no 
     ],
     stats: ompAgent.stats,
     model: 'claude-opus-5-5',
+    skillsAvailable: true,
     context: { tokens: 120_000, window: 200_000 },
   });
   if (office.putCast({ id: 'ana', name: 'Ana Fictícia', kind: 'main', seed: 1001, look: 'f' }, 'fixture:claude') !== 'ok' ||
@@ -302,7 +303,20 @@ printf 'um exemplo fictício de linha longa para testar a rolagem horizontal no 
   gateway.responses.set('POST /v1/messages', { body: { content: [{ type: 'text', text: 'Resumo HTTP fictício sem Tiny.' }] } });
   const summaries = new Summarizer({ bin: () => undefined, agentDir: () => undefined, http: { url: gateway.url, model: 'fixture-summary', tokenFile: summaryToken, auth: 'bearer' } });
   let httpSummariesEnabled = false;
-  const api = createApiHandler({ office, hub, accounts, sources: () => zeroclaw.sources(), version: 'android-fixture', inDocker: false, terminal: true, terminals, sessions: history, messages: createMessageRoutes(messages), asides: { page: createAsideRoutes(asides), progress: (req, res) => handleAsideProgress(req, res, asides) }, permissions: createPermissionRoutes(permissions), get castLauncher() { return late.launcher; }, get summaries() { return runtime === 'zeroclaw' || httpSummariesEnabled ? summaries : undefined; }, spawnFolders: async () => projects.map(name => ({ name, path: `/fixture/${name}`, lastAt: Date.now(), sessions: 1 })), browse: filesRoots ? { roots: () => filesRoots } : undefined, remote: { is: isRemoteRequest, allows: feature => allowed.has(feature) } });
+  const skills = [
+    { name: 'improve', description: 'Analisar e propor melhorias no projeto' },
+    { name: 'improve-ui', description: 'Revisar e melhorar a interface' },
+    { name: 'design', description: 'Criar a identidade visual' },
+    { name: 'design-system', description: 'Organizar componentes e estilos' },
+    { name: 'review', description: 'Revisar alterações de código' },
+    { name: 'time/ação', description: 'Planejar a próxima entrega' },
+  ];
+  const api = createApiHandler({
+    ompLive: {
+      applyEvent: () => false,
+      skillsOf: id => id === ompAgent?.id && office.get(id)?.skillsAvailable ? skills : undefined,
+    },
+    office, hub, accounts, sources: () => zeroclaw.sources(), version: 'android-fixture', inDocker: false, terminal: true, terminals, sessions: history, messages: createMessageRoutes(messages), asides: { page: createAsideRoutes(asides), progress: (req, res) => handleAsideProgress(req, res, asides) }, permissions: createPermissionRoutes(permissions), get castLauncher() { return late.launcher; }, get summaries() { return runtime === 'zeroclaw' || httpSummariesEnabled ? summaries : undefined; }, spawnFolders: async () => projects.map(name => ({ name, path: `/fixture/${name}`, lastAt: Date.now(), sessions: 1 })), browse: filesRoots ? { roots: () => filesRoots } : undefined, remote: { is: isRemoteRequest, allows: feature => allowed.has(feature) } });
   const passwordHashText = await hashPassword('android-test');
   const passwordHash = parsePasswordHash(passwordHashText);
   if (!passwordHash) throw new Error('Could not create fixture password');

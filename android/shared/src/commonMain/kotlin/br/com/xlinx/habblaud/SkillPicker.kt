@@ -2,9 +2,9 @@ package br.com.xlinx.habblaud
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
@@ -12,13 +12,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import br.com.xlinx.habblaud.data.*
 import br.com.xlinx.habblaud.resources.*
@@ -32,18 +34,29 @@ internal fun SkillPicker(
     item: SessionItem,
     agent: String,
     store: LocalStateStore,
+    query: String,
+    modifier: Modifier,
     canInsert: (String) -> Boolean,
     onUnauthorized: () -> Unit,
     onDismiss: () -> Unit,
     onChoose: (String) -> Unit,
     onFavorite: (String, Boolean) -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
+): (Key) -> Boolean {
     var attempt by remember { mutableIntStateOf(0) }
     var catalog by remember { mutableStateOf<List<Skill>?>(null) }
     var history by remember { mutableStateOf(SkillHistory()) }
     var failed by remember { mutableStateOf(false) }
-    val focus = remember { FocusRequester() }
+    PlatformBackHandler(enabled = true, onBack = onDismiss)
+    // Android may dispatch Back only to the IME while it is visible.
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(ime, density) {
+        var shown = false
+        snapshotFlow { ime.getBottom(density) > 0 }.collect { visible ->
+            if (shown && !visible) onDismiss()
+            shown = visible
+        }
+    }
     LaunchedEffect(attempt) {
         try {
             val skills = api.skills(agent, item.key)
@@ -59,79 +72,80 @@ internal fun SkillPicker(
             if (e is ApiException && e.status == 401) onUnauthorized()
         }
     }
-    val filtered = remember(catalog, query) {
-        val needle = query.trim()
-        catalog.orEmpty().filter { it.matches(needle) }
+    val rows = remember(catalog, history, query) { catalog.orEmpty().suggestions(query, history) }
+    var index by remember(rows, query) { mutableIntStateOf(rows.indexOfFirst { canInsert(it.name) }.coerceAtLeast(0)) }
+    val list = rememberLazyListState()
+    LaunchedEffect(rows, query, index) {
+        if (rows.isNotEmpty() && list.layoutInfo.visibleItemsInfo.none {
+                it.index == index && it.offset >= 0 && it.offset + it.size <= list.layoutInfo.viewportEndOffset
+            }) list.scrollToItem(index)
     }
-    val byName = remember(filtered) { filtered.associateBy { it.name } }
-    val visibleHistory = remember(history, byName) { history.forCatalog(byName.keys) }
-    val favorites = visibleHistory.favorites.mapNotNull { byName[it] }
-    val recent = visibleHistory.recent.mapNotNull { byName[it] }
-    fun chooseFirst() {
-        val first = favorites.firstOrNull { canInsert(it.name) }
-            ?: recent.firstOrNull { canInsert(it.name) }
-            ?: filtered.firstOrNull { canInsert(it.name) }
-        first?.let { onChoose(it.name) }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(Res.string.skills_title)) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.cancel)) } },
-        text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent {
-                        if (it.key != Key.Enter && it.key != Key.NumPadEnter) false else {
-                            if (it.type == KeyEventType.KeyUp) chooseFirst()
-                            true
-                        }
-                    },
-                    label = { Text(stringResource(Res.string.skills_search)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { chooseFirst() }),
-                )
-                LaunchedEffect(Unit) { focus.requestFocus() }
-                when {
-                    failed -> Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                        Text(stringResource(Res.string.skills_error), color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = { failed = false; attempt++ }) { Text(stringResource(Res.string.skills_retry)) }
-                    }
-                    catalog == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    filtered.isEmpty() -> Text(stringResource(Res.string.skills_empty), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        val sections = listOf(
-                            Res.string.skills_favorites to favorites,
-                            Res.string.skills_recent to recent,
-                            null to filtered.filterNot { it.name in visibleHistory.favorites || it.name in visibleHistory.recent },
-                        )
-                        sections.forEachIndexed { index, (title, skills) ->
-                            if (title != null && skills.isNotEmpty()) item {
-                                Text(stringResource(title), style = MaterialTheme.typography.labelMedium)
-                            }
-                            items(skills, key = { "$index:${it.name}" }) { skill ->
-                                val favorite = skill.name in history.favorites
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(onClick = { onChoose(skill.name) }, enabled = canInsert(skill.name), modifier = Modifier.weight(1f)) {
-                                        Column(Modifier.fillMaxWidth()) {
-                                            Text(skill.name)
-                                            skill.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                                        }
-                                    }
-                                    IconButton(onClick = {
-                                        history = history.favorite(skill.name, !favorite)
-                                        onFavorite(skill.name, !favorite)
-                                    }) {
-                                        Icon(if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                            stringResource(if (favorite) Res.string.skills_unfavorite else Res.string.skills_favorite))
+    val label = stringResource(Res.string.skills_title)
+    Surface(modifier.fillMaxWidth().heightIn(max = 196.dp).testTag("skill-suggestions").semantics {
+        contentDescription = label
+        liveRegion = LiveRegionMode.Polite
+    }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+        when {
+            failed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(Res.string.skills_error), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { failed = false; attempt++ }) { Text(stringResource(Res.string.skills_retry)) }
+            }
+            catalog == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            rows.isEmpty() -> Text(stringResource(Res.string.skills_empty), Modifier.padding(12.dp))
+            else -> LazyColumn(state = list) {
+                itemsIndexed(rows, key = { _, skill -> skill.name }) { position, skill ->
+                    val favorite = skill.name in history.favorites
+                    Surface(color = if (position == index) MaterialTheme.colorScheme.secondaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainer) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { onChoose(skill.name) }, enabled = canInsert(skill.name),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f).testTag("skill:${skill.name}").semantics { selected = position == index },
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(skill.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    skill.description?.let {
+                                        Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
+                            }
+                            IconButton(onClick = {
+                                history = history.favorite(skill.name, !favorite)
+                                onFavorite(skill.name, !favorite)
+                            }, modifier = Modifier.testTag("skill-star:${skill.name}")) {
+                                val action = stringResource(if (favorite) Res.string.skills_unfavorite else Res.string.skills_favorite)
+                                Icon(if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder, "$action ${skill.name}")
                             }
                         }
                     }
                 }
             }
-        },
-    )
+        }
+    }
+    return { key ->
+        when (key) {
+            Key.Escape, Key.Back -> { onDismiss(); true }
+            Key.DirectionDown -> { if (index < rows.lastIndex) index++; true }
+            Key.DirectionUp -> { if (index > 0) index--; true }
+            Key.Enter, Key.NumPadEnter -> {
+                rows.getOrNull(index)?.name?.takeIf(canInsert)?.let(onChoose)
+                true
+            }
+            else -> false
+        }
+    }
+}
+
+@Composable
+internal fun SkillChips(names: List<String>, onRemove: (String) -> Unit) {
+    val list = rememberLazyListState()
+    LaunchedEffect(names.size) { list.scrollToItem(names.lastIndex) }
+    LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        itemsIndexed(names, key = { _, name -> name }) { _, name ->
+            InputChip(selected = true, onClick = { onRemove(name) },
+                label = { Text("/$name ×") }, modifier = Modifier.testTag("skill-chip:$name"))
+        }
+    }
 }

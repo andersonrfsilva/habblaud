@@ -120,6 +120,21 @@ pub struct Skill {
     pub description: Option<String>,
 }
 
+pub fn valid_skill_name(name: &str) -> bool {
+    name.encode_utf16().count() <= 160
+        && name.split('/').count() <= 2
+        && name.split('/').all(|part| {
+            !matches!(part, "" | "." | "..")
+                && part.chars().all(|ch| {
+                    if ch.is_ascii() {
+                        ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | ':' | '-' | '~')
+                    } else {
+                        !ch.is_control() && !ch.is_whitespace()
+                    }
+                })
+        })
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SkillCatalog {
@@ -161,18 +176,7 @@ impl HabblaudApi {
         let mut names = std::collections::HashSet::new();
         if catalog.skills.len() > 256
             || catalog.skills.iter().any(|skill| {
-                skill.name.encode_utf16().count() > 160
-                    || skill.name.split('/').count() > 2
-                    || skill.name.split('/').any(|part| {
-                        matches!(part, "" | "." | "..")
-                            || part.chars().any(|ch| {
-                                if ch.is_ascii() {
-                                    !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | '.' | ':' | '-' | '~')
-                                } else {
-                                    ch.is_control() || ch.is_whitespace()
-                                }
-                            })
-                    })
+                !valid_skill_name(&skill.name)
                     || skill.description.as_ref().is_some_and(|text| {
                         text.encode_utf16().count() > 256 || text.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
                     })
