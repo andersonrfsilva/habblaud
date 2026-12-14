@@ -32,7 +32,7 @@ export component CastFeedback inherits Rectangle {
     changed notice => { dismissed = false; }
     visible: !dismissed;
     Timer {
-        interval: 3s;
+        interval: 1500ms;
         running: root.done && root.visible;
         triggered => { root.dismissed = true; }
     }

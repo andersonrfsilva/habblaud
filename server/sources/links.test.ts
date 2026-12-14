@@ -243,6 +243,33 @@ describe('links locais nas entradas assistant dos três runtimes', () => {
     expect(read()).toBe(expected());
   });
 
+  it('OMP: incorpora a imagem depois do limite de texto e mantém arquivo autorizado acima do orçamento', () => {
+    configureLocalLinks(() => [{ path: proj, label: 'projeto' }]);
+    const svg = (size: number) => '<svg>' + ' '.repeat(size - 11) + '</svg>';
+    const small = svg(25_798);
+    writeFileSync(join(proj, 'Arte final.svg'), small);
+    writeFileSync(join(proj, 'grande.svg'), svg(65_537));
+    const input = '<img src="Arte final.svg" alt="Tela">\n![Grande](grande.svg)\n![Outra](<Arte final.svg>)\n![Mais](<Arte final.svg>)';
+    const data = `data:image/svg+xml;base64,${Buffer.from(small).toString('base64')}`;
+    const text = assistantText(createOmpTerminalParser(), [
+      JSON.stringify({ type: 'session', cwd: proj }),
+      JSON.stringify({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: input }] } }),
+    ]);
+    expect(text).toBe(`![Tela](${data})\n![Grande](${proj}/grande.svg)\n![Outra](${data})\n![Mais](<${proj}/Arte final.svg>)`);
+  });
+
+  it('OMP: não expõe arquivos de fora, exemplos de código ou tags no meio do texto', () => {
+    configureLocalLinks(() => [{ path: proj, label: 'projeto' }]);
+    const png = Buffer.from('89504e470d0a1a0a', 'hex');
+    writeFileSync(join(dir, 'tmp.png'), png);
+    writeFileSync(join(proj, 'foto.png'), png);
+    const example = '<img src="foto.png">';
+    const text = `![Fora](${dir}/tmp.png)\nUse ${example} aqui\n\`\`\`html\n${example}\n\`\`\``;
+    expect(localLinks(text, proj, true)).toBe(text);
+    expect(localLinks(example, proj, true)).toBe(`![imagem](data:image/png;base64,${png.toString('base64')})`);
+    expect(localLinks(example, proj)).toBe(`![imagem](${proj}/foto.png)`);
+  });
+
   it('converte só arquivos locais acessíveis ao montar a entrada assistant do omp', () => {
     configureLocalLinks(() => [{ path: proj, label: 'projeto' }]);
     const kept = '<img src="projeto/.oculta/x.png">\n<img src="projeto/../fora.png">';

@@ -74,7 +74,7 @@ def run(binary, empty):
         assert any(job.get('resume') == seeded['sessionId'] for job in jobs), jobs
         assert corner() == surface, 'Abertura direta deixou um diálogo aberto'
         wait(lambda: notice_color() == palette['secondaryContainer'], 'Conclusão não apareceu', 12)
-        wait(lambda: notice_color() != palette['secondaryContainer'], 'Conclusão não sumiu sozinha', 5)
+        wait(lambda: notice_color() != palette['secondaryContainer'], 'Conclusão não sumiu em 2,5 s', 2.5)
         print('Novo e Retomar: um POST por clique', 'sem elenco.' if empty else 'com elenco.')
     finally:
         session.close()

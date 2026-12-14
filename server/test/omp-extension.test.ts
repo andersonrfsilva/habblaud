@@ -191,9 +191,18 @@ describe('omp extension: eventos', () => {
   it('registra exatamente os nomes de evento do omp (sem tool_call fora do modo de decisão)', () => {
     const { handlers } = setup({ home: tmp.dir });
     expect([...handlers.keys()].sort()).toEqual(
-      ['agent_end', 'agent_start', 'composer_prediction', 'input', 'message_start', 'session_notice', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
+      ['agent_end', 'agent_start', 'before_agent_start', 'composer_prediction', 'input', 'message_start', 'session_notice', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
     );
     expect([...setup({ home: tmp.dir, env: { HABBLAUD_OMP_PERMISSOES: '1' } }).handlers.keys()]).toContain('tool_call');
+  });
+
+  it('preserva instruções anteriores sem repetir a orientação de imagens ao retomar', () => {
+    const { fire } = setup({ home: tmp.dir });
+    const ctx = makeCtx();
+    const result = fire('before_agent_start', ctx, { systemPrompt: ['base'] }) as { systemPrompt: string[] };
+    expect(result.systemPrompt).toEqual(['base', expect.stringContaining(join(tmp.dir, 'projetos', 'zaplaud-imagens'))]);
+    expect(fire('before_agent_start', ctx, result)).toBeUndefined();
+    expect(fire('before_agent_start', makeCtx({ kind: 'sub' }), { systemPrompt: [] })).toBeUndefined();
   });
 
   it('skills: publica só metadados do principal, atualiza mudanças e repõe catálogo perdido', async () => {

@@ -118,7 +118,7 @@ internal fun CastFeedback(status: String, detail: String?) {
     var dismissed by remember(status, detail) { mutableStateOf(false) }
     if (dismissed) return
     if (status == "done") LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(3_000)
+        kotlinx.coroutines.delay(1_500)
         dismissed = true
     }
     val colors = MaterialTheme.colorScheme

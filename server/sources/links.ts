@@ -2,10 +2,11 @@
 // na saída do terminal o destino vira o caminho absoluto, que os clientes já sabem desenhar (imagem) ou baixar
 // (/api/files/raw). Só quando o arquivo existe e /api/files o serviria (locate: raízes, ocultos, links que saem da raiz).
 // Qualquer dúvida (código, consulta, fragmento, escape estranho) deixa o destino como veio. O transcript não muda.
-import { statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
 import type { FileRoot } from '../../shared/types';
 import { locate, resolveRoots } from '../files/browse';
+import { fileType } from '../deliveries/files';
 
 /** Quanto tempo vale a resposta do disco para um caminho (o stream repete o mesmo texto a cada atualização). */
 const CACHE_TTL_MS = 5_000;
@@ -125,7 +126,9 @@ function relativeTarget(dest: string): string | undefined {
  * Resolve caminhos relativos de Markdown e converte tags img isoladas (fora de código).
  * Destinos locais precisam passar por `exists` e `allowed`; relativos também exigem `cwd` absoluto.
  */
-export function resolveLocalLinks(markdown: string, cwd: string | undefined, exists: (p: string) => boolean, allowed: (p: string) => boolean): string {
+export function resolveLocalLinks(markdown: string, cwd: string | undefined, exists: (p: string) => boolean, allowed: (p: string) => boolean, imageRoots?: () => FileRoot[]): string {
+  // O limite é por bloco, não por tag: várias imagens não podem inflar o stream sem limite.
+  let remaining = 64 * 1024;
   const hasImages = /<img(?=[ \t/>])/i.test(markdown);
   const hasLinks = cwd && isAbsolute(cwd) && markdown.includes('](');
   if (!hasImages && !hasLinks) return markdown;
@@ -177,10 +180,55 @@ export function resolveLocalLinks(markdown: string, cwd: string | undefined, exi
         ticks = hasImages ? code.ticks : 0;
         if (!image && hasLinks && code.masked !== undefined && line.includes('](')) lines[i] = rewriteLine(line, code.masked, rewrite);
       }
+      if (imageRoots && remaining && !ticks && lines[i].trimStart().startsWith('![')) {
+        const data = smallImage(lines[i].trim(), imageRoots(), remaining);
+        if (data) {
+          remaining -= data.size;
+          lines[i] = data.markdown;
+        }
+      }
     }
     prevBlank = blank;
   }
   return lines.join('\n');
+}
+
+// Revalida sem o cache de permissões antes de ler bytes, inclusive após troca de symlink.
+function smallImage(line: string, roots: FileRoot[], budget: number) {
+  const link = line.matchAll(LINK).next().value;
+  if (!link || link[0] !== line) return;
+  const path = link[3].startsWith('<') ? link[3].slice(1, -1) : link[3];
+  if (!isAbsolute(path) || UNSAFE.test(path)) return;
+  const found = locate(path, roots);
+  if ('error' in found || found.isDir || !found.size || found.size > budget) return;
+  const type = fileType(found.path);
+  if (type?.kind !== 'image') return;
+  let fd: number | undefined;
+  try {
+    fd = openSync(found.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size !== found.size) return;
+    const bytes = Buffer.allocUnsafe(found.size);
+    if (readSync(fd, bytes, 0, found.size, 0) !== found.size) return;
+    if (!looksLikeImage(bytes, type.type)) return;
+    const start = link[1].length + link[2].length;
+    return { size: found.size, markdown: `${line.slice(0, start)}data:${type.type};base64,${bytes.toString('base64')}${link[4]}` };
+  } catch {
+    return;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function looksLikeImage(bytes: Buffer, mime: string): boolean {
+  switch (mime) {
+    case 'image/png': return bytes.toString('hex', 0, 8) === '89504e470d0a1a0a';
+    case 'image/jpeg': return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    case 'image/gif': return /^GIF8[79]a$/.test(bytes.toString('latin1', 0, 6));
+    case 'image/webp': return bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
+    case 'image/svg+xml': return /^\s*(?:<\?xml[^>]*>\s*)?<svg[\s>]/i.test(bytes.toString('utf8', 0, 512));
+    default: return false;
+  }
 }
 
 /** Mascara trechos de código preservando os offsets; um trecho aberto pode continuar até o fim do parágrafo. */
@@ -245,7 +293,7 @@ function cached(fn: (p: string) => boolean, now: () => number): (p: string) => b
   };
 }
 
-let check: { exists: (p: string) => boolean; allowed: (p: string) => boolean } | undefined;
+let check: { exists: (p: string) => boolean; allowed: (p: string) => boolean; roots: () => FileRoot[] } | undefined;
 
 /**
  * Configura a validação de arquivos com as raízes de /api/files (index.ts); `undefined` recusa arquivos locais.
@@ -263,6 +311,7 @@ export function configureLocalLinks(roots: RootCandidates | undefined, now: () =
     return resolved.roots;
   };
   check = {
+    roots: currentRoots,
     exists: cached((p) => {
       try {
         return statSync(p).isFile();
@@ -280,6 +329,6 @@ export function configureLocalLinks(roots: RootCandidates | undefined, now: () =
 const denyLocalFile = (): boolean => false;
 
 /** Normaliza a saída assistant; arquivos locais só são resolvidos quando o navegador de arquivos está ligado. */
-export function localLinks(markdown: string, cwd: string | undefined): string {
-  return resolveLocalLinks(markdown, check ? cwd : undefined, check?.exists ?? denyLocalFile, check?.allowed ?? denyLocalFile);
+export function localLinks(markdown: string, cwd: string | undefined, embedImages = false): string {
+  return resolveLocalLinks(markdown, check ? cwd : undefined, check?.exists ?? denyLocalFile, check?.allowed ?? denyLocalFile, embedImages ? check?.roots : undefined);
 }

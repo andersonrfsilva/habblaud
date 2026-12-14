@@ -237,7 +237,7 @@ class OmpTerminalParser implements TerminalParser {
       const b = rec(raw);
       if (!b) return;
       if (b.type === 'text') {
-        const text = localLinks(marked(prepare(textOf([b]), TEXT_MAX)), this.cwd);
+        const text = localLinks(marked(prepare(textOf([b]), TEXT_MAX)), this.cwd, true);
         if (text) this.emit({ kind: 'assistant', id: `${id}:t${i}`, at, text });
       } else if (b.type === 'thinking') {
         const t = str(b.thinking);

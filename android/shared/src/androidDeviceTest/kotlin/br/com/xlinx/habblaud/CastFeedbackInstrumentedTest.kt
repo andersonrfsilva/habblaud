@@ -35,10 +35,22 @@ class CastFeedbackInstrumentedTest {
             for ((state, text) in listOf("done" to "Pedido concluído", "failed" to "Pasta indisponível", "unknown" to "Não foi possível confirmar")) {
                 compose.runOnIdle { status.value = state }
                 progress.assertDoesNotExist()
-                compose.onNodeWithText(text, substring = true).assertIsDisplayed()
-                compose.mainClock.advanceTimeBy(3_100)
                 val notice = compose.onNodeWithText(text, substring = true)
-                if (state == "done") notice.assertDoesNotExist() else notice.assertIsDisplayed()
+                notice.assertIsDisplayed()
+                if (state == "done") {
+                    compose.mainClock.autoAdvance = false
+                    try {
+                        compose.mainClock.advanceTimeBy(1_400)
+                        notice.assertIsDisplayed()
+                        compose.mainClock.advanceTimeBy(200)
+                        notice.assertDoesNotExist()
+                    } finally {
+                        compose.mainClock.autoAdvance = true
+                    }
+                } else {
+                    compose.mainClock.advanceTimeBy(3_100)
+                    notice.assertIsDisplayed()
+                }
             }
         }
     }

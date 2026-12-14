@@ -1281,6 +1281,14 @@ export function create(pi: OmpApi, deps: Deps): void {
 
   const isSub = (ctx: OmpContext): boolean => ctx.agent?.kind === 'sub';
 
+  pi.on('before_agent_start', (event, ctx) => {
+    if (isSub(ctx) || !Array.isArray(event.systemPrompt)) return;
+    const images = 'Zaplaud: mostre cada imagem em uma linha própria com <img src="caminho" alt="descrição">. ' +
+      'Use caminho relativo à pasta da sessão para arquivos do projeto. Para capturas temporárias geradas nesta tarefa que o usuário deve ver, ' +
+      `salve uma cópia com nome único em ${join(home, 'projetos', 'zaplaud-imagens')} e use o caminho absoluto dessa cópia, nunca /tmp nem base64.`;
+    if (!event.systemPrompt.includes(images)) return { systemPrompt: [...event.systemPrompt, images] };
+  });
+
   /** Registra um handler de observação: nunca lança, e subagentes ficam de fora. */
   function observe(name: string, run: (event: Rec, ctx: OmpContext, id: string) => void): void {
     pi.on(name, (event, ctx) => {
