@@ -130,6 +130,11 @@
       ]
     },
     {
+      "type": "java.awt.Desktop$Action",
+      "jniAccessible": true,
+      "fields": [{ "name": "OPEN" }]
+    },
+    {
       "type": "java.awt.GraphicsEnvironment",
       "jniAccessible": true,
       "methods": [
@@ -518,6 +523,14 @@
           "name": "printStackTrace",
           "parameterTypes": []
         }
+      ]
+    },
+    {
+      "type": "java.util.ArrayList",
+      "jniAccessible": true,
+      "methods": [
+        { "name": "add", "parameterTypes": ["java.lang.Object"] },
+        { "name": "clear", "parameterTypes": [] }
       ]
     },
     {
@@ -1519,6 +1532,11 @@
           ]
         }
       ]
+    },
+    {
+      "type": "sun.awt.X11.XDesktopPeer",
+      "jniAccessible": true,
+      "fields": [{ "name": "supportedActions" }]
     },
     {
       "type": "sun.awt.X11InputMethodBase",

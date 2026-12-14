@@ -74,6 +74,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -825,8 +828,18 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     val marks = state.marks[session.key] ?: SessionMarks()
                     var marksMenu by remember(session.key) { mutableStateOf(false) }
                     val haptics = LocalHapticFeedback.current
-                    // Fixar, favoritar e dispensar ficam no toque longo, como no Telegram: a linha usa a largura toda.
-                    Box {
+                    // O clique direito abre o mesmo menu do toque longo, sem selecionar a sessão.
+                    Box(Modifier.pointerInput(session.key) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                    event.changes.forEach { it.consume() }
+                                    marksMenu = true
+                                }
+                            }
+                        }
+                    }) {
                     Row(Modifier.fillMaxWidth().testTag("session-row:${session.key.provider}:${session.key.sessionId}").then(if (highlight && selected?.key == session.key) Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp)) else Modifier).combinedClickable(onLongClickLabel = stringResource(Res.string.menu), onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); marksMenu = true }) { open(session) }.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                             CharacterAvatar(apis.getValue(session.key.origin), session, 48.dp)

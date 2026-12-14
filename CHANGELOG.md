@@ -18,6 +18,7 @@ do meio (0.**3**.0).
 - **Zaplaud no desktop:** o cursor da mensagem fica visível sem piscar após cinco segundos de inatividade. A lista mostra agentes em atividade com um ponto fixo e tempo em minutos. Cronômetros e animações de atividade pausam quando a janela perde o foco.
 - **Zaplaud no desktop:** desenhos SVG e diagramas Mermaid agora exibem os rótulos de texto junto com as formas.
 - **Zaplaud no Linux:** a caixa de mensagem volta a aceitar letras digitadas com acento, como «á» e «ã», na versão nativa.
+- **Zaplaud no desktop:** o botão direito abre o menu da sessão sem entrar na conversa. No Linux, abrir um download ou sua pasta não fecha mais o aplicativo.
 
 - **Zaplaud com OMP:** digite `/` no início da mensagem para escolher um comando. O app sugere argumentos
   e explica as opções. Confira o comando antes de enviar. «Entregue» confirma o recebimento pelo terminal,
