@@ -130,24 +130,29 @@ private fun MermaidContent(model: MarkdownComponentModel, api: HabblaudApi, lang
 @Composable
 internal fun MermaidFullscreen(painter: Painter, source: String, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        var scale by remember { mutableFloatStateOf(1f) }
-        var offset by remember { mutableStateOf(Offset.Zero) }
         Box(Modifier.fillMaxSize().background(Color.White)) {
-            Image(painter, contentDescription = source, contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().padding(16.dp)
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 8f)
-                            offset = if (scale == 1f) Offset.Zero else offset + pan
-                        }
-                    }
-                    .pointerInput(Unit) { detectTapGestures(onDoubleTap = { scale = 1f; offset = Offset.Zero }) }
-                    .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
+            ZoomableImage(painter, source, Modifier.padding(16.dp))
             IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)) {
                 Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.files_close), tint = Color.Black)
             }
         }
     }
+}
+
+@Composable
+internal fun ZoomableImage(painter: Painter, label: String, modifier: Modifier = Modifier) {
+    var scale by remember(painter) { mutableFloatStateOf(1f) }
+    var offset by remember(painter) { mutableStateOf(Offset.Zero) }
+    Image(painter, contentDescription = label, contentScale = ContentScale.Fit,
+        modifier = modifier.fillMaxSize()
+            .pointerInput(painter) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    scale = (scale * zoom).coerceIn(1f, 8f)
+                    offset = if (scale == 1f) Offset.Zero else offset + pan
+                }
+            }
+            .pointerInput(painter) { detectTapGestures(onDoubleTap = { scale = 1f; offset = Offset.Zero }) }
+            .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
 }
 
 internal expect fun mermaidPainter(bytes: ByteArray, density: Density): Painter

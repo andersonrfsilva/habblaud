@@ -35,6 +35,9 @@ kotlin {
         }
     }
     sourceSets {
+        // A prévia usa java.nio.file, disponível no Android 8+ e na JVM.
+        androidMain.get().kotlin.srcDir("src/androidJvmMain/kotlin")
+        jvmMain.get().kotlin.srcDir("src/androidJvmMain/kotlin")
         commonMain.dependencies {
             implementation(compose.runtime)
             implementation(compose.foundation)

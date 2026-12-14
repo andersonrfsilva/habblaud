@@ -130,6 +130,14 @@ class FixtureFilesInstrumentedTest {
                 }
             } finally { screenshot.recycle() }
         }
+        compose.onNodeWithTag("files-entry:$name").performClick()
+        val preview = hasText(expected.decodeToString().trimEnd()) and hasAnyAncestor(isDialog())
+        compose.waitUntil(15_000) { compose.onAllNodes(preview).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(preview).assertIsDisplayed()
+        assertEquals("Visualizar não deve salvar o arquivo", emptyList<android.net.Uri>(), downloads())
+        InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        compose.waitUntil(5_000) { compose.onAllNodes(preview).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("files-sheet").assertIsDisplayed()
         compose.onNodeWithTag("files-download:$name").performScrollTo().assertIsDisplayed().performClick()
         awaitTag("files-completed:$name")
         val saved = downloads()

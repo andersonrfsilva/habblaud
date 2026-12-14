@@ -74,7 +74,7 @@ internal fun decodeChatImage(encoded: ByteArray, svg: Boolean, density: Density,
 }
 
 internal val LocalMarkdownGifFactory = staticCompositionLocalOf<((ByteArray) -> MarkdownGifPainter?)?> { null }
-/** Abre o arquivo local na prévia do desktop ou na fila de downloads dos demais clientes. */
+/** Abre o arquivo local na prévia ou, sem visualizador, na fila de downloads. */
 internal val LocalMarkdownFileDownload = staticCompositionLocalOf<((String) -> Unit)?> { null }
 internal val LocalMarkdownGifAutoplay = compositionLocalOf { true }
 
@@ -164,7 +164,7 @@ private fun MarkdownImage(alt: String, dest: String, kind: ImageKind, api: Habbl
             // Unlike window bounds, these bounds account for the conversation's clipping.
             visible = !it.boundsInRoot().isEmpty
         }
-        val preview = if (kind == ImageKind.HOST_FILE && LocalArtifactPreview.current != null) LocalMarkdownFileDownload.current else null
+        val preview = if (gif == null && kind == ImageKind.HOST_FILE && LocalArtifactPreview.current != null) LocalMarkdownFileDownload.current else null
         Image(painter, contentDescription = alt, contentScale = ContentScale.Fit,
             modifier = Modifier.widthIn(max = with(density) { painter.intrinsicSize.width.toDp() }).fillMaxWidth()
                 .aspectRatio(painter.intrinsicSize.width / painter.intrinsicSize.height)

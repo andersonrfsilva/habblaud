@@ -43,25 +43,29 @@ internal data class Artifact(val key: String, val name: String)
 internal fun ArtifactDialog(api: HabblaudApi, center: DownloadCenter, artifact: Artifact, onUnauthorized: () -> Unit, onClose: () -> Unit) {
     val preview = LocalArtifactPreview.current ?: return
     val (key, name) = artifact
-    // O host trata Esc ao soltar a tecla. Não deixe o diálogo fechar antes e o mesmo Esc sair da conversa.
-    PlatformBackHandler(onBack = onClose)
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false)) {
+    // No desktop, o host trata Esc ao soltar a tecla. No Android, o próprio diálogo recebe Voltar.
+    val desktop = LocalDesktopWindow.current != null
+    if (desktop) PlatformBackHandler(onBack = onClose)
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !desktop)) {
         Surface(Modifier.fillMaxSize().padding(16.dp), shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = { center.start(key, name) }, enabled = center.running(key) == null) {
-                        Text(stringResource(if (center.lastSaved(key) == null) Res.string.files_download else Res.string.files_download_again))
+                DownloadActionGate { run, denied ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TextButton(onClick = { run { center.start(key, name) } }, enabled = center.running(key) == null) {
+                            Text(stringResource(if (center.lastSaved(key) == null) Res.string.files_download else Res.string.files_download_again))
+                        }
+                        TextButton(onClick = onClose) { Text(stringResource(Res.string.files_close)) }
                     }
-                    TextButton(onClick = onClose) { Text(stringResource(Res.string.files_close)) }
-                }
-                HorizontalDivider()
-                Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    preview(api, key, name, onUnauthorized)
-                }
-                center.items.firstOrNull { it.key == key && !it.cancelled }?.let { item ->
+                    if (denied) Text(stringResource(Res.string.files_permission_denied), liveStatus, color = MaterialTheme.colorScheme.error)
                     HorizontalDivider()
-                    DownloadRow(item) { it() }
+                    Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        preview(api, key, name, onUnauthorized)
+                    }
+                    center.items.firstOrNull { it.key == key && !it.cancelled }?.let { item ->
+                        HorizontalDivider()
+                        DownloadRow(item, run)
+                    }
                 }
             }
         }

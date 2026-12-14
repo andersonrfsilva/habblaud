@@ -21,6 +21,7 @@ do meio (0.**3**.0).
 - **Zaplaud no desktop:** o botão direito abre o menu da sessão sem entrar na conversa. No Linux, abrir um download ou sua pasta não fecha mais o aplicativo.
 - **Zaplaud no desktop:** links da conversa, arquivos e entregas abrem imagens, texto, PDFs e vídeos sem salvar em Downloads. Use **Baixar** para guardar uma cópia. PDFs usam Poppler e vídeos usam FFmpeg, FFprobe e FFplay instalados no sistema.
 - **Zaplaud:** a barra semanal marca o uso estimado até a renovação com base na média do período. No desktop, arquivos `.md` e `.markdown` abrem com títulos, listas, tabelas e código formatados.
+- **Zaplaud no Android:** links, arquivos e entregas abrem imagens, texto, Markdown formatado, PDFs e vídeos compatíveis no próprio aplicativo. Toque em **Baixar** se quiser guardar uma cópia.
 
 - **Zaplaud com OMP:** digite `/` no início da mensagem para escolher um comando. O app sugere argumentos
   e explica as opções. Confira o comando antes de enviar. «Entregue» confirma o recebimento pelo terminal,
