@@ -2448,7 +2448,6 @@ private fun WeeklyQuotaPanel(quotas: List<WeeklyQuota>) {
                 )
                 Text(percent, Modifier.width(36.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall,
                     color = if (quota.utilization >= 70 || alert) color else MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(estimate?.let { "→ $it" }.orEmpty(), Modifier.width(56.dp), color = marker, style = MaterialTheme.typography.labelSmall)
             }
         }
     }
