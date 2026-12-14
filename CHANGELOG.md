@@ -12,6 +12,11 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud com OMP:** digite `/` no início da mensagem para escolher um comando. O app sugere argumentos
+  e explica as opções. Confira o comando antes de enviar. «Entregue» confirma o recebimento pelo terminal,
+  não a conclusão do comando.
+- **Zaplaud:** a aba «Favoritas», ao lado de «Recentes», reúne as conversas marcadas com estrela.
+  A busca e o filtro por servidor também funcionam nessa aba.
 - **Zaplaud com OMP:** digite `/` na mensagem para ver skills favoritas e recentes. Digite mais para filtrar.
   Toque numa sugestão ou use as setas e Enter para selecioná-la sem enviar. Combine várias skills na mesma
   mensagem ou remova uma pelo ×. Esc fecha as sugestões sem apagar o rascunho.
@@ -33,6 +38,8 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud:** ao abrir ou retomar uma conversa, o aviso de progresso flutua sobre a tela sem deslocar
+  as mensagens. Depois da confirmação de sucesso, desaparece em 1,5 segundo.
 - **Zaplaud com OMP:** toque na seta para enviar ou, quando aparecer o quadrado vermelho, segure para parar
   o agente. Toque no clipe para anexar ou segure para conferir o uso do contexto em percentual e tokens
   antes de confirmar o shake.
@@ -58,6 +65,8 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud com OMP:** imagens incorporadas aparecem na conversa sem precisar expandir o resumo.
+  No desktop, imagens grandes não aparecem mais como blocos de texto em base64.
 - **Zaplaud desktop:** o título de Tarefas e o botão de fechar ficam no topo do painel de subagentes,
   inclusive em janelas estreitas.
 - **Zaplaud (Android e iPad):** o menu da conversa e seus submenus abrem no topo. «Modelo» e «Dispensar

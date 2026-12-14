@@ -132,6 +132,13 @@ do parágrafo que a cita.
 - [CI](../.github/workflows/ci.yml): tipos, traduções TypeScript, testes e build do projeto Node no Ubuntu e no Windows.
   O gate de traduções não verifica Markdown.
 
+### Imagens do OMP: implantação e diagnóstico (2026-12-13)
+
+- No homex, `~/projetos` não está montado por padrão. O drop-in local `~/.config/containers/systemd/habblaud.container.d/zaplaud-imagens.conf` monta apenas `Volume=%h/projetos/zaplaud-imagens:%h/projetos/zaplaud-imagens:ro` em `[Container]`. Crie a pasta com modo `700` antes de iniciar o serviço. Não exponha `/tmp`. Salas abertas carregam a extensão nova após `/restart`.
+- Para publicar uma tag anotada, use `(umask 022; deploy/podman/deploy.sh "$tag")`. Com `umask 077`, o `package.json` exportado ficou `600` e o Node parou com `Cannot read package config /app/package.json: permission denied`. O script reaproveita o snapshot e a imagem da tag: se já estiverem incorretos, volte à tag anterior, corrija o modo do `package.json` exportado para `644` e reconstrua a imagem antes de promover novamente. Confira `/api/health` e `habblaud-bridge.service`.
+- HTTP 200 em `/api/files/raw` não comprova exibição. Confira a entrada `assistant` no SSE da conversa e a tela sem expandir a resposta. Um PNG de 25.798 bytes gerou uma mensagem de 34.637 caracteres: o resumo automático ocultava a imagem mesmo desligando «Resumir respostas», e o desktop dividia o base64 em texto. Teste com texto antes e depois da imagem, nos dois modos de resumo.
+- Validação do usuário: PNG visível no M35 e no andersonix (cliente Rust), clientes `v2026.12.13.7` com servidor e extensão `v2026.12.13.6`. O M54 ficou offline; não considerar a tentativa de envio da `.4` uma instalação confirmada.
+
 ### Conferência manual pendente
 
 - Abertura e retomada automáticas: conferir em Android e iPad com e sem contato livre. No desktop, `cast-smoke.py` passou nos dois cenários com `xvfb-run -a -s '-screen 0 1920x1080x24'` e `WINIT_X11_SCALE_FACTOR=1`; a tela padrão falhou em `X_GetImage` (`BadMatch`). O teste isolado do seletor ZeroClaw passou, mas o roteiro completo parou no login por Tab.
