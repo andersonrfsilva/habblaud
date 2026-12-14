@@ -291,6 +291,27 @@ class FixtureUiInstrumentedTest {
         compose.onNodeWithText("Buscar na conversa").assertIsDisplayed()
     }
 
+    @Test fun favoritesTabFiltersSessionsWithoutOpeningSearch() {
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        await(R.string.message_text)
+        compose.onNodeWithContentDescription(text(R.string.back_sessions)).performClick()
+        await(R.string.open_sessions)
+        val tag = "session-row:claude:${key.sessionId}"
+        val favorites = compose.onNodeWithText("Favoritas")
+        favorites.performClick().assertIsSelected()
+        compose.onNodeWithTag(tag).assertDoesNotExist()
+        compose.onNodeWithText("Recentes").performClick().assertIsSelected()
+        compose.onNodeWithTag(tag).performTouchInput { longClick() }
+        compose.onNodeWithText("Favoritar sessão").performClick()
+        favorites.performClick().assertIsSelected()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(tag).performTouchInput { longClick() }
+        compose.onNodeWithText("Tirar dos favoritos").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("Abertas").performClick().assertIsSelected()
+        compose.onNodeWithTag(tag).assertIsDisplayed()
+    }
+
     @Test fun pullReloadsSessionsAndSearchStaysOnTheToolbar() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         await(R.string.message_text)

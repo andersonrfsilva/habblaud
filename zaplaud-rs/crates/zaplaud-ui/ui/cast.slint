@@ -1,4 +1,6 @@
-import { Theme } from "resources.slint";
+import { Theme, StatusColors } from "resources.slint";
+import { MaterialIcons } from "widgets/material-icons.slint";
+import { ProgressIndicator } from "std-widgets.slint";
 import { Labels } from "labels.slint";
 import { Dialog, TextButton, ScrollList } from "widgets/kit.slint";
 export struct CastRow { id: string, name: string, selected: bool }
@@ -10,6 +12,7 @@ export global CastState {
     in property <bool> enabled: true;
     in property <bool> dismiss-enabled: true;
     in property <string> status;
+    in property <string> status-kind;
     in property <string> title;
     in property <string> warning;
     in property <string> resume-label;
@@ -18,6 +21,33 @@ export global CastState {
     in property <[CastRow]> rows;
     callback start(); callback resume(); callback dismiss(); callback choose(string); callback confirm(); callback close();
     callback app-visibility(bool);
+}
+export component CastFeedback inherits Rectangle {
+    private property <bool> pending: CastState.status-kind == "pending";
+    private property <bool> done: CastState.status-kind == "done";
+    private property <bool> uncertain: CastState.status-kind == "unknown";
+    private property <color> foreground: pending ? Theme.on-primary-container : done ? Theme.on-secondary-container
+        : uncertain ? Theme.on-surface : Theme.on-error-container;
+    background: pending ? Theme.primary-container : done ? Theme.secondary-container
+        : uncertain ? StatusColors.warning.with-alpha(0.16) : Theme.error-container;
+    height: max(20px, message.preferred-height) + 24px + (pending ? 4px : 0px);
+    VerticalLayout {
+        HorizontalLayout {
+            alignment: center; spacing: 10px; padding: 12px;
+            VerticalLayout { alignment: center;
+                Image {
+                    width: 20px; height: 20px; colorize: root.foreground;
+                    source: root.pending ? MaterialIcons.refresh : root.done ? MaterialIcons.check
+                        : root.uncertain ? MaterialIcons.info : MaterialIcons.close;
+                }
+            }
+            message := Text {
+                text: CastState.status; wrap: word-wrap; vertical-alignment: center;
+                font-size: 14px; font-weight: 600; color: root.foreground;
+            }
+        }
+        if root.pending: ProgressIndicator { height: 4px; indeterminate: true; accessible-role: none; }
+    }
 }
 export component CastSheet inherits Rectangle {
     if CastState.visible: Dialog {

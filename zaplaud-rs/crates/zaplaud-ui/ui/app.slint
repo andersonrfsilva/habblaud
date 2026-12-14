@@ -16,7 +16,7 @@ export { MarkdownSelection } from "markdown/markdown.slint";
 export { ComposerState, ComposerAttachment } from "composer.slint";
 export { SkillRow } from "composer.slint";
 import { Dialog, TextButton } from "widgets/kit.slint";
-import { CastSheet, CastState } from "cast.slint";
+import { CastFeedback, CastSheet, CastState } from "cast.slint";
 import { AsideSheet, AsideState } from "aside.slint";
 export { CastState, CastRow } from "cast.slint";
 export { AsideState, AsideTurnRow, AsideTopicRow } from "aside.slint";
@@ -104,7 +104,10 @@ export component AppWindow inherits Window {
             return reject;
         }
         if LoginState.visible: LoginPane {}
-        if !LoginState.visible && !SettingsState.visible: HorizontalLayout {
+        if !LoginState.visible && !SettingsState.visible: VerticalLayout {
+            spacing: 0px;
+            if CastState.status != "": CastFeedback {}
+            HorizontalLayout {
             spacing: 0px;
             if root.wide || !ConversationState.selected: ListPane { width: root.wide ? 360px : parent.width; }
             if root.wide: Rectangle { width: 1px; background: Theme.outline-variant; }
@@ -133,6 +136,7 @@ export component AppWindow inherits Window {
                         ComposerPane {}
                     }
                 }
+            }
             }
         }
         if !LoginState.visible && SettingsState.visible: SettingsPane {}

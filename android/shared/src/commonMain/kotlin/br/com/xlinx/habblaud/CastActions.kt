@@ -17,6 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
@@ -26,6 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -105,6 +112,47 @@ internal class CastActions(
     val dismissFor: @Composable (SessionItem, () -> Unit) -> Unit,
 )
 
+@Composable
+internal fun CastFeedback(status: String, detail: String?) {
+    val colors = MaterialTheme.colorScheme
+    val pending = status == "pending"
+    val container = when (status) {
+        "pending" -> colors.primaryContainer
+        "done" -> colors.secondaryContainer
+        "unknown" -> colors.tertiaryContainer
+        else -> colors.errorContainer
+    }
+    val icon = when (status) {
+        "pending" -> Icons.Default.HourglassEmpty
+        "done" -> Icons.Default.CheckCircle
+        "unknown" -> Icons.Default.Warning
+        else -> Icons.Default.Error
+    }
+    val message = detail ?: stringResource(when (status) {
+        "pending" -> Res.string.cast_pending
+        "done" -> Res.string.cast_done
+        "busy" -> Res.string.cast_busy
+        "forbidden" -> Res.string.cast_forbidden
+        "unavailable" -> Res.string.cast_unavailable
+        "failed" -> Res.string.cast_failed
+        else -> Res.string.cast_unknown
+    })
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = container) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+                Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.titleSmall)
+            }
+            if (pending) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun castActions(
@@ -141,7 +189,9 @@ internal fun castActions(
     }
     var sending by remember { mutableStateOf(false) }
     val refresh = remember(api) { Channel<Unit>(Channel.CONFLATED) }
-    LaunchedEffect(selection?.key) { result = "" }
+    LaunchedEffect(selection?.key) {
+        if (selection != null && result != "pending") result = ""
+    }
     // O elenco e o catálogo são carregados quando uma ação precisa deles.
     suspend fun loadMembers() {
         val members = wireJson.parseToJsonElement(api.request("/api/cast")).jsonObject.objects("members")
@@ -331,9 +381,17 @@ internal fun castActions(
         }
     }
     val status: @Composable () -> Unit = {
-        if (availability == "available" && activeJob) Text(stringResource(Res.string.cast_pending), style = MaterialTheme.typography.bodySmall)
-        else if (primary && (availability == "unavailable" || availability == "forbidden")) Text(stringResource(if (availability == "forbidden") Res.string.cast_forbidden else Res.string.cast_unavailable), style = MaterialTheme.typography.bodySmall)
-        if (result.isNotEmpty()) Text(resultDetail?.takeIf { result == "busy" || result == "failed" || result == "forbidden" } ?: stringResource(when (result) { "pending" -> Res.string.cast_pending; "done" -> Res.string.cast_done; "busy" -> Res.string.cast_busy; "forbidden" -> Res.string.cast_forbidden; "failed" -> Res.string.cast_failed; else -> Res.string.cast_unknown }), style = MaterialTheme.typography.bodySmall)
+        val status = when {
+            result.isNotEmpty() && result != "pending" && result != "done" -> result
+            primary && (availability == "unavailable" || availability == "forbidden") -> availability
+            result == "pending" || (availability == "available" && activeJob) -> "pending"
+            result == "done" -> result
+            else -> null
+        }
+        if (status != null) {
+            val detail = resultDetail?.takeIf { status == result && (result == "busy" || result == "failed" || result == "forbidden") }
+            CastFeedback(status, detail)
+        }
     }
     val candidates = dismissable(openSessions, characters.keys, jobs)
     fun currentDismissTarget(): SessionItem? {

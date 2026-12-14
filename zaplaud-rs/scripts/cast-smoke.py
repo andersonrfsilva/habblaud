@@ -40,12 +40,12 @@ def run(binary, empty):
              'Oferta de notificações não apareceu')
         d.click(574, 401)
         wait(lambda: corner() == surface, 'Lista não abriu')
-        d.click(260, 87)
+        d.click(180, 87)
         d.key('f', ('Control_L',))
         keyboard.type_text(d, 'Retomada Direta')
-        wait(lambda: d.image().getpixel((30, 260)) != palette['background'],
+        wait(lambda: d.image().getpixel((30, 220)) != palette['background'],
              'Sessão encerrada não apareceu')
-        d.click(145, 249)
+        d.click(145, 209)
         wait(lambda: d.image().getpixel((306, 730)) == palette['primaryContainer'],
              'Botão Chamar contato não apareceu')
         wait(lambda: d.image().crop((1015, 23, 1033, 41)).getcolors(2) is None,
@@ -62,13 +62,14 @@ def run(binary, empty):
             # Bia ainda tem um pedido pendente: Caio é o próximo livre.
             start.update(path='/api/cast/caio/start', mode='new')
         assert requests() == [resume], requests()
-        assert corner() == surface, 'Retomada direta deixou um diálogo aberto'
+        wait(lambda: corner() == palette['primaryContainer'], 'Faixa de pedido pendente não apareceu')
+        assert d.image().getpixel((2, 60)) == surface, 'Faixa cobriu a lista ou deixou um diálogo aberto'
         d.click(316, 716)
         wait(lambda: len(requests()) == 2, 'Novo contato não foi chamado diretamente')
         assert requests() == [resume, start], requests()
         jobs = command('cast-consume')['consumed']
         assert any(job.get('resume') == seeded['sessionId'] for job in jobs), jobs
-        assert corner() == surface, 'Abertura direta deixou um diálogo aberto'
+        assert d.image().getpixel((2, 60)) == surface, 'Abertura direta deixou um diálogo aberto'
         print('Novo e Retomar: um POST por clique', 'sem elenco.' if empty else 'com elenco.')
     finally:
         session.close()

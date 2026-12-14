@@ -384,8 +384,9 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             }
         }
     }
-    var recent by remember { mutableStateOf(false) }
-    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    var sessionTab by rememberSaveable { mutableIntStateOf(0) }
+    val recent = sessionTab != 0
+    val favoritesOnly = sessionTab == 2
     // Busca nos prompts e respostas (servidor): começa 300 ms depois da última tecla, na janela de Recentes de cada
     // servidor. O resultado vale só para a frase que o pediu; servidor antigo (404) ou sem terminal (403) não acha nada.
     var searchHits by remember { mutableStateOf<Pair<String, Map<SessionKey, SessionSearchHit>>>("" to emptyMap()) }
@@ -733,20 +734,22 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 }
             }
             // Trocar de aba volta ao topo, com a busca escondida.
-            fun showTab(value: Boolean) { recent = value; if (query.isEmpty()) { searchOpen = false; scope.launch { withFrameNanos { }; sessionsList.scrollToItem(0) } } }
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(selected = !recent, onClick = { showTab(false) }, shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)) {
-                    Text(stringResource(Res.string.open_sessions))
-                }
-                SegmentedButton(selected = recent, onClick = { showTab(true) }, shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)) {
-                    Text(stringResource(Res.string.recent_sessions))
+            fun showTab(index: Int) {
+                sessionTab = index
+                if (query.isEmpty()) {
+                    searchOpen = false
+                    scope.launch { withFrameNanos { }; sessionsList.scrollToItem(0) }
                 }
             }
-            // Recolhidos como a busca: aparecem com ela. Com o filtro Favoritas ligado ficam à vista, para ele não agir escondido.
-            if (searchOpen || favoritesOnly) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !favoritesOnly, onClick = { favoritesOnly = false }, label = { Text(stringResource(Res.string.filter_all)) })
-                FilterChip(selected = favoritesOnly, onClick = { favoritesOnly = true }, label = { Text(stringResource(Res.string.favorite_sessions)) },
-                    leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(18.dp)) })
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                val tabs = listOf(Res.string.open_sessions, Res.string.recent_sessions, Res.string.favorite_sessions)
+                tabs.forEachIndexed { index, label ->
+                    SegmentedButton(
+                        selected = sessionTab == index,
+                        onClick = { showTab(index) },
+                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
+                    ) { Text(stringResource(label)) }
+                }
             }
             if (!state.terminalAllowed) Text(stringResource(Res.string.terminal_blocked))
             // Como num chat: a conversa com a resposta mais nova no topo.

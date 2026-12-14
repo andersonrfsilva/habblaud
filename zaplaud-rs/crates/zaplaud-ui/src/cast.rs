@@ -253,7 +253,10 @@ pub fn setup(window: &AppWindow, context: &FeatureContext) {
                     {
                         refresh = true;
                     }
-                    if snapshot.as_ref().and_then(|s| s.selected.as_ref()).map(|s| &s.key) != value.selected.as_ref().map(|s| &s.key) { state.result.clear(); if !dialog.from_list { dialog = Dialog::default(); } }
+                    if snapshot.as_ref().and_then(|s| s.selected.as_ref()).map(|s| &s.key) != value.selected.as_ref().map(|s| &s.key) {
+                        if !state.pending_submission { state.result.clear(); }
+                        if !dialog.from_list { dialog = Dialog::default(); }
+                    }
                     if dialog.target.is_some()
                         && (snapshot.as_ref().is_some_and(|old| old.filter != value.filter)
                             || dialog.current_target(&value, &origin).is_none())
@@ -443,6 +446,36 @@ fn status_text(value: &str) -> &'static str {
         _ => "",
     }
 }
+fn feedback(state: &State, active: bool) -> (&'static str, String) {
+    let availability = status_text(&state.availability);
+    let result = state.result.as_str();
+    let message = if !state.result_detail.is_empty()
+        && matches!(result, "busy" | "failed" | "forbidden")
+    {
+        state.result_detail.as_str()
+    } else {
+        status_text(result)
+    };
+    if !availability.is_empty() {
+        let mut text = availability.to_owned();
+        if !message.is_empty() && message != availability {
+            text.push('\n');
+            text.push_str(message);
+        }
+        return ("error", text);
+    }
+    if message.is_empty() && active {
+        return ("pending", strings::CAST_PENDING.to_owned());
+    }
+    let kind = match result {
+        "pending" => "pending",
+        "done" => "done",
+        "unknown" => "unknown",
+        _ => "error",
+    };
+    (kind, message.to_owned())
+}
+
 fn publish(
     weak: &slint::Weak<AppWindow>,
     snapshot: Arc<AppSnapshot>,
@@ -502,28 +535,11 @@ fn publish(
         .filter(|session| dismissible(&state, session))
         .filter_map(|session| session.key.serialize().ok().map(Into::into))
         .collect();
-    let mut status = if state.availability == "available"
+    let active = state.availability == "available"
         && selected
             .and_then(|s| s.cast.as_ref())
-            .is_some_and(|id| state.active_job(id))
-    {
-        strings::CAST_PENDING
-    } else {
-        status_text(&state.availability)
-    }
-    .to_owned();
-    if !state.result.is_empty() {
-        if !status.is_empty() {
-            status.push('\n');
-        }
-        if !state.result_detail.is_empty()
-            && matches!(state.result.as_str(), "busy" | "failed" | "forbidden")
-        {
-            status.push_str(&state.result_detail);
-        } else {
-            status.push_str(status_text(&state.result));
-        }
-    }
+            .is_some_and(|id| state.active_job(id));
+    let (kind, status) = feedback(&state, active);
     update_ui(weak, move |window| {
         let global = window.global::<CastState>();
         let available = state.availability == "available";
@@ -556,6 +572,7 @@ fn publish(
                     .is_some_and(|id| state.active_job(id)),
         );
         global.set_status(status.into());
+        global.set_status_kind(kind.into());
         global.set_visible(visible);
         global.set_confirming(confirming);
         global.set_title(title.into());
@@ -576,6 +593,17 @@ fn publish(
 mod tests {
     use super::*;
     use zaplaud_core::model::CastCatalog;
+
+    #[test]
+    fn active_job_does_not_repeat_pending_or_hide_a_rejection() {
+        let mut state = State::default();
+        state.availability = "available".into();
+        state.result = "pending".into();
+        assert_eq!(feedback(&state, true), ("pending", strings::CAST_PENDING.into()));
+        state.result = "busy".into();
+        state.result_detail = "Servidor ocupado".into();
+        assert_eq!(feedback(&state, true), ("error", state.result_detail.clone()));
+    }
 
     #[test]
     fn transient_catalog_error_retries_but_success_without_runtime_does_not() {

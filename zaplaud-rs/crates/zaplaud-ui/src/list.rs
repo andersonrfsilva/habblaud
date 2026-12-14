@@ -61,11 +61,12 @@ pub fn setup(window: &AppWindow, context: &crate::feature::FeatureContext) {
     window.global::<ListState>().on_changed(move || {
         if let Some(window) = weak.upgrade() {
             let list = window.global::<ListState>();
+            let tab = list.get_tab();
             let _ = send.send(Event::Filter {
                 origin: list.get_filter().into(),
                 query: list.get_query().into(),
-                recent: list.get_tab() == 1,
-                favorites: list.get_favorites(),
+                recent: tab != 0,
+                favorites: tab == 2,
             });
         }
     });

@@ -1,0 +1,38 @@
+package br.com.xlinx.habblaud
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import org.junit.Rule
+import org.junit.Test
+
+class CastFeedbackInstrumentedTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun progressEndsWhenServerRespondsOrConfirmationIsLost() {
+        val status = mutableStateOf("pending")
+        val dark = mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme(colorScheme = if (dark.value) darkColorScheme() else lightColorScheme()) {
+                CastFeedback(status.value, if (status.value == "failed") "Pasta indisponível" else null)
+            }
+        }
+        val progress = compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+        for (night in listOf(false, true)) {
+            compose.runOnIdle { dark.value = night; status.value = "pending" }
+            compose.onNodeWithText("Pedido enviado", substring = true).assertIsDisplayed()
+            progress.assertIsDisplayed()
+            for ((state, text) in listOf("done" to "Pedido concluído", "failed" to "Pasta indisponível", "unknown" to "Não foi possível confirmar")) {
+                compose.runOnIdle { status.value = state }
+                progress.assertDoesNotExist()
+                compose.onNodeWithText(text, substring = true).assertIsDisplayed()
+            }
+        }
+    }
+}
