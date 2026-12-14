@@ -28,6 +28,8 @@ import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import br.com.xlinx.habblaud.LocalArtifactPreview
+import br.com.xlinx.habblaud.desktopArtifactPreview
 import br.com.xlinx.habblaud.LocalDesktopWindow
 import br.com.xlinx.habblaud.LocalNotificationPlatform
 import br.com.xlinx.habblaud.NotificationPlatform
@@ -118,6 +120,7 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
         }
         CompositionLocalProvider(
             LocalDesktopWindow provides LocalWindowInfo.current,
+            LocalArtifactPreview provides desktopArtifactPreview,
             LocalNotificationPlatform provides remember(alerts) {
                 NotificationPlatform(available = true, setEnabled = alerts::setEnabled, openBackgroundSettings = {},
                     setEnabledFromSettings = { on, result -> alerts.setEnabled(on); result(on) }, whileOpenOnly = true)

@@ -312,6 +312,7 @@
     <string name="files_no_roots">Nenhuma pasta de trabalho por aqui ainda.</string>
     <string name="files_close">Fechar</string>
     <string name="files_parent">Pasta anterior</string>
+    <string name="files_preview">Visualizar</string>
     <string name="files_download">Baixar</string>
     <string name="files_downloads">Downloads</string>
     <string name="files_downloads_clear">Limpar concluídos</string>

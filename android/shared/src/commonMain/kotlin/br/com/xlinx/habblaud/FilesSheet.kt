@@ -24,6 +24,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import br.com.xlinx.habblaud.data.*
 import br.com.xlinx.habblaud.resources.*
 import kotlinx.coroutines.*
@@ -33,10 +35,45 @@ private fun fileKey(path: String) = "file:$path"
 
 private val liveStatus = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
 
+val LocalArtifactPreview = staticCompositionLocalOf<(@Composable (HabblaudApi, String, String, () -> Unit) -> Unit)?> { null }
+
+internal data class Artifact(val key: String, val name: String)
+
+@Composable
+internal fun ArtifactDialog(api: HabblaudApi, center: DownloadCenter, artifact: Artifact, onUnauthorized: () -> Unit, onClose: () -> Unit) {
+    val preview = LocalArtifactPreview.current ?: return
+    val (key, name) = artifact
+    // O host trata Esc ao soltar a tecla. Não deixe o diálogo fechar antes e o mesmo Esc sair da conversa.
+    PlatformBackHandler(onBack = onClose)
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false)) {
+        Surface(Modifier.fillMaxSize().padding(16.dp), shape = MaterialTheme.shapes.large) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { center.start(key, name) }, enabled = center.running(key) == null) {
+                        Text(stringResource(if (center.lastSaved(key) == null) Res.string.files_download else Res.string.files_download_again))
+                    }
+                    TextButton(onClick = onClose) { Text(stringResource(Res.string.files_close)) }
+                }
+                HorizontalDivider()
+                Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    preview(api, key, name, onUnauthorized)
+                }
+                center.items.firstOrNull { it.key == key && !it.cancelled }?.let { item ->
+                    HorizontalDivider()
+                    DownloadRow(item) { it() }
+                }
+            }
+        }
+    }
+}
+
 /** Árvore geral de arquivos do servidor, sem relação com a conversa aberta. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FilesSheet(api: HabblaudApi, center: DownloadCenter, onUnauthorized: () -> Unit, onClose: () -> Unit) {
+    val canPreview = LocalArtifactPreview.current != null
+    var preview by remember(api) { mutableStateOf<Artifact?>(null) }
     var roots by remember { mutableStateOf<List<FileRoot>>(emptyList()) }
     var rootsLoading by remember { mutableStateOf(true) }
     var rootsError by remember { mutableStateOf<Exception?>(null) }
@@ -123,11 +160,19 @@ internal fun FilesSheet(api: HabblaudApi, center: DownloadCenter, onUnauthorized
                             items(current.entries.sortedWith(compareBy<FileEntry> { it.type != "dir" }.thenBy { it.name.lowercase() }), key = { it.name }) { entry ->
                                 val directory = entry.type == "dir"
                                 val full = current.path.trimEnd('/') + "/" + entry.name
-                                Row(Modifier.fillMaxWidth().testTag("files-entry:${entry.name}").then(if (directory) Modifier.clickable { path = full } else Modifier).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val action = when {
+                                    directory -> Modifier.clickable { path = full }
+                                    canPreview -> Modifier.clickable(onClickLabel = stringResource(Res.string.files_preview)) { preview = Artifact(fileKey(full), entry.name) }
+                                    else -> Modifier
+                                }
+                                Row(Modifier.fillMaxWidth().testTag("files-entry:${entry.name}").then(action).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (directory) Icon(Icons.Default.Folder, stringResource(Res.string.files_root))
                                     Column(Modifier.weight(1f)) {
                                         Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         Text(listOfNotNull(if (directory) null else fileSize(entry.size), entryTime(entry.mtime)).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (!directory && canPreview) TextButton(onClick = { preview = Artifact(fileKey(full), entry.name) }) {
+                                        Text(stringResource(Res.string.files_preview))
                                     }
                                     if (!directory) FileActions(center, fileKey(full), entry.name, "files-download:${entry.name}", run) {
                                         center.start(fileKey(full), entry.name)
@@ -140,17 +185,19 @@ internal fun FilesSheet(api: HabblaudApi, center: DownloadCenter, onUnauthorized
                 }
                 FileDownloads(center, run)
             }
+            preview?.let { ArtifactDialog(api, center, it, onUnauthorized) { preview = null } }
         }
     }
 }
 
-/**
- * Toque num link da conversa para um arquivo do servidor: baixa direto pela fila do servidor, sem abrir a árvore,
- * e mostra só o andamento do download.
- */
+/** Os clientes sem visualizador mantêm o download direto pela fila do servidor. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LinkDownloadSheet(api: HabblaudApi, center: DownloadCenter, path: String, onUnauthorized: () -> Unit, onClose: () -> Unit) {
+    if (LocalArtifactPreview.current != null) {
+        ArtifactDialog(api, center, Artifact(fileKey(path), path.substringAfterLast('/')), onUnauthorized, onClose)
+        return
+    }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         DownloadActionGate { run, denied ->
             val name = path.substringAfterLast('/')

@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import br.com.xlinx.habblaud.data.HabblaudApi
@@ -60,8 +61,20 @@ private fun cacheImage(key: Pair<HabblaudApi, String>, bytes: ByteArray) {
 
 internal expect fun imageDimensions(bytes: ByteArray): Pair<Int, Int>?
 
+internal fun decodeChatImage(encoded: ByteArray, svg: Boolean, density: Density, gifFactory: ((ByteArray) -> MarkdownGifPainter?)?): Painter? {
+    val decoded = if (svg) mermaidPainter(encoded, density) else {
+        val (width, height) = imageDimensions(encoded) ?: return null
+        if (width.toLong() * height > IMAGE_MAX_PIXELS) return null
+        gifFactory?.invoke(encoded) ?: BitmapPainter(encoded.decodeToImageBitmap())
+    }
+    return decoded.takeIf { painter ->
+        painter.intrinsicSize.width.isFinite() && painter.intrinsicSize.width > 0 &&
+            painter.intrinsicSize.height.isFinite() && painter.intrinsicSize.height > 0
+    }
+}
+
 internal val LocalMarkdownGifFactory = staticCompositionLocalOf<((ByteArray) -> MarkdownGifPainter?)?> { null }
-/** Baixa um arquivo do servidor pela fila de downloads (o que a imagem local que não abre oferece). */
+/** Abre o arquivo local na prévia do desktop ou na fila de downloads dos demais clientes. */
 internal val LocalMarkdownFileDownload = staticCompositionLocalOf<((String) -> Unit)?> { null }
 internal val LocalMarkdownGifAutoplay = compositionLocalOf { true }
 
@@ -123,16 +136,7 @@ private fun MarkdownImage(alt: String, dest: String, kind: ImageKind, api: Habbl
             withContext(Dispatchers.Default) {
                 val svg = if (kind == ImageKind.DATA) dest.startsWith("data:image/svg+xml;", ignoreCase = true)
                     else dest.substringBefore('?').substringBefore('#').endsWith(".svg", ignoreCase = true)
-                val decoded = if (svg) mermaidPainter(encoded, density) else {
-                    val (width, height) = imageDimensions(encoded) ?: return@withContext null
-                    // shortcut: acima de 16 MP a imagem não é desenhada; reduzir na decodificação se usuários reclamarem
-                    if (width.toLong() * height > IMAGE_MAX_PIXELS) return@withContext null
-                    gifFactory?.invoke(encoded) ?: BitmapPainter(encoded.decodeToImageBitmap())
-                }
-                decoded.takeIf { painter ->
-                    painter.intrinsicSize.width.isFinite() && painter.intrinsicSize.width > 0 &&
-                        painter.intrinsicSize.height.isFinite() && painter.intrinsicSize.height > 0
-                }
+                decodeChatImage(encoded, svg, density, gifFactory)
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -160,12 +164,14 @@ private fun MarkdownImage(alt: String, dest: String, kind: ImageKind, api: Habbl
             // Unlike window bounds, these bounds account for the conversation's clipping.
             visible = !it.boundsInRoot().isEmpty
         }
+        val preview = if (kind == ImageKind.HOST_FILE && LocalArtifactPreview.current != null) LocalMarkdownFileDownload.current else null
         Image(painter, contentDescription = alt, contentScale = ContentScale.Fit,
             modifier = Modifier.widthIn(max = with(density) { painter.intrinsicSize.width.toDp() }).fillMaxWidth()
                 .aspectRatio(painter.intrinsicSize.width / painter.intrinsicSize.height)
                 .then(visibility)
                 .clickable {
-                    if (gif != null && !autoplay && !playOnTap) playOnTap = true
+                    if (preview != null) preview(hostFilePath(dest))
+                    else if (gif != null && !autoplay && !playOnTap) playOnTap = true
                     else fullscreen = true
                 })
         if (fullscreen) MermaidFullscreen(painter, alt) { fullscreen = false }
@@ -181,8 +187,11 @@ private fun MarkdownImage(alt: String, dest: String, kind: ImageKind, api: Habbl
             }
             val download = LocalMarkdownFileDownload.current
             if (failed && kind == ImageKind.HOST_FILE && download != null) {
-                val original = stringResource(Res.string.image_download_original_named, alt.ifBlank { hostFilePath(dest).substringAfterLast('/') })
-                TextButton(onClick = { download(hostFilePath(dest)) }, modifier = Modifier.semantics { contentDescription = original }) { Text(stringResource(Res.string.image_download_original)) }
+                val view = LocalArtifactPreview.current != null
+                val original = if (view) stringResource(Res.string.files_preview) else stringResource(Res.string.image_download_original_named, alt.ifBlank { hostFilePath(dest).substringAfterLast('/') })
+                TextButton(onClick = { download(hostFilePath(dest)) }, modifier = Modifier.semantics { contentDescription = original }) {
+                    Text(stringResource(if (view) Res.string.files_preview else Res.string.image_download_original))
+                }
             }
             if (kind == ImageKind.REMOTE) {
                 val scope = rememberCoroutineScope()

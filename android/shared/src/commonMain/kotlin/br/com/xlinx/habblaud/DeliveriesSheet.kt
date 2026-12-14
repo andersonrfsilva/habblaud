@@ -1,5 +1,6 @@
 package br.com.xlinx.habblaud
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,6 +31,8 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
     var error by remember { mutableStateOf<StringResource?>(null) }
     val ticket = remember { IntArray(1) }
     val sessionKey = deliverySessionKey(selected)
+    val canPreview = LocalArtifactPreview.current != null
+    var preview by remember(api, sessionKey) { mutableStateOf<Artifact?>(null) }
     LaunchedEffect(api, sessionKey, refresh) {
         val mine = ++ticket[0]
         loading = true
@@ -86,7 +89,10 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
                         files.isEmpty() -> Text(stringResource(Res.string.deliveries_empty), statusModifier)
                         else -> LazyColumn(Modifier.fillMaxSize()) {
                             items(files, key = { it.second.id }) { (delivery, attachment) ->
-                                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val key = "delivery:${attachment.id}"
+                                val show = { preview = Artifact(key, attachment.name) }
+                                val action = if (canPreview) Modifier.clickable(onClickLabel = stringResource(Res.string.files_preview), onClick = show) else Modifier
+                                Row(Modifier.fillMaxWidth().then(action).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(attachment.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         attachment.caption?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -96,7 +102,7 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    val key = "delivery:${attachment.id}"
+                                    if (canPreview) TextButton(onClick = show) { Text(stringResource(Res.string.files_preview)) }
                                     FileActions(center, key, attachment.name, "deliveries-download:${attachment.name}", run) {
                                         // Anexo expirado (404): recarrega a lista uma vez; a linha do download explica.
                                         center.start(key, attachment.name)
@@ -109,6 +115,7 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
                 }
                 FileDownloads(center, run)
             }
+            preview?.let { ArtifactDialog(api, center, it, onUnauthorized) { preview = null } }
         }
     }
 }

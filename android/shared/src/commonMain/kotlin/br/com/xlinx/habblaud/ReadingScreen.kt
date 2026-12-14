@@ -451,7 +451,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     var asideOpen by remember(selected?.key) { mutableStateOf(false) }
     PlatformBackHandler(enabled = findOpen && !asideOpen && permissionSession == null) { closeFind() }
     var filesOpen by remember(listOrigin) { mutableStateOf(false) }
-    // Arquivo do servidor tocado num link da conversa (não imagem): a janela de arquivos abre e baixa.
+    // Links locais abrem a prévia quando o cliente oferece um visualizador.
     var linkDownload by remember(api.origin, selected?.key) { mutableStateOf<String?>(null) }
     val appUriHandler = LocalUriHandler.current
     val conversationUriHandler = remember(appUriHandler, api.origin, selected?.key) {
