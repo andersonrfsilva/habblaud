@@ -1058,7 +1058,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             var findViewport by remember(listState) { mutableStateOf<LayoutCoordinates?>(null) }
             val findPadding = with(LocalDensity.current) { 8.dp.roundToPx() }
             val findCanSummarize = remember(findEntry, summarizeReplies) {
-                findEntry != null && findEntry.kind == "assistant" && findEntry.text.length > SUMMARY_MIN_CHARS &&
+                findEntry != null && canSummarizeReply(findEntry) &&
                     (summarizeReplies || replyBrief(findEntry.text).isNotEmpty())
             }
             LaunchedEffect(findAnchor, findCanSummarize, state.readingLoaded) {
@@ -1748,6 +1748,12 @@ private const val REPLIES_SHOWN = 99
 private const val SUMMARY_MIN_CHARS = 500
 /** O servidor aceita até 32 Ki caracteres; o resumo de uma resposta maior olha só o começo dela. */
 private const val SUMMARY_MAX_CHARS = 32 * 1024
+
+// O base64 infla o tamanho da resposta e não deve entrar no resumo local nem no pedido ao modelo.
+internal fun canSummarizeReply(entry: TerminalEntry): Boolean =
+    entry.kind == "assistant" && entry.text.length > SUMMARY_MIN_CHARS &&
+        !entry.text.contains("](data:image/", ignoreCase = true)
+
 /** O começo sem modelo junta parágrafos até passar deste tamanho e corta neste outro. */
 private const val BRIEF_MIN = 160
 private const val BRIEF_MAX = 400
@@ -1801,7 +1807,7 @@ private fun CollapseAtEnd(keepPlace: (before: Float, now: () -> Float) -> Unit, 
 }
 
 @Composable
-private fun EntryView(entry: TerminalEntry, results: Map<String?, List<TerminalEntry>>, count: Int = 1, tools: List<TerminalEntry> = emptyList(), recovered: Boolean = false, cachedSummary: String? = null, expanded: Boolean, onExpanded: (Boolean) -> Unit, summarize: (suspend (String) -> String)? = null, api: HabblaudApi, find: FindRowRender? = null, keepPlace: (before: Float, now: () -> Float) -> Unit = { _, _ -> }) {
+internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<TerminalEntry>>, count: Int = 1, tools: List<TerminalEntry> = emptyList(), recovered: Boolean = false, cachedSummary: String? = null, expanded: Boolean, onExpanded: (Boolean) -> Unit, summarize: (suspend (String) -> String)? = null, api: HabblaudApi, find: FindRowRender? = null, keepPlace: (before: Float, now: () -> Float) -> Unit = { _, _ -> }) {
     var headerY by remember { mutableFloatStateOf(0f) }
     val clipboard = LocalClipboardManager.current
     if (entry.kind == "system") {
@@ -1869,14 +1875,17 @@ private fun EntryView(entry: TerminalEntry, results: Map<String?, List<TerminalE
                     // Desligado: mostra o começo dela (replyBrief), sem modelo. Sem nenhum dos dois (curta, servidor
                     // recusou ou falhou, resposta só de código), fica a resposta completa como sempre.
                     val key = summaryKey(entry)
-                    val wantsSummary = summarize != null && entry.kind == "assistant" && entry.text.length > SUMMARY_MIN_CHARS
+                    val eligible = remember(entry.kind, entry.text) { canSummarizeReply(entry) }
+                    val wantsSummary = summarize != null && eligible
                     var summary by remember(key) { mutableStateOf(cachedSummary) }
                     var summaryFailed by remember(key) { mutableStateOf(false) }
                     if (wantsSummary && summary == null && !summaryFailed) LaunchedEffect(key) {
                         try { summary = summarize!!(entry.text.take(SUMMARY_MAX_CHARS)) }
                         catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; summaryFailed = true }
                     }
-                    val brief = remember(key, summarize == null) { if (summarize == null && entry.kind == "assistant" && entry.text.length > SUMMARY_MIN_CHARS) replyBrief(entry.text).ifEmpty { null } else null }
+                    val brief = remember(entry.text, eligible, summarize == null) {
+                        if (eligible && summarize == null) replyBrief(entry.text).ifEmpty { null } else null
+                    }
                     val summarized = wantsSummary && !summaryFailed || brief != null
                     // Desligado vale mesmo onde o modelo já tinha resumido: o resumo guardado não volta.
                     val shown = brief ?: summary

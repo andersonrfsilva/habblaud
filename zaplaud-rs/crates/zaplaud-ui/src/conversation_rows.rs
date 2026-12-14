@@ -260,14 +260,16 @@ pub fn build_rows(
                 }
                 _ => {}
             }
-            let summary = summaries.get(&conversation::summary_key(entry));
+            let summary = if conversation::wants_summary(entry, enabled) {
+                summaries.get(&conversation::summary_key(entry))
+            } else {
+                None
+            };
             // Resumo desligado: o começo da resposta, sem modelo; vazio (só código) mostra a resposta inteira.
             let brief = conversation::wants_brief(entry, enabled)
                 .then(|| conversation::reply_brief(&entry.text))
                 .filter(|brief| !brief.is_empty());
-            let summarized = brief.is_some()
-                || conversation::wants_summary(entry, enabled)
-                    && summary.is_some_and(|s| !s.failed);
+            let summarized = brief.is_some() || summary.is_some_and(|s| !s.failed);
             let display = if summarized && !expanded {
                 label = strings::SUMMARY_LABEL.into();
                 brief
@@ -610,6 +612,42 @@ mod tests {
             0,
         );
         assert_eq!(anchor_index(&rows, "reply", &fragment), None);
+    }
+
+    #[test]
+    fn embedded_image_ignores_cached_summary_and_brief() {
+        let entry = TerminalEntry {
+            id: "image".into(),
+            kind: "assistant".into(),
+            text: format!(
+                "Pronto.\n![Zaplaud](data:image/png;base64,{})\nGostou?",
+                "AAAA".repeat(200)
+            ),
+            ..Default::default()
+        };
+        let cached = BTreeMap::from([(
+            conversation::summary_key(&entry),
+            SummaryState {
+                text: Some("Resumo antigo.".into()),
+                ..Default::default()
+            },
+        )]);
+        for enabled in [true, false] {
+            let rows = build_rows(
+                std::slice::from_ref(&entry),
+                "all",
+                &HashSet::new(),
+                &cached,
+                enabled,
+                false,
+                0,
+            );
+            assert!(!rows[0].summarized);
+            assert_eq!(
+                rows.iter().map(|r| r.fragment.as_str()).collect::<String>(),
+                entry.text
+            );
+        }
     }
 
     #[test]

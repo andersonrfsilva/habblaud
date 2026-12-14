@@ -90,8 +90,14 @@ pub fn transcript_pieces(source: &str) -> Vec<TranscriptPiece> {
     let mut boundaries = vec![0];
     let mut codes = Vec::new();
     let mut tables = Vec::new();
+    let mut fences = drawn_fences(source);
     for (event, range) in Parser::new_ext(source, Options::ENABLE_TABLES).into_offset_iter() {
         match event {
+            // O destino base64 não ocupa linhas; parti-lo transforma a imagem em texto.
+            Event::Start(Tag::Image { dest_url, .. }) if dest_url.starts_with("data:image/") => {
+                boundaries.push(range.end);
+                fences.push((range, diagram_cost(crate::markdown::MAX_DIAGRAM_HEIGHT)));
+            }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(language))) => {
                 let first = source[range.clone()]
                     .lines()
@@ -123,7 +129,6 @@ pub fn transcript_pieces(source: &str) -> Vec<TranscriptPiece> {
         }
     }
     boundaries.push(source.len());
-    let fences = drawn_fences(source);
     boundaries.sort_unstable();
     boundaries.dedup();
     let mut ranges: Vec<Range<usize>> = Vec::new();
@@ -131,7 +136,7 @@ pub fn transcript_pieces(source: &str) -> Vec<TranscriptPiece> {
     let mut end = 0;
     let mut used = 0;
     for block in boundaries.windows(2) {
-        // Uma cerca desenhada termina num limite de bloco e nunca é partida.
+        // Cada desenho termina num limite de bloco e nunca é partido.
         let fence = fences
             .iter()
             .find(|(fence, _)| block[0] <= fence.start && fence.end <= block[1]);
@@ -243,6 +248,24 @@ pub fn split_transcript(source: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_images_survive_fragmentation_as_images_not_base64_text() {
+        let dest = format!("data:image/png;base64,{}", "A".repeat(34_400));
+        let image = format!("![Tela]({dest})");
+        let source = format!("Antes\n\n{image}\n{image}\n\nDepois");
+        let pieces = transcript_pieces(&source);
+        let restored: String = pieces.iter().map(|p| p.source.as_str()).collect();
+        assert_eq!(restored, source);
+        let blocks: Vec<_> = pieces
+            .iter()
+            .flat_map(|p| crate::markdown::parse(&p.display))
+            .collect();
+        let mut images = blocks.iter().filter(|b| b.kind == "image");
+        assert_eq!(images.next().unwrap().text, dest.as_str());
+        assert_eq!(images.next().unwrap().text, dest.as_str());
+        assert!(blocks.iter().all(|b| b.kind == "image" || !b.text.contains("AAAA")));
+    }
 
     #[test]
     fn fragments_preserve_source_budget_and_code_fences() {

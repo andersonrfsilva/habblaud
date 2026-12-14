@@ -812,6 +812,27 @@ fn deadline_backoff_relative_context_boundaries() {
     assert!(!shake_requires_confirmation(false));
 }
 #[test]
+fn embedded_image_never_requests_summary_or_brief() {
+    let text = format!(
+        "Pronto.\n![Zaplaud](DaTa:ImAgE/png;base64,{})\nGostou?",
+        "AAAA".repeat(8500)
+    );
+    let entry = e("image", "assistant", &text, None);
+    for enabled in [true, false] {
+        assert!(!wants_brief(&entry, enabled));
+        let (state, effects) = reduce_summary(
+            SummaryState::default(),
+            SummaryEvent::Observe {
+                entry: entry.clone(),
+                enabled,
+                cached: None,
+            },
+        );
+        assert!(!state.pending && effects.is_empty());
+    }
+}
+
+#[test]
 fn summary_utf16_and_failure_boundaries() {
     assert_eq!(zaplaud_core::rules::kotlin_hash("😀"), 1772899);
     let mut entry = e("a", "assistant", &"x".repeat(500), None);

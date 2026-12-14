@@ -134,6 +134,12 @@ class ConversationViewTest {
         assertEquals(setOf("a1:err", "a3:err"), recovered)
     }
 
+    @Test fun embeddedImageExcludesEvenLongRepliesFromSummaries() {
+        val reply = TerminalEntry("a", "assistant", "Texto comum. ".repeat(50))
+        assertTrue(canSummarizeReply(reply))
+        assertFalse(canSummarizeReply(reply.copy(text = reply.text + "\n![Gráfico](DaTa:ImAgE/png;base64,AAAA)")))
+    }
+
     @Test fun briefStartsAtFirstProseSkipsCodeTitlesTablesAndCutsAtWord() {
         val reply = "## Causa\n\n```kotlin\nval x = 1\n```\n\nO **resumo** demora: `slot` atende 2 por vez.\n\n| a | b |\n|---|---|\n\n- Cada pedido leva 2,3 s.\n- A fila cresce.\n\n" + "fim ".repeat(200)
         val brief = replyBrief(reply)

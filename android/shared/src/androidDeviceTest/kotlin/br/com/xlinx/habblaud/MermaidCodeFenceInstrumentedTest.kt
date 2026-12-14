@@ -10,6 +10,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import br.com.xlinx.habblaud.data.HabblaudApi
+import br.com.xlinx.habblaud.data.TerminalEntry
 import br.com.xlinx.habblaud.data.initializeStorage
 import br.com.xlinx.habblaud.resources.Res
 import br.com.xlinx.habblaud.resources.copy
@@ -77,6 +78,30 @@ class MermaidCodeFenceInstrumentedTest {
                 compose.onNodeWithText("graph TD", substring = true).assertExists()
                 assertEquals(2, server.requestCount)
             }
+        }
+    }
+
+    @Test fun embeddedImageStaysVisibleWithLocalBrief() = embeddedImageReply(false)
+
+    @Test fun embeddedImageStaysVisibleWithoutCallingModel() = embeddedImageReply(true)
+
+    private fun embeddedImageReply(summarize: Boolean) {
+        initializeStorage(ApplicationProvider.getApplicationContext())
+        val svg = """<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">${" ".repeat(25_500)}<rect width="120" height="40"/></svg>"""
+        val data = java.util.Base64.getEncoder().encodeToString(svg.toByteArray())
+        val entry = TerminalEntry("a", "assistant", "Pronto.\n\n![Gráfico](data:image/svg+xml;base64,$data)\n\nQuer comparar?")
+        var requests = 0
+        HabblaudApi("http://127.0.0.1").use { api ->
+            compose.setContent {
+                MaterialTheme {
+                    EntryView(entry, emptyMap(), expanded = false, onExpanded = {}, api = api,
+                        summarize = if (summarize) { _ -> requests++; "Resumo" } else null)
+                }
+            }
+            compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Gráfico").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Gráfico").assertIsDisplayed()
+            compose.onNodeWithText("Quer comparar?").assertIsDisplayed()
+            compose.runOnIdle { assertEquals(0, requests) }
         }
     }
 

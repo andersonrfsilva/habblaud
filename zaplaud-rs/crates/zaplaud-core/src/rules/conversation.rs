@@ -1,4 +1,4 @@
-use super::{kotlin_blank, kotlin_hash, utf16_len};
+use super::{kotlin_blank, kotlin_hash};
 use crate::model::{EntryRow, TerminalEntry, VIEWS};
 use std::collections::HashSet;
 
@@ -121,8 +121,20 @@ pub fn recovered_errors(entries: &[TerminalEntry]) -> HashSet<String> {
 pub fn summary_key(entry: &TerminalEntry) -> String {
     format!("{}:{}", entry.id, kotlin_hash(&entry.text))
 }
+
+fn can_collapse(entry: &TerminalEntry) -> bool {
+    const IMAGE: &str = "data:image/";
+    entry.kind == "assistant"
+        && entry.text.encode_utf16().nth(SUMMARY_MIN_CHARS).is_some()
+        && !entry.text.match_indices("](").any(|(index, _)| {
+            entry.text[index + 2..]
+                .get(..IMAGE.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(IMAGE))
+        })
+}
+
 pub fn wants_summary(entry: &TerminalEntry, enabled: bool) -> bool {
-    enabled && entry.kind == "assistant" && utf16_len(&entry.text) > SUMMARY_MIN_CHARS
+    enabled && can_collapse(entry)
 }
 /// Vec<u16> preserva inclusive um surrogate final cortado pelo take do Kotlin.
 pub fn summary_text(entry: &TerminalEntry) -> Vec<u16> {
@@ -134,7 +146,7 @@ const BRIEF_MAX: usize = 400;
 
 /// Com "Resumir respostas" desligado, a resposta longa mostra o começo dela (`reply_brief`), sem modelo.
 pub fn wants_brief(entry: &TerminalEntry, enabled: bool) -> bool {
-    !enabled && entry.kind == "assistant" && utf16_len(&entry.text) > SUMMARY_MIN_CHARS
+    !enabled && can_collapse(entry)
 }
 
 fn list_mark(line: &str) -> Option<&str> {
