@@ -23,6 +23,7 @@ android-multiplatform-library = { id = "com.android.kotlin.multiplatform.library
 compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
 
 [libraries]
+jsvg = { module = "com.github.weisj:jsvg", version = "2.2.0" }
 java-keyring = { module = "com.github.javakeyring:java-keyring", version = "1.0.4" }
 composenativetray = { module = "dev.nucleusframework:composenativetray", version = "2.1.7" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }

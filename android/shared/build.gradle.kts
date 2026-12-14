@@ -58,6 +58,7 @@ kotlin {
         iosMain.dependencies { implementation(libs.ktor.client.darwin) }
         jvmMain.dependencies {
             implementation(compose.desktop.common)
+            implementation(libs.jsvg)
             implementation(libs.okhttp)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.java.keyring)
