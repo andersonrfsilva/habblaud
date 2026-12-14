@@ -607,7 +607,6 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
         }
     }
     val cast = casts.getValue(actionOrigin)
-    val castStatus: @Composable () -> Unit = { casts.values.forEach { it.status() } }
     var showInfo by remember(selected?.key) { mutableStateOf(false) }
     if (showInfo && selected != null) SessionInfoSheet(api, selected, state.entries, state.truncated, onParent = { parent ->
         showInfo = false
@@ -1490,7 +1489,6 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             Scaffold(Modifier.width(360.dp).fillMaxHeight(), topBar = { listTopBar(sessionsStateWide) },
                 floatingActionButton = { if (selected != null || filter != null || apis.size == 1) cast.fab() }) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    castStatus()
                     listContent(sessionsStateWide, true)
                 }
             }
@@ -1516,13 +1514,24 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
         if (selected == null) listTopBar(state) else conversationTopBar(selected, true)
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).then(findEscape).imePadding().background(if (selected == null) MaterialTheme.colorScheme.background else if (MaterialTheme.colorScheme.background.luminance() < 0.5f) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            castStatus()
             if (selected == null) {
                 state.error?.let { error -> Text(stringResource(readingErrorResource(error)), color = MaterialTheme.colorScheme.error) }
                 listContent(state, false)
             } else conversationContent(selected, state)
         }
     }
+    }
+    Column(
+        Modifier.fillMaxWidth().statusBarsPadding()
+            .padding(
+                start = if (maxWidth >= 840.dp) 372.dp else 12.dp,
+                end = 12.dp,
+                top = if (maxWidth < 840.dp && selected == null) 124.dp else 72.dp,
+            )
+            .wrapContentWidth().widthIn(max = 480.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        casts.forEach { (origin, actions) -> key(origin) { actions.status() } }
     }
     }
 }

@@ -2,7 +2,8 @@ import { Theme, StatusColors } from "resources.slint";
 import { MaterialIcons } from "widgets/material-icons.slint";
 import { ProgressIndicator } from "std-widgets.slint";
 import { Labels } from "labels.slint";
-import { Dialog, TextButton, ScrollList } from "widgets/kit.slint";
+import { Dialog, IconButton, TextButton, ScrollList } from "widgets/kit.slint";
+import { FilesState } from "files.slint";
 export struct CastRow { id: string, name: string, selected: bool }
 export global CastState {
     in-out property <bool> visible;
@@ -26,27 +27,46 @@ export component CastFeedback inherits Rectangle {
     private property <bool> pending: CastState.status-kind == "pending";
     private property <bool> done: CastState.status-kind == "done";
     private property <bool> uncertain: CastState.status-kind == "unknown";
+    private property <string> notice: CastState.status;
+    private property <bool> dismissed;
+    changed notice => { dismissed = false; }
+    visible: !dismissed;
+    Timer {
+        interval: 3s;
+        running: root.done && root.visible;
+        triggered => { root.dismissed = true; }
+    }
+    border-radius: 12px;
+    drop-shadow-blur: 6px; drop-shadow-offset-y: 3px; drop-shadow-color: Theme.scrim.with-alpha(0.25);
     private property <color> foreground: pending ? Theme.on-primary-container : done ? Theme.on-secondary-container
         : uncertain ? Theme.on-surface : Theme.on-error-container;
     background: pending ? Theme.primary-container : done ? Theme.secondary-container
-        : uncertain ? StatusColors.warning.with-alpha(0.16) : Theme.error-container;
-    height: max(20px, message.preferred-height) + 24px + (pending ? 4px : 0px);
+        : uncertain ? Theme.surface : Theme.error-container;
+    height: max(40px, message.preferred-height) + 8px + (pending ? 4px : 0px);
     VerticalLayout {
         HorizontalLayout {
-            alignment: center; spacing: 10px; padding: 12px;
+            spacing: 10px; padding: 4px; padding-left: 12px;
             VerticalLayout { alignment: center;
                 Image {
-                    width: 20px; height: 20px; colorize: root.foreground;
+                    width: 20px; height: 20px; colorize: root.uncertain ? StatusColors.warning : root.foreground;
                     source: root.pending ? MaterialIcons.refresh : root.done ? MaterialIcons.check
-                        : root.uncertain ? MaterialIcons.info : MaterialIcons.close;
+                        : MaterialIcons.info;
                 }
             }
             message := Text {
                 text: CastState.status; wrap: word-wrap; vertical-alignment: center;
                 font-size: 14px; font-weight: 600; color: root.foreground;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: MaterialIcons.close; label: FilesState.close-label; foreground: root.foreground;
+                clicked => { root.dismissed = true; }
             }
         }
-        if root.pending: ProgressIndicator { height: 4px; indeterminate: true; accessible-role: none; }
+        if root.pending: HorizontalLayout {
+            padding-left: 12px; padding-right: 12px;
+            ProgressIndicator { height: 4px; indeterminate: true; accessible-role: none; }
+        }
     }
 }
 export component CastSheet inherits Rectangle {

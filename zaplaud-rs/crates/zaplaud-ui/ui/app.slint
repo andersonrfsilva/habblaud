@@ -104,10 +104,7 @@ export component AppWindow inherits Window {
             return reject;
         }
         if LoginState.visible: LoginPane {}
-        if !LoginState.visible && !SettingsState.visible: VerticalLayout {
-            spacing: 0px;
-            if CastState.status != "": CastFeedback {}
-            HorizontalLayout {
+        if !LoginState.visible && !SettingsState.visible: HorizontalLayout {
             spacing: 0px;
             if root.wide || !ConversationState.selected: ListPane { width: root.wide ? 360px : parent.width; }
             if root.wide: Rectangle { width: 1px; background: Theme.outline-variant; }
@@ -137,7 +134,11 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            }
+        }
+        if !LoginState.visible && !SettingsState.visible && CastState.status != "": CastFeedback {
+            width: min(480px, parent.width - 24px - (root.wide ? 360px : 0px));
+            x: (parent.width - self.width + (root.wide ? 360px : 0px)) / 2;
+            y: root.wide || ConversationState.selected ? 72px : 124px;
         }
         if !LoginState.visible && SettingsState.visible: SettingsPane {}
     }

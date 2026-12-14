@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Rule
 import org.junit.Test
@@ -28,10 +30,15 @@ class CastFeedbackInstrumentedTest {
             compose.runOnIdle { dark.value = night; status.value = "pending" }
             compose.onNodeWithText("Pedido enviado", substring = true).assertIsDisplayed()
             progress.assertIsDisplayed()
+            compose.onNodeWithContentDescription("Fechar").performClick()
+            progress.assertDoesNotExist()
             for ((state, text) in listOf("done" to "Pedido concluído", "failed" to "Pasta indisponível", "unknown" to "Não foi possível confirmar")) {
                 compose.runOnIdle { status.value = state }
                 progress.assertDoesNotExist()
                 compose.onNodeWithText(text, substring = true).assertIsDisplayed()
+                compose.mainClock.advanceTimeBy(3_100)
+                val notice = compose.onNodeWithText(text, substring = true)
+                if (state == "done") notice.assertDoesNotExist() else notice.assertIsDisplayed()
             }
         }
     }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Warning
@@ -114,6 +115,12 @@ internal class CastActions(
 
 @Composable
 internal fun CastFeedback(status: String, detail: String?) {
+    var dismissed by remember(status, detail) { mutableStateOf(false) }
+    if (dismissed) return
+    if (status == "done") LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(3_000)
+        dismissed = true
+    }
     val colors = MaterialTheme.colorScheme
     val pending = status == "pending"
     val container = when (status) {
@@ -137,16 +144,19 @@ internal fun CastFeedback(status: String, detail: String?) {
         "failed" -> Res.string.cast_failed
         else -> Res.string.cast_unknown
     })
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = container) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = container, shadowElevation = 6.dp) {
         Column {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
-                Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                Text(message, Modifier.weight(1f).padding(vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.titleSmall)
+                IconButton(onClick = { dismissed = true }) {
+                    Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.files_close))
+                }
             }
             if (pending) LinearProgressIndicator(Modifier.fillMaxWidth())
         }

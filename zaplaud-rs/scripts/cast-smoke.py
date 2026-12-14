@@ -62,14 +62,19 @@ def run(binary, empty):
             # Bia ainda tem um pedido pendente: Caio é o próximo livre.
             start.update(path='/api/cast/caio/start', mode='new')
         assert requests() == [resume], requests()
-        wait(lambda: corner() == palette['primaryContainer'], 'Faixa de pedido pendente não apareceu')
-        assert d.image().getpixel((2, 60)) == surface, 'Faixa cobriu a lista ou deixou um diálogo aberto'
+        def notice_color():
+            return d.image().getpixel((496, 96))
+
+        wait(lambda: notice_color() == palette['primaryContainer'], 'Aviso flutuante não apareceu')
+        assert corner() == surface, 'Aviso deslocou o cabeçalho ou deixou um diálogo aberto'
         d.click(316, 716)
         wait(lambda: len(requests()) == 2, 'Novo contato não foi chamado diretamente')
         assert requests() == [resume, start], requests()
         jobs = command('cast-consume')['consumed']
         assert any(job.get('resume') == seeded['sessionId'] for job in jobs), jobs
-        assert d.image().getpixel((2, 60)) == surface, 'Abertura direta deixou um diálogo aberto'
+        assert corner() == surface, 'Abertura direta deixou um diálogo aberto'
+        wait(lambda: notice_color() == palette['secondaryContainer'], 'Conclusão não apareceu', 12)
+        wait(lambda: notice_color() != palette['secondaryContainer'], 'Conclusão não sumiu sozinha', 5)
         print('Novo e Retomar: um POST por clique', 'sem elenco.' if empty else 'com elenco.')
     finally:
         session.close()
