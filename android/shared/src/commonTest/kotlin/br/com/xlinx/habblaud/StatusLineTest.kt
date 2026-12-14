@@ -9,6 +9,13 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 class StatusLineTest {
+    @Test fun sidebarTicksAtTheAgentsNextMinuteEvenAfterResuming() {
+        assertEquals(60_000L, nextStatusMinute(12_345, 12_345))
+        assertEquals(1L, nextStatusMinute(72_344, 12_345))
+        assertEquals(60_000L, nextStatusMinute(72_345, 12_345))
+        assertEquals(15_000L, nextStatusMinute(357_345, 12_345))
+    }
+
     @Test fun stopwatchCountsSecondsMinutesAndHours() {
         assertEquals("0:00", stopwatch(-500))
         assertEquals("0:07", stopwatch(7_999))

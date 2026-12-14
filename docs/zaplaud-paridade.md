@@ -1,18 +1,25 @@
 # Paridade entre os clientes Zaplaud
 
-O Zaplaud tem dois códigos de cliente:
+**Rust em pausa.** Novas funcionalidades vão para `android/shared/src/commonMain` (Android, iPad e desktop
+Compose). Textos ficam no `strings.xml` comum. Integrações do sistema, metadados do Native Image e builds
+por plataforma continuam específicos. A tabela registra o histórico mobile/Rust, não certifica o desktop Kotlin.
 
-- **Kotlin** (`android/shared/src/commonMain`): Android e iPad (o projeto iOS só tem alvo iPad).
-- **Rust** (`zaplaud-rs/`): o desktop de Linux e macOS.
+O desktop Rust continua disponível para retorno. Não retirar antes de homologar Linux e macOS com o dono:
+login após reinício, logout, conversa longa, streaming, Markdown/Mermaid, anexos, notificações e uma semana
+de uso. Comparar memória e abertura na mesma carga (referências: 100 MiB PSS e 300 ms até a janela).
+Manter dados, preferências e chaveiro separados. Não importar cookies do Rust.
 
-O desktop Compose foi removido em 2026-11-18.
+## Desktop Kotlin em teste
 
-O Habblaud web (`client/`) é a referência de comportamento do servidor, mas tem interface própria.
+Em `android/`, `./gradlew :desktop:run` inicia a versão JVM. No Linux instale `secret-tool` (libsecret)
+com o serviço de segredos desbloqueado. O aplicativo guarda a sessão, não a senha. Não use
+`-Dzaplaud.keyring=memory` fora de testes: descarta a sessão ao sair.
 
-Regra: uma mudança de comportamento em um cliente Zaplaud entra no outro na mesma entrega. Se não der, a pendência
-vai para a tabela abaixo, com o motivo. Textos ficam em `android/shared/src/commonMain/composeResources/values/strings.xml`
-(o Rust gera os dele desse arquivo na compilação); só textos que existem apenas no desktop ficam em
-`zaplaud-rs/crates/zaplaud-ui/ui/native-strings.xml`. Cores e ícones também saem do Kotlin.
+Para o executável Linux, use JDK 21 para Gradle, `zip`, GCC e `GRAALVM_HOME` apontando para GraalVM 25.
+Rode `bash desktop/native-linux.sh` (opcional: `--pgo=/caminho/perfil.iprof` gerado com `--pgo-sampling`).
+Em `desktop/build/native-linux/`, execute `LD_LIBRARY_PATH="$PWD" ./zaplaud -Djava.home="$PWD"`.
+No Linux, deixe o Skiko tentar OpenGL antes de recorrer à CPU. Use `SKIKO_RENDER_API=SOFTWARE` apenas para diagnosticar problemas gráficos.
+Mantenha as bibliotecas ao lado do binário e `lib/libjawt.so`. O pacote nativo não precisa de `app.jar`.
 
 ## Recursos
 

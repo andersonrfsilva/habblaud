@@ -12,6 +12,11 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud desktop experimental:** volta a compartilhar a interface Kotlin com Android e iPad. Usa dados e sessão separados do cliente Rust, que continua disponível.
+- **Zaplaud Kotlin no desktop:** erros da janela têm texto com quebra de linha, rolagem e diagnóstico copiável, sem incluir a mensagem bruta da exceção.
+- **Leitura no desktop Kotlin:** mensagens e títulos de conversas lidas usam Noto Sans Light quando disponível. Trechos destacados e conversas não lidas permanecem em negrito.
+- **Zaplaud no desktop:** o cursor da mensagem fica visível sem piscar após cinco segundos de inatividade. A lista mostra agentes em atividade com um ponto fixo e tempo em minutos. Cronômetros e animações de atividade pausam quando a janela perde o foco.
+
 - **Zaplaud com OMP:** digite `/` no início da mensagem para escolher um comando. O app sugere argumentos
   e explica as opções. Confira o comando antes de enviar. «Entregue» confirma o recebimento pelo terminal,
   não a conclusão do comando.

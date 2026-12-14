@@ -17,6 +17,7 @@ kotlin {
         compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
         androidResources { enable = true }
     }
+    jvm { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
             baseName = "ZaplaudShared"
@@ -55,6 +56,13 @@ kotlin {
             implementation("com.caverock:androidsvg-aar:1.4")
         }
         iosMain.dependencies { implementation(libs.ktor.client.darwin) }
+        jvmMain.dependencies {
+            implementation(compose.desktop.common)
+            implementation(libs.okhttp)
+            implementation(libs.ktor.client.okhttp)
+            implementation(libs.java.keyring)
+            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
+        }
         commonTest.dependencies { implementation(kotlin("test")); implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0") }
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)
@@ -71,6 +79,12 @@ kotlin {
             implementation(libs.mockwebserver)
         }
     }
+}
+
+tasks.named<Test>("jvmTest") {
+    systemProperty("zaplaud.keyring", "memory")
+    systemProperty("zaplaud.prefsNode", "br/com/xlinx/zaplaud-kotlin-test")
+    systemProperty("zaplaud.dataDir", layout.buildDirectory.dir("jvmTest-data").get().asFile.absolutePath)
 }
 
 compose.resources {

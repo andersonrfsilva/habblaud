@@ -65,6 +65,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalCursorBlinkEnabled
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -866,7 +868,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                     }
                                 }
                             }
-                            if (session.agentId != null && session.status == "working") StatusLine(session)
+                            if (session.agentId != null && session.status == "working") StatusLine(session, compact = LocalDesktopWindow.current != null)
                             visibleHits[session.key]?.let { hit ->
                                 Text(
                                     stringResource(if (hit.role == "user") Res.string.search_hit_prompt else Res.string.search_hit_reply, hit.snippet),
@@ -1384,6 +1386,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         !composer.loading && !composer.sending && composer.unavailable.isEmpty() &&
                         (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
                     fun send() { if (canSend) sendDraft() }
+                    MessageCursor(inputValue) { focusModifier, fieldColors ->
                     TextField(
                         inputValue,
                         { value ->
@@ -1397,7 +1400,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                 skillStorageError = false
                             }
                         },
-                        Modifier.weight(1f).testTag("message-input").focusRequester(inputFocus).onPreviewKeyEvent { event ->
+                        Modifier.weight(1f).testTag("message-input").then(focusModifier).focusRequester(inputFocus).onPreviewKeyEvent { event ->
                             if (completing && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                                 editingSkill = false
                                 return@onPreviewKeyEvent true
@@ -1424,7 +1427,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         supportingText = if (composer.draft.text.length >= 18000) { { Text("${composer.draft.text.length}/$MESSAGE_TEXT_LIMIT") } } else null,
                         maxLines = if (skillKey != null) 2 else 6,
                         shape = RoundedCornerShape(24.dp),
-                        colors = pillFieldColors(),
+                        colors = fieldColors,
                         leadingIcon = {
                             if (omp) {
                                 ComposerGestureButton(
@@ -1448,6 +1451,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                             }
                         } } else null,
                     )
+                    }
                     if (omp) {
                         val colors = IconButtonDefaults.filledIconButtonColors()
                         ComposerGestureButton(
@@ -1610,6 +1614,31 @@ private fun SubagentBranch(api: HabblaudApi, sub: SubAgent, last: Boolean, onOpe
     }
 }
 
+@Composable
+private fun MessageCursor(value: TextFieldValue, content: @Composable (Modifier, TextFieldColors) -> Unit) {
+    val window = LocalDesktopWindow.current
+    val colors = pillFieldColors()
+    if (window == null || !LocalCursorBlinkEnabled.current) {
+        content(Modifier, colors)
+        return
+    }
+    var focused by remember { mutableStateOf(false) }
+    val active = focused && window.isWindowFocused && value.selection.collapsed
+    var visible by remember(active, value) { mutableStateOf(true) }
+    if (active) LaunchedEffect(value) {
+        repeat(10) {
+            kotlinx.coroutines.delay(500)
+            visible = !visible
+        }
+    }
+    // O cursor nativo continua acordando a janela mesmo com a cor transparente.
+    CompositionLocalProvider(LocalCursorBlinkEnabled provides false) {
+        content(Modifier.onFocusChanged { focused = it.isFocused }, if (visible) colors else colors.copy(cursorColor = Color.Transparent))
+    }
+}
+
+internal fun nextStatusMinute(now: Long, since: Long): Long = 60_000 - (now - since).mod(60_000L)
+
 /** Quadros do spinner, os mesmos do rodapé do terminal na web (client/src/ui/terminal.ts). */
 private val SPINNER = listOf("·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢")
 private val CODEX_SPINNER = listOf("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -1620,30 +1649,39 @@ private val CODEX_SPINNER = listOf("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "�
  * desligadas, o símbolo fica parado e só o cronômetro anda.
  */
 @Composable
-internal fun StatusLine(session: SessionItem, modifier: Modifier = Modifier, onTextUpdate: ((Long) -> Unit)? = null) {
+internal fun StatusLine(session: SessionItem, modifier: Modifier = Modifier, compact: Boolean = false, onTextUpdate: ((Long) -> Unit)? = null) {
     val codex = session.key.provider == "codex"
     val frames = if (codex) CODEX_SPINNER else SPINNER
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
-    val animate = animationsEnabled() && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
-    var now by remember { mutableLongStateOf(uiNowMillis()) }
-    LaunchedEffect(lifecycleOwner) {
+    val focused = LocalDesktopWindow.current?.isWindowFocused != false
+    val animate = !compact && animationsEnabled() && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val since = session.statusSince
+    var now by remember(since, focused) { mutableLongStateOf(uiNowMillis()) }
+    if (focused && (!compact || since != null)) LaunchedEffect(lifecycleOwner, compact, since) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            now = uiNowMillis()
             while (true) {
-                kotlinx.coroutines.delay(1000 - uiNowMillis() % 1000)
                 now = uiNowMillis()
+                kotlinx.coroutines.delay(if (compact && since != null) nextStatusMinute(now, since) else 1000 - now % 1000)
             }
         }
     }
     SideEffect { onTextUpdate?.invoke(now) }
-    val glyph = if (animate) frames[((now / 1000) % frames.size).toInt()] else if (codex) "•" else "✻"
+    val glyph = if (animate) frames[((now / 1000) % frames.size).toInt()] else if (compact || codex) "•" else "✻"
     val text = statusLineText(session.activity) ?: stringResource(Res.string.status_line_working)
     val colors = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(glyph, Modifier.width(14.dp).clearAndSetSemantics { }, color = colors.primary, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
         Text("$text…", Modifier.weight(1f, fill = false), color = colors.primary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        session.statusSince?.let { Text("(${stopwatch(now - it)})", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")) }
+        if (since != null) {
+            val elapsed = (now - since).coerceAtLeast(0)
+            val label = when {
+                !compact -> stopwatch(elapsed)
+                elapsed < 60_000 -> stringResource(Res.string.time_now)
+                else -> stringResource(Res.string.time_minutes_short, elapsed / 60_000)
+            }
+            Text("($label)", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+        }
     }
 }
 
@@ -2096,7 +2134,7 @@ private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: Li
     val gitBranch = details?.gitBranch ?: session.gitBranch
     val owner = LocalLifecycleOwner.current
     var now by remember { mutableLongStateOf(uiNowMillis()) }
-    if (!closed) LaunchedEffect(owner) {
+    if (!closed && LocalDesktopWindow.current?.isWindowFocused != false) LaunchedEffect(owner) {
         owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 now = uiNowMillis()

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.compose.resources.StringResource
 
 val pendingSession = MutableStateFlow<SessionKey?>(null)
+val LocalDesktopWindow = staticCompositionLocalOf<androidx.compose.ui.platform.WindowInfo?> { null }
 
 class NotificationPlatform(
     val available: Boolean,
