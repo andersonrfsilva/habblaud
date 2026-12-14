@@ -44,7 +44,16 @@ internal fun parseAccounts(snapshot: JsonObject): List<AccountQuota> =
             usage?.flag("noQuota") == true, groups, usage?.string("fetchedAt")?.toLongOrNull())
     }
 
-internal data class WeeklyQuota(val label: String, val utilization: Double, val resetsAt: Long?, val exhausted: Boolean)
+internal data class WeeklyQuota(val label: String, val utilization: Double, val resetsAt: Long?, val exhausted: Boolean, val fetchedAt: Long? = null) {
+    fun projectedPercent(now: Long): Double? {
+        val reset = resetsAt ?: return null
+        if (reset <= now || utilization < 0) return null
+        // A média termina na medição, não na hora em que a pessoa abre a barra.
+        val remaining = reset - (fetchedAt ?: now)
+        if (remaining !in 1 until SEVEN_DAYS_MS) return null
+        return utilization * SEVEN_DAYS_MS / (SEVEN_DAYS_MS - remaining)
+    }
+}
 
 /** Mostra a janela semanal mais usada de cada provedor, sem repetir contas de outros servidores. */
 internal fun weeklyQuotas(accounts: Iterable<AccountQuota>): List<WeeklyQuota> {
@@ -61,7 +70,7 @@ internal fun weeklyQuotas(accounts: Iterable<AccountQuota>): List<WeeklyQuota> {
             }
         }
         if (worst != null && (rows[label]?.utilization ?: Double.NEGATIVE_INFINITY) < maximum) {
-            rows[label] = WeeklyQuota(label, maximum, worst.resetsAt, worst.exhausted)
+            rows[label] = WeeklyQuota(label, maximum, worst.resetsAt, worst.exhausted, account.fetchedAt)
         }
     }
     return rows.values.toList()

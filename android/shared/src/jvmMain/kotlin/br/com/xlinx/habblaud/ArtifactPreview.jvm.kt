@@ -17,19 +17,22 @@ import androidx.compose.ui.unit.dp
 import br.com.xlinx.habblaud.data.ApiException
 import br.com.xlinx.habblaud.data.HabblaudApi
 import br.com.xlinx.habblaud.data.IMAGE_MAX_BYTES
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownColor
 import kotlinx.coroutines.*
 import java.nio.file.Files
 import java.nio.file.Path
 
 internal enum class ArtifactKind(val limit: Int) {
-    TEXT(2 * 1024 * 1024), IMAGE(IMAGE_MAX_BYTES), PDF(100 * 1024 * 1024), VIDEO(512 * 1024 * 1024)
+    TEXT(2 * 1024 * 1024), MARKDOWN(TEXT.limit), IMAGE(IMAGE_MAX_BYTES), PDF(100 * 1024 * 1024), VIDEO(512 * 1024 * 1024)
 }
 
 internal fun artifactKind(name: String) = when (name.substringAfterLast('.').lowercase()) {
     "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg" -> ArtifactKind.IMAGE
     "pdf" -> ArtifactKind.PDF
     "mp4", "m4v", "mov", "mkv", "webm" -> ArtifactKind.VIDEO
-    "txt", "log", "md", "markdown", "csv", "tsv", "json", "jsonl", "xml", "html", "htm", "css", "js", "ts",
+    "md", "markdown" -> ArtifactKind.MARKDOWN
+    "txt", "log", "csv", "tsv", "json", "jsonl", "xml", "html", "htm", "css", "js", "ts",
     "jsx", "tsx", "kt", "kts", "py", "sh", "sql", "yaml", "yml", "toml", "ini", "java", "go", "rs", "c", "cpp",
     "h", "diff", "patch", "readme", "license", "dockerfile" -> ArtifactKind.TEXT
     else -> null
@@ -79,10 +82,13 @@ val desktopArtifactPreview: @Composable (HabblaudApi, String, String, () -> Unit
                 }) { file ->
                     when (kind) {
                         ArtifactKind.IMAGE -> image = requireNotNull(decodeChatImage(Files.readAllBytes(file), name.endsWith(".svg", true), density, null))
-                        ArtifactKind.TEXT -> {
+                        ArtifactKind.TEXT, ArtifactKind.MARKDOWN -> {
                             val content = Files.readString(file)
                             require('\u0000' !in content)
-                            text = buildList {
+                            text = if (kind == ArtifactKind.MARKDOWN) {
+                                if (content.lineSequence().drop(50_000).any()) throw PreviewTooLarge()
+                                listOf(markdownImageLinks(content.removePrefix("\uFEFF")))
+                            } else buildList {
                                 for (line in content.lineSequence()) {
                                     if (size >= 50_000) throw PreviewTooLarge()
                                     if (line.length > 4096) addAll(line.chunked(4096)) else add(line)
@@ -95,7 +101,7 @@ val desktopArtifactPreview: @Composable (HabblaudApi, String, String, () -> Unit
             } catch (e: CancellationException) {
                 throw e
             } catch (_: PreviewTooLarge) {
-                val limit = fileSize(kind.limit.toLong()) + if (kind == ArtifactKind.TEXT) " e 50 mil linhas" else ""
+                val limit = fileSize(kind.limit.toLong()) + if (kind == ArtifactKind.TEXT || kind == ArtifactKind.MARKDOWN) " e 50 mil linhas" else ""
                 error = "O limite de prévia é $limit. Use Baixar para salvar o arquivo."
             } catch (e: Exception) {
                 if (e is ApiException && e.status == 401) unauthorized()
@@ -117,7 +123,16 @@ val desktopArtifactPreview: @Composable (HabblaudApi, String, String, () -> Unit
                 Box(Modifier.fillMaxSize()) {
                     SelectionContainer {
                         LazyColumn(Modifier.fillMaxSize().padding(end = 14.dp), state = scroll) {
-                            items(lines.size) { Text(lines[it], fontFamily = FontFamily.Monospace) }
+                            if (kind == ArtifactKind.MARKDOWN) item {
+                                Markdown(
+                                    lines.single(),
+                                    modifier = Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 800.dp).padding(16.dp),
+                                    colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
+                                    typography = chatMarkdownTypography(),
+                                    dimens = chatMarkdownDimens(),
+                                    components = remember(api) { conversationMarkdownComponents(api, null) },
+                                )
+                            } else items(lines.size) { Text(lines[it], fontFamily = FontFamily.Monospace) }
                         }
                     }
                     VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd))

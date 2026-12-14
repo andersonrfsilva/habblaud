@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
@@ -1961,14 +1962,7 @@ internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<Terminal
                                 markdown,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = markdownColor(text = if (entry.kind == "user") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface),
-                                typography = markdownTypography(
-                                    h1 = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    h2 = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    h3 = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    h4 = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    h5 = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    h6 = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                ),
+                                typography = chatMarkdownTypography(),
                                 dimens = chatMarkdownDimens(),
                                 annotator = if (find != null) conversationMarkdownAnnotator else defaultMarkdownAnnotator,
                                 components = if (find != null) conversationMarkdownComponents(api, find) else plainComponents,
@@ -2406,10 +2400,20 @@ internal fun pillFieldColors() = TextFieldDefaults.colors(
 )
 
 @Composable
+internal fun chatMarkdownTypography() = markdownTypography(
+    h1 = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+    h2 = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+    h3 = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+    h4 = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+    h5 = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+    h6 = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+)
+
+@Composable
 private fun WeeklyQuotaPanel(quotas: List<WeeklyQuota>) {
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(stringResource(Res.string.quota_weekly_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        // Uma linha por provedor: nome, renovação, barra curta e percentual.
+        val now = uiNowMillis()
         quotas.forEach { quota ->
             val alert = quota.exhausted || quota.utilization >= 90
             val color = when {
@@ -2420,13 +2424,23 @@ private fun WeeklyQuotaPanel(quotas: List<WeeklyQuota>) {
             val percent = "${quota.utilization.roundToInt()}%"
             // Na linha compacta só cabe a data (ou a hora, se renova hoje).
             val resets = quota.resetsAt?.let { stringResource(Res.string.quota_resets, entryTime(it).substringBefore(' ')) }
-            val spoken = listOfNotNull(quota.label, percent, resets).joinToString(", ")
-            Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val projection = quota.projectedPercent(now)
+            val estimate = projection?.let { if (it > 100) ">100%" else "${it.roundToInt()}%" }
+            val marker = if (projection != null && projection >= 100) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            val spoken = listOfNotNull(quota.label, percent, resets, estimate?.let { stringResource(Res.string.quota_projection, it) }).joinToString(", ")
+            Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken }, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(quota.label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (resets != null) Text(resets, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 LinearProgressIndicator(
                     progress = { (quota.utilization / 100).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.width(72.dp).height(4.dp),
+                    modifier = Modifier.width(72.dp).height(4.dp).drawWithContent {
+                        drawContent()
+                        if (projection != null) {
+                            val fraction = (projection / 100).toFloat().coerceIn(0f, 1f)
+                            val x = size.width * if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) 1f - fraction else fraction
+                            drawLine(marker, Offset(x, -4.dp.toPx()), Offset(x, size.height + 4.dp.toPx()), 2.dp.toPx())
+                        }
+                    },
                     color = color,
                     strokeCap = StrokeCap.Round,
                     gapSize = 0.dp,
@@ -2434,6 +2448,7 @@ private fun WeeklyQuotaPanel(quotas: List<WeeklyQuota>) {
                 )
                 Text(percent, Modifier.width(36.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall,
                     color = if (quota.utilization >= 70 || alert) color else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(estimate?.let { "→ $it" }.orEmpty(), Modifier.width(56.dp), color = marker, style = MaterialTheme.typography.labelSmall)
             }
         }
     }

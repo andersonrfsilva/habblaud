@@ -30,6 +30,9 @@ class ArtifactPreviewTest {
     @Test fun chooseViewerByLastExtension() {
         assertEquals(ArtifactKind.PDF, artifactKind("versão.2.PDF"))
         assertEquals(ArtifactKind.TEXT, artifactKind("relatório.html"))
+        assertEquals(ArtifactKind.MARKDOWN, artifactKind("README.MD"))
+        assertEquals(ArtifactKind.MARKDOWN, artifactKind("notas.markdown"))
+        assertEquals(ArtifactKind.TEXT, artifactKind("leia.md.txt"))
         assertNull(artifactKind("foto.png.exe"))
     }
 }
