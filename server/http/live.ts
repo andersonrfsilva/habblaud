@@ -13,13 +13,19 @@ function pcm(audio: unknown, max: number): boolean {
   return size <= max && size % 2 === 0;
 }
 
-function valid(path: string, body: unknown): boolean {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
-  const fields = Object.keys(body).length;
-  if (path === '/api/live/start') return fields === 0;
-  if (fields !== 1) return false;
-  if (path === '/api/live/listen') return 'audio' in body && pcm(body.audio, INPUT_BYTES);
-  return 'text' in body && typeof body.text === 'string' && !!body.text.trim() && [...body.text].length <= 400;
+function liveBody(path: string, body: unknown) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const fields = Object.keys(body);
+  if (path === '/api/live/start') return fields.length === 0 ? body : null;
+  if (path === '/api/live/listen') return fields.length === 1 && 'audio' in body && pcm(body.audio, INPUT_BYTES) ? body : null;
+  if (fields.some(key => key !== 'text' && key !== 'voice' && key !== 'speed')) return null;
+  const { text, voice, speed } = body as Record<string, unknown>;
+  if (typeof text !== 'string' || !text.trim() || [...text].length > 400) return null;
+  return {
+    text,
+    voice: voice === 'pm_alex' || voice === 'pm_santa' ? voice : 'pf_dora',
+    speed: typeof speed === 'number' && speed >= 0.75 && speed <= 1.5 ? speed : 1,
+  };
 }
 
 export async function handleLive(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
@@ -36,8 +42,9 @@ export async function handleLive(req: IncomingMessage, res: ServerResponse, path
     const body = await Promise.race([readJson(req, limit), once(controller.signal, 'abort').then(() => {
       throw new HttpError(408, tr('indisponível'));
     })]);
-    if (!valid(path, body)) throw new HttpError(400, tr('pedido inválido'));
-    const json = JSON.stringify(body);
+    const payload = liveBody(path, body);
+    if (!payload) throw new HttpError(400, tr('pedido inválido'));
+    const json = JSON.stringify(payload);
     const upstream = request({ socketPath, path, method: 'POST', agent: false, signal: controller.signal,
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(json) } });
     const response = once(upstream, 'response');

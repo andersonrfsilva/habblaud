@@ -144,9 +144,13 @@ class HabblaudApi(val origin: String) : AutoCloseable {
             ?: throw IOException("Transcrição inválida.")
     }
 
-    suspend fun liveSpeak(text: String): ByteArray {
+    suspend fun liveSpeak(text: String, voice: String, speed: Float): ByteArray {
         require(text.isNotBlank() && text.length <= 400) { "Texto inválido para leitura." }
-        val result = live("speak", buildJsonObject { put("text", text) })
+        val result = live("speak", buildJsonObject {
+            put("text", text)
+            put("voice", voice)
+            put("speed", speed)
+        })
         val audio = (result["audio"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: throw IOException("Resposta de áudio inválida.")
         if (audio.length !in 4..1_920_000) throw IOException("Tamanho de áudio inválido.")

@@ -1,5 +1,18 @@
 package br.com.xlinx.habblaud
 
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.test.core.app.ApplicationProvider
+import br.com.xlinx.habblaud.data.*
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertEquals
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -14,6 +27,56 @@ import org.junit.Test
 
 class LivePanelInstrumentedTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun previewUsesDraftAndCharacterOverrideStaysOnItsServer() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        initializeStorage(context)
+        val prefs = context.getSharedPreferences("live_voice", Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
+        try {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setBody("""{"audio":"${"AAAA".repeat(1600)}"}"""))
+                server.enqueue(MockResponse().setBody("""{"members":[{"id":"g","name":"Gabriela"}]}"""))
+                HabblaudApi(server.url("/").toString().removeSuffix("/")).use { api ->
+                    compose.setContent {
+                        MaterialTheme {
+                            Column(Modifier.verticalScroll(rememberScrollState())) { LiveVoiceSettings(api) }
+                        }
+                    }
+                    fun click(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+                    click("Voz: Dora")
+                    compose.onNodeWithText("Alex").performClick()
+                    compose.onNodeWithContentDescription("Velocidade global")
+                        .performSemanticsAction(SemanticsActions.SetProgress) { it(1.25f) }
+                    click("Ouvir prévia")
+                    compose.waitUntil(5_000) { server.requestCount > 0 }
+                    val request = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+                    assertEquals("/api/live/speak", request.path)
+                    val body = JSONObject(request.body.readUtf8())
+                    assertEquals("pm_alex", body.getString("voice"))
+                    assertEquals(1.25, body.getDouble("speed"), 0.001)
+                    assertEquals("pf_dora" to 1f, context.liveVoice(api.origin, null))
+                    compose.waitUntil(5_000) { compose.onAllNodesWithText("Ouvir prévia").fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText("Não foi possível ouvir a prévia. Tente novamente.").assertDoesNotExist()
+                    click("Salvar")
+                    click("Configurar: Padrão global")
+                    compose.waitUntil(5_000) { compose.onAllNodesWithText("Gabriela").fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText("Gabriela").performClick()
+                    click("Voz: Usar padrão (Alex)")
+                    compose.onNodeWithText("Santa").performClick()
+                    click("Salvar")
+                    assertEquals("pm_santa" to 1.25f, context.liveVoice(api.origin, "g"))
+                    assertEquals("pm_alex" to 1.25f, context.liveVoice("https://outro", "g"))
+                    click("Voz: Santa")
+                    compose.onNodeWithText("Usar padrão (Alex)").performClick()
+                    click("Salvar")
+                    assertEquals("pm_alex" to 1.25f, context.liveVoice(api.origin, "g"))
+                }
+            }
+        } finally {
+            prefs.edit().clear().apply()
+        }
+    }
 
     @Test fun audioChangesWaveAndControlsFollowThePhase() {
         val phase = mutableStateOf(Res.string.live_listening)

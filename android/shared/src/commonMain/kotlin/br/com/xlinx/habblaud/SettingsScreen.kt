@@ -344,6 +344,7 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
             }
             Hint(Res.string.settings_per_session)
 
+            LiveVoiceSettings(api)
             Section(Res.string.settings_summaries)
             // Sem modelo escolhido para o papel Tiny não há resumo (o servidor recusa): o interruptor fica desligado.
             val hasTiny = authenticated && summaryAvailable(summaryHttp, roles.takeIf { ompTools(runtime) })

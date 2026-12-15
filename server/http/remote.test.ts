@@ -553,8 +553,21 @@ describe('porta remota', () => {
       expect(calls).toEqual([
         ['/api/live/start', {}, undefined],
         ['/api/live/listen', { audio: 'AAA=' }, undefined],
-        ['/api/live/speak', { text: 'Olá' }, undefined],
+        ['/api/live/speak', { text: 'Olá', voice: 'pf_dora', speed: 1 }, undefined],
       ]);
+      for (const [options, voice, speed] of [
+        [{ voice: 'pm_alex', speed: 0.75 }, 'pm_alex', 0.75],
+        [{ voice: 'pm_santa', speed: 1.5 }, 'pm_santa', 1.5],
+        [{ voice: 'af_bella', speed: 1.2 }, 'pf_dora', 1.2],
+        [{ voice: 'pm_santa', speed: '1.2' }, 'pm_santa', 1],
+        [{ voice: 'pm_alex', speed: 1.51 }, 'pm_alex', 1],
+        [{ speed: 0.74 }, 'pf_dora', 1],
+      ] as const) {
+        expect((await post('speak', { text: 'Oi', ...options })).status).toBe(200);
+        expect(calls.at(-1)).toEqual(['/api/live/speak', { text: 'Oi', voice, speed }, undefined]);
+      }
+      expect((await post('speak', { text: 'Oi', lang: 'en' })).status).toBe(400);
+      expect((await post('speak', { voice: 'pm_alex' })).status).toBe(400);
       const error = await post('speak', { text: 'erro' });
       expect(error.status).toBe(503);
       expect(error.body).not.toContain(socket);

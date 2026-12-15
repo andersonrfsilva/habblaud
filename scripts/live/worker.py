@@ -53,8 +53,12 @@ class Speech:
         self.asr.decode_stream(stream)
         return stream.result.text.strip()
 
-    def speak(self, text):
-        wav, rate = self.tts.create(text, voice='pf_dora', lang='pt-br')
+    def speak(self, text, voice='pf_dora', speed=1.0):
+        if voice not in ('pf_dora', 'pm_alex', 'pm_santa'):
+            voice = 'pf_dora'
+        if type(speed) not in (int, float) or not 0.75 <= speed <= 1.5:
+            speed = 1.0
+        wav, rate = self.tts.create(text, voice=voice, speed=speed, lang='pt-br')
         if len(wav) > 30 * 24000:
             return None
         if rate != 24000 or not len(wav) or not np.isfinite(wav).all():
@@ -113,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not pcm or len(pcm) % 2 or len(pcm) > 20 * 16000 * 2:
                     return invalid
             else:
-                if body.keys() != {'text'} or not isinstance(body['text'], str):
+                if not body.keys() <= {'text', 'voice', 'speed'} or not isinstance(body.get('text'), str):
                     return invalid
                 text = body['text']
                 if not text.strip() or len(text) > 400 or '\0' in text:
@@ -123,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
             return invalid
         if self.path == '/api/live/listen':
             return 200, {'text': self.server.speech.listen(pcm)}
-        audio = self.server.speech.speak(text)
+        audio = self.server.speech.speak(**body)
         if audio is None:
             return 422, {'error': 'A fala ultrapassa 30 segundos.'}
         return 200, {'audio': audio}

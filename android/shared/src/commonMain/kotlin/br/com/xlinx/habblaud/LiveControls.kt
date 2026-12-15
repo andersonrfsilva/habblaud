@@ -27,9 +27,13 @@ import kotlin.math.sqrt
 import org.jetbrains.compose.resources.stringResource
 
 internal interface LiveAudio {
+    fun voice(item: SessionItem): Pair<String, Float>
     suspend fun record(onLevel: suspend (Int) -> Unit): ByteArray
     suspend fun play(pcm: ByteArray, paused: () -> Boolean, onLevel: suspend (Int) -> Unit)
 }
+
+@Composable
+internal expect fun LiveVoiceSettings(api: HabblaudApi)
 
 @Composable
 internal expect fun rememberLiveStart(onReady: () -> LiveCall?, onError: (String) -> Unit): (() -> Unit)?
@@ -318,6 +322,7 @@ internal class LiveCall private constructor(val item: SessionItem, private val d
             check(text.length <= MESSAGE_TEXT_LIMIT && !text.startsWith('/'))
             stage = Res.string.live_waiting
             val reply = controller.sendLive(item, text)
+            val (voice, speed) = audio.voice(item)
             wave = VoiceWave()
             coroutineScope {
                 var preparing = false
@@ -327,7 +332,7 @@ internal class LiveCall private constructor(val item: SessionItem, private val d
                     preparing = true
                     if (stage != Res.string.live_speaking) stage = Res.string.live_preparing
                     try {
-                        api.liveSpeak(chunk)
+                        api.liveSpeak(chunk, voice, speed)
                     } finally {
                         preparing = false
                     }

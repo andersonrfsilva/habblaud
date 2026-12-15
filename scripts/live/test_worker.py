@@ -7,9 +7,29 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 from scipy.signal import resample_poly
+
+
+def test_speak_options():
+    from worker import Speech
+
+    speech = Speech.__new__(Speech)
+    speech.tts = Mock()
+    speech.tts.create.return_value = np.zeros(1, dtype=np.float32), 24000
+    for options, voice, speed in [
+        ({}, 'pf_dora', 1.0),
+        ({'voice': 'pm_alex', 'speed': 0.75}, 'pm_alex', 0.75),
+        ({'voice': 'pm_santa', 'speed': 1.5}, 'pm_santa', 1.5),
+        ({'voice': ['pm_alex'], 'speed': 1.2}, 'pf_dora', 1.2),
+        ({'voice': 'af_bella', 'speed': 0.74}, 'pf_dora', 1.0),
+        ({'voice': 'pm_santa', 'speed': '1.2'}, 'pm_santa', 1.0),
+        ({'voice': 'pm_alex', 'speed': 1.51}, 'pm_alex', 1.0),
+    ]:
+        speech.speak('Oi', **options)
+        speech.tts.create.assert_called_with('Oi', voice=voice, speed=speed, lang='pt-br')
 
 
 def test_worker():
@@ -42,6 +62,9 @@ def test_worker():
         try:
             assert post('start', {}) == {'ready': True}
             post('speak', {'text': 'a' * 401}, 400)
+            post('speak', {'text': 'Oi', 'lang': 'en'}, 400)
+            post('speak', {'voice': 'pm_alex'}, 400)
+            assert post('speak', {'text': 'Olá', 'voice': 'pm_santa', 'speed': 1.2})['audio']
             post('listen', {'audio': '!!!!'}, 400)
             post('listen', {'audio': 'AA=='}, 400)
             post('listen', {'audio': base64.b64encode(bytes(640002)).decode()}, 400)
@@ -62,4 +85,5 @@ def test_worker():
 
 
 if __name__ == '__main__':
+    test_speak_options()
     test_worker()

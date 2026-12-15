@@ -19,6 +19,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import br.com.xlinx.habblaud.data.SessionItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -83,8 +84,17 @@ internal class VoiceGate {
     }
 }
 
+internal fun Context.liveVoice(origin: String, cast: String?): Pair<String, Float> {
+    val prefs = getSharedPreferences("live_voice", Context.MODE_PRIVATE)
+    val override = cast?.let { prefs.getString("$origin:$it", null) }
+    val voice = override ?: prefs.getString("voice", null) ?: "pf_dora"
+    return voice to prefs.getFloat("speed", 1f)
+}
+
 internal class AndroidLiveAudio(private val context: Context) : LiveAudio {
     private val manager = checkNotNull(context.getSystemService(AudioManager::class.java))
+    override fun voice(item: SessionItem) = context.liveVoice(item.key.origin, item.cast)
+
     override suspend fun record(onLevel: suspend (Int) -> Unit): ByteArray = withContext(Dispatchers.IO) {
         check(context.checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) { "Microfone sem permissão." }
         ensureActive()
