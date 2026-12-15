@@ -12,7 +12,7 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
-- **Zaplaud 1.12 no Android:** toque em **Live** na conversa e permita o microfone. Ao fazer uma pausa, sua fala é transcrita no servidor e enviada ao agente sem confirmação. O microfone fica desligado durante a resposta. Saia do Live para voltar ao texto. Requer servidor com voz habilitada.
+- **Zaplaud 1.12.1 no Android:** com o agente ocioso e a mensagem vazia, mantenha **Enviar** pressionado para iniciar o Live e permita o microfone. Ao fazer uma pausa, sua fala é transcrita no servidor e enviada ao agente sem confirmação. O microfone fica desligado durante a resposta. Saia do Live para voltar ao texto. Requer servidor com voz habilitada.
 - **Zaplaud desktop experimental:** volta a compartilhar a interface Kotlin com Android e iPad. Usa dados e sessão separados do cliente Rust, que continua disponível.
 - **Zaplaud Kotlin no desktop:** erros da janela têm texto com quebra de linha, rolagem e diagnóstico copiável, sem incluir a mensagem bruta da exceção.
 - **Leitura no desktop Kotlin:** mensagens e títulos de conversas lidas usam Noto Sans Light quando disponível. Trechos destacados e conversas não lidas permanecem em negrito.

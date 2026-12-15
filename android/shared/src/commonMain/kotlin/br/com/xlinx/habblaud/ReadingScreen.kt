@@ -1216,11 +1216,11 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     }) { Text(stringResource(Res.string.confirm)) } },
                     dismissButton = { TextButton(onClick = { confirmShake = false }) { Text(stringResource(Res.string.cancel)) } }
                 )
-                if (conversationVisible && !findOpen && selected.key.origin !in needsLogin && pickerKey == null) {
+                val startLive = if (conversationVisible && !findOpen && selected.key.origin !in needsLogin && pickerKey == null) {
                     key(controller, selected.key, agentId) {
                         LiveControls(api, controller, state, composer, selected, ::stickToEnd) { onUnauthorized(selected.key.origin) }
                     }
-                }
+                } else null
                 composer.progress?.let { Text(stringResource(Res.string.attachment_progress, it), style = MaterialTheme.typography.bodySmall) }
                 if (!state.messagesAllowed) ChatBanner(stringResource(Res.string.messages_blocked))
                 else if (!state.messageGuard) ChatBanner(stringResource(Res.string.message_guard_required))
@@ -1471,12 +1471,12 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         } } else null,
                     )
                     }
-                    if (omp) {
+                    if (omp || startLive != null) {
                         val colors = IconButtonDefaults.filledIconButtonColors()
                         ComposerGestureButton(
-                            selected.key, sendLabel, stopLabel,
+                            selected.key, sendLabel, if (canStop) stopLabel else stringResource(Res.string.live),
                             onTap = if (canSend) ::send else null,
-                            onHold = if (canStop) ::stop else null,
+                            onHold = if (canStop) ::stop else startLive,
                             modifier = Modifier.testTag("message-send"),
                         ) {
                             Box(Modifier.size(40.dp).background(
@@ -1580,7 +1580,7 @@ internal fun ComposerGestureButton(
         if (context != null) stateDescription = context
     }) {
         // Changing the session or availability cancels an in-flight press.
-        key(session, onTap != null, onHold != null) {
+        key(session, onTap != null, onHold != null, holdLabel) {
             Box(Modifier.fillMaxSize().clip(CircleShape).combinedClickable(
                 enabled = enabled,
                 role = Role.Button,

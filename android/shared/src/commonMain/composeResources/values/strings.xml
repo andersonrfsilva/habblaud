@@ -102,7 +102,7 @@
     <string name="message_guard_required">O servidor precisa ser atualizado para enviar mensagens.</string>
     <string name="message_unavailable">Esta sessão não está disponível para receber mensagens.</string>
     <string name="message_text">Mensagem</string>
-    <string name="live">Live</string>
+    <string name="live">Iniciar Live</string>
     <string name="live_starting">Live · Iniciando…</string>
     <string name="live_listening">Live · Ouvindo</string>
     <string name="live_transcribing">Live · Transcrevendo…</string>

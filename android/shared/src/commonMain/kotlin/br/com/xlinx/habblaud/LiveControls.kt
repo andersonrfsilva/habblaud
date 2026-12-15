@@ -87,7 +87,7 @@ private suspend fun ReadingController.readLive(
 internal fun LiveControls(
     api: HabblaudApi, controller: ReadingController, state: ReadingState, composer: ComposerState,
     item: SessionItem, onSend: () -> Unit, onUnauthorized: () -> Unit,
-) {
+): (() -> Unit)? {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     var live by remember { mutableStateOf<Job?>(null) }
@@ -154,7 +154,7 @@ internal fun LiveControls(
             }
             live?.start()
         }
-    }, onError = { error = it }) ?: return
+    }, onError = { error = it }) ?: return null
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) stop() }
         lifecycle.addObserver(observer)
@@ -167,19 +167,22 @@ internal fun LiveControls(
             error = interrupted
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (live == null) {
-            TextButton(enabled = writable && state.idle() && composer.clearForLive(item), onClick = {
+    if (live == null) {
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        if (!writable || !state.idle() || !composer.clearForLive(item)) return null
+        return {
+            if (live == null && ready()) {
                 error = null
                 request()
-            }) { Text(stringResource(Res.string.live)) }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        } else {
-            Text(stringResource(phase), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
-            if (playback != null) TextButton(onClick = { skip = true; playback?.cancel() }) {
-                Text(stringResource(Res.string.live_skip))
             }
-            TextButton(onClick = ::stop) { Text(stringResource(Res.string.live_stop)) }
         }
     }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(phase), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+        if (playback != null) TextButton(onClick = { skip = true; playback?.cancel() }) {
+            Text(stringResource(Res.string.live_skip))
+        }
+        TextButton(onClick = ::stop) { Text(stringResource(Res.string.live_stop)) }
+    }
+    return null
 }
