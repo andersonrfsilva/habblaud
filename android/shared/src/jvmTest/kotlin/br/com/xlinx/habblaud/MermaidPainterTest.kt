@@ -4,6 +4,35 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 class MermaidPainterTest {
+    @Test fun maskPreservesLabelAndHidesCorners() {
+        val image = renderTextSvg("""
+            <svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+              <defs><mask id="m"><ellipse cx="90" cy="50" rx="60" ry="40" fill="white"/></mask></defs>
+              <rect width="200" height="100" mask="url(#m)" fill="red"/>
+              <text x="60" y="55">Máscara</text>
+            </svg>
+        """.trimIndent().encodeToByteArray())
+        assertTrue(image.getRGB(10, 10) ushr 24 == 0)
+        assertTrue(image.getRGB(90, 100) == 0xffff0000.toInt())
+        assertTrue((120..245).any { x -> (75..115).any { y -> image.getRGB(x, y) == 0xff000000.toInt() } })
+    }
+
+    @Test fun circularClipPreservesGradientAndTransparentExterior() {
+        val image = renderTextSvg("""
+            <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+              <defs>
+                <clipPath id="c"><circle cx="50" cy="50" r="40"/></clipPath>
+                <linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>
+              </defs>
+              <rect width="100" height="100" clip-path="url(#c)" fill="url(#g)"/>
+              <text x="30" y="85">Cor</text>
+            </svg>
+        """.trimIndent().encodeToByteArray())
+        assertTrue(image.getRGB(40, 40) ushr 24 == 0)
+        assertTrue(image.getRGB(50, 100) ushr 16 and 255 > 160)
+        assertTrue(image.getRGB(150, 100) and 255 > 160)
+    }
+
     @Test fun rotatedNestedViewportClipsOverflowAndKeepsText() {
         val image = renderTextSvg("""
             <svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
