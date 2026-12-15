@@ -1281,12 +1281,14 @@ export function create(pi: OmpApi, deps: Deps): void {
 
   const isSub = (ctx: OmpContext): boolean => ctx.agent?.kind === 'sub';
 
-  pi.on('before_agent_start', (event, ctx) => {
-    if (isSub(ctx) || !Array.isArray(event.systemPrompt)) return;
-    const artifacts = 'Zaplaud: mostre cada imagem em uma linha própria com <img src="caminho" alt="descrição">. ' +
-      'Entregue PDFs gerados nesta tarefa com [Abrir PDF](<caminho>), não só como texto. Use caminho relativo à pasta da sessão para arquivos do projeto. ' +
-      'Para capturas temporárias e PDFs a entregar fora do projeto (inclusive em Downloads), ' +
-      `salve uma cópia privada com nome único em ${join(home, 'projetos', 'zaplaud-imagens')} e use o caminho absoluto dessa cópia, nunca /tmp nem base64.`;
+  const general = join(home, 'Desenvolvimento', '_geral');
+  const artifacts = 'Zaplaud: entregue arquivos com [Abrir arquivo](<caminho absoluto>) e cada imagem em linha própria com <img src="caminho absoluto" alt="descrição">. ' +
+    'Use nome único e caminho completo, sem ~ nem base64. ' +
+    (existsSync(general)
+      ? `Salve entregas geradas, inclusive capturas, em dados/entregas/ do projeto responsável pela tarefa, mesmo em sessões abertas fora dele. Só sem projeto use ${join(general, 'dados', 'entregas')}. Não use Downloads nem /tmp.`
+      : 'Salve entregas geradas na pasta do projeto, não em Downloads ou /tmp.');
+  pi.on('before_agent_start', (event) => {
+    if (!Array.isArray(event.systemPrompt)) return;
     if (!event.systemPrompt.includes(artifacts)) return { systemPrompt: [...event.systemPrompt, artifacts] };
   });
 

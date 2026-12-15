@@ -196,13 +196,16 @@ describe('omp extension: eventos', () => {
     expect([...setup({ home: tmp.dir, env: { HABBLAUD_OMP_PERMISSOES: '1' } }).handlers.keys()]).toContain('tool_call');
   });
 
-  it('preserva instruções anteriores sem repetir a orientação de imagens ao retomar', () => {
+  it('orienta entregas no projeto ou em _geral sem repetir a instrução ao retomar', () => {
+    const general = join(tmp.dir, 'Desenvolvimento', '_geral', 'dados');
+    mkdirSync(general, { recursive: true });
     const { fire } = setup({ home: tmp.dir });
     const ctx = makeCtx();
     const result = fire('before_agent_start', ctx, { systemPrompt: ['base'] }) as { systemPrompt: string[] };
-    expect(result.systemPrompt).toEqual(['base', expect.stringContaining(join(tmp.dir, 'projetos', 'zaplaud-imagens'))]);
+    expect(result.systemPrompt).toEqual(['base', expect.stringContaining(join(general, 'entregas'))]);
+    expect(result.systemPrompt[1]).toContain('dados/entregas/ do projeto');
     expect(fire('before_agent_start', ctx, result)).toBeUndefined();
-    expect(fire('before_agent_start', makeCtx({ kind: 'sub' }), { systemPrompt: [] })).toBeUndefined();
+    expect(fire('before_agent_start', makeCtx({ kind: 'sub' }), { systemPrompt: [] })).toEqual({ systemPrompt: [result.systemPrompt[1]] });
   });
 
   it('skills: publica só metadados do principal, atualiza mudanças e repõe catálogo perdido', async () => {
