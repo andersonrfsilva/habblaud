@@ -18,7 +18,12 @@ internal actual fun mermaidPainter(bytes: ByteArray, density: Density): Painter 
     val source = bytes.decodeToString()
     require("<!DOCTYPE" !in source && "<!ENTITY" !in source)
     if ("<text" !in source && ":text" !in source) return bytes.decodeToSvgPainter(density)
-    return renderTextSvg(bytes).toPainter()
+    return try {
+        renderTextSvg(bytes).toPainter()
+    } catch (e: LinkageError) {
+        // Falhas JNI do Java2D devem acionar a prévia de erro, não encerrar o aplicativo.
+        throw IllegalStateException("Java2D indisponível para SVG", e)
+    }
 }
 
 internal fun renderTextSvg(bytes: ByteArray): BufferedImage {

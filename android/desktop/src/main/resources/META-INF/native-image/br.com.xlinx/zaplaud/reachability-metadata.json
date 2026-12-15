@@ -2127,6 +2127,15 @@
       ]
     },
     {
+      "type": "sun.java2d.pipe.ShapeSpanIterator",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "pData"
+        }
+      ]
+    },
+    {
       "type": "sun.java2d.xr.XRBackendNative",
       "jniAccessible": true,
       "fields": [
