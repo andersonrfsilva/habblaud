@@ -36,6 +36,9 @@ compose.desktop {
             }
             macOS {
                 bundleID = "br.com.xlinx.zaplaud.kotlin"
+                infoPlist {
+                    extraKeysRawXml = "<key>NSMicrophoneUsageDescription</key><string>O Zaplaud Live usa o microfone para transcrever sua fala durante a ligação.</string>"
+                }
                 project.file("icons/zaplaud.icns").takeIf { it.exists() }?.let { iconFile.set(it) }
             }
         }

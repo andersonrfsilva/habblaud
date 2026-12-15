@@ -1,11 +1,9 @@
 package br.com.xlinx.habblaud
 
-import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import br.com.xlinx.habblaud.data.HabblaudApi
@@ -19,9 +17,14 @@ import java.util.Locale
 private val liveVoices = mapOf("pf_dora" to "Dora", "pm_alex" to "Alex", "pm_santa" to "Santa", "piper_faber" to "Faber (Piper)")
 
 @Composable
-internal actual fun LiveVoiceSettings(api: HabblaudApi) {
-    val context = LocalContext.current
-    val prefs = remember(context) { context.getSharedPreferences("live_voice", Context.MODE_PRIVATE) }
+internal fun LiveVoiceSettingsContent(
+    api: HabblaudApi,
+    globalVoice: () -> Pair<String, Float>,
+    castVoice: (String) -> String?,
+    silenceSeconds: () -> Int,
+    play: suspend (ByteArray) -> Unit,
+    save: (cast: String?, voice: String?, speed: Float, silence: Int) -> Boolean,
+) {
     var members by remember(api) { mutableStateOf<Map<String, String>?>(null) }
     var targetsOpen by remember(api) { mutableStateOf(false) }
     var castError by remember(api) { mutableStateOf(false) }
@@ -66,12 +69,13 @@ internal actual fun LiveVoiceSettings(api: HabblaudApi) {
             }
         }
         key(api, castId) {
-            val preference = castId?.let { "${api.origin}:$it" } ?: "voice"
-            val (defaultVoice, initialSpeed) = remember { context.liveVoice(api.origin, null) }
+            val (defaultVoice, initialSpeed) = remember { globalVoice() }
             var voice by remember {
-                mutableStateOf(if (castId == null) defaultVoice else prefs.getString(preference, null)?.takeIf { it in liveVoices })
+                val target = castId
+                mutableStateOf(if (target == null) defaultVoice else castVoice(target)?.takeIf { it in liveVoices })
             }
             var speed by remember { mutableFloatStateOf(initialSpeed) }
+            var silence by remember { mutableIntStateOf(silenceSeconds()) }
             var voicesOpen by remember { mutableStateOf(false) }
             var preview by remember { mutableStateOf(false) }
             var status by remember { mutableStateOf("") }
@@ -88,7 +92,7 @@ internal actual fun LiveVoiceSettings(api: HabblaudApi) {
                     val pcm = api.liveSpeak("Olá! Esta é a minha voz no Zaplaud Live.", voice ?: defaultVoice, speed)
                     if (LiveCall.current == null) {
                         status = "Reproduzindo prévia…"
-                        AndroidLiveAudio(context).play(pcm, { false }) {}
+                        play(pcm)
                     }
                     status = ""
                 } catch (e: Exception) {
@@ -125,16 +129,22 @@ internal actual fun LiveVoiceSettings(api: HabblaudApi) {
                 contentDescription = "Velocidade global"
                 stateDescription = rate
             })
+            Text("Silêncio antes de enviar: $silence s", style = MaterialTheme.typography.bodyMedium)
+            Slider(value = silence.toFloat(), onValueChange = {
+                silence = it.toInt()
+                status = ""
+            }, valueRange = 1f..5f, steps = 3, modifier = Modifier.semantics {
+                contentDescription = "Silêncio antes de enviar"
+                stateDescription = if (silence == 1) "1 segundo" else "$silence segundos"
+            })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(modifier = Modifier.weight(1.4f), enabled = !inCall, onClick = {
                     status = ""
                     preview = !preview
                 }) { Text(if (preview) "Parar prévia" else "Ouvir prévia") }
                 Button(modifier = Modifier.weight(1f), enabled = !preview, onClick = {
-                    val editor = prefs.edit().putFloat("speed", speed)
-                    if (voice == null) editor.remove(preference) else editor.putString(preference, voice)
-                    editor.apply()
-                    status = "Preferências salvas."
+                    status = if (save(castId, voice, speed, silence)) "Preferências salvas."
+                        else "Não foi possível salvar as preferências. Tente novamente."
                 }) { Text("Salvar") }
             }
             if (inCall) Text("Prévia indisponível durante a ligação.", style = MaterialTheme.typography.bodySmall)

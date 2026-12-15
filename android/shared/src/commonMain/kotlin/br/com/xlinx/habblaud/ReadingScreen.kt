@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -1482,6 +1483,11 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                             }
                         } } else null,
                     )
+                    }
+                    if (startLive != null && LocalDesktopWindow.current != null) {
+                        IconButton(onClick = startLive) {
+                            Icon(Icons.Default.Mic, contentDescription = stringResource(Res.string.live))
+                        }
                     }
                     if (omp || startLive != null) {
                         val colors = IconButtonDefaults.filledIconButtonColors()

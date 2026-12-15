@@ -12,6 +12,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud Live no desktop:** clique no microfone ao lado de Enviar em uma conversa livre. Mude de janela sem interromper a ligação; sair da conversa encerra a captura. Voz, velocidade e pausa antes de enviar ficam em Configurações.
+
+- **Zaplaud 1.17.0 no Android:** ajuste o silêncio antes de enviar de 1 a 5 segundos em Configurações › Voz do Zaplaud Live. O padrão é 3 segundos. O Live não envia mais a mensagem só porque a gravação chegou a 20 segundos.
 - **Zaplaud 1.16.0 no Android:** o Live mostra uma transcrição provisória durante a fala e aguarda dois segundos de silêncio antes de enviar. Respostas longas podem começar a tocar antes do primeiro ponto.
 - **Zaplaud 1.15.0 no Android:** em Configurações › Voz do Zaplaud Live, selecione Faber (Piper) para ouvir a prévia ou salvar a voz como padrão ou por personagem. As escolhas anteriores continuam valendo.
 - **Zaplaud 1.14.0 no Android:** em Configurações › Live, ouça Dora, Alex ou Santa e escolha a voz padrão, a velocidade e uma voz própria para cada personagem do servidor. A prévia fica desativada durante ligações. As escolhas ficam no aparelho e valem a partir da próxima pergunta.

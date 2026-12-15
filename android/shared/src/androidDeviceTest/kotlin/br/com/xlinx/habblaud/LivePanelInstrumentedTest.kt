@@ -44,6 +44,10 @@ class LivePanelInstrumentedTest {
                         }
                     }
                     fun click(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+                    compose.onNodeWithText("Silêncio antes de enviar: 3 s").performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithContentDescription("Silêncio antes de enviar")
+                        .performSemanticsAction(SemanticsActions.SetProgress) { it(4f) }
+                    assertEquals(3, context.liveSilenceSeconds())
                     click("Voz: Dora")
                     compose.onNodeWithText("Faber (Piper)").performClick()
                     compose.onNodeWithContentDescription("Velocidade global")
@@ -59,6 +63,7 @@ class LivePanelInstrumentedTest {
                     compose.waitUntil(5_000) { compose.onAllNodesWithText("Ouvir prévia").fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText("Não foi possível ouvir a prévia. Tente novamente.").assertDoesNotExist()
                     click("Salvar")
+                    assertEquals(4, context.liveSilenceSeconds())
                     click("Configurar: Padrão global")
                     compose.waitUntil(5_000) { compose.onAllNodesWithText("Gabriela").fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText("Gabriela").performClick()

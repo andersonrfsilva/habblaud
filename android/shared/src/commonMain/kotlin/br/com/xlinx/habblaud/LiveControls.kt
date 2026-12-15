@@ -365,12 +365,7 @@ internal fun LiveControls(
     item: SessionItem, canStart: Boolean, onStart: () -> Unit,
 ): LiveEntry? {
     val call = LiveCall.current
-    if (call != null) {
-        if (call.item.key != item.key) return null
-        LivePanel(call.phase, call.wave, call::togglePause, call::togglePause, call::skip, call::stop)
-        return LiveEntry(active = true)
-    }
-    if (!canStart) return null
+    if (call == null && !canStart || call != null && call.item.key != item.key) return null
     var error by remember { mutableStateOf<String?>(null) }
     val request = rememberLiveStart(onReady = {
         val messages = controller.messages
@@ -379,6 +374,10 @@ internal fun LiveControls(
             LiveCall.begin(item, messages.deliverAs)?.also { onStart() }
         } else null
     }, onError = { error = it }) ?: return null
+    if (call != null) {
+        LivePanel(call.phase, call.wave, call::togglePause, call::togglePause, call::skip, call::stop)
+        return LiveEntry(active = true)
+    }
     val problem = error ?: if (LiveCall.failed == item.key) stringResource(Res.string.live_error) else null
     if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     if (!state.writable(item) || !state.idle() || !composer.clearForLive(item)) return null

@@ -44,6 +44,44 @@ class VoiceGateTest {
         assertEquals("final", retry.finish(samples, 0, 57600, 100))
     }
 
+    @Test fun silenceIsMeasuredFromTheLastSpokenFrame() {
+        for (seconds in 1..5) {
+            val gate = VoiceGate(seconds)
+            repeat(4) { assertFalse(gate.finished(900)) }
+            repeat(seconds * 50 - 1) { assertFalse(gate.finished(0)) }
+            assertFalse(gate.finished(900))
+            repeat(seconds * 50 - 1) { assertFalse(gate.finished(0)) }
+            assertTrue(gate.finished(0))
+        }
+    }
+
+    @Test fun longTurnSurvivesIdleBufferContinuousSpeechAndThinkingPause() = runTest {
+        val gate = VoiceGate(3)
+        val samples = ShortArray(320000)
+        val blocks = mutableListOf<Int>()
+        val transcript = LiveTranscript(this, {
+            blocks.add(it.size)
+            "parte${blocks.size}"
+        }, {})
+        var count = 0
+        fun frame(level: Int): Boolean {
+            count += 320
+            if (gate.finished(level)) return true
+            count = gate.roll(samples, count, transcript)
+            return false
+        }
+        repeat(998) { assertFalse(frame(0)) }
+        repeat(1002) { assertFalse(frame(900)) }
+        repeat(750) { assertFalse(frame(900)) }
+        repeat(125) { assertFalse(frame(0)) }
+        repeat(100) { assertFalse(frame(900)) }
+        repeat(149) { assertFalse(frame(0)) }
+        assertTrue(frame(0))
+        assertEquals("parte1 parte2 parte3", transcript.finish(samples, gate.start, count, gate.quiet))
+        assertEquals(3, blocks.size)
+        assertTrue(blocks.all { it in 2..640000 })
+    }
+
     @Test fun averagesAbsoluteSignedPcmOnlyWithinPlayedFrames() {
         val pcm = byteArrayOf(0, 0, 0, -128, -1, 127, -1, -1, 0, 0)
         val samples = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
@@ -53,7 +91,7 @@ class VoiceGateTest {
     }
 
     @Test fun ignoresTransientAndKeepsSpeechAcrossBriefPause() {
-        val gate = VoiceGate()
+        val gate = VoiceGate(2)
         repeat(50) { assertFalse(gate.finished(150)) }
         repeat(2) { assertFalse(gate.finished(900)) }
         repeat(8) { assertFalse(gate.finished(300)) }

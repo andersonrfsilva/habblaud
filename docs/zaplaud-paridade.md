@@ -21,6 +21,8 @@ Em `desktop/build/native-linux/`, execute `LD_LIBRARY_PATH="$PWD" ./zaplaud -Dja
 No Linux, deixe o Skiko tentar OpenGL antes de recorrer à CPU. Use `SKIKO_RENDER_API=SOFTWARE` apenas para diagnosticar problemas gráficos.
 Mantenha as bibliotecas ao lado do binário e `lib/libjawt.so`. O pacote nativo não precisa de `app.jar`.
 
+O Live usa `parec` e `pacat` no Linux (PulseAudio ou PipeWire com compatibilidade PulseAudio). No macOS, instale o SoX (`brew install sox`) e autorize o microfone para o Zaplaud. Clique no microfone ao lado de Enviar com a conversa livre e o rascunho vazio. Sair da conversa encerra a captura no desktop.
+
 ## Recursos
 
 | Recurso | Kotlin | Rust | Observação |
