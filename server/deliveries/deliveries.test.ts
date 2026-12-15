@@ -61,7 +61,7 @@ describe('entregas: texto', () => {
   });
 
   it('links para arquivos de ver: absolutos, relativos ao projeto; nada protegido', () => {
-    expect(linkedFiles(REPLY, '/Users/ana/proj')).toEqual([normalize('/Users/ana/proj/relatorio.pdf')]);
+    expect(linkedFiles(REPLY, '/Users/ana/proj', () => true)).toEqual([normalize('/Users/ana/proj/relatorio.pdf')]);
     expect(linkedFiles('veja [a](telas/a.png) e [b](https://x.com/b.png) e /Users/ana/.ssh/k.png', '/Users/ana/proj', () => true)).toEqual([normalize('/Users/ana/proj/telas/a.png')]);
     expect(linkedFiles('[c](relativo.png)')).toEqual([]);
     // Relativo só vale se o arquivo existe no projeto; destino entre <> aceita espaços e %20 também.
@@ -77,7 +77,7 @@ describe('entregas: texto', () => {
     ]);
     expect(linkedFiles('fonte em /srv/a/main.rs e ~/.ssh/k.txt')).toEqual([]);
     if (process.platform === 'win32') {
-      expect(linkedFiles('veja [a](C:\\p\\a.png), [b](file:///C:/p/b.png) e C:\\p\\c.pdf')).toEqual(['C:\\p\\a.png', 'C:\\p\\b.png', 'C:\\p\\c.pdf']);
+      expect(linkedFiles('veja [a](C:\\p\\a.png), [b](file:///C:/p/b.png) e C:\\p\\c.pdf', undefined, () => true)).toEqual(['C:\\p\\a.png', 'C:\\p\\b.png', 'C:\\p\\c.pdf']);
     } else {
       expect(linkedFiles('log em C:\\Windows\\Temp\\lo.log', '/Users/ana/proj')).toEqual([]);
     }
@@ -106,6 +106,7 @@ describe('entregas: pedidos do transcript', () => {
       resolve: () => ({ path, createParser: createTerminalParser }),
       isBusy: () => busy,
       agentName: () => 'Estela',
+      exists: () => true,
     });
     const list = await idx.list();
     expect(list).toHaveLength(1);
@@ -144,6 +145,7 @@ describe('entregas: por sessão, blocos e anexos', () => {
   const index = (paths: Record<string, string>, ordered: string[], onWindow?: (wide: boolean) => void, maxCaptureBytes?: number) =>
     new DeliveryIndex({
       maxCaptureBytes,
+      exists: () => true,
       sessions: async (w) => {
         onWindow?.(!!w);
         // A listagem padrão devolve só as primeiras; a janela larga, todas.
@@ -221,6 +223,13 @@ describe('entregas: por sessão, blocos e anexos', () => {
     expect(run(['u', 't', 'a', 'e'], true).failed).toBe(true);
     expect(run(['u', 't', 'a', 'e'], false).failed).toBe(true);
     expect(run(['u', 't', 'e', 'a'], false).failed).toBe(false);
+  });
+
+  it('omite o PDF de Downloads fora do servidor e oferece a cópia acessível', () => {
+    const copy = join(homedir(), 'projetos', 'zaplaud-imagens', 'relatorio-123.pdf');
+    const text = 'Arquivo: `~/Downloads/relatorio.pdf`. [Abrir PDF](<' + copy + '>)';
+    expect(linkedFiles(text, undefined, p => p === copy)).toEqual([copy]);
+    expect(linkedFiles(`[PDF](${join(tempDir().dir, 'ausente.pdf')})`)).toEqual([]);
   });
 
   it('exists injetado decide os links relativos (Docker: não mapeável aceita)', async () => {

@@ -6,7 +6,7 @@
 //   duas últimas telas capturadas no pedido (as imagens que já vêm dentro do transcript).
 // Cada transcript é relido só quando muda (mtime/tamanho). Os anexos ganham ids opacos: o navegador nunca vê caminhos.
 import { createHash } from 'node:crypto';
-import { existsSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
 import { tr } from '../../shared/i18n';
@@ -14,7 +14,7 @@ import { historyWindow } from '../sources/history';
 import type { DeliveryAttachment, DeliveryInfo, Provider, RecentSession, TerminalEntry } from '../../shared/types';
 import type { TerminalParser } from '../sources/terminal';
 import { FileTail } from '../sources/tail';
-import { DELIVERY_EXTENSIONS, fileType, pathProblem } from './files';
+import { checkFile, DELIVERY_EXTENSIONS, fileType, pathProblem } from './files';
 
 /** Quanto do fim de cada transcript entra (os pedidos mais antigos de uma sessão longa ficam de fora). */
 export const TAIL_BYTES = 6 * 1024 * 1024;
@@ -152,7 +152,7 @@ export function summaryOf(text: string, headline: string): string | undefined {
 }
 
 /** Caminhos de arquivos citados na resposta (absolutos, `~/...` ou relativos à pasta do projeto). */
-export function linkedFiles(text: string, project?: string, exists: (p: string) => boolean = existsSync): string[] {
+export function linkedFiles(text: string, project?: string, exists: (p: string) => boolean = p => 'path' in checkFile(p)): string[] {
   const out = new Set<string>();
   const add = (raw: string) => {
     let p = raw.trim();
@@ -167,14 +167,12 @@ export function linkedFiles(text: string, project?: string, exists: (p: string) 
     if (p.startsWith('~/')) p = join(homedir(), p.slice(2));
     // Caminho do Windows (C:\...) citado num servidor Linux ou macOS: não é arquivo daqui.
     if (/^[A-Za-z]:[\\/]/.test(p) && !isAbsolute(p)) return;
-    const relative = !isAbsolute(p);
-    if (relative) {
+    if (!isAbsolute(p)) {
       if (!project) return;
       p = join(project, p);
     }
     p = normalize(p);
-    // Relativo ao projeto: só vale se o arquivo está lá (um nome solto no texto não vira anexo fantasma).
-    if (!pathProblem(p) && (!relative || exists(p))) out.add(p);
+    if (!out.has(p) && !pathProblem(p) && exists(p)) out.add(p);
   };
   for (const m of text.matchAll(LINK_RE)) add(m[1] ?? m[2]);
   for (const m of text.matchAll(BARE_RE)) add(m[1]);
