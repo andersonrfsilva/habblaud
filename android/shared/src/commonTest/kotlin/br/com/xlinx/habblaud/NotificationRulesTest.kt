@@ -13,9 +13,18 @@ class NotificationRulesTest {
         val accounts = parseAccounts("""{"accounts":[{"id":"a","usage":{"fetchedAt":20160000,
             "sevenDay":{"utilization":3,"resetsAt":604800000}}}]}""")
         val quota = weeklyQuotas(accounts).single()
-        assertEquals(90.0, quota.projectedPercent(20_160_000L))
+        assertEquals(21.0, quota.projectedPercent(20_160_000L))
         assertEquals(21.0, quota.projectedPercent(86_400_000L))
         assertEquals(10.5, quota.projectedPercent(172_800_000L))
+    }
+
+    @Test fun weeklyProjectionUsesAtLeastOneDayForEarlyActivity() {
+        val day = 86_400_000L
+        val quota = WeeklyQuota("Codex", 4.0, 7 * day, false)
+        assertEquals(28.0, quota.projectedPercent((6 * 60 + 14) * 60_000L))
+        assertEquals(28.0, quota.projectedPercent(day - 1))
+        assertEquals(28.0, quota.projectedPercent(day))
+        assertEquals(28.0 * day / (day + 1), quota.projectedPercent(day + 1))
     }
 
     @Test fun weeklyProjectionSkipsInvalidWindowsAndAllowsOverruns() {

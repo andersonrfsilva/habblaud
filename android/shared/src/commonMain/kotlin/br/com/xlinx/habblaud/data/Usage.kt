@@ -47,10 +47,10 @@ internal fun parseAccounts(snapshot: JsonObject): List<AccountQuota> =
 internal data class WeeklyQuota(val label: String, val utilization: Double, val resetsAt: Long?, val exhausted: Boolean) {
     fun projectedPercent(now: Long): Double? {
         val reset = resetsAt ?: return null
-        // A média inclui o tempo sem consumo desde a última leitura.
         val elapsed = now - (reset - SEVEN_DAYS_MS)
         if (elapsed !in 1 until SEVEN_DAYS_MS || utilization < 0) return null
-        return utilization * SEVEN_DAYS_MS / elapsed
+        // Não extrapolar as primeiras horas de atividade como se durassem o dia inteiro.
+        return utilization * SEVEN_DAYS_MS / elapsed.coerceAtLeast(SEVEN_DAYS_MS / 7)
     }
 }
 

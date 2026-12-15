@@ -20,7 +20,7 @@ do meio (0.**3**.0).
 - **Zaplaud no Linux:** a caixa de mensagem volta a aceitar letras digitadas com acento, como «á» e «ã», na versão nativa.
 - **Zaplaud no desktop:** o botão direito abre o menu da sessão sem entrar na conversa. No Linux, abrir um download ou sua pasta não fecha mais o aplicativo.
 - **Zaplaud no desktop:** links da conversa, arquivos e entregas abrem imagens, texto, PDFs e vídeos sem salvar em Downloads. Use **Baixar** para guardar uma cópia. PDFs usam Poppler e vídeos usam FFmpeg, FFprobe e FFplay instalados no sistema.
-- **Zaplaud:** a marca de consumo estimado na barra semanal considera também o tempo sem uso desde a última leitura e se atualiza a cada minuto. No desktop, arquivos `.md` e `.markdown` abrem com títulos, listas, tabelas e código formatados.
+- **Zaplaud:** nas primeiras 24 horas da cota semanal, a marca considera o consumo acumulado como o de um dia inteiro. Depois, usa a média pelo tempo decorrido, incluindo períodos sem uso. No desktop, arquivos `.md` e `.markdown` abrem com títulos, listas, tabelas e código formatados.
 - **Zaplaud no Android:** links, arquivos e entregas abrem imagens, texto, Markdown formatado, PDFs e vídeos compatíveis no próprio aplicativo. Toque em **Baixar** se quiser guardar uma cópia.
 
 - **Zaplaud com OMP:** digite `/` no início da mensagem para escolher um comando. O app sugere argumentos
