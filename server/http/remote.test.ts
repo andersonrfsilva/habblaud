@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -505,6 +506,65 @@ async function login(base: string): Promise<string> {
 }
 
 describe('porta remota', () => {
+  it('Live exige login remoto, mensagens liberadas e socket configurado', async () => {
+    const path = '/api/live/start';
+    const h = await start(['messages']);
+    const Cookie = await login(h.remoteBase);
+    const post = { method: 'POST', headers: { Cookie }, body: {} };
+    const blocked = await start([]);
+    vi.stubEnv('HABBLAUD_LIVE_SOCKET', '');
+    try {
+      expect((await request(h.remoteBase, path, { method: 'POST', body: {} })).status).toBe(401);
+      expect((await request(h.localBase, path, post)).status).toBe(403);
+      expect((await request(blocked.remoteBase, path, { ...post, headers: { Cookie: await login(blocked.remoteBase) } })).status).toBe(403);
+      expect((await request(h.remoteBase, path, { headers: { Cookie } })).status).toBe(405);
+      expect((await request(h.remoteBase, path, post)).status).toBe(503);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('Live encaminha só o JSON ao socket e limita PCM, texto e respostas', async () => {
+    const h = await start(['messages']);
+    const Cookie = await login(h.remoteBase);
+    const tmp = tempDir();
+    const socket = join(tmp.dir, 'live.sock');
+    const calls: unknown[] = [];
+    const worker = http.createServer(async (req, res) => {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw);
+      calls.push([req.url, body, req.headers.cookie]);
+      if (body.text === 'erro') return sendJson(res, 503, { error: socket });
+      if (body.text === 'excesso') return sendJson(res, 200, { audio: 'A'.repeat(2_000_000) });
+      sendJson(res, 200, req.url === '/api/live/start' ? { ready: true } : body.audio ? { text: '' } : { audio: 'AAA=' });
+    });
+    const post = (action: string, body: unknown) => request(h.remoteBase, `/api/live/${action}`, { method: 'POST', headers: { Cookie }, body });
+    vi.stubEnv('HABBLAUD_LIVE_SOCKET', socket);
+    try {
+      await once(worker.listen(socket), 'listening');
+      expect(JSON.parse((await post('start', {})).body)).toEqual({ ready: true });
+      expect(JSON.parse((await post('listen', { audio: 'AAA=' })).body)).toEqual({ text: '' });
+      expect(JSON.parse((await post('speak', { text: 'Olá' })).body)).toEqual({ audio: 'AAA=' });
+      expect((await post('listen', { audio: 'AA==' })).status).toBe(400);
+      expect((await post('listen', { audio: 'A'.repeat(860_000) })).status).toBe(413);
+      expect((await post('speak', { text: 'a'.repeat(401) })).status).toBe(400);
+      expect((await post('start', { path: '/outro' })).status).toBe(400);
+      expect(calls).toEqual([
+        ['/api/live/start', {}, undefined],
+        ['/api/live/listen', { audio: 'AAA=' }, undefined],
+        ['/api/live/speak', { text: 'Olá' }, undefined],
+      ]);
+      const error = await post('speak', { text: 'erro' });
+      expect(error.status).toBe(503);
+      expect(error.body).not.toContain(socket);
+      expect((await post('speak', { text: 'excesso' })).status).toBe(502);
+    } finally {
+      vi.unstubAllEnvs();
+      await once(worker.close(), 'close');
+      tmp.cleanup();
+    }
+  });
   it('avatar exige autenticação remota e mantém cache privado', async () => {
     const s = await start([]);
     const path = '/api/avatar.png?seed=42&look=f&kind=main&scale=3';

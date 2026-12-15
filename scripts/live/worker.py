@@ -1,0 +1,157 @@
+import base64
+import json
+import logging
+import socket
+from http.server import BaseHTTPRequestHandler
+from socketserver import UnixStreamServer
+
+import numpy as np
+import onnxruntime as ort
+import sherpa_onnx as sh
+from kokoro_onnx import Kokoro
+
+
+class Speech:
+    def __init__(self):
+        cfg = sh.VadModelConfig()
+        cfg.sample_rate = 16000
+        cfg.silero_vad.model = 'silero_vad.onnx'
+        cfg.silero_vad.min_silence_duration = 0.5
+        cfg.silero_vad.min_speech_duration = 0.2
+        if not cfg.validate():
+            raise RuntimeError('Configuração inválida do Silero')
+        self.vad = sh.VoiceActivityDetector(cfg, buffer_size_in_seconds=30)
+        self.asr = sh.OfflineRecognizer.from_transducer(
+            encoder='encoder.int8.onnx', decoder='decoder.int8.onnx',
+            joiner='joiner.int8.onnx', tokens='tokens.txt',
+            model_type='nemo_transducer', num_threads=4,
+        )
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 4
+        options.inter_op_num_threads = 1
+        options.add_session_config_entry('session.intra_op.allow_spinning', '0')
+        session = ort.InferenceSession('kokoro-v1.0.int8.onnx', sess_options=options,
+                                       providers=['CPUExecutionProvider'])
+        self.tts = Kokoro.from_session(session, 'voices-v1.0.bin')
+
+    def listen(self, pcm):
+        samples = np.frombuffer(pcm, '<i2').astype(np.float32)
+        samples /= 32768
+        self.vad.reset()
+        for i in range(0, len(samples), 512):
+            self.vad.accept_waveform(samples[i:i + 512])
+        self.vad.flush()
+        if self.vad.empty():
+            return ''
+        parts = []
+        while not self.vad.empty():
+            parts.append(self.vad.front.samples)
+            self.vad.pop()
+        stream = self.asr.create_stream()
+        # OfflineStream accepts exactly one waveform, even across pauses.
+        stream.accept_waveform(16000, parts[0] if len(parts) == 1 else np.concatenate(parts, dtype=np.float32))
+        self.asr.decode_stream(stream)
+        return stream.result.text.strip()
+
+    def speak(self, text):
+        wav, rate = self.tts.create(text, voice='pf_dora', lang='pt-br')
+        if len(wav) > 30 * 24000:
+            return None
+        if rate != 24000 or not len(wav) or not np.isfinite(wav).all():
+            raise RuntimeError('Áudio inválido')
+        pcm = (np.clip(wav, -1, 1) * 32767).astype('<i2')
+        return base64.b64encode(pcm).decode('ascii')
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 10
+
+    def log_message(self, *args):
+        # Request lines and parser errors can contain private data.
+        pass
+
+    def reply(self, status, payload):
+        data = json.dumps(payload, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_error(self, code, message=None, explain=None):
+        self.reply(code, {'error': 'Requisição HTTP inválida.'})
+
+    def do_POST(self):
+        try:
+            status, payload = self.process()
+        except Exception:
+            status, payload = 500, {'error': 'Falha ao processar voz.'}
+        self.reply(status, payload)
+
+    def process(self):
+        invalid = 400, {'error': 'Requisição de voz inválida.'}
+        if self.path not in ('/api/live/start', '/api/live/listen', '/api/live/speak'):
+            return 404, {'error': 'Rota desconhecida.'}
+        if 'Transfer-Encoding' in self.headers or len(self.headers.get_all('Content-Length', [])) != 1:
+            return invalid
+        try:
+            size = int(self.headers['Content-Length'])
+            if not 0 < size <= 1024 * 1024:
+                return 413, {'error': 'Tamanho da requisição inválido.'}
+            data = self.rfile.read(size)
+            if len(data) != size:
+                return invalid
+            body = json.loads(data.decode())
+            if not isinstance(body, dict):
+                return invalid
+            if self.path == '/api/live/start':
+                return invalid if body else (200, {'ready': True})
+            if self.path == '/api/live/listen':
+                if body.keys() != {'audio'} or not isinstance(body['audio'], str):
+                    return invalid
+                pcm = base64.b64decode(body['audio'], validate=True)
+                if not pcm or len(pcm) % 2 or len(pcm) > 20 * 16000 * 2:
+                    return invalid
+            else:
+                if body.keys() != {'text'} or not isinstance(body['text'], str):
+                    return invalid
+                text = body['text']
+                if not text.strip() or len(text) > 400 or '\0' in text:
+                    return invalid
+                text.encode()  # Reject unpaired JSON surrogates before native phonemization.
+        except (ValueError, RecursionError):
+            return invalid
+        if self.path == '/api/live/listen':
+            return 200, {'text': self.server.speech.listen(pcm)}
+        audio = self.server.speech.speak(text)
+        if audio is None:
+            return 422, {'error': 'A fala ultrapassa 30 segundos.'}
+        return 200, {'audio': audio}
+
+
+class Worker(UnixStreamServer):
+    timeout = 300
+    idle = False
+
+    def handle_timeout(self):
+        self.idle = True
+
+    def handle_error(self, request, client_address):
+        # Never print tracebacks containing request data on disconnect.
+        pass
+
+
+def main():
+    logging.disable(logging.CRITICAL)
+    with Worker('', Handler, bind_and_activate=False) as server:
+        server.socket.close()
+        server.socket = socket.socket(fileno=3)
+        if server.socket.family != socket.AF_UNIX or server.socket.type != socket.SOCK_STREAM:
+            raise RuntimeError('O descritor 3 deve ser um socket UNIX de fluxo.')
+        server.speech = Speech()
+        while not server.idle:
+            server.handle_request()
+
+
+if __name__ == '__main__':
+    main()

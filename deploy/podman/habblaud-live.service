@@ -1,0 +1,15 @@
+[Unit]
+Description=Zaplaud Live (Parakeet, Silero e Kokoro)
+Requires=habblaud-live.socket
+After=habblaud-live.socket
+
+[Service]
+WorkingDirectory=%h/.local/share/habblaud/live
+ExecStart=%h/.local/share/habblaud/live/.venv/bin/python -B %h/.local/share/habblaud/current/scripts/live/worker.py
+Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=4
+MemoryMax=2700M
+MemorySwapMax=0
+CPUQuota=400%
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+UMask=0077

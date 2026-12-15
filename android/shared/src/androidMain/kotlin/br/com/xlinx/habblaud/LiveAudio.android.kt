@@ -1,0 +1,127 @@
+package br.com.xlinx.habblaud
+
+import android.Manifest.permission.RECORD_AUDIO
+import android.content.Context
+import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+
+@Composable
+internal actual fun rememberLiveAudio(onReady: (LiveAudio) -> Unit, onError: (String) -> Unit): (() -> Unit)? {
+    val context = LocalContext.current.applicationContext
+    val audio = remember(context) { AndroidLiveAudio(context) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) onReady(audio) else onError("Permita o uso do microfone para iniciar o Live.")
+    }
+    return { permission.launch(RECORD_AUDIO) }
+}
+
+private const val RATE = 16_000
+private const val FRAME = RATE / 50 // 20 ms
+private const val PCM = AudioFormat.ENCODING_PCM_16BIT
+
+internal class VoiceGate {
+    private var noise = 80.0
+    private var voiced = 0
+    private var quiet = 0
+    private var frames = 0
+    var start = -1
+        private set
+
+    fun finished(level: Int): Boolean {
+        frames++
+        if (start < 0) {
+            if (level > maxOf(180.0, noise * 3)) {
+                if (++voiced == 4) start = maxOf(0, frames - voiced - 15) * FRAME
+            } else {
+                voiced = 0
+                noise += (level - noise) * 0.08
+            }
+        } else {
+            quiet = if (level < maxOf(120.0, noise * 1.8)) quiet + 1 else 0
+        }
+        return quiet >= 40
+    }
+}
+
+private class AndroidLiveAudio(private val context: Context) : LiveAudio {
+    override suspend fun record(): ByteArray = withContext(Dispatchers.IO) {
+        check(context.checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) { "Microfone sem permissão." }
+        val mono = AudioFormat.CHANNEL_IN_MONO
+        val min = AudioRecord.getMinBufferSize(RATE, mono, PCM)
+        check(min > 0) { "Microfone incompatível com o Live." }
+        val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, mono, PCM, maxOf(min, FRAME * 8))
+        val samples = ShortArray(RATE * 20)
+        val gate = VoiceGate()
+        var count = 0
+        try {
+            mic.startRecording()
+            check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microfone indisponível." }
+            val deadline = SystemClock.elapsedRealtime() + 20_000
+            while (count < samples.size && SystemClock.elapsedRealtime() < deadline) {
+                ensureActive()
+                val n = mic.read(samples, count, FRAME - count % FRAME, AudioRecord.READ_NON_BLOCKING)
+                check(n >= 0) { "Erro ao gravar o áudio." }
+                if (n == 0) {
+                    delay(10)
+                    continue
+                }
+                count += n
+                if (count % FRAME != 0) continue
+                var sum = 0
+                for (i in count - FRAME until count) sum += abs(samples[i].toInt())
+                if (gate.finished(sum / FRAME)) break
+            }
+        } finally {
+            mic.release()
+        }
+        if (gate.start < 0) return@withContext ByteArray(0)
+        val bytes = ByteBuffer.allocate((count - gate.start) * 2).order(ByteOrder.LITTLE_ENDIAN)
+        bytes.asShortBuffer().put(samples, gate.start, count - gate.start)
+        bytes.array()
+    }
+
+    override suspend fun play(pcm: ByteArray) = withContext(Dispatchers.IO) {
+        require(pcm.isNotEmpty() && pcm.size % 2 == 0 && pcm.size <= 1_440_000) { "Áudio inválido." }
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(24_000).setEncoding(PCM)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(pcm.size)
+            .build()
+        try {
+            check(track.write(pcm, 0, pcm.size) == pcm.size) { "Erro ao carregar o áudio." }
+            ensureActive()
+            track.play()
+            val deadline = SystemClock.elapsedRealtime() + pcm.size / 48 + 2_000
+            while (track.playbackHeadPosition < pcm.size / 2) {
+                check(SystemClock.elapsedRealtime() < deadline) { "Tempo esgotado ao reproduzir o áudio." }
+                delay(15)
+            }
+        } finally {
+            try {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
+            } finally {
+                track.release()
+            }
+        }
+    }
+}

@@ -1216,6 +1216,11 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     }) { Text(stringResource(Res.string.confirm)) } },
                     dismissButton = { TextButton(onClick = { confirmShake = false }) { Text(stringResource(Res.string.cancel)) } }
                 )
+                if (conversationVisible && !findOpen && selected.key.origin !in needsLogin && pickerKey == null) {
+                    key(controller, selected.key, agentId) {
+                        LiveControls(api, controller, state, composer, selected, ::stickToEnd) { onUnauthorized(selected.key.origin) }
+                    }
+                }
                 composer.progress?.let { Text(stringResource(Res.string.attachment_progress, it), style = MaterialTheme.typography.bodySmall) }
                 if (!state.messagesAllowed) ChatBanner(stringResource(Res.string.messages_blocked))
                 else if (!state.messageGuard) ChatBanner(stringResource(Res.string.message_guard_required))

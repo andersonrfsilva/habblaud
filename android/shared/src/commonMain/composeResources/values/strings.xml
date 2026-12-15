@@ -102,6 +102,16 @@
     <string name="message_guard_required">O servidor precisa ser atualizado para enviar mensagens.</string>
     <string name="message_unavailable">Esta sessão não está disponível para receber mensagens.</string>
     <string name="message_text">Mensagem</string>
+    <string name="live">Live</string>
+    <string name="live_starting">Live · Iniciando…</string>
+    <string name="live_listening">Live · Ouvindo</string>
+    <string name="live_transcribing">Live · Transcrevendo…</string>
+    <string name="live_waiting">Live · Aguardando resposta</string>
+    <string name="live_speaking">Live · Falando</string>
+    <string name="live_skip">Pular fala</string>
+    <string name="live_stop">Parar Live</string>
+    <string name="live_error">Live encerrado. Confira a conexão e a última mensagem antes de tentar de novo.</string>
+    <string name="live_interrupted">Live interrompido. Confira a sessão e as permissões.</string>
     <string name="send_message">Enviar</string>
     <string name="message_queued">Aceita e na fila; ainda não entregue.</string>
     <string name="message_sent">Enviada; aguardando confirmação de entrega.</string>

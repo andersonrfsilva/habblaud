@@ -21,6 +21,7 @@ import type { SessionLookup } from '../sources/source';
 import { isJsonContentType, isLoopbackHost } from './guard';
 import { remoteTokenOf, type RemoteFeature, type RemoteSessions } from './remote';
 import { handleSessionsRoute } from './sessions';
+import { handleLive } from './live';
 import { agentCatalog, unionCatalog, type Hub } from './sse';
 import { handleStatsRoute } from './stats';
 import type { TerminalStreams } from './terminal';
@@ -989,7 +990,8 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       }
       return true;
     }
-    if (isMessagesPath(path)) {
+    const live = path === '/api/live/start' || path === '/api/live/listen' || path === '/api/live/speak';
+    if (live || isMessagesPath(path)) {
       // As mensagens entram na sessão como se você as tivesse digitado: a mesma trava (recurso ligado + Host local).
       if (!deps.messages) {
         sendJson(res, 403, {
@@ -997,6 +999,10 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         });
       } else if (!trusted(req, 'messages')) {
         sendJson(res, 403, { error: denied(req, tr('mensagens só são mandadas pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
+      } else if (live) {
+        if (!isRemote(req) || !remoteTokenOf(req)) sendJson(res, 403, { error: tr('faça login: abra o Habblaud por esta porta no navegador e entre com usuário e senha') });
+        else if (method !== 'POST') methodNotAllowed(res, 'POST');
+        else handleLive(req, res, path).catch(err => fail(res, err));
       } else if (path === '/api/skills' && method !== 'GET') {
         methodNotAllowed(res, 'GET');
       } else if (path === '/api/skills') {

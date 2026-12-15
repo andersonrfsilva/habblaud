@@ -1,0 +1,11 @@
+[Unit]
+Description=Voz do Zaplaud (socket local)
+
+[Socket]
+ListenStream=%t/habblaud-live/worker.sock
+DirectoryMode=0700
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

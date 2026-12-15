@@ -15,9 +15,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlinx.io.readByteArray
 import kotlinx.serialization.json.*
+import kotlin.io.encoding.Base64
 
 internal const val MERMAID_SVG_MAX_BYTES = 2 * 1024 * 1024
 
@@ -122,6 +124,40 @@ class HabblaudApi(val origin: String) : AutoCloseable {
         if (!result.flag("ok")) throw IOException("Login recusado")
     }
     suspend fun access(): String = request("/api/access")
+
+    private suspend fun live(action: String, body: JsonObject): JsonObject {
+        val response = withTimeoutOrNull(45_000) { request("/api/live/$action", body) }
+            ?: throw IOException("Tempo esgotado no Live.")
+        return wireJson.parseToJsonElement(response).jsonObject
+    }
+
+    suspend fun liveStart() {
+        if (live("start", buildJsonObject {})["ready"] != JsonPrimitive(true)) {
+            throw IOException("O Live não está pronto.")
+        }
+    }
+
+    suspend fun liveListen(pcm: ByteArray): String {
+        require(pcm.size in 2..640_000 && pcm.size % 2 == 0) { "Gravação inválida." }
+        val result = live("listen", buildJsonObject { put("audio", Base64.encode(pcm)) })
+        return (result["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: throw IOException("Transcrição inválida.")
+    }
+
+    suspend fun liveSpeak(text: String): ByteArray {
+        require(text.isNotBlank() && text.length <= 400) { "Texto inválido para leitura." }
+        val result = live("speak", buildJsonObject { put("text", text) })
+        val audio = (result["audio"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: throw IOException("Resposta de áudio inválida.")
+        if (audio.length !in 4..1_920_000) throw IOException("Tamanho de áudio inválido.")
+        val pcm = try {
+            Base64.decode(audio)
+        } catch (_: IllegalArgumentException) {
+            throw IOException("Resposta de áudio inválida.")
+        }
+        if (pcm.size % 2 != 0) throw IOException("Áudio incompleto.")
+        return pcm
+    }
     /** Resumo da resposta do agente em até 5 frases (POST /api/summaries; o servidor guarda e reaproveita). */
     suspend fun summary(text: String): String = wireJson.parseToJsonElement(request("/api/summaries", buildJsonObject { put("text", text) })).jsonObject["summary"]!!.jsonPrimitive.content
     suspend fun mermaid(source: String): ByteArray? = try {
