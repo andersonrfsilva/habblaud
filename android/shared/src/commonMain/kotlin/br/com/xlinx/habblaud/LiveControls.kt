@@ -15,9 +15,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.combine
 import br.com.xlinx.habblaud.data.*
 import br.com.xlinx.habblaud.resources.*
 import kotlinx.coroutines.*
@@ -30,11 +28,11 @@ import org.jetbrains.compose.resources.stringResource
 
 internal interface LiveAudio {
     suspend fun record(onLevel: suspend (Int) -> Unit): ByteArray
-    suspend fun play(pcm: ByteArray, onLevel: suspend (Int) -> Unit)
+    suspend fun play(pcm: ByteArray, paused: () -> Boolean, onLevel: suspend (Int) -> Unit)
 }
 
 @Composable
-internal expect fun rememberLiveAudio(onReady: (LiveAudio) -> Unit, onError: (String) -> Unit): (() -> Unit)?
+internal expect fun rememberLiveStart(onReady: () -> LiveCall?, onError: (String) -> Unit): (() -> Unit)?
 
 private fun ReadingState.writable(item: SessionItem): Boolean =
     selected?.key == item.key && selected.agentId == item.agentId && selected.canMessage && !selected.permission &&
@@ -68,8 +66,46 @@ private suspend fun ReadingController.sendLive(item: SessionItem, text: String):
     return reply
 }
 
+// Uma síntese adiantada, sem abrir duas requisições nem sobrepor duas falas.
+internal class LiveSpeech(
+    private val scope: CoroutineScope,
+    private val synthesize: suspend (String) -> ByteArray,
+    private val play: suspend (ByteArray) -> Unit,
+) {
+    private var preparing: Job? = null
+    private var playing: Job? = null
+    private var skipped = false
+
+    fun skip() {
+        skipped = true
+        preparing?.cancel()
+        playing?.cancel()
+    }
+
+    suspend fun queue(chunks: List<String>) {
+        var i = 0
+        while (!skipped && i < chunks.size) {
+            // Agrupa só frases já disponíveis, sem atrasar o início da leitura.
+            val text = buildString {
+                append(chunks[i++])
+                while (i < chunks.size && length + 1 + chunks[i].length <= 140) {
+                    append(' ').append(chunks[i++])
+                }
+            }
+            val request = scope.async { synthesize(text) }
+            preparing = request
+            request.join()
+            preparing = null
+            playing?.join()
+            if (skipped) return
+            val pcm = request.await()
+            playing = scope.launch { play(pcm) }
+        }
+    }
+}
+
 private suspend fun ReadingController.readLive(
-    item: SessionItem, reply: LiveReply, play: suspend (String) -> Unit,
+    item: SessionItem, reply: LiveReply, speech: LiveSpeech,
 ) = withTimeout(300_000) {
     state.map { current ->
         check(current.writable(item))
@@ -77,10 +113,7 @@ private suspend fun ReadingController.readLive(
     }.distinctUntilChanged().first { (entries, idle) ->
         suspend fun speak(finished: Boolean) {
             val chunks = withContext(Dispatchers.Default) { reply.take(entries, finished) }
-            for (chunk in chunks) {
-                check(state.value.writable(item))
-                play(chunk)
-            }
+            speech.queue(chunks)
         }
         speak(false)
         if (!reply.answered || !idle) return@first false
@@ -155,6 +188,9 @@ internal fun LivePanel(
                     Text(stringResource(Res.string.live_resume_hint), style = MaterialTheme.typography.bodySmall)
                 }
             }
+            if (!listening && !paused) IconButton(onClick = onPause) {
+                Icon(Icons.Default.Pause, stringResource(Res.string.live_pause_call))
+            }
             FilledIconButton(onClick = onStop, colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) {
                 Icon(Icons.Default.Stop, stringResource(Res.string.live_stop))
@@ -163,128 +199,178 @@ internal fun LivePanel(
     }
 }
 
-@Composable
-internal fun LiveControls(
-    api: HabblaudApi, controller: ReadingController, state: ReadingState, composer: ComposerState,
-    item: SessionItem, onSend: () -> Unit, onUnauthorized: () -> Unit,
-): LiveEntry? {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val scope = rememberCoroutineScope()
-    var live by remember { mutableStateOf<Job?>(null) }
-    var playback by remember { mutableStateOf<Job?>(null) }
-    var recording by remember { mutableStateOf<Job?>(null) }
-    var wave by remember { mutableStateOf(VoiceWave()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var phase by remember { mutableStateOf(Res.string.live_starting) }
-    var skip by remember { mutableStateOf(false) }
-    val send by rememberUpdatedState(onSend)
-    val failure = stringResource(Res.string.live_error)
-    val interrupted = stringResource(Res.string.live_interrupted)
-    val messages = controller.messages
-    fun ready() = controller.state.value.let { it.writable(item) && it.idle() } && messages.state.value.clearForLive(item)
-    fun stop() { live?.cancel(); live = null; playback = null; recording = null }
-    val request = rememberLiveAudio(onReady = { audio ->
-        if (live == null) {
-            phase = Res.string.live_starting
-            live = scope.launch(start = CoroutineStart.LAZY) {
+// Só o serviço possui a conexão e os trabalhos da ligação. A tela pode desaparecer.
+internal class LiveCall private constructor(val item: SessionItem, private val delivery: String) {
+    companion object {
+        var current by mutableStateOf<LiveCall?>(null)
+            private set
+        var failed by mutableStateOf<SessionKey?>(null)
+            private set
+
+        fun begin(item: SessionItem, delivery: String): LiveCall? {
+            if (current != null) return null
+            failed = null
+            return LiveCall(item, delivery).also { current = it }
+        }
+    }
+
+    val id = kotlin.random.Random.nextLong().toString()
+    private var job: Job? = null
+    private var recording: Job? = null
+    private var speech: LiveSpeech? = null
+    private var stage by mutableStateOf(Res.string.live_starting)
+    var paused by mutableStateOf(false)
+        private set
+    val phase get() = if (paused) Res.string.live_paused else stage
+    var wave by mutableStateOf(VoiceWave())
+        private set
+
+    fun stop() {
+        if (current !== this) return
+        job?.cancel() ?: run { current = null }
+    }
+
+    fun togglePause() {
+        paused = !paused
+        if (paused) recording?.cancel()
+    }
+
+    fun skip() {
+        speech?.skip()
+        stage = Res.string.live_waiting
+    }
+
+    private suspend fun awaitResume() {
+        if (paused) snapshotFlow { paused }.first { !it }
+        currentCoroutineContext().ensureActive()
+    }
+
+    suspend fun run(audio: LiveAudio) {
+        if (current !== this || job != null) return
+        try {
+            coroutineScope {
+                job = coroutineContext.job
+                val api = withContext(Dispatchers.IO) { HabblaudApi(item.key.origin) }
                 try {
-                    lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
-                    check(ready())
-                    api.liveStart()
-                    while (isActive) {
-                        if (phase == Res.string.live_paused) snapshotFlow { phase }.first { it != Res.string.live_paused }
-                        check(ready())
-                        phase = Res.string.live_listening
-                        val revision = messages.state.value.draft.revision
-                        wave = VoiceWave()
-                        val pcm = coroutineScope {
-                            var result: ByteArray? = null
-                            val capture = launch { result = audio.record(wave::add) }
-                            recording = capture
-                            capture.join()
-                            recording = null
-                            if (capture.isCancelled || phase == Res.string.live_paused) null else result
-                        } ?: continue
-                        ensureActive()
-                        check(ready() && messages.state.value.draft.revision == revision)
-                        if (pcm.isEmpty()) continue
-                        phase = Res.string.live_transcribing
-                        val text = api.liveListen(pcm).trim()
-                        if (text.isEmpty()) continue
-                        ensureActive()
-                        check(ready() && messages.state.value.draft.revision == revision)
-                        check(text.length <= MESSAGE_TEXT_LIMIT && !text.startsWith('/'))
-                        phase = Res.string.live_waiting
-                        skip = false
-                        send()
-                        val reply = controller.sendLive(item, text)
-                        controller.readLive(item, reply) { chunk ->
-                            if (!skip) coroutineScope {
-                                phase = Res.string.live_preparing
-                                val speech = launch {
-                                    val response = api.liveSpeak(chunk)
-                                    ensureActive()
-                                    wave = VoiceWave()
-                                    phase = Res.string.live_speaking
-                                    audio.play(response, wave::add)
-                                }
-                                playback = speech
-                                speech.join()
-                                playback = null
-                                phase = Res.string.live_waiting
-                            }
+                    val controller = ReadingController(api, LocalStateStore(), this) {
+                        failed = item.key
+                        stop()
+                    }
+                    try {
+                        controller.messages.deliverAs = delivery
+                        controller.startLive(item)
+                        withTimeout(30_000) {
+                            controller.liveReady.first { it }
+                            controller.messages.state.first { it.key == item.key && !it.loading }
                         }
+                        check(controller.state.value.writable(item))
+                        launch {
+                            combine(controller.state, controller.liveReady) { state, synced ->
+                                synced && state.writable(item)
+                            }.first { !it }
+                            error("Sessão da ligação indisponível")
+                        }
+                        converse(api, controller, audio)
+                    } finally {
+                        controller.stop()
                     }
-                } catch (e: TimeoutCancellationException) {
-                    error = failure
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (e is ApiException && e.status == 401) onUnauthorized()
-                    error = failure
                 } finally {
-                    if (live == coroutineContext.job) {
-                        playback = null
-                        recording = null
-                        live = null
-                    }
+                    api.close()
                 }
             }
-            live?.start()
+        } catch (_: TimeoutCancellationException) {
+            failed = item.key
+        } catch (_: CancellationException) {
+            // Encerramento pelo usuário ou pelo Android.
+        } catch (_: Exception) {
+            failed = item.key
+        } finally {
+            if (current === this) current = null
         }
+    }
+
+    private suspend fun converse(api: HabblaudApi, controller: ReadingController, audio: LiveAudio) {
+        val messages = controller.messages
+        fun ready() = controller.state.value.let { it.writable(item) && it.idle() } &&
+            messages.state.value.clearForLive(item)
+        check(ready())
+        api.liveStart()
+        while (true) {
+            awaitResume()
+            check(ready())
+            stage = Res.string.live_listening
+            val revision = messages.state.value.draft.revision
+            wave = VoiceWave()
+            val pcm = coroutineScope {
+                val capture = async { audio.record(wave::add) }
+                recording = capture
+                capture.join()
+                recording = null
+                if (capture.isCancelled || paused) null else capture.await()
+            } ?: continue
+            check(ready() && messages.state.value.draft.revision == revision)
+            if (pcm.isEmpty()) continue
+            stage = Res.string.live_transcribing
+            val text = api.liveListen(pcm).trim()
+            if (text.isEmpty() || paused) continue
+            currentCoroutineContext().ensureActive()
+            check(ready() && messages.state.value.draft.revision == revision)
+            check(text.length <= MESSAGE_TEXT_LIMIT && !text.startsWith('/'))
+            stage = Res.string.live_waiting
+            val reply = controller.sendLive(item, text)
+            wave = VoiceWave()
+            coroutineScope {
+                var preparing = false
+                val turn = LiveSpeech(this, synthesize = { chunk ->
+                    awaitResume()
+                    check(controller.state.value.writable(item))
+                    preparing = true
+                    if (stage != Res.string.live_speaking) stage = Res.string.live_preparing
+                    try {
+                        api.liveSpeak(chunk)
+                    } finally {
+                        preparing = false
+                    }
+                }, play = { response ->
+                    awaitResume()
+                    check(controller.state.value.writable(item))
+                    stage = Res.string.live_speaking
+                    try {
+                        audio.play(response, { paused }, wave::add)
+                    } finally {
+                        stage = if (preparing) Res.string.live_preparing else Res.string.live_waiting
+                    }
+                })
+                speech = turn
+                controller.readLive(item, reply, turn)
+            }
+            speech = null
+        }
+    }
+}
+
+@Composable
+internal fun LiveControls(
+    controller: ReadingController, state: ReadingState, composer: ComposerState,
+    item: SessionItem, canStart: Boolean, onStart: () -> Unit,
+): LiveEntry? {
+    val call = LiveCall.current
+    if (call != null) {
+        if (call.item.key != item.key) return null
+        LivePanel(call.phase, call.wave, call::togglePause, call::togglePause, call::skip, call::stop)
+        return LiveEntry(active = true)
+    }
+    if (!canStart) return null
+    var error by remember { mutableStateOf<String?>(null) }
+    val request = rememberLiveStart(onReady = {
+        val messages = controller.messages
+        val latest = controller.state.value
+        if (latest.writable(item) && latest.idle() && messages.state.value.clearForLive(item)) {
+            LiveCall.begin(item, messages.deliverAs)?.also { onStart() }
+        } else null
     }, onError = { error = it }) ?: return null
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) stop() }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); stop() }
-    }
-    val writable = state.writable(item)
-    LaunchedEffect(writable) {
-        if (!writable && live != null) {
-            stop()
-            error = interrupted
-        }
-    }
-    if (live == null) {
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        if (!writable || !state.idle() || !composer.clearForLive(item)) return null
-        return LiveEntry(start = {
-            if (live == null && ready()) {
-                error = null
-                request()
-            }
-        })
-    }
-    LivePanel(phase, wave,
-        onPause = {
-            recording?.let {
-                phase = Res.string.live_paused
-                it.cancel()
-            }
-        },
-        onResume = { if (phase == Res.string.live_paused) phase = Res.string.live_starting },
-        onSkip = { skip = true; playback?.cancel() },
-        onStop = ::stop,
-    )
-    return LiveEntry(active = true)
+    val problem = error ?: if (LiveCall.failed == item.key) stringResource(Res.string.live_error) else null
+    if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    if (!state.writable(item) || !state.idle() || !composer.clearForLive(item)) return null
+    return LiveEntry(start = { error = null; request() })
 }

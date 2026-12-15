@@ -296,6 +296,16 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     val state = conversationState ?: mergedFrom(actionOrigin)
     val sessionsStateWide = mergedFrom(listOrigin)
     val composer by controller.messages.state.collectAsStateWithLifecycle()
+    val callKey = LiveCall.current?.item?.key
+    var previousCall by remember { mutableStateOf(callKey) }
+    LaunchedEffect(callKey) {
+        val ended = previousCall
+        previousCall = callKey
+        if (ended != null && ended != callKey) {
+            val messages = controllers[ended.origin]?.messages
+            if (messages?.state?.value?.key == ended) messages.open(ended)
+        }
+    }
     val requestState = notificationRequest?.let { states[it.first.origin] }
     LaunchedEffect(notificationRequest, requestState?.snapshotReady, requestState?.selected, needsLogin) {
         val (key, requestId) = notificationRequest ?: return@LaunchedEffect
@@ -479,7 +489,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
         val omp = selected?.key?.provider == "omp" && agentId != null && !selected.sub
         val sessionControls = supportsSessionControl(selected?.key?.provider) && agentId != null && selected?.sub == false
         val controls = if (agentId != null && selected?.sub == false) controlKinds(selected.key.provider) else emptySet()
-        val canControl = liveSession?.agentId == agentId && sessionControlsAvailable(liveSession, state)
+        val canControl = callKey != selected?.key && liveSession?.agentId == agentId && sessionControlsAvailable(liveSession, state)
         val canChangeModel = canControl && !composer.controlPending
         @Composable fun Back() = DropdownMenuItem(text = { Text(stringResource(Res.string.back), style = MaterialTheme.typography.labelLarge) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp)) }, onClick = { modelQuery = ""; page = ""; catalogMenu = false })
         @Composable fun Group(label: StringResource, value: String?, target: String, enabled: Boolean = true, modifier: Modifier = Modifier) = DropdownMenuItem(
@@ -1216,11 +1226,11 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     }) { Text(stringResource(Res.string.confirm)) } },
                     dismissButton = { TextButton(onClick = { confirmShake = false }) { Text(stringResource(Res.string.cancel)) } }
                 )
-                val liveEntry = if (conversationVisible && !findOpen && selected.key.origin !in needsLogin && pickerKey == null) {
-                    key(controller, selected.key, agentId) {
-                        LiveControls(api, controller, state, composer, selected, ::stickToEnd) { onUnauthorized(selected.key.origin) }
-                    }
-                } else null
+                val liveEntry = key(controller, selected.key, agentId) {
+                    LiveControls(controller, state, composer, selected,
+                        conversationVisible && !findOpen && selected.key.origin !in needsLogin && pickerKey == null,
+                        ::stickToEnd)
+                }
                 if (liveEntry?.active == true) return@composerArea
                 val startLive = liveEntry?.start
                 composer.progress?.let { Text(stringResource(Res.string.attachment_progress, it), style = MaterialTheme.typography.bodySmall) }

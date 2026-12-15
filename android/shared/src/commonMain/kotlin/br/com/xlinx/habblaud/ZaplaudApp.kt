@@ -72,6 +72,9 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                 var servers by remember { mutableStateOf<List<String>>(emptyList()) }
                 val apis = remember { mutableStateMapOf<String, HabblaudApi>() }
                 var needsLogin by remember { mutableStateOf<Set<String>>(emptySet()) }
+                LaunchedEffect(needsLogin) {
+                    LiveCall.current?.takeIf { it.item.key.origin in needsLogin }?.stop()
+                }
                 SideEffect {
                     downloadRegistry.api = { apis[it] }
                     downloadRegistry.unauthorized = { needsLogin = needsLogin + it }
@@ -163,6 +166,7 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                         text = { Text(stringResource(Res.string.logout_server_warning, serverLabel(origin))) },
                         confirmButton = { TextButton(enabled = !busy, onClick = {
                             confirmLogout = null
+                            LiveCall.current?.takeIf { it.item.key.origin == origin }?.stop()
                             busy = true
                             scope.launch {
                                 try {

@@ -108,6 +108,7 @@
     <string name="live_transcribing">Live · Transcrevendo…</string>
     <string name="live_waiting">Live · Aguardando resposta</string>
     <string name="live_paused">Live · Microfone pausado</string>
+    <string name="live_pause_call">Pausar ligação</string>
     <string name="live_pause">Pausar e descartar a gravação</string>
     <string name="live_resume">Retomar microfone</string>
     <string name="live_resume_hint">Toque no microfone para voltar</string>
@@ -116,7 +117,6 @@
     <string name="live_skip">Pular fala</string>
     <string name="live_stop">Parar Live</string>
     <string name="live_error">Live encerrado. Confira a conexão e a última mensagem antes de tentar de novo.</string>
-    <string name="live_interrupted">Live interrompido. Confira a sessão e as permissões.</string>
     <string name="send_message">Enviar</string>
     <string name="message_queued">Aceita e na fila; ainda não entregue.</string>
     <string name="message_sent">Enviada; aguardando confirmação de entrega.</string>

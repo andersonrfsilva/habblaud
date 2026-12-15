@@ -1,22 +1,28 @@
 package br.com.xlinx.habblaud
 
+import android.Manifest.permission.POST_NOTIFICATIONS
 import android.Manifest.permission.RECORD_AUDIO
 import android.content.Context
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -24,13 +30,21 @@ import java.nio.ShortBuffer
 import kotlin.math.abs
 
 @Composable
-internal actual fun rememberLiveAudio(onReady: (LiveAudio) -> Unit, onError: (String) -> Unit): (() -> Unit)? {
+internal actual fun rememberLiveStart(onReady: () -> LiveCall?, onError: (String) -> Unit): (() -> Unit)? {
     val context = LocalContext.current.applicationContext
-    val audio = remember(context) { AndroidLiveAudio(context) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) onReady(audio) else onError("Permita o uso do microfone para iniciar o Live.")
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        when {
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ->
+                onError("Abra a conversa para iniciar o Live.")
+            context.checkSelfPermission(RECORD_AUDIO) != PERMISSION_GRANTED ->
+                onError("Permita o uso do microfone para iniciar o Live.")
+            else -> LiveCallService.start(context, onReady, onError)
+        }
     }
-    return { permission.launch(RECORD_AUDIO) }
+    return {
+        permission.launch(if (Build.VERSION.SDK_INT >= 33) arrayOf(RECORD_AUDIO, POST_NOTIFICATIONS) else arrayOf(RECORD_AUDIO))
+    }
 }
 
 private const val RATE = 16_000
@@ -69,9 +83,12 @@ internal class VoiceGate {
     }
 }
 
-private class AndroidLiveAudio(private val context: Context) : LiveAudio {
+internal class AndroidLiveAudio(private val context: Context) : LiveAudio {
+    private val manager = checkNotNull(context.getSystemService(AudioManager::class.java))
     override suspend fun record(onLevel: suspend (Int) -> Unit): ByteArray = withContext(Dispatchers.IO) {
         check(context.checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) { "Microfone sem permissão." }
+        ensureActive()
+        check(manager.mode == AudioManager.MODE_NORMAL) { "Outra ligação em andamento." }
         val mono = AudioFormat.CHANNEL_IN_MONO
         val min = AudioRecord.getMinBufferSize(RATE, mono, PCM)
         check(min > 0) { "Microfone incompatível com o Live." }
@@ -97,6 +114,7 @@ private class AndroidLiveAudio(private val context: Context) : LiveAudio {
                 if (count % FRAME != 0) continue
                 val level = pcmLevel(input, count - FRAME, count)
                 if (count >= nextLevel) {
+                    check(manager.mode == AudioManager.MODE_NORMAL) { "Outra ligação em andamento." }
                     onLevel(level)
                     nextLevel += RATE / LEVELS_PER_SECOND
                 }
@@ -111,7 +129,7 @@ private class AndroidLiveAudio(private val context: Context) : LiveAudio {
         bytes.array()
     }
 
-    override suspend fun play(pcm: ByteArray, onLevel: suspend (Int) -> Unit) = withContext(Dispatchers.IO) {
+    override suspend fun play(pcm: ByteArray, paused: () -> Boolean, onLevel: suspend (Int) -> Unit) = withContext(Dispatchers.IO) {
         require(pcm.isNotEmpty() && pcm.size % 2 == 0 && pcm.size <= 1_440_000) { "Áudio inválido." }
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -127,9 +145,17 @@ private class AndroidLiveAudio(private val context: Context) : LiveAudio {
             val output = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             var lastHead = 0
             val interval = PLAY_RATE / LEVELS_PER_SECOND
+            if (paused()) snapshotFlow { paused() }.first { !it }
             track.play()
-            val deadline = SystemClock.elapsedRealtime() + pcm.size / 48 + 2_000
+            var deadline = SystemClock.elapsedRealtime() + pcm.size / 48 + 2_000
             while (true) {
+                if (paused()) {
+                    track.pause()
+                    val since = SystemClock.elapsedRealtime()
+                    snapshotFlow { paused() }.first { !it }
+                    deadline += SystemClock.elapsedRealtime() - since
+                    track.play()
+                }
                 val head = track.playbackHeadPosition.coerceAtMost(output.limit())
                 if (head / interval > lastHead / interval || head == output.limit()) {
                     onLevel(pcmLevel(output, lastHead, head))

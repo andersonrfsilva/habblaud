@@ -3,4 +3,4 @@ package br.com.xlinx.habblaud
 import androidx.compose.runtime.Composable
 
 @Composable
-internal actual fun rememberLiveAudio(onReady: (LiveAudio) -> Unit, onError: (String) -> Unit): (() -> Unit)? = null
+internal actual fun rememberLiveStart(onReady: () -> LiveCall?, onError: (String) -> Unit): (() -> Unit)? = null
