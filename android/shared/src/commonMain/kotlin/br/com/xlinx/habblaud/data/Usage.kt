@@ -44,14 +44,13 @@ internal fun parseAccounts(snapshot: JsonObject): List<AccountQuota> =
             usage?.flag("noQuota") == true, groups, usage?.string("fetchedAt")?.toLongOrNull())
     }
 
-internal data class WeeklyQuota(val label: String, val utilization: Double, val resetsAt: Long?, val exhausted: Boolean, val fetchedAt: Long? = null) {
+internal data class WeeklyQuota(val label: String, val utilization: Double, val resetsAt: Long?, val exhausted: Boolean) {
     fun projectedPercent(now: Long): Double? {
         val reset = resetsAt ?: return null
-        if (reset <= now || utilization < 0) return null
-        // A média termina na medição, não na hora em que a pessoa abre a barra.
-        val remaining = reset - (fetchedAt ?: now)
-        if (remaining !in 1 until SEVEN_DAYS_MS) return null
-        return utilization * SEVEN_DAYS_MS / (SEVEN_DAYS_MS - remaining)
+        // A média inclui o tempo sem consumo desde a última leitura.
+        val elapsed = now - (reset - SEVEN_DAYS_MS)
+        if (elapsed !in 1 until SEVEN_DAYS_MS || utilization < 0) return null
+        return utilization * SEVEN_DAYS_MS / elapsed
     }
 }
 
@@ -70,7 +69,7 @@ internal fun weeklyQuotas(accounts: Iterable<AccountQuota>): List<WeeklyQuota> {
             }
         }
         if (worst != null && (rows[label]?.utilization ?: Double.NEGATIVE_INFINITY) < maximum) {
-            rows[label] = WeeklyQuota(label, maximum, worst.resetsAt, worst.exhausted, account.fetchedAt)
+            rows[label] = WeeklyQuota(label, maximum, worst.resetsAt, worst.exhausted)
         }
     }
     return rows.values.toList()

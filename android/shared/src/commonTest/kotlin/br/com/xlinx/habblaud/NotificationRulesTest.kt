@@ -9,15 +9,23 @@ class NotificationRulesTest {
     private fun session(status: String?, permission: String? = null) =
         SessionItem(key, "agente", "Título", "/p", status, null, permission != null, permissionId = permission)
 
-    @Test fun weeklyProjectionUsesTheMeasurementTimeAndSkipsInvalidWindows() {
+    @Test fun weeklyProjectionIncludesIdleTimeAfterTheLastReading() {
+        val accounts = parseAccounts("""{"accounts":[{"id":"a","usage":{"fetchedAt":20160000,
+            "sevenDay":{"utilization":3,"resetsAt":604800000}}}]}""")
+        val quota = weeklyQuotas(accounts).single()
+        assertEquals(90.0, quota.projectedPercent(20_160_000L))
+        assertEquals(21.0, quota.projectedPercent(86_400_000L))
+        assertEquals(10.5, quota.projectedPercent(172_800_000L))
+    }
+
+    @Test fun weeklyProjectionSkipsInvalidWindowsAndAllowsOverruns() {
         val week = 604_800_000L
-        val quota = WeeklyQuota("Plano", 35.0, week, false, week / 2)
-        assertEquals(70.0, quota.projectedPercent(week * 3 / 4))
-        assertEquals(140.0, quota.copy(utilization = 70.0).projectedPercent(week / 2))
-        assertEquals(70.0, quota.copy(fetchedAt = null).projectedPercent(week / 2))
+        val quota = WeeklyQuota("Plano", 70.0, week, false)
+        assertEquals(140.0, quota.projectedPercent(week / 2))
         assertNull(quota.copy(resetsAt = null).projectedPercent(week / 2))
-        assertNull(quota.copy(fetchedAt = 0).projectedPercent(0))
+        assertNull(quota.projectedPercent(0))
         assertNull(quota.projectedPercent(week))
+        assertNull(quota.projectedPercent(week + 1))
     }
 
     @Test fun newPermissionNotifiesOnce() {

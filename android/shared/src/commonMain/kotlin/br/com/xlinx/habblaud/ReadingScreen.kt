@@ -2413,7 +2413,16 @@ internal fun chatMarkdownTypography() = markdownTypography(
 private fun WeeklyQuotaPanel(quotas: List<WeeklyQuota>) {
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(stringResource(Res.string.quota_weekly_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val now = uiNowMillis()
+        val owner = LocalLifecycleOwner.current
+        var now by remember { mutableLongStateOf(uiNowMillis()) }
+        if (LocalDesktopWindow.current?.isWindowFocused != false) LaunchedEffect(owner) {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    now = uiNowMillis()
+                    kotlinx.coroutines.delay(60_000 - now % 60_000)
+                }
+            }
+        }
         quotas.forEach { quota ->
             val alert = quota.exhausted || quota.utilization >= 90
             val color = when {
@@ -2423,7 +2432,7 @@ private fun WeeklyQuotaPanel(quotas: List<WeeklyQuota>) {
             }
             val percent = "${quota.utilization.roundToInt()}%"
             // Na linha compacta só cabe a data (ou a hora, se renova hoje).
-            val resets = quota.resetsAt?.let { stringResource(Res.string.quota_resets, entryTime(it).substringBefore(' ')) }
+            val resets = quota.resetsAt?.let { stringResource(Res.string.quota_resets, entryTime(it, now).substringBefore(' ')) }
             val projection = quota.projectedPercent(now)
             val estimate = projection?.let { if (it > 100) ">100%" else "${it.roundToInt()}%" }
             val marker = if (projection != null && projection >= 100) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
