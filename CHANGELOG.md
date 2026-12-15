@@ -12,6 +12,7 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Live no Android:** uma onda sonora substitui o campo de mensagem e acompanha sua voz e a do agente. Toque no microfone para descartar a gravação em curso e pausar; toque novamente para retomar. Pule a leitura da resposta ou use o botão vermelho para voltar ao teclado. A leitura ignora as marcas de formatação sem alterar o histórico.
 - **Zaplaud 1.12.1 no Android:** com o agente ocioso e a mensagem vazia, mantenha **Enviar** pressionado para iniciar o Live e permita o microfone. Ao fazer uma pausa, sua fala é transcrita no servidor e enviada ao agente sem confirmação. O microfone fica desligado durante a resposta. Saia do Live para voltar ao texto. Requer servidor com voz habilitada.
 - **Zaplaud desktop experimental:** volta a compartilhar a interface Kotlin com Android e iPad. Usa dados e sessão separados do cliente Rust, que continua disponível.
 - **Zaplaud Kotlin no desktop:** erros da janela têm texto com quebra de linha, rolagem e diagnóstico copiável, sem incluir a mensagem bruta da exceção.

@@ -32,6 +32,44 @@ class LiveReplyTest {
         assertEquals(listOf("Antes.", "Depois!"), LiveReply(emptyList(), prompt.text).take(entries, true))
     }
 
+    @Test fun speaksLabelsHeadingsAndCellsWithoutMarkup() {
+        val text = """
+            ## **Resumo**
+
+            > 1. Leia [o *guia*](https://exemplo.org "destino") e [mais][ref].
+            > 2. <b class="x">Tudo</b> &amp; ~~nada~~.
+
+            | Item | Valor |
+            | :--- | ---: |
+            | Café | 10 |
+
+            [ref]: https://exemplo.org/mais
+        """.trimIndent()
+        val chunks = LiveReply(emptyList(), prompt.text).take(listOf(prompt, answer.copy(text = text)), true)
+        assertEquals("Resumo Leia o guia e mais. Tudo & nada. Item Valor Café 10", chunks.joinToString(" "))
+    }
+
+    @Test fun skipsEmbeddedContentAndBareDestinations() {
+        val text = """Antes <svg><text>segredo.</text></svg> <script>alert(1)</script> <code>abc</code> ![foto](x.png) <https://exemplo.org> https://exemplo.org depois."""
+        assertEquals(listOf("Antes depois."), LiveReply(emptyList(), prompt.text).take(listOf(prompt, answer.copy(text = text)), true))
+    }
+
+    @Test fun incompleteMarkupNeverSpeaksHiddenTextOrRepeatsLabels() {
+        val reply = LiveReply(emptyList(), prompt.text)
+        val text = "Início. **Leia. Aqui** [o guia](https://exemplo.org \"Não falar. Nunca\") " +
+            "![Oculto. Foto](foto.svg) <svg><text>Interno. Nunca</text></svg> `Código. Nunca` Fim."
+        val spoken = mutableListOf<String>()
+        for (end in 1..text.length) {
+            spoken += reply.take(listOf(prompt, answer.copy(text = text.take(end))), end == text.length)
+        }
+        assertEquals("Início. Leia. Aqui o guia Fim.", spoken.joinToString(" "))
+    }
+
+    @Test fun longLinkDestinationDoesNotConsumeSpeechLimit() {
+        val text = "Veja [aqui](https://exemplo.org/${"x".repeat(900)}) agora."
+        assertEquals(listOf("Veja aqui agora."), LiveReply(emptyList(), prompt.text).take(listOf(prompt, answer.copy(text = text)), true))
+    }
+
     @Test fun longWordsDoNotSplitSurrogatePairs() {
         val text = "x".repeat(399) + "\uD83D\uDE00" + "y".repeat(430)
         val chunks = LiveReply(emptyList(), prompt.text).take(listOf(prompt, answer.copy(text = text)), true)

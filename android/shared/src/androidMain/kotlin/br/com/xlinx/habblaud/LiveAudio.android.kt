@@ -20,6 +20,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.ShortBuffer
 import kotlin.math.abs
 
 @Composable
@@ -35,6 +36,14 @@ internal actual fun rememberLiveAudio(onReady: (LiveAudio) -> Unit, onError: (St
 private const val RATE = 16_000
 private const val FRAME = RATE / 50 // 20 ms
 private const val PCM = AudioFormat.ENCODING_PCM_16BIT
+private const val PLAY_RATE = 24_000
+private const val LEVELS_PER_SECOND = 20
+
+internal fun pcmLevel(samples: ShortBuffer, start: Int, end: Int): Int {
+    var sum = 0L
+    for (i in start until end) sum += abs(samples[i].toInt())
+    return (sum / (end - start)).toInt()
+}
 
 internal class VoiceGate {
     private var noise = 80.0
@@ -61,13 +70,15 @@ internal class VoiceGate {
 }
 
 private class AndroidLiveAudio(private val context: Context) : LiveAudio {
-    override suspend fun record(): ByteArray = withContext(Dispatchers.IO) {
+    override suspend fun record(onLevel: suspend (Int) -> Unit): ByteArray = withContext(Dispatchers.IO) {
         check(context.checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) { "Microfone sem permissão." }
         val mono = AudioFormat.CHANNEL_IN_MONO
         val min = AudioRecord.getMinBufferSize(RATE, mono, PCM)
         check(min > 0) { "Microfone incompatível com o Live." }
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, mono, PCM, maxOf(min, FRAME * 8))
         val samples = ShortArray(RATE * 20)
+        val input = ShortBuffer.wrap(samples)
+        var nextLevel = RATE / LEVELS_PER_SECOND
         val gate = VoiceGate()
         var count = 0
         try {
@@ -84,9 +95,12 @@ private class AndroidLiveAudio(private val context: Context) : LiveAudio {
                 }
                 count += n
                 if (count % FRAME != 0) continue
-                var sum = 0
-                for (i in count - FRAME until count) sum += abs(samples[i].toInt())
-                if (gate.finished(sum / FRAME)) break
+                val level = pcmLevel(input, count - FRAME, count)
+                if (count >= nextLevel) {
+                    onLevel(level)
+                    nextLevel += RATE / LEVELS_PER_SECOND
+                }
+                if (gate.finished(level)) break
             }
         } finally {
             mic.release()
@@ -97,12 +111,12 @@ private class AndroidLiveAudio(private val context: Context) : LiveAudio {
         bytes.array()
     }
 
-    override suspend fun play(pcm: ByteArray) = withContext(Dispatchers.IO) {
+    override suspend fun play(pcm: ByteArray, onLevel: suspend (Int) -> Unit) = withContext(Dispatchers.IO) {
         require(pcm.isNotEmpty() && pcm.size % 2 == 0 && pcm.size <= 1_440_000) { "Áudio inválido." }
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(24_000).setEncoding(PCM)
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(PLAY_RATE).setEncoding(PCM)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setTransferMode(AudioTrack.MODE_STATIC)
             .setBufferSizeInBytes(pcm.size)
@@ -110,9 +124,18 @@ private class AndroidLiveAudio(private val context: Context) : LiveAudio {
         try {
             check(track.write(pcm, 0, pcm.size) == pcm.size) { "Erro ao carregar o áudio." }
             ensureActive()
+            val output = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            var lastHead = 0
+            val interval = PLAY_RATE / LEVELS_PER_SECOND
             track.play()
             val deadline = SystemClock.elapsedRealtime() + pcm.size / 48 + 2_000
-            while (track.playbackHeadPosition < pcm.size / 2) {
+            while (true) {
+                val head = track.playbackHeadPosition.coerceAtMost(output.limit())
+                if (head / interval > lastHead / interval || head == output.limit()) {
+                    onLevel(pcmLevel(output, lastHead, head))
+                    lastHead = head
+                }
+                if (head == output.limit()) break
                 check(SystemClock.elapsedRealtime() < deadline) { "Tempo esgotado ao reproduzir o áudio." }
                 delay(15)
             }

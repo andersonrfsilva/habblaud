@@ -2,25 +2,85 @@ package br.com.xlinx.habblaud
 
 import br.com.xlinx.habblaud.data.TerminalEntry
 import org.intellij.markdown.MarkdownElementTypes as Element
+import org.intellij.markdown.MarkdownTokenTypes as Token
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.flavours.gfm.GFMTokenTypes as Gfm
+import com.mikepenz.markdown.utils.EntityConverter
 import org.intellij.markdown.parser.MarkdownParser
 
 private val sentence = Regex("[.!?…]+(?=\\s|$)|\\n+")
 
-private fun prose(source: String): String = buildString {
+private val silentTag = Regex("""<(svg|script|style|code|pre|template|noscript|head|iframe|canvas|audio|video)\b""", RegexOption.IGNORE_CASE)
+private val url = Regex("""(?i)\b(?:https?://|www\.)[^\s<]+""")
+private val pendingNumber = Regex("""\s*\d{1,9}\.""")
+
+// O parser pode reclassificar texto já falado quando chega o fechamento de uma marca.
+private fun prose(source: String, from: Int, finished: Boolean, positions: IntArray): String = buildString {
+    var skipUntil = 0
+    fun emit(c: Char, end: Int) {
+        if (end <= from) return
+        val ch = if (c == '\n') c else if (c.isWhitespace() || c == '\u0000' || c == '|') ' ' else c
+        if (ch == ' ' && (isEmpty() || last().isWhitespace())) return
+        if (ch == '>' && (isEmpty() || last() == '\n')) return
+        positions[length] = end
+        append(ch)
+    }
     fun visit(node: ASTNode) {
+        val start = node.startOffset
+        val end = node.endOffset
+        if (end <= skipUntil || end <= from) return
         when (node.type) {
             Element.CODE_BLOCK, Element.CODE_FENCE, Element.CODE_SPAN, Element.HTML_BLOCK,
-            Element.LINK_DEFINITION, Element.LINK_DESTINATION, Element.IMAGE -> append(' ')
-            else -> if (node.children.isEmpty()) append(source, node.startOffset, node.endOffset)
-                else node.children.forEach(::visit)
+            Element.LINK_DEFINITION, Element.LINK_DESTINATION, Element.LINK_TITLE, Element.IMAGE,
+            Element.AUTOLINK, Token.AUTOLINK, Token.EMAIL_AUTOLINK, Gfm.GFM_AUTOLINK,
+            Token.HARD_LINE_BREAK, Gfm.TABLE_SEPARATOR -> emit(' ', end)
+            Token.ATX_HEADER, Token.SETEXT_1, Token.SETEXT_2, Token.HORIZONTAL_RULE,
+            Token.BLOCK_QUOTE, Token.LIST_BULLET, Token.LIST_NUMBER, Gfm.CHECK_BOX,
+            Token.EMPH, Gfm.TILDE, Token.RBRACKET -> Unit
+            Token.LBRACKET -> if (!finished && node.parent?.type != Element.LINK_TEXT &&
+                node.parent?.type != Element.LINK_LABEL) skipUntil = source.length
+            Element.LINK_LABEL -> if (node.parent?.type == Element.SHORT_REFERENCE_LINK) {
+                node.children.forEach(::visit)
+            }
+            Element.INLINE_LINK, Element.FULL_REFERENCE_LINK ->
+                node.children.firstOrNull { it.type == Element.LINK_TEXT }?.let(::visit)
+            Token.HTML_TAG -> {
+                val tag = source.substring(start, end)
+                val name = silentTag.matchAt(source, start)?.groupValues?.get(1)
+                if (name != null && !tag.endsWith("/>")) {
+                    val close = source.indexOf("</$name>", end, ignoreCase = true)
+                    skipUntil = if (close < 0) source.length else close + name.length + 3
+                    emit(' ', skipUntil)
+                } else if (tag.startsWith("<br", ignoreCase = true)) emit('\n', end)
+            }
+            else -> if (node.children.isNotEmpty()) node.children.forEach(::visit)
+            else {
+                var i = maxOf(from, skipUntil, start)
+                while (i < end) {
+                    val c = source[i]
+                    if (c == '`' || (c == '!' && source.getOrNull(i + 1) == '[') ||
+                        (c == '(' && source.getOrNull(i - 1) == ']') ||
+                        (c == '<' && source.getOrNull(i + 1)?.let { it.isLetter() || it in "!/?" } == true)) {
+                        skipUntil = source.length
+                        return
+                    }
+                    val link = if (c in "hHwW") url.matchAt(source, i) else null
+                    if (link != null) {
+                        skipUntil = link.range.last + 1
+                        emit(' ', skipUntil)
+                        i = skipUntil
+                    } else {
+                        i++
+                        if (c != '*' && c != '~' && (c != '_' || source.getOrNull(i - 2)?.isLetterOrDigit() == true)) {
+                            emit(c, i)
+                        }
+                    }
+                }
+            }
         }
     }
     visit(MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source))
-    // Uma crase ainda sem par pode iniciar código na próxima atualização.
-    val open = indexOf('`')
-    if (open >= 0) deleteRange(open, length)
 }
 
 internal class LiveReply(before: List<TerminalEntry>, private val prompt: String) {
@@ -41,8 +101,12 @@ internal class LiveReply(before: List<TerminalEntry>, private val prompt: String
             val reply = entries[i]
             if (reply.kind != "assistant" || reply.id in history || reply.text.isBlank()) continue
             answered = true
-            val text = prose(reply.text)
-            var start = offsets[reply.id] ?: 0
+            val from = offsets[reply.id] ?: 0
+            if (from >= reply.text.length) continue
+            val complete = finished || i < entries.lastIndex
+            val positions = IntArray(reply.text.length - from)
+            val text = prose(reply.text, from, complete, positions)
+            var start = 0
             while (start < text.length) {
                 val boundary = sentence.find(text, start)?.range?.last?.plus(1)
                 var end = when {
@@ -51,16 +115,19 @@ internal class LiveReply(before: List<TerminalEntry>, private val prompt: String
                         text.lastIndexOf(' ', limit).takeIf { it > start } ?: limit
                     }
                     boundary != null -> boundary
-                    finished || i < entries.lastIndex -> text.length
+                    complete -> text.length
                     else -> break
                 }
                 if (text[end - 1].isHighSurrogate()) end--
                 if (end == start) break
-                val chunk = text.substring(start, end).trim()
-                if (chunk.isNotEmpty()) add(chunk)
+                val chunk = EntityConverter.replaceEntities(text.substring(start, end).trim(), true, true)
+                    .replace('\u0000', ' ').trim()
+                if (!complete && end == text.length &&
+                    (pendingNumber.matches(chunk) || chunk == "!" || chunk.endsWith(" !"))) break
+                if (chunk.any { it !in ".!?… " }) add(chunk)
                 start = end
             }
-            offsets[reply.id] = start
+            if (start > 0) offsets[reply.id] = positions[start - 1]
         }
     }
 }

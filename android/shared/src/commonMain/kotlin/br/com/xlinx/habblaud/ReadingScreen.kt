@@ -1188,7 +1188,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             if (progress != null && progress.done < progress.total) TaskProgressLine(progress) { tasksPanel = !tasksPanel }
             if (composer.key == selected.key && selected.agentId != null && !selected.sub) {
                 val agentId = selected.agentId
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) composerArea@{
                 val enabled = agentId != null && selected.canMessage && state.messagesAllowed && state.messageGuard && state.connection == "connected"
                 val omp = ompTools(selected.key.provider)
                 val tokens = selected.contextTokens
@@ -1216,11 +1216,13 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     }) { Text(stringResource(Res.string.confirm)) } },
                     dismissButton = { TextButton(onClick = { confirmShake = false }) { Text(stringResource(Res.string.cancel)) } }
                 )
-                val startLive = if (conversationVisible && !findOpen && selected.key.origin !in needsLogin && pickerKey == null) {
+                val liveEntry = if (conversationVisible && !findOpen && selected.key.origin !in needsLogin && pickerKey == null) {
                     key(controller, selected.key, agentId) {
                         LiveControls(api, controller, state, composer, selected, ::stickToEnd) { onUnauthorized(selected.key.origin) }
                     }
                 } else null
+                if (liveEntry?.active == true) return@composerArea
+                val startLive = liveEntry?.start
                 composer.progress?.let { Text(stringResource(Res.string.attachment_progress, it), style = MaterialTheme.typography.bodySmall) }
                 if (!state.messagesAllowed) ChatBanner(stringResource(Res.string.messages_blocked))
                 else if (!state.messageGuard) ChatBanner(stringResource(Res.string.message_guard_required))
