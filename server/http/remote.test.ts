@@ -557,6 +557,7 @@ describe('porta remota', () => {
       ]);
       for (const [options, voice, speed] of [
         [{ voice: 'pm_alex', speed: 0.75 }, 'pm_alex', 0.75],
+        [{ voice: 'piper_faber', speed: 1.25 }, 'piper_faber', 1.25],
         [{ voice: 'pm_santa', speed: 1.5 }, 'pm_santa', 1.5],
         [{ voice: 'af_bella', speed: 1.2 }, 'pf_dora', 1.2],
         [{ voice: 'pm_santa', speed: '1.2' }, 'pm_santa', 1],

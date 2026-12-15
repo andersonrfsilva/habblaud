@@ -16,7 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.jsonObject
 import java.util.Locale
 
-private val liveVoices = mapOf("pf_dora" to "Dora", "pm_alex" to "Alex", "pm_santa" to "Santa")
+private val liveVoices = mapOf("pf_dora" to "Dora", "pm_alex" to "Alex", "pm_santa" to "Santa", "piper_faber" to "Faber (Piper)")
 
 @Composable
 internal actual fun LiveVoiceSettings(api: HabblaudApi) {

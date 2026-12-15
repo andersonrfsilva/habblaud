@@ -45,7 +45,7 @@ class LivePanelInstrumentedTest {
                     }
                     fun click(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
                     click("Voz: Dora")
-                    compose.onNodeWithText("Alex").performClick()
+                    compose.onNodeWithText("Faber (Piper)").performClick()
                     compose.onNodeWithContentDescription("Velocidade global")
                         .performSemanticsAction(SemanticsActions.SetProgress) { it(1.25f) }
                     click("Ouvir prévia")
@@ -53,7 +53,7 @@ class LivePanelInstrumentedTest {
                     val request = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
                     assertEquals("/api/live/speak", request.path)
                     val body = JSONObject(request.body.readUtf8())
-                    assertEquals("pm_alex", body.getString("voice"))
+                    assertEquals("piper_faber", body.getString("voice"))
                     assertEquals(1.25, body.getDouble("speed"), 0.001)
                     assertEquals("pf_dora" to 1f, context.liveVoice(api.origin, null))
                     compose.waitUntil(5_000) { compose.onAllNodesWithText("Ouvir prévia").fetchSemanticsNodes().isNotEmpty() }
@@ -62,15 +62,15 @@ class LivePanelInstrumentedTest {
                     click("Configurar: Padrão global")
                     compose.waitUntil(5_000) { compose.onAllNodesWithText("Gabriela").fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText("Gabriela").performClick()
-                    click("Voz: Usar padrão (Alex)")
+                    click("Voz: Usar padrão (Faber (Piper))")
                     compose.onNodeWithText("Santa").performClick()
                     click("Salvar")
                     assertEquals("pm_santa" to 1.25f, context.liveVoice(api.origin, "g"))
-                    assertEquals("pm_alex" to 1.25f, context.liveVoice("https://outro", "g"))
+                    assertEquals("piper_faber" to 1.25f, context.liveVoice("https://outro", "g"))
                     click("Voz: Santa")
-                    compose.onNodeWithText("Usar padrão (Alex)").performClick()
+                    compose.onNodeWithText("Usar padrão (Faber (Piper))").performClick()
                     click("Salvar")
-                    assertEquals("pm_alex" to 1.25f, context.liveVoice(api.origin, "g"))
+                    assertEquals("piper_faber" to 1.25f, context.liveVoice(api.origin, "g"))
                 }
             }
         } finally {

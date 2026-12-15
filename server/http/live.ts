@@ -23,7 +23,7 @@ function liveBody(path: string, body: unknown) {
   if (typeof text !== 'string' || !text.trim() || [...text].length > 400) return null;
   return {
     text,
-    voice: voice === 'pm_alex' || voice === 'pm_santa' ? voice : 'pf_dora',
+    voice: voice === 'pm_alex' || voice === 'pm_santa' || voice === 'piper_faber' ? voice : 'pf_dora',
     speed: typeof speed === 'number' && speed >= 0.75 && speed <= 1.5 ? speed : 1,
   };
 }

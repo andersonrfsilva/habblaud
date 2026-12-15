@@ -14,6 +14,7 @@ while read -r digest file; do
   case "$file" in
     silero_vad.onnx) url=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models ;;
     kokoro-*|voices-*) url=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0 ;;
+    pt_BR-faber-medium.onnx*) url=https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium ;;
     *) url=https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main ;;
   esac
   curl --fail --location --show-error --retry 2 -o "$file.part" "$url/$file"

@@ -65,6 +65,13 @@ def test_worker():
             post('speak', {'text': 'Oi', 'lang': 'en'}, 400)
             post('speak', {'voice': 'pm_alex'}, 400)
             assert post('speak', {'text': 'Olá', 'voice': 'pm_santa', 'speed': 1.2})['audio']
+            def faber(speed):
+                result = post('speak', {'text': 'Olá! Qual é a capital do Brasil?', 'voice': 'piper_faber', 'speed': speed})
+                return np.frombuffer(base64.b64decode(result['audio'], validate=True), '<i2')
+            slow, fast = faber(0.75), faber(1.5)
+            assert 24000 < len(fast) < len(slow) <= 30 * 24000
+            sample = resample_poly(slow.astype(np.float32), 2, 3).astype('<i2').tobytes()
+            assert 'brasil' in post('listen', {'audio': base64.b64encode(sample).decode()})['text'].lower()
             post('listen', {'audio': '!!!!'}, 400)
             post('listen', {'audio': 'AA=='}, 400)
             post('listen', {'audio': base64.b64encode(bytes(640002)).decode()}, 400)

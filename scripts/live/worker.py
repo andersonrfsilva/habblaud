@@ -9,6 +9,8 @@ import numpy as np
 import onnxruntime as ort
 import sherpa_onnx as sh
 from kokoro_onnx import Kokoro
+from piper_tts import PiperConfig, PiperVoice, SynthesisConfig
+from scipy.signal import resample_poly
 
 
 class Speech:
@@ -33,6 +35,8 @@ class Speech:
         session = ort.InferenceSession('kokoro-v1.0.int8.onnx', sess_options=options,
                                        providers=['CPUExecutionProvider'])
         self.tts = Kokoro.from_session(session, 'voices-v1.0.bin')
+        self.options = options
+        self.faber = None
 
     def listen(self, pcm):
         samples = np.frombuffer(pcm, '<i2').astype(np.float32)
@@ -54,11 +58,33 @@ class Speech:
         return stream.result.text.strip()
 
     def speak(self, text, voice='pf_dora', speed=1.0):
-        if voice not in ('pf_dora', 'pm_alex', 'pm_santa'):
-            voice = 'pf_dora'
         if type(speed) not in (int, float) or not 0.75 <= speed <= 1.5:
             speed = 1.0
-        wav, rate = self.tts.create(text, voice=voice, speed=speed, lang='pt-br')
+        if voice == 'piper_faber':
+            if self.faber is None:
+                with open('pt_BR-faber-medium.onnx.json', encoding='utf-8') as config:
+                    settings = PiperConfig.from_dict(json.load(config))
+                session = ort.InferenceSession('pt_BR-faber-medium.onnx', sess_options=self.options,
+                                               providers=['CPUExecutionProvider'])
+                self.faber = PiperVoice(session=session, config=settings)
+            synthesis = SynthesisConfig(length_scale=1 / speed)
+            chunks = []
+            samples = 0
+            for chunk in self.faber.synthesize(text, syn_config=synthesis):
+                samples += len(chunk.audio_float_array)
+                if samples > 30 * self.faber.config.sample_rate:
+                    return None
+                chunks.append(chunk.audio_float_array)
+            if not samples:
+                raise RuntimeError('Áudio inválido')
+            # Faber gera 22,05 kHz; o Live reproduz PCM mono a 24 kHz.
+            rate = 24000
+            wav = resample_poly(np.concatenate(chunks) if len(chunks) > 1 else chunks[0],
+                                rate, self.faber.config.sample_rate)
+        else:
+            if voice not in ('pf_dora', 'pm_alex', 'pm_santa'):
+                voice = 'pf_dora'
+            wav, rate = self.tts.create(text, voice=voice, speed=speed, lang='pt-br')
         if len(wav) > 30 * 24000:
             return None
         if rate != 24000 or not len(wav) or not np.isfinite(wav).all():

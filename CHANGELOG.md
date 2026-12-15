@@ -12,6 +12,7 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud 1.15.0 no Android:** em Configurações › Voz do Zaplaud Live, selecione Faber (Piper) para ouvir a prévia ou salvar a voz como padrão ou por personagem. As escolhas anteriores continuam valendo.
 - **Zaplaud 1.14.0 no Android:** em Configurações › Live, ouça Dora, Alex ou Santa e escolha a voz padrão, a velocidade e uma voz própria para cada personagem do servidor. A prévia fica desativada durante ligações. As escolhas ficam no aparelho e valem a partir da próxima pergunta.
 - **Zaplaud 1.13.0 no Android:** o Live continua ouvindo e enviando sua voz transcrita à conversa original mesmo em outra tela, em outro aplicativo ou com a tela bloqueada. Permita microfone e notificações. Toque na notificação para voltar à conversa ou use os controles para pausar, retomar ou encerrar a ligação.
 - **Live no Android:** uma onda sonora substitui o campo de mensagem e acompanha sua voz e a do agente. Toque no microfone para descartar a gravação em curso e pausar; toque novamente para retomar. Pule a leitura da resposta ou use o botão vermelho para voltar ao teclado. A leitura ignora as marcas de formatação sem alterar o histórico.
