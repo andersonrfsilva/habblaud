@@ -109,7 +109,10 @@ internal class LiveReply(before: List<TerminalEntry>, private val prompt: String
             var start = 0
             while (start < text.length) {
                 val boundary = sentence.find(text, start)?.range?.last?.plus(1)
+                val early = if (!complete && boundary == null && text.length - start > 96)
+                    text.lastIndexOf(' ', start + 96) else -1
                 var end = when {
+                    early >= start + 48 -> early
                     (boundary ?: text.length) - start > 400 -> {
                         val limit = start + 400
                         text.lastIndexOf(' ', limit).takeIf { it > start } ?: limit

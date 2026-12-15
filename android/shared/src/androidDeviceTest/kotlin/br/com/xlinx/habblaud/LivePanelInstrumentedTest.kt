@@ -95,8 +95,11 @@ class LivePanelInstrumentedTest {
         runBlocking { repeat(47) { wave.add((it % 8) * 600) } }
         val voice = compose.onRoot().captureToImage().asAndroidBitmap()
         assertFalse(silence.sameAs(voice))
+        compose.runOnIdle { wave.partial = "Ainda estou pensando" }
+        compose.onNodeWithText("Ainda estou pensando").assertIsDisplayed()
         compose.onNodeWithContentDescription("Pausar e descartar a gravação").performClick()
         compose.onNodeWithText("Live · Microfone pausado").assertIsDisplayed()
+        compose.onNodeWithText("Ainda estou pensando").assertDoesNotExist()
         compose.onNodeWithContentDescription("Retomar microfone").performClick()
         compose.onNodeWithText("Live · Ouvindo").assertIsDisplayed()
         compose.runOnIdle { phase.value = Res.string.live_speaking }

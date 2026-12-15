@@ -28,7 +28,7 @@ import org.jetbrains.compose.resources.stringResource
 
 internal interface LiveAudio {
     fun voice(item: SessionItem): Pair<String, Float>
-    suspend fun record(onLevel: suspend (Int) -> Unit): ByteArray
+    suspend fun record(wave: VoiceWave, listen: suspend (ByteArray) -> String): String
     suspend fun play(pcm: ByteArray, paused: () -> Boolean, onLevel: suspend (Int) -> Unit)
 }
 
@@ -133,6 +133,8 @@ private suspend fun ReadingController.readLive(
 internal class LiveEntry(val start: (() -> Unit)? = null, val active: Boolean = false)
 
 internal class VoiceWave {
+    var partial by mutableStateOf("")
+    var transcribing by mutableStateOf(false)
     private val bars = FloatArray(48)
     private var next by mutableIntStateOf(0)
 
@@ -188,6 +190,9 @@ internal fun LivePanel(
                     style = MaterialTheme.typography.labelLarge)
                 if (listening || phase == Res.string.live_speaking) {
                     wave.Draw(Modifier.fillMaxWidth().height(30.dp))
+                    if (listening && wave.partial.isNotBlank()) {
+                        Text(wave.partial.takeLast(100), maxLines = 2, style = MaterialTheme.typography.bodySmall)
+                    }
                 } else if (paused) {
                     Text(stringResource(Res.string.live_resume_hint), style = MaterialTheme.typography.bodySmall)
                 }
@@ -225,7 +230,11 @@ internal class LiveCall private constructor(val item: SessionItem, private val d
     private var stage by mutableStateOf(Res.string.live_starting)
     var paused by mutableStateOf(false)
         private set
-    val phase get() = if (paused) Res.string.live_paused else stage
+    val phase get() = when {
+        paused -> Res.string.live_paused
+        stage == Res.string.live_listening && wave.transcribing -> Res.string.live_transcribing
+        else -> stage
+    }
     var wave by mutableStateOf(VoiceWave())
         private set
 
@@ -305,17 +314,13 @@ internal class LiveCall private constructor(val item: SessionItem, private val d
             stage = Res.string.live_listening
             val revision = messages.state.value.draft.revision
             wave = VoiceWave()
-            val pcm = coroutineScope {
-                val capture = async { audio.record(wave::add) }
+            val text = coroutineScope {
+                val capture = async { audio.record(wave, api::liveListen).trim() }
                 recording = capture
                 capture.join()
                 recording = null
                 if (capture.isCancelled || paused) null else capture.await()
             } ?: continue
-            check(ready() && messages.state.value.draft.revision == revision)
-            if (pcm.isEmpty()) continue
-            stage = Res.string.live_transcribing
-            val text = api.liveListen(pcm).trim()
             if (text.isEmpty() || paused) continue
             currentCoroutineContext().ensureActive()
             check(ready() && messages.state.value.draft.revision == revision)

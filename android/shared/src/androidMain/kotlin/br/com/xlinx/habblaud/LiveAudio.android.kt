@@ -20,6 +20,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import br.com.xlinx.habblaud.data.SessionItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -63,7 +67,8 @@ internal fun pcmLevel(samples: ShortBuffer, start: Int, end: Int): Int {
 internal class VoiceGate {
     private var noise = 80.0
     private var voiced = 0
-    private var quiet = 0
+    var quiet = 0
+        private set
     private var frames = 0
     var start = -1
         private set
@@ -80,7 +85,53 @@ internal class VoiceGate {
         } else {
             quiet = if (level < maxOf(120.0, noise * 1.8)) quiet + 1 else 0
         }
-        return quiet >= 40
+        return quiet >= 100 // 2 s para pensar antes de enviar.
+    }
+}
+
+// Uma única transcrição em voo. Só reaproveita o áudio integral seguido de silêncio.
+internal class LiveTranscript(
+    private val scope: CoroutineScope,
+    private val listen: suspend (ByteArray) -> String,
+    private val preview: (String) -> Unit,
+) {
+    private var pending: Deferred<String?>? = null
+    private var lastRequest = 0
+    private var covered = -1
+
+    fun update(samples: ShortArray, start: Int, end: Int, quiet: Int) {
+        if (start < 0 || pending?.isActive == true) return
+        val spokenEnd = end - quiet * FRAME
+        if (quiet >= 20) {
+            if (covered == spokenEnd) return
+            covered = spokenEnd
+        } else {
+            if (quiet != 0 || end - maxOf(start, lastRequest) < 3 * RATE) return
+            covered = -1
+        }
+        lastRequest = end
+        val pcm = pcm(samples, start, end)
+        pending = scope.async {
+            try {
+                listen(pcm).also(preview)
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                null // Uma prévia indisponível não descarta a fala.
+            }
+        }
+    }
+
+    suspend fun finish(samples: ShortArray, start: Int, end: Int, quiet: Int): String {
+        if (start < 0) return ""
+        val result = pending?.await()
+        if (covered == end - quiet * FRAME && !result.isNullOrBlank()) return result
+        return listen(pcm(samples, start, end))
+    }
+
+    private fun pcm(samples: ShortArray, start: Int, end: Int): ByteArray {
+        val bytes = ByteBuffer.allocate((end - start) * 2).order(ByteOrder.LITTLE_ENDIAN)
+        bytes.asShortBuffer().put(samples, start, end - start)
+        return bytes.array()
     }
 }
 
@@ -95,7 +146,7 @@ internal class AndroidLiveAudio(private val context: Context) : LiveAudio {
     private val manager = checkNotNull(context.getSystemService(AudioManager::class.java))
     override fun voice(item: SessionItem) = context.liveVoice(item.key.origin, item.cast)
 
-    override suspend fun record(onLevel: suspend (Int) -> Unit): ByteArray = withContext(Dispatchers.IO) {
+    override suspend fun record(wave: VoiceWave, listen: suspend (ByteArray) -> String): String = withContext(Dispatchers.IO) {
         check(context.checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) { "Microfone sem permissão." }
         ensureActive()
         check(manager.mode == AudioManager.MODE_NORMAL) { "Outra ligação em andamento." }
@@ -107,6 +158,7 @@ internal class AndroidLiveAudio(private val context: Context) : LiveAudio {
         val input = ShortBuffer.wrap(samples)
         var nextLevel = RATE / LEVELS_PER_SECOND
         val gate = VoiceGate()
+        val transcript = LiveTranscript(this, listen) { wave.partial = it }
         var count = 0
         try {
             mic.startRecording()
@@ -125,18 +177,17 @@ internal class AndroidLiveAudio(private val context: Context) : LiveAudio {
                 val level = pcmLevel(input, count - FRAME, count)
                 if (count >= nextLevel) {
                     check(manager.mode == AudioManager.MODE_NORMAL) { "Outra ligação em andamento." }
-                    onLevel(level)
+                    wave.add(level)
                     nextLevel += RATE / LEVELS_PER_SECOND
                 }
                 if (gate.finished(level)) break
+                transcript.update(samples, gate.start, count, gate.quiet)
             }
         } finally {
             mic.release()
         }
-        if (gate.start < 0) return@withContext ByteArray(0)
-        val bytes = ByteBuffer.allocate((count - gate.start) * 2).order(ByteOrder.LITTLE_ENDIAN)
-        bytes.asShortBuffer().put(samples, gate.start, count - gate.start)
-        bytes.array()
+        if (gate.start >= 0) wave.transcribing = true
+        transcript.finish(samples, gate.start, count, gate.quiet)
     }
 
     override suspend fun play(pcm: ByteArray, paused: () -> Boolean, onLevel: suspend (Int) -> Unit) = withContext(Dispatchers.IO) {

@@ -26,6 +26,15 @@ class LiveReplyTest {
         assertFailsWith<IllegalStateException> { reply.take(final + prompt.copy(id = "other"), true) }
     }
 
+    @Test fun startsLongStreamingSentenceBeforePeriodWithoutRepeatingWords() {
+        val text = "Enquanto você fala eu já consigo preparar a transcrição da mensagem para que tudo fique pronto antes do envio"
+        val reply = LiveReply(emptyList(), prompt.text)
+        val first = reply.take(listOf(prompt, answer.copy(text = text)), false)
+        assertTrue(first.isNotEmpty() && first.single().length < text.length)
+        val last = reply.take(listOf(prompt, answer.copy(text = "$text.")), true)
+        assertEquals("$text.", (first + last).joinToString(" "))
+    }
+
     @Test fun excludesToolsStatusAndMarkdownCode() {
         val entries = listOf(prompt, TerminalEntry("t", "tool", "pwd"), TerminalEntry("s", "system", "ok"),
             answer.copy(text = "Antes.\n\n```kt\nprintln(1)\n```\n\n`abc` Depois!"))
