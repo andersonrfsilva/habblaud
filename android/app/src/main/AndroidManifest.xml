@@ -27,7 +27,7 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
-        <service android:name="br.com.xlinx.habblaud.LiveCallService" android:exported="false" android:foregroundServiceType="microphone|mediaPlayback" />
+        <service android:name="br.com.xlinx.habblaud.LiveCallService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="microphone|mediaPlayback" />
         <service android:name=".NotificationService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Mantém a conexão com o servidor Habblaud do próprio usuário para avisar pedidos de aprovação e turnos concluídos dos agentes; não há push (FCM)." />
         </service>

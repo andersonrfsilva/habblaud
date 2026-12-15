@@ -90,20 +90,24 @@ internal class LiveReply(before: List<TerminalEntry>, private val prompt: String
     var answered = false
         private set
 
-    fun take(entries: List<TerminalEntry>, finished: Boolean): List<String> = buildList {
+    fun take(entries: List<TerminalEntry>, finished: Boolean, partial: TerminalEntry? = null): List<String> = buildList {
         val user = entries.indexOfLast { it.kind == "user" }
         if (user < 0) return@buildList
         val entry = entries[user]
         if (entry.id in history) return@buildList
         if (echo == null && entry.text.trim() == prompt) echo = entry.id
         check(entry.id == echo) { "Outra mensagem iniciou um turno." }
-        for (i in user + 1 until entries.size) {
-            val reply = entries[i]
+        // O transcript pode chegar antes do último pacote parcial. Só ele confirma a resposta.
+        val pending = partial?.takeUnless { p -> entries.any { it.streamId == p.streamId } }
+        answered = false
+        for (i in user + 1..entries.size) {
+            val reply = entries.getOrNull(i) ?: pending ?: break
             if (reply.kind != "assistant" || reply.id in history || reply.text.isBlank()) continue
-            answered = true
-            val from = offsets[reply.id] ?: 0
+            answered = reply !== pending
+            val key = reply.streamId ?: reply.id
+            val from = offsets[key] ?: 0
             if (from >= reply.text.length) continue
-            val complete = finished || i < entries.lastIndex
+            val complete = reply !== pending && (finished || i < entries.lastIndex || pending != null)
             val positions = IntArray(reply.text.length - from)
             val text = prose(reply.text, from, complete, positions)
             var start = 0
@@ -130,7 +134,7 @@ internal class LiveReply(before: List<TerminalEntry>, private val prompt: String
                 if (chunk.any { it !in ".!?… " }) add(chunk)
                 start = end
             }
-            if (start > 0) offsets[reply.id] = positions[start - 1]
+            if (start > 0) offsets[key] = positions[start - 1]
         }
     }
 }

@@ -12,9 +12,11 @@ import { isLoopbackBind, loadConfig, terminalOffReason } from '../config';
 import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
 import { Office } from '../model/office';
+import { HistorySet } from '../sources/source';
 import type { TerminalParser } from '../sources/terminal';
 import { ClaudeWatcher, encodeCwd } from '../sources/watcher';
 import { appendLines, L, tempDir, writeLines } from '../test/fixtures';
+import { request } from '../test/permission-server';
 import { createApiHandler } from './app';
 import { createRequestGuard } from './guard';
 import { Hub } from './sse';
@@ -122,7 +124,7 @@ interface Served {
   close: () => Promise<void>;
 }
 
-async function serve(opts: { terminal?: boolean; streams?: Partial<TerminalOptions> } = {}): Promise<Served> {
+async function serve(opts: { terminal?: boolean; streams?: Partial<TerminalOptions>; ompLive?: boolean } = {}): Promise<Served> {
   const tmp = tempDir();
   const terminal = opts.terminal ?? true;
   const office = new Office({
@@ -138,7 +140,19 @@ async function serve(opts: { terminal?: boolean; streams?: Partial<TerminalOptio
   const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, onChange: () => {} });
   const paths = new Map<string, string>();
   const terminals = new TerminalStreams({ office, transcriptPathOf: (id) => paths.get(id), createParser: fakeParser, pollMs: 20, demoPollMs: 20, ...opts.streams });
-  const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false, terminal, terminals });
+  const sessions = opts.ompLive ? new HistorySet([{
+    provider: 'omp',
+    hasAccount: (account) => account === 'omp',
+    list: async () => [],
+    resolve: (_account, sid) => {
+      const path = paths.get(`omp:${sid}`);
+      return path ? { path, createParser: fakeParser } : { status: 404, error: 'sessão não encontrada' };
+    },
+  }]) : undefined;
+  const api = createApiHandler({
+    office, hub, accounts, sources: () => [], version: 't', inDocker: false, terminal, terminals, sessions,
+    ompLive: opts.ompLive ? { applyEvent: (e) => e.event === 'agent_start' } : undefined,
+  });
   const guard = createRequestGuard({ allowedHosts: new Set(['habblaud.lan']) });
   const server = http.createServer((req, res) => {
     if (guard(req, res)) return;
@@ -232,6 +246,63 @@ const health = async (base: string) => (await (await fetch(`${base}/api/health`)
 const waitFor = (fn: () => void) => vi.waitFor(fn, { timeout: 3_000, interval: 10 });
 
 // ------------------------------------------------------------------ rota
+
+it('entrega parcial OMP saneado só ao terminal live da sessão original e nunca o recupera no init', async () => {
+  const env = await serve({ ompLive: true });
+  try {
+    const sid = '01a20000-0000-7000-8000-000000000001';
+    const other = '01a20000-0000-7000-8000-000000000002';
+    for (const sessionId of [sid, other]) {
+      const id = `omp:${sessionId}`;
+      const file = join(env.dir, `${sessionId}.jsonl`);
+      writeFileSync(file, '');
+      env.paths.set(id, file);
+      env.office.addMain({ id, provider: 'omp', account: 'omp', sessionId, cwd: '/p/loja', role: 'OMP', startedAt: 0, status: 'working' });
+    }
+    const terminal = route(`omp:${sid}`);
+    const post = (body: object, headers?: Record<string, string>) => request(env.base, '/api/omp/events', {
+      method: 'POST', headers, body: { sessionId: sid, at: 1000, ...body },
+    });
+    const start = { event: 'agent_start' };
+    const partial = { event: 'live_text', streamId: '1000:0', text: 'parcial exclusivo \u001b[31mBearer abcdef123456\u001b[0m' };
+    const fetchStream = async (path: string) => {
+      const res = await fetch(`${env.base}${path}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      return { done: res.text() };
+    };
+    const regular = await fetchStream(terminal);
+    const history = await fetchStream(`/api/sessions/omp/${sid}/terminal?live=1`);
+    const wrongOptIn = await fetchStream(`${terminal}?live=0`);
+    const global = await open(env.base, '/api/stream');
+    expect((await open(env.base, `${terminal}?live=1`, { headers: { Host: 'habblaud.lan' } })).status).toBe(403);
+    expect((await post(start)).json).toEqual({ ok: true, live: false });
+
+    const otherLive = await fetchStream(`${route(`omp:${other}`)}?live=1`);
+    expect((await post(start)).json).toEqual({ ok: true, live: false });
+    const live = await fetchStream(`${terminal}?live=1`);
+    expect((await post(start)).json).toEqual({ ok: true, live: true });
+    expect((await post({ ...partial, streamId: 'invalid' })).status).toBe(400);
+    expect((await post({ ...partial, text: 'x'.repeat(32_001) })).status).toBe(400);
+    expect((await post(partial, { Host: 'habblaud.lan' })).status).toBe(403);
+    expect((await post(partial)).json).toEqual({ ok: true });
+    const later = await fetchStream(`${terminal}?live=1`);
+    env.terminals.stop();
+
+    const event = 'event: live_text\ndata: ' + JSON.stringify({ sessionId: sid, streamId: partial.streamId, text: 'parcial exclusivo Bearer ***' });
+    const raw = await live.done;
+    expect(raw).toContain(event);
+    expect(raw).not.toContain('abcdef123456');
+    for (const stream of [regular, history, wrongOptIn, otherLive, later]) {
+      expect(await stream.done).not.toMatch(/live_text|parcial exclusivo/);
+    }
+    expect(global.raw).not.toMatch(/live_text|parcial exclusivo/);
+    global.close();
+    expect((await post(start)).json).toEqual({ ok: true, live: false });
+  } finally {
+    await env.close();
+  }
+});
 
 describe('terminal: rota', () => {
   it('recurso desligado: 403 JSON; /api/health e meta.terminal dizem false', async () => {

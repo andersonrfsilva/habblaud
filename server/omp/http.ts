@@ -7,15 +7,22 @@
 //   POST /api/omp/events   (extensão)   <OmpEvent, ver shared/omp-events.ts>: 200 {ok}; corpo fora do formato: 400
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { HttpError, readJson, sendJson } from '../http/app';
+import type { TerminalStreams } from '../http/terminal';
 import { errMsg, log } from '../log';
 import type { OmpLive } from '../sources/omp/live';
 import { parseOmpEvent } from '../../shared/omp-events';
 import { tr } from '../../shared/i18n';
 
-/** Trata POST /api/omp/events (método e Host já conferidos). `ok` = a fonte do omp aproveitou o evento. */
-export async function handleOmpEvent(req: IncomingMessage, res: ServerResponse, deps: { live?: OmpLive }): Promise<void> {
+/** Trata POST /api/omp/events (método e Host já conferidos). Parciais não passam pela fonte nem pelo escritório. */
+export async function handleOmpEvent(req: IncomingMessage, res: ServerResponse, deps: { live?: OmpLive; terminals?: TerminalStreams }): Promise<void> {
   const event = parseOmpEvent(await readJson(req));
   if (!event) throw new HttpError(400, tr('esperado um evento da extensão do omp ({event, sessionId, at, ...})'));
+  if (event.event === 'live_text') {
+    const { sessionId, streamId, text } = event;
+    const ok = !!(deps.live && streamId && text && deps.terminals?.publishLiveText({ sessionId, streamId, text }));
+    sendJson(res, 200, { ok });
+    return;
+  }
   let ok = false;
   if (deps.live) {
     try {
@@ -23,6 +30,10 @@ export async function handleOmpEvent(req: IncomingMessage, res: ServerResponse, 
     } catch (err) {
       log.warnOnce(`omp-event:${errMsg(err)}`, tr('Eventos do omp: falha ao aplicar um evento ({0}).', [errMsg(err)]));
     }
+  }
+  if (event.event === 'agent_start') {
+    sendJson(res, 200, { ok, live: ok && deps.terminals?.hasLiveReader(event.sessionId) === true });
+    return;
   }
   if (ok && event.skillsExpected && deps.live?.needsSkills?.(event)) {
     sendJson(res, 200, { ok, skillsMissing: true });

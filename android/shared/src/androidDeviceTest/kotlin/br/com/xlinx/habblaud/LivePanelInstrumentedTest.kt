@@ -83,6 +83,29 @@ class LivePanelInstrumentedTest {
         }
     }
 
+    @Test fun avatarBadgeAnnouncesActivityAndStopsPulsingWhenPaused() {
+        val phase = mutableStateOf(Res.string.live_listening)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { MaterialTheme { LiveAvatarBadge(phase.value) } }
+
+        compose.mainClock.advanceTimeBy(64)
+        val listening = compose.onNodeWithContentDescription("Live · Ouvindo").assertIsDisplayed()
+        val first = listening.captureToImage().asAndroidBitmap()
+        compose.mainClock.advanceTimeBy(650)
+        assertFalse(first.sameAs(listening.captureToImage().asAndroidBitmap()))
+
+        compose.runOnIdle { phase.value = Res.string.live_speaking }
+        compose.mainClock.advanceTimeBy(32)
+        compose.onNodeWithContentDescription("Live · Falando").assertIsDisplayed()
+
+        compose.runOnIdle { phase.value = Res.string.live_paused }
+        compose.mainClock.advanceTimeBy(32)
+        val paused = compose.onNodeWithContentDescription("Live · Microfone pausado").assertIsDisplayed()
+        val staticBadge = paused.captureToImage().asAndroidBitmap()
+        compose.mainClock.advanceTimeBy(650)
+        assertTrue(staticBadge.sameAs(paused.captureToImage().asAndroidBitmap()))
+    }
+
     @Test fun audioChangesWaveAndControlsFollowThePhase() {
         val phase = mutableStateOf(Res.string.live_listening)
         val wave = VoiceWave()

@@ -137,6 +137,8 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     private var liveItem: SessionItem? = null
     private val terminalReady = MutableStateFlow(false)
     internal val liveReady: StateFlow<Boolean> = terminalReady
+    // Só a ligação acompanha o texto provisório. Nunca entra no histórico nem no cache.
+    internal val liveText = MutableStateFlow<TerminalEntry?>(null)
     private var accessReady = false
     private var readingVisibleKey: SessionKey? = null
     private val conversation = ConversationState()
@@ -560,7 +562,8 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
             var initialized = false
             streams.stream({
                 val last = if (cachedKey == item.key || initialized) conversation.resumeAnchor() else null
-                if (last == null) base else "$base?after=${encode(last.id)}&at=${last.at}"
+                val path = if (last == null) base else "$base?after=${encode(last.id)}&at=${last.at}"
+                if (target == null) path else path + (if (last == null) "?" else "&") + "live=1"
             }).collect { event ->
                 if (token != generation) return@collect
                 when (event) {
@@ -570,6 +573,16 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                         failure(event, conversation = true)
                     }
                     is StreamEvent.Data -> try {
+                        if (event.type == "live_text") {
+                            if (target != null && initialized && terminalReady.value) {
+                                val obj = wireJson.parseToJsonElement(event.data).jsonObject
+                                if (obj.string("sessionId") != target.key.sessionId) return@collect
+                                val id = obj.string("streamId") ?: return@collect
+                                val text = obj.string("text") ?: return@collect
+                                liveText.value = TerminalEntry(id, "assistant", text, streamId = id)
+                            }
+                            return@collect
+                        }
                         if (event.type == "init") {
                             val obj = wireJson.parseToJsonElement(event.data).jsonObject
                             // Reenvio da conversa não é troca de sessão. Servidores antigos não identificam a sessão no init.

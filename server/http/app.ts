@@ -738,7 +738,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       if (method !== 'POST') methodNotAllowed(res, 'POST');
       else if (!trusted(req) || (!deps.inDocker && !isLoopbackAddress(req.socket.remoteAddress))) {
         sendJson(res, 403, { error: denied(req, tr('eventos do omp só são aceitos pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
-      } else handleOmpEvent(req, res, { live: deps.ompLive }).catch((err) => fail(res, err));
+      } else handleOmpEvent(req, res, { live: deps.ompLive, terminals }).catch((err) => fail(res, err));
       return true;
     }
     if (path === '/api/omp/aside') {

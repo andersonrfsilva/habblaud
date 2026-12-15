@@ -1,6 +1,6 @@
 // Terminal (Server-Sent Events) em GET /api/agents/:id/terminal: a conversa da sessão
 // (prompts, respostas, ferramentas e resultados) reconstruída do transcript JSONL por sources/terminal.ts.
-// Eventos nomeados: init | append (o `data` é o de TerminalMessage em shared/types.ts). A rota
+// Eventos nomeados: init | append, mais live_text efêmero para agentes OMP com ?live=1. A rota
 // (http/app.ts) já conferiu que o recurso está ligado e que o acesso é local.
 //
 // Cada conexão tem o próprio FileTail e o próprio parser (o da ferramenta do agente: SourceSet.parserFor; o do
@@ -13,11 +13,11 @@
 import { lstatSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { demoTerminalEntries } from '../../shared/demo/terminal';
-import type { Activity, AgentInfo, TerminalEntry, TerminalInit } from '../../shared/types';
+import type { Activity, AgentInfo, TerminalEntry, TerminalInit, TerminalLiveText } from '../../shared/types';
 import { errMsg, log } from '../log';
 import type { Office } from '../model/office';
 import { FileTail } from '../sources/tail';
-import { createTerminalParser, type TerminalParser } from '../sources/terminal';
+import { createTerminalParser, marked, prepare, TEXT_MAX, type TerminalParser } from '../sources/terminal';
 import { sendJson } from './app';
 import { frame, openSse } from './sse';
 import { tr } from '../../shared/i18n';
@@ -210,6 +210,7 @@ interface Stream {
   res: ServerResponse;
   write: (chunk: string) => void;
   timer: ReturnType<typeof setInterval> | null;
+  live?: NonNullable<TerminalInit['session']> & { agentId: string };
 }
 
 export class TerminalStreams {
@@ -256,7 +257,36 @@ export class TerminalStreams {
   attach(req: IncomingMessage, res: ServerResponse, agentId: string): void {
     const source = this.sourceFor(agentId);
     if (typeof source === 'string') return sendJson(res, 404, { error: source });
-    this.serve(req, res, agentId, source);
+    this.serve(req, res, agentId, source, new URL(req.url ?? '/', 'http://x').searchParams.get('live') === '1');
+  }
+
+  private *liveReaders(sessionId: string) {
+    const agentId = `omp:${sessionId}`;
+    const agent = this.opts.office.get(agentId);
+    if (agent?.kind !== 'main' || agent.provider !== 'omp' || agent.sessionId !== sessionId) return;
+    for (const stream of this.streams) {
+      const live = stream.live;
+      if (live?.agentId === agentId && live.sessionId === sessionId && live.account === agent.account
+        && !stream.res.destroyed && !stream.res.writableEnded) yield stream;
+    }
+  }
+
+  hasLiveReader(sessionId: string): boolean {
+    return this.liveReaders(sessionId.toLowerCase()).next().done === false;
+  }
+
+  publishLiveText(event: TerminalLiveText): boolean {
+    const sessionId = event.sessionId.toLowerCase();
+    let chunk: string | undefined;
+    for (const stream of this.liveReaders(sessionId)) {
+      if (!chunk) {
+        const text = marked(prepare(event.text, TEXT_MAX));
+        if (!text.trim()) return false;
+        chunk = frame('live_text', { sessionId, streamId: event.streamId, text });
+      }
+      this.write(stream, chunk);
+    }
+    return chunk !== undefined;
   }
 
   /**
@@ -270,7 +300,7 @@ export class TerminalStreams {
   }
 
   /** Limite de terminais, `init` e o stream SSE de uma fonte já escolhida. */
-  private serve(req: IncomingMessage, res: ServerResponse, id: string, source: ConversationSource): void {
+  private serve(req: IncomingMessage, res: ServerResponse, id: string, source: ConversationSource, live = false): void {
     if (this.streams.size >= this.maxStreams) {
       return sendJson(res, 429, { error: tr('terminais abertos demais (máximo de {0}); feche algum e tente de novo', [this.maxStreams]) });
     }
@@ -284,6 +314,7 @@ export class TerminalStreams {
     req.socket.setTimeout(0);
     req.socket.setNoDelay(true);
     const s: Stream = { res, write: openSse(req, res), timer: null };
+    if (live && init.session?.provider === 'omp') s.live = { ...init.session, agentId: id };
     s.write('retry: 2000\n\n');
     this.streams.add(s);
     this.write(s, frame('init', sinceCached(init, req)));

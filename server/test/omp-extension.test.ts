@@ -42,8 +42,8 @@ interface Call {
   body?: Record<string, unknown>;
 }
 
-/** Habblaud falso: guarda as chamadas e responde por rota (`answer` devolve {status, json} ou 'hang'/'down'). */
-function fakeHabblaud(answer: (c: Call) => { status: number; json: unknown } | 'down' | 'hang' | undefined) {
+/** Habblaud falso: guarda as chamadas e permite adiar uma resposta para testar corridas. */
+function fakeHabblaud(answer: (c: Call) => { status: number; json: unknown } | Promise<Response> | 'down' | 'hang' | undefined) {
   const calls: Call[] = [];
   const fetchImpl = ((url: string, init?: RequestInit) => {
     const u = new URL(url);
@@ -56,7 +56,7 @@ function fakeHabblaud(answer: (c: Call) => { status: number; json: unknown } | '
       init?.signal?.addEventListener('abort', () => reject(new Error('abortado')), { once: true });
       return promise;
     }
-    return Promise.resolve(new Response(JSON.stringify(r.json), { status: r.status }));
+    return r instanceof Promise ? r : Promise.resolve(new Response(JSON.stringify(r.json), { status: r.status }));
   }) as unknown as typeof fetch;
   return { calls, fetchImpl, of: (path: string) => calls.filter((c) => c.path === path) };
 }
@@ -191,7 +191,7 @@ describe('omp extension: eventos', () => {
   it('registra exatamente os nomes de evento do omp (sem tool_call fora do modo de decisão)', () => {
     const { handlers } = setup({ home: tmp.dir });
     expect([...handlers.keys()].sort()).toEqual(
-      ['agent_end', 'agent_start', 'before_agent_start', 'composer_prediction', 'input', 'message_start', 'session_notice', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
+      ['agent_end', 'agent_start', 'before_agent_start', 'composer_prediction', 'input', 'message_start', 'message_update', 'session_notice', 'session_shutdown', 'session_start', 'session_switch', 'tool_approval_requested', 'tool_approval_resolved', 'tool_execution_end', 'tool_execution_start', 'turn_end', 'turn_start'].sort(),
     );
     expect([...setup({ home: tmp.dir, env: { HABBLAUD_OMP_PERMISSOES: '1' } }).handlers.keys()]).toContain('tool_call');
   });
@@ -277,6 +277,76 @@ describe('omp extension: eventos', () => {
     expect(events[0]).toMatchObject({ cwd: '/projetos/demo', sessionFile: expect.stringContaining('sess-1.jsonl') });
     expect(events[2]).toMatchObject({ toolName: 'bash', toolCallId: 'c1' });
     expect(events[5]).toMatchObject({ approved: false });
+  });
+
+  function liveDelta(text: string, delta = text, type = 'text_delta', firstBlock?: string) {
+    const message = {
+      role: 'assistant', timestamp: 1_767_123_456_789,
+      content: [
+        { type: 'thinking', thinking: 'privado' },
+        ...(firstBlock ? [{ type: 'text', text: firstBlock }] : []),
+        { type: 'text', text },
+      ],
+    };
+    return { message, assistantMessageEvent: { type, contentIndex: message.content.length - 1, delta, partial: message } };
+  }
+
+  it('coalesce snapshots por bloco, inclusive antes do opt-in, sem ler thinking, ferramentas ou subagente', async () => {
+    vi.useFakeTimers();
+    const start = Promise.withResolvers<Response>();
+    const t = setup({ home: tmp.dir, answer: (c) => c.body?.event === 'agent_start' ? start.promise : undefined });
+    const ctx = makeCtx();
+    const snapshots = () => t.habblaud.of('/api/omp/events').map((c) => c.body).filter((b) => b?.event === 'live_text');
+    try {
+      t.fire('agent_start', ctx);
+      t.fire('message_update', ctx, liveDelta('Bom'));
+      t.fire('message_update', ctx, liveDelta('Bom dia', ' dia'));
+      t.fire('message_update', ctx, liveDelta('Outro bloco', 'Outro bloco', 'text_delta', 'Bom dia'));
+      t.fire('message_update', ctx, liveDelta('thinking', 'thinking', 'thinking_delta'));
+      t.fire('message_update', ctx, liveDelta('tool', 'tool', 'toolcall_delta'));
+      t.fire('message_update', makeCtx({ kind: 'sub' }), liveDelta('subagente'));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(snapshots()).toEqual([]);
+      start.resolve(Response.json({ ok: true, live: true }));
+      await vi.advanceTimersByTimeAsync(150);
+      expect(snapshots()).toEqual([
+        expect.objectContaining({ sessionId: 'sess-1', streamId: '1767123456789:1', text: 'Bom dia' }),
+        expect.objectContaining({ sessionId: 'sess-1', streamId: '1767123456789:2', text: 'Outro bloco' }),
+      ]);
+      t.fire('message_update', ctx, liveDelta('Outro bloco, tudo', ', tudo', 'text_delta', 'Bom dia'));
+      t.fire('message_update', ctx, liveDelta('Outro bloco, tudo bem?', ' bem?', 'text_delta', 'Bom dia'));
+      await vi.advanceTimersByTimeAsync(150);
+      expect(snapshots().map((b) => b?.text)).toEqual(['Bom dia', 'Outro bloco', 'Outro bloco, tudo bem?']);
+      t.fire('message_update', ctx, liveDelta('Outro bloco, tudo bem? Espero que sim.', ' Espero que sim.', 'text_delta', 'Bom dia'));
+      t.fire('agent_end', ctx);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(snapshots().map((b) => b?.text)).toEqual(['Bom dia', 'Outro bloco', 'Outro bloco, tudo bem?']);
+    } finally {
+      start.resolve(Response.json({ ok: true }));
+      await t.fire('session_shutdown', ctx);
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['no-reader', 'agent_end', 'session_switch'])('não transmite snapshots pendentes após %s', async (mode) => {
+    vi.useFakeTimers();
+    const start = Promise.withResolvers<Response>();
+    const t = setup({ home: tmp.dir, answer: (c) => c.body?.event === 'agent_start' ? start.promise : undefined });
+    const ctx = makeCtx();
+    try {
+      t.fire('agent_start', ctx);
+      t.fire('message_update', ctx, liveDelta('pendente'));
+      await vi.advanceTimersByTimeAsync(0);
+      if (mode === 'agent_end') t.fire('agent_end', ctx);
+      if (mode === 'session_switch') t.fire('session_switch', makeCtx({ id: 'sess-2' }));
+      start.resolve(Response.json({ ok: true, live: mode !== 'no-reader' }));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(t.habblaud.of('/api/omp/events').some((c) => c.body?.event === 'live_text')).toBe(false);
+    } finally {
+      start.resolve(Response.json({ ok: true }));
+      await t.fire('session_shutdown', ctx);
+      vi.useRealTimers();
+    }
   });
 
   it('repassa as sugestões da próxima mensagem do omp; vazio limpa e subagente não manda', async () => {

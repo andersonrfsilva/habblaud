@@ -708,7 +708,7 @@ export type TerminalEntry =
   /** Prompt do usuário ou comando de barra (ex.: "/model"). */
   | { kind: 'user'; id: string; at: number; text: string }
   /** Texto da resposta do agente (markdown). */
-  | { kind: 'assistant'; id: string; at: number; text: string }
+  | { kind: 'assistant'; id: string; at: number; text: string; streamId?: string }
   /** Bloco de raciocínio; `text` ausente quando o transcript só guarda a assinatura. */
   | { kind: 'thinking'; id: string; at: number; text?: string }
   /** Comentário público entregue pelo Advisor do omp. */
@@ -738,6 +738,13 @@ export interface TerminalInit {
   truncated: boolean;
   /** Id da entrada depois da qual `entries` começa (init incremental); ausente = conversa completa. */
   after?: string;
+}
+
+/** Snapshot efêmero de um bloco OMP, apenas no terminal do agente com `?live=1`. */
+export interface TerminalLiveText {
+  sessionId: string;
+  streamId: string;
+  text: string;
 }
 
 /**

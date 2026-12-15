@@ -94,7 +94,7 @@ fun subSession(parent: SessionItem, sub: SubAgent): SessionItem = SessionItem(
     contextParts = sub.contextParts,
 )
 
-data class TerminalEntry(val id: String, val kind: String, val text: String, val title: String? = null, val toolUseId: String? = null, val truncated: Boolean = false, val at: Long? = null) {
+data class TerminalEntry(val id: String, val kind: String, val text: String, val title: String? = null, val toolUseId: String? = null, val truncated: Boolean = false, val at: Long? = null, val streamId: String? = null) {
     val bytes: Int get() = (id + kind + text + (title ?: "") + (toolUseId ?: "")).encodeToByteArray().size
     companion object {
         fun parse(o: JsonObject): TerminalEntry? {
@@ -109,7 +109,7 @@ data class TerminalEntry(val id: String, val kind: String, val text: String, val
                 known -> listOfNotNull(o.string("text"), o.string("input"), o.string("detail")).joinToString("\n")
                 else -> ""
             }
-            return TerminalEntry(id, if (known) kind else "unknown", text, o.string("title"), o.string("toolUseId"), o.flag("truncated"), (o["at"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 })
+            return TerminalEntry(id, if (known) kind else "unknown", text, o.string("title"), o.string("toolUseId"), o.flag("truncated"), (o["at"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }, o.string("streamId"))
         }
     }
 }

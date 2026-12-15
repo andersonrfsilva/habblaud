@@ -297,7 +297,8 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     val state = conversationState ?: mergedFrom(actionOrigin)
     val sessionsStateWide = mergedFrom(listOrigin)
     val composer by controller.messages.state.collectAsStateWithLifecycle()
-    val callKey = LiveCall.current?.item?.key
+    val liveCall = LiveCall.current
+    val callKey = liveCall?.item?.key
     var previousCall by remember { mutableStateOf(callKey) }
     LaunchedEffect(callKey) {
         val ended = previousCall
@@ -657,6 +658,13 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     val menuLabel = stringResource(Res.string.menu)
                     IconButton(onClick = { menuExpanded = true }, modifier = Modifier.testTag("list-menu").semantics { contentDescription = menuLabel }) { Icon(Icons.Default.MoreVert, contentDescription = null) }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        liveCall?.takeIf { it.item.key.origin in controllers && it.item.key.origin !in needsLogin }?.let { call ->
+                            DropdownMenuItem(text = { Text(stringResource(Res.string.live_return)) }, onClick = {
+                                menuExpanded = false
+                                val item = states.getValue(call.item.key.origin).sessions.firstOrNull { it.key == call.item.key }
+                                open(item ?: call.item)
+                            })
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(Res.string.deliveries_refresh)) },
                             enabled = !reloadingSessions && !recentPage.loading,
@@ -855,7 +863,9 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     Row(Modifier.fillMaxWidth().testTag("session-row:${session.key.provider}:${session.key.sessionId}").then(if (highlight && selected?.key == session.key) Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp)) else Modifier).combinedClickable(onLongClickLabel = stringResource(Res.string.menu), onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); marksMenu = true }) { open(session) }.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                             CharacterAvatar(apis.getValue(session.key.origin), session, 48.dp)
-                            if (recent && canResumeCast(session, resumeRuntimes[session.key.origin])) {
+                            if (liveCall != null && callKey == session.key) {
+                                LiveAvatarBadge(liveCall.phase, Modifier.align(Alignment.BottomEnd))
+                            } else if (recent && canResumeCast(session, resumeRuntimes[session.key.origin])) {
                                 IconButton(onClick = { open(session); resumeRequest = session.key }, modifier = Modifier.fillMaxSize()) {
                                     Icon(Icons.Default.PlayArrow, stringResource(Res.string.cast_resume) + ": " + session.title,
                                         Modifier.size(30.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape).padding(3.dp),
@@ -1230,7 +1240,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 val liveEntry = key(controller, selected.key, agentId) {
                     LiveControls(controller, state, composer, selected,
                         conversationVisible && !findOpen && selected.key.origin !in needsLogin && pickerKey == null,
-                        ::stickToEnd)
+                        scope, ::stickToEnd)
                 }
                 if (liveEntry?.active == true) return@composerArea
                 val startLive = liveEntry?.start

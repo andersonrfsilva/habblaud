@@ -17,6 +17,22 @@ function entries(name: string): TerminalEntry[] {
 }
 
 describe('terminal do omp', () => {
+  it('preserva o ID da entrada e distingue blocos do mesmo timestamp para deduplicar o Live', () => {
+    const parser = createOmpTerminalParser();
+    const timestamp = 1_700_000_000_005;
+    expect(parser.push(JSON.stringify({
+      type: 'message', id: 'm', timestamp: '2023-11-14T22:13:20.000Z',
+      message: { role: 'assistant', timestamp, content: [
+        { type: 'text', text: 'Primeiro' },
+        { type: 'thinking', thinking: 'Interno' },
+        { type: 'text', text: 'Segundo' },
+      ] },
+    })).filter(e => e.kind === 'assistant')).toMatchObject([
+      { id: 'm:t0', streamId: `${timestamp}:0`, text: 'Primeiro' },
+      { id: 'm:t2', streamId: `${timestamp}:2`, text: 'Segundo' },
+    ]);
+  });
+
   it('emite cada comentário público uma vez, sem expor o contexto interno do Advisor', () => {
     const p = createOmpTerminalParser();
     const card = { type: 'custom_message', id: 'm', timestamp: '2026-01-01T00:00:00Z', customType: 'advisor', display: true,

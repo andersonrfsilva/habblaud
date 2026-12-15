@@ -1,5 +1,10 @@
 package br.com.xlinx.habblaud
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -21,7 +26,6 @@ import br.com.xlinx.habblaud.resources.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.StringResource
 import kotlin.math.sqrt
 import org.jetbrains.compose.resources.stringResource
@@ -36,7 +40,7 @@ internal interface LiveAudio {
 internal expect fun LiveVoiceSettings(api: HabblaudApi)
 
 @Composable
-internal expect fun rememberLiveStart(onReady: () -> LiveCall?, onError: (String) -> Unit): (() -> Unit)?
+internal expect fun rememberLiveStart(scope: CoroutineScope, onReady: () -> LiveCall?, onError: (String) -> Unit): (() -> Unit)?
 
 private fun ReadingState.writable(item: SessionItem): Boolean =
     selected?.key == item.key && selected.agentId == item.agentId && selected.canMessage && !selected.permission &&
@@ -55,6 +59,7 @@ private val pending = setOf("queued", "sent", "unknown")
 
 private suspend fun ReadingController.sendLive(item: SessionItem, text: String): LiveReply {
     val reply = LiveReply(state.value.entries, text)
+    liveText.value = null
     messages.edit(text)
     val revision = messages.state.value.draft.revision
     messages.send(requireNotNull(item.agentId))
@@ -111,12 +116,12 @@ internal class LiveSpeech(
 private suspend fun ReadingController.readLive(
     item: SessionItem, reply: LiveReply, speech: LiveSpeech,
 ) = withTimeout(300_000) {
-    state.map { current ->
+    combine(state, liveText) { current, partial ->
         check(current.writable(item))
-        current.entries to current.idle()
-    }.distinctUntilChanged().first { (entries, idle) ->
+        Triple(current.entries, current.idle(), partial)
+    }.distinctUntilChanged().first { (entries, idle, partial) ->
         suspend fun speak(finished: Boolean) {
-            val chunks = withContext(Dispatchers.Default) { reply.take(entries, finished) }
+            val chunks = withContext(Dispatchers.Default) { reply.take(entries, finished, partial) }
             speech.queue(chunks)
         }
         speak(false)
@@ -124,7 +129,7 @@ private suspend fun ReadingController.readLive(
         // O estado do agente e o transcript chegam em fluxos separados.
         delay(1200)
         val latest = state.value
-        if (!latest.idle() || latest.entries != entries) return@first false
+        if (!latest.idle() || latest.entries != entries || liveText.value != partial) return@first false
         speak(true)
         true
     }
@@ -156,6 +161,36 @@ internal class VoiceWave {
                 drawLine(color, Offset(x, center.y - h), Offset(x, center.y + h),
                     strokeWidth = minOf(3.dp.toPx(), step * .65f), cap = StrokeCap.Round)
             }
+        }
+    }
+}
+
+@Composable
+internal fun LiveAvatarBadge(phase: StringResource, modifier: Modifier = Modifier) {
+    val icon = when (phase) {
+        Res.string.live_speaking -> Icons.Default.VolumeUp
+        Res.string.live_paused -> Icons.Default.MicOff
+        else -> Icons.Default.Mic
+    }
+    val pulse = if (phase == Res.string.live_listening || phase == Res.string.live_speaking) {
+        rememberInfiniteTransition(label = "Live badge").animateFloat(
+            initialValue = .8f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+            label = "Live activity",
+        )
+    } else null
+    Surface(
+        modifier = modifier.size(23.dp),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, stringResource(phase), Modifier.size(16.dp).graphicsLayer {
+                val scale = pulse?.value ?: 1f
+                scaleX = scale
+                scaleY = scale
+            })
         }
     }
 }
@@ -362,12 +397,12 @@ internal class LiveCall private constructor(val item: SessionItem, private val d
 @Composable
 internal fun LiveControls(
     controller: ReadingController, state: ReadingState, composer: ComposerState,
-    item: SessionItem, canStart: Boolean, onStart: () -> Unit,
+    item: SessionItem, canStart: Boolean, scope: CoroutineScope, onStart: () -> Unit,
 ): LiveEntry? {
     val call = LiveCall.current
     if (call == null && !canStart || call != null && call.item.key != item.key) return null
     var error by remember { mutableStateOf<String?>(null) }
-    val request = rememberLiveStart(onReady = {
+    val request = rememberLiveStart(scope, onReady = {
         val messages = controller.messages
         val latest = controller.state.value
         if (latest.writable(item) && latest.idle() && messages.state.value.clearForLive(item)) {

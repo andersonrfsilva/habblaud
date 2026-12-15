@@ -82,7 +82,15 @@ internal class DesktopLiveAudio : LiveAudio {
             throw IOException("Não foi possível iniciar ${command.first()}. $install", e)
         }
         try {
-            async(Dispatchers.IO) { block(process) }.await()
+            async(Dispatchers.IO) {
+                try {
+                    block(process)
+                } catch (e: Exception) {
+                    // Pausar mata o processo e pode destravar o pipe com EOF ou IOException.
+                    ensureActive()
+                    throw e
+                }
+            }.await()
         } finally {
             // Kill without closing the Java streams first: a blocked read/write holds their lock.
             if (process.isAlive) process.toHandle().destroyForcibly()

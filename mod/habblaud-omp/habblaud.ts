@@ -52,7 +52,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { OMP_COMMANDS, OMP_HEARTBEAT_MS, OMP_MODEL_ID_MAX, OMP_MODELS_MAX, OMP_NOTICE_ENTRY, OMP_SESSION_ID,
-  OMP_COMMANDS_MAX, ompSlashName, parseOmpCommandName,
+  OMP_COMMANDS_MAX, OMP_LIVE_TEXT_MAX, ompSlashName, parseOmpCommandName,
   OMP_SKILLS_MAX, OMP_SKILL_DESCRIPTION_MAX, parseOmpSkillName, type OmpCommand, type OmpEvent, type OmpEventKind, type OmpSkill } from '../../shared/omp-events';
 import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, ASIDE_PROGRESS_MS, clipAnswer, type AsideProgress, type AsideRequest } from '../../shared/asides';
 import { ANSWER_OTHER_MAX, ASK_LABEL_MAX, ASK_MAX_OPTIONS, ASK_MAX_QUESTIONS, ASK_QUESTION_MAX } from '../../shared/ask-limits';
@@ -1063,6 +1063,12 @@ export function create(pi: OmpApi, deps: Deps): void {
   let sessionId: string | undefined;
   let catalog = { sent: undefined as string | undefined, pending: false };
   let busy = false;
+  let liveTurn: {
+    ready: boolean;
+    pending: Map<string, string>;
+    timer?: ReturnType<typeof setTimeout>;
+    sending?: boolean;
+  } | undefined;
   /** O contexto da sessão principal (para perguntar se o agente está livre na hora de entregar). */
   let mainCtx: OmpContext | undefined;
   /** A pergunta paralela em andamento (uma por vez): a sessão trocar ou fechar a aborta. */
@@ -1102,9 +1108,36 @@ export function create(pi: OmpApi, deps: Deps): void {
     if (queued >= MAX_QUEUE && !critical) return Promise.resolve(undefined);
     const body: OmpEvent = { event, sessionId: id, at: deps.now(), ...extra };
     queued++;
-    const sent = queue.then(() => request('POST', '/api/omp/events', body)).finally(() => queued--);
+    const turn = liveTurn;
+    const sent = queue.then(() => {
+      if (event === 'live_text' && liveTurn !== turn) return undefined;
+      return request('POST', '/api/omp/events', body);
+    }).finally(() => queued--);
     queue = sent;
     return sent;
+  }
+
+  function stopLiveText(): void {
+    clearTimeout(liveTurn?.timer);
+    liveTurn = undefined;
+  }
+
+  function scheduleLiveText(id: string): void {
+    const turn = liveTurn;
+    if (!turn?.ready || turn.timer || turn.sending || !turn.pending.size) return;
+    turn.timer = setTimeout(async () => {
+      turn.timer = undefined;
+      turn.sending = true;
+      const updates = turn.pending;
+      turn.pending = new Map();
+      for (const [streamId, text] of updates) {
+        if (turn !== liveTurn) return;
+        await emit('live_text', id, { streamId, text });
+      }
+      turn.sending = false;
+      if (turn === liveTurn) scheduleLiveText(id);
+    }, 150);
+    turn.timer.unref?.();
   }
 
   /** Arquivo e projeto da sessão: vão no session_start e em todo batimento (um Habblaud reiniciado não conhece a
@@ -1240,6 +1273,7 @@ export function create(pi: OmpApi, deps: Deps): void {
     if (!id) return sessionId;
     if (id === sessionId) mainCtx = ctx;
     if (id !== sessionId) {
+      stopLiveText();
       if (sessionId) void emit('session_shutdown', sessionId, {}, true);
       sessionId = id;
       catalog = { sent: undefined, pending: false };
@@ -1321,12 +1355,44 @@ export function create(pi: OmpApi, deps: Deps): void {
   });
   observe('agent_start', (_e, _c, id) => {
     busy = true;
-    void emit('agent_start', id);
+    stopLiveText();
+    const turn = { ready: false, pending: new Map<string, string>() };
+    liveTurn = turn;
+    void emit('agent_start', id).then((reply) => {
+      if (turn !== liveTurn) return;
+      try {
+        const body = ok(reply) ? JSON.parse(reply.text) as Rec | null : undefined;
+        if (body?.ok === true && body.live === true) {
+          turn.ready = true;
+          scheduleLiveText(id);
+          return;
+        }
+      } catch {
+        // Servidor antigo ou resposta inválida: sem parciais.
+      }
+      stopLiveText();
+    });
+  });
+  observe('message_update', (event, _ctx, id) => {
+    if (!liveTurn) return;
+    const update = event.assistantMessageEvent as Rec | undefined;
+    const message = event.message as Rec | undefined;
+    const index = update?.contentIndex;
+    if (update?.type !== 'text_delta' || typeof update.delta !== 'string' || !update.delta ||
+        typeof index !== 'number' || !Number.isInteger(index) || index < 0 ||
+        message?.role !== 'assistant' || typeof message.timestamp !== 'number' || !Array.isArray(message.content)) return;
+    // O fork entrega o snapshot acumulado no índice real, incluindo posições de thinking/tools.
+    const block = message.content[index];
+    if (block?.type !== 'text' || typeof block.text !== 'string' || !block.text ||
+        block.text.length - update.delta.length >= OMP_LIVE_TEXT_MAX) return;
+    liveTurn.pending.set(`${message.timestamp}:${index}`, block.text.slice(0, OMP_LIVE_TEXT_MAX));
+    scheduleLiveText(id);
   });
   observe('agent_end', (_e, _c, id) => {
     // Turno encerrado (ou interrompido) sem resposta: o aviso dele não serve para o próximo pedido.
     prewalkNotice = undefined;
     busy = false;
+    stopLiveText();
     void emit('agent_end', id, contextNow());
   });
   // Sugestão da próxima mensagem do omp (fork com o evento composer_prediction): até 4 linhas; [] = a sugestão saiu.
@@ -1392,6 +1458,7 @@ export function create(pi: OmpApi, deps: Deps): void {
       if (isSub(ctx)) return;
       const id = sessionId ?? track(ctx);
       closed = true;
+      stopLiveText();
       aside?.abort.abort();
       clearInterval(heartbeat);
       clearTimeout(inboxTimer);

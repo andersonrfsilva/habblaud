@@ -8,6 +8,7 @@ export const OMP_EVENT_KINDS = [
   'session_start',
   'agent_start',
   'agent_end',
+  'live_text',
   'tool_start',
   'tool_end',
   'approval_requested',
@@ -25,6 +26,9 @@ export type OmpEventKind = (typeof OMP_EVENT_KINDS)[number];
 export const OMP_HEARTBEAT_MS = 10_000;
 /** Sem batimento por este tempo, a sessão que tinha extensão é dada como encerrada (crash, kill). */
 export const OMP_HEARTBEAT_LOST_MS = 30_000;
+
+/** Tamanho máximo de um snapshot parcial (unidades UTF-16). */
+export const OMP_LIVE_TEXT_MAX = 32_000;
 
 /**
  * Comandos do omp que o terminal do Habblaud dispara (POST /api/messages/control {command}): id -> o que é digitado
@@ -49,6 +53,10 @@ export interface OmpEvent {
   cast?: string;
   /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
   at: number;
+  /** live_text: timestamp da mensagem seguido pelo índice do bloco de texto. */
+  streamId?: string;
+  /** live_text: snapshot acumulado do bloco, não um delta. */
+  text?: string;
   toolName?: string;
   toolCallId?: string;
   /** approval_resolved: aprovado ou não. */
@@ -157,6 +165,12 @@ export function parseOmpEvent(raw: unknown): OmpEvent | undefined {
   const sessionId = str(r?.sessionId, ID_MAX);
   if (!r || !sessionId || !isKind(r.event) || typeof r.at !== 'number' || !Number.isFinite(r.at)) return undefined;
   const out: OmpEvent = { event: r.event, sessionId, at: r.at };
+  if (r.event === 'live_text') {
+    if (!OMP_SESSION_ID.test(sessionId) || !Number.isSafeInteger(r.at) || r.at < 0
+      || typeof r.streamId !== 'string' || !/^\d{1,16}:\d{1,10}$/.test(r.streamId)
+      || typeof r.text !== 'string' || !r.text.length || r.text.length > OMP_LIVE_TEXT_MAX) return undefined;
+    return { ...out, streamId: r.streamId, text: r.text };
+  }
   const sessionFile = str(r.sessionFile, PATH_MAX);
   const cwd = str(r.cwd, PATH_MAX);
   const toolName = str(r.toolName, ID_MAX);
