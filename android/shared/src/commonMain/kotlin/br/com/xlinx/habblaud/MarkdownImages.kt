@@ -14,6 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
@@ -36,12 +37,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.stringResource
 import kotlin.io.encoding.Base64
 
 private const val IMAGE_CACHE_MAX_BYTES = 24 * 1024 * 1024
 private const val IMAGE_MAX_PIXELS = 4096L * 4096
+private const val CHAT_IMAGE_MAX_SIDE = 2048
 
 // A composição e seus efeitos acessam o cache na thread da interface, como nos diagramas.
 private val imageCache = mutableMapOf<Pair<HabblaudApi, String>, ByteArray>()
@@ -60,12 +61,19 @@ private fun cacheImage(key: Pair<HabblaudApi, String>, bytes: ByteArray) {
 }
 
 internal expect fun imageDimensions(bytes: ByteArray): Pair<Int, Int>?
+internal expect fun decodeChatRaster(bytes: ByteArray, width: Int, height: Int, maxSide: Int): ImageBitmap?
 
-internal fun decodeChatImage(encoded: ByteArray, svg: Boolean, density: Density, gifFactory: ((ByteArray) -> MarkdownGifPainter?)?): Painter? {
+internal fun decodeChatImage(
+    encoded: ByteArray,
+    svg: Boolean,
+    density: Density,
+    gifFactory: ((ByteArray) -> MarkdownGifPainter?)?,
+    maxSide: Int = Int.MAX_VALUE,
+): Painter? {
     val decoded = if (svg) mermaidPainter(encoded, density) else {
         val (width, height) = imageDimensions(encoded) ?: return null
         if (width.toLong() * height > IMAGE_MAX_PIXELS) return null
-        gifFactory?.invoke(encoded) ?: BitmapPainter(encoded.decodeToImageBitmap())
+        gifFactory?.invoke(encoded) ?: BitmapPainter(decodeChatRaster(encoded, width, height, maxSide) ?: return null)
     }
     return decoded.takeIf { painter ->
         painter.intrinsicSize.width.isFinite() && painter.intrinsicSize.width > 0 &&
@@ -136,7 +144,7 @@ private fun MarkdownImage(alt: String, dest: String, kind: ImageKind, api: Habbl
             withContext(Dispatchers.Default) {
                 val svg = if (kind == ImageKind.DATA) dest.startsWith("data:image/svg+xml;", ignoreCase = true)
                     else dest.substringBefore('?').substringBefore('#').endsWith(".svg", ignoreCase = true)
-                decodeChatImage(encoded, svg, density, gifFactory)
+                decodeChatImage(encoded, svg, density, gifFactory, CHAT_IMAGE_MAX_SIDE)
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -174,7 +182,25 @@ private fun MarkdownImage(alt: String, dest: String, kind: ImageKind, api: Habbl
                     else if (gif != null && !autoplay && !playOnTap) playOnTap = true
                     else fullscreen = true
                 })
-        if (fullscreen) MermaidFullscreen(painter, alt) { fullscreen = false }
+        if (fullscreen) {
+            var original by remember(painter) { mutableStateOf<Painter?>(null) }
+            if (painter is BitmapPainter) LaunchedEffect(painter, bytes) {
+                val encoded = bytes ?: return@LaunchedEffect
+                original = withContext(Dispatchers.Default) {
+                    try {
+                        val (width, height) = imageDimensions(encoded) ?: return@withContext null
+                        if (width.toLong() * height > IMAGE_MAX_PIXELS ||
+                            (width.toFloat() == painter.intrinsicSize.width && height.toFloat() == painter.intrinsicSize.height)
+                        ) return@withContext null
+                        decodeChatRaster(encoded, width, height, Int.MAX_VALUE)?.let { BitmapPainter(it) }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        null
+                    }
+                }
+            }
+            MermaidFullscreen(original ?: painter, alt) { fullscreen = false }
+        }
     } else if (failed || kind == ImageKind.REMOTE) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (failed) {

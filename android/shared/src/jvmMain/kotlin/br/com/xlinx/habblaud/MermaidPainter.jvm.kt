@@ -33,8 +33,12 @@ internal fun renderTextSvg(bytes: ByteArray): BufferedImage {
     val height = size.height.toDouble()
     require(width.isFinite() && height.isFinite() && width > 0 && height > 0)
     // Reserve resolução para ampliar, sem deixar um documento dimensionar o bitmap arbitrariamente.
-    val scale = minOf(2.0, 3072.0 / maxOf(width, height))
-    val image = BufferedImage(ceil(width * scale).toInt(), ceil(height * scale).toInt(), BufferedImage.TYPE_INT_ARGB)
+    val scale = minOf(2.0, 2048.0 / maxOf(width, height))
+    val image = BufferedImage(
+        ceil(width * scale).toInt().coerceIn(1, 2048),
+        ceil(height * scale).toInt().coerceIn(1, 2048),
+        BufferedImage.TYPE_INT_ARGB,
+    )
     val graphics = image.createGraphics()
     try {
         graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)

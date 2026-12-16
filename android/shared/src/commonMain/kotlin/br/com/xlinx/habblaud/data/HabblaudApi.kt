@@ -22,6 +22,32 @@ import kotlinx.serialization.json.*
 import kotlin.io.encoding.Base64
 
 internal const val MERMAID_SVG_MAX_BYTES = 2 * 1024 * 1024
+private const val MERMAID_CACHE_MAX_BYTES = 16 * 1024 * 1024
+
+// Acessado na thread da interface; as instâncias da API não compartilham entradas.
+internal class MermaidSvgCache {
+    private val entries = mutableMapOf<Pair<HabblaudApi, String>, ByteArray>()
+    private var sizeBytes = 0
+
+    operator fun get(key: Pair<HabblaudApi, String>): ByteArray? =
+        entries.remove(key)?.also { entries[key] = it }
+
+    operator fun set(key: Pair<HabblaudApi, String>, svg: ByteArray) {
+        if (svg.size > MERMAID_CACHE_MAX_BYTES) return
+        remove(key)
+        while (sizeBytes + svg.size > MERMAID_CACHE_MAX_BYTES) remove(entries.keys.first())
+        entries[key] = svg
+        sizeBytes += svg.size
+    }
+
+    fun remove(key: Pair<HabblaudApi, String>, svg: ByteArray) {
+        if (entries[key] === svg) remove(key)
+    }
+
+    private fun remove(key: Pair<HabblaudApi, String>) {
+        entries.remove(key)?.let { sizeBytes -= it.size }
+    }
+}
 
 internal suspend fun mermaidResponseBytes(response: HttpResponse): ByteArray? {
     if (!response.status.isSuccess()) return null

@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import br.com.xlinx.habblaud.data.HabblaudApi
+import br.com.xlinx.habblaud.data.MermaidSvgCache
 import com.mikepenz.markdown.compose.components.MarkdownComponentModel
 import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
 import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
@@ -47,8 +48,7 @@ import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.findChildOfType
 import org.intellij.markdown.ast.getTextInNode
 
-// Só acessado pela composição e seus efeitos, na thread da interface; separa as instâncias da API e não guarda falhas.
-private val mermaidCache = mutableMapOf<Pair<HabblaudApi, String>, ByteArray>()
+private val mermaidCache = MermaidSvgCache()
 
 // O desenho fica sobre fundo branco; os leitores SVG nativos não resolvem var(), então as cores do tema viram fixas.
 private val svgPalette = mapOf(
@@ -96,13 +96,9 @@ private fun MermaidContent(model: MarkdownComponentModel, api: HabblaudApi, lang
         return
     }
     val key = api to source
-    var bytes by remember(key) { mutableStateOf(if (svg) svgThemeColors(source).encodeToByteArray() else mermaidCache[key]) }
-    LaunchedEffect(key) {
-        if (bytes == null) api.mermaid(source)?.let {
-            if (mermaidCache.size >= 32) mermaidCache.remove(mermaidCache.keys.first())
-            mermaidCache[key] = it
-            bytes = it
-        }
+    var bytes by remember(key, svg) { mutableStateOf(if (svg) svgThemeColors(source).encodeToByteArray() else null) }
+    if (!svg) LaunchedEffect(key) {
+        bytes = mermaidCache[key] ?: api.mermaid(source)?.also { mermaidCache[key] = it }
     }
     val density = LocalDensity.current
     val painter = remember(bytes, density) {
@@ -111,7 +107,7 @@ private fun MermaidContent(model: MarkdownComponentModel, api: HabblaudApi, lang
             if (e is CancellationException) throw e
             println("Zaplaud mermaid: SVG recusado (${e::class.simpleName})")
             // Sem isso o SVG ruim ficaria no cache até o processo morrer, mesmo com o servidor corrigido.
-            mermaidCache.remove(key)
+            if (!svg) bytes?.let { mermaidCache.remove(key, it) }
             null
         }
     }

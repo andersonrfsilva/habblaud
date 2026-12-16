@@ -1,9 +1,48 @@
 package br.com.xlinx.habblaud
 
+import br.com.xlinx.habblaud.data.HabblaudApi
+import br.com.xlinx.habblaud.data.MERMAID_SVG_MAX_BYTES
+import br.com.xlinx.habblaud.data.MermaidSvgCache
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class MermaidPainterTest {
+    @Test fun largeTextSvgIsRasterizedAtMost2048Pixels() {
+        val image = renderTextSvg("""
+            <svg xmlns="http://www.w3.org/2000/svg" width="4000" height="3000">
+              <text x="10" y="40">Diagrama</text>
+            </svg>
+        """.trimIndent().encodeToByteArray())
+        assertEquals(2048, image.width)
+        assertEquals(1536, image.height)
+    }
+
+    @Test fun cacheEvictsLeastRecentlyUsedByBytes() {
+        HabblaudApi("https://example.com").use { api ->
+            val cache = MermaidSvgCache()
+            val first = ByteArray(MERMAID_SVG_MAX_BYTES)
+            cache[api to "primeiro"] = first
+            repeat(7) { cache[api to "diagram-$it"] = ByteArray(MERMAID_SVG_MAX_BYTES) }
+            assertSame(first, cache[api to "primeiro"])
+
+            val small = byteArrayOf(1)
+            cache[api to "pequeno"] = small
+            assertNull(cache[api to "diagram-0"])
+            assertSame(first, cache[api to "primeiro"])
+            assertSame(small, cache[api to "pequeno"])
+
+            // Substituir e invalidar devolve espaço ao orçamento.
+            cache[api to "diagram-1"] = small
+            cache.remove(api to "diagram-1", small)
+            cache[api to "novo"] = ByteArray(MERMAID_SVG_MAX_BYTES)
+            cache[api to "outro"] = ByteArray(MERMAID_SVG_MAX_BYTES - small.size)
+            assertEquals(MERMAID_SVG_MAX_BYTES, cache[api to "diagram-2"]?.size)
+        }
+    }
+
     @Test fun maskPreservesLabelAndHidesCorners() {
         val image = renderTextSvg("""
             <svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">

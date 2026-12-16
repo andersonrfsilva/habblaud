@@ -68,6 +68,7 @@ kotlin {
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
         }
         commonTest.dependencies { implementation(kotlin("test")); implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0") }
+        jvmTest.dependencies { runtimeOnly(compose.desktop.currentOs) }
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)
             implementation(libs.mockwebserver)
