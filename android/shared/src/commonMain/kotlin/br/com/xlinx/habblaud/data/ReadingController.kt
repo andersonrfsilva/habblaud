@@ -414,6 +414,8 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     fun close() {
         terminalReady.value = false
         cacheSave.flush(); cachedKey = null; dropSummaries(); generation++; conversationJob?.cancel()
+        // A gravação já capturou o histórico; open() aguarda a escrita antes de reler o cache.
+        conversation.init(emptyList(), truncated = false)
         messages.close(); asides.close(); restore = null; readingVisibleKey = null
         if (liveItem == null) {
             val write = store.conversationWrite(api.origin, conversationEpoch)
@@ -496,7 +498,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     }
     private fun save(): Job? {
         val key = cachedKey ?: return null
-        val entries = conversation.snapshot().toList()
+        val entries = conversation.snapshot()
         val truncated = conversation.truncated
         val kept = HashMap(summaries)
         val savedReading = reading

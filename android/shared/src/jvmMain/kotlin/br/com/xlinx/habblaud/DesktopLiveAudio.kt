@@ -1,11 +1,13 @@
 package br.com.xlinx.habblaud
 
+import androidx.compose.runtime.snapshotFlow
 import br.com.xlinx.habblaud.data.SessionItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -44,7 +46,7 @@ internal class DesktopLiveAudio : LiveAudio {
                     ensureActive()
                     if (paused()) {
                         onLevel(0)
-                        while (paused()) delay(20)
+                        snapshotFlow { paused() }.first { !it }
                         next = System.nanoTime()
                     }
                     val end = minOf(start + 1200, samples.limit())
