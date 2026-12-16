@@ -1,11 +1,36 @@
 package br.com.xlinx.habblaud
 
+import java.net.URI
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.*
 import kotlin.test.*
 
 class ArtifactPreviewTest {
+    @Test fun downloadWithoutHardLinksKeepsExistingFile() = runBlocking {
+        val temporary = Files.createTempDirectory("zaplaud-download")
+        val archive = temporary.resolve("volume.zip")
+        try {
+            FileSystems.newFileSystem(URI.create("jar:${archive.toUri()}"), mapOf("create" to "true")).use { fs ->
+                val root = fs.getPath("/")
+                Files.writeString(root.resolve("relatório.txt"), "anterior")
+                val download = JvmDownloadTarget(root, "relatório.txt")
+                try {
+                    download.write("novo".encodeToByteArray(), 4)
+                    val saved = download.complete()
+                    assertEquals("anterior", Files.readString(root.resolve("relatório.txt")))
+                    assertNotEquals("relatório.txt", saved.name)
+                    assertEquals("novo", Files.readString(root.resolve(saved.name)))
+                    Files.list(root).use { assertEquals(2L, it.count()) }
+                } finally { download.abort() }
+            }
+        } finally {
+            Files.deleteIfExists(archive)
+            Files.delete(temporary)
+        }
+    }
+
     @Test fun temporaryFileIsCompleteAndRemovedOnClose() = runBlocking {
         val shown = CompletableDeferred<Path>()
         val job = launch {

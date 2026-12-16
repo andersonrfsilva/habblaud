@@ -1,6 +1,8 @@
 import base64
 import json
 import logging
+import select
+import signal
 import socket
 from http.server import BaseHTTPRequestHandler
 from socketserver import UnixStreamServer
@@ -95,6 +97,7 @@ class Speech:
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
+    inference_seconds = 40
 
     def log_message(self, *args):
         # Request lines and parser errors can contain private data.
@@ -113,10 +116,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            status, payload = self.process()
+            result = self.process()
         except Exception:
-            status, payload = 500, {'error': 'Falha ao processar voz.'}
-        self.reply(status, payload)
+            result = 500, {'error': 'Falha ao processar voz.'}
+        if result is not None:
+            self.reply(*result)
 
     def process(self):
         invalid = 400, {'error': 'Requisição de voz inválida.'}
@@ -151,9 +155,18 @@ class Handler(BaseHTTPRequestHandler):
                 text.encode()  # Reject unpaired JSON surrogates before native phonemization.
         except (ValueError, RecursionError):
             return invalid
-        if self.path == '/api/live/listen':
-            return 200, {'text': self.server.speech.listen(pcm)}
-        audio = self.server.speech.speak(**body)
+        peer = select.poll()
+        peer.register(self.connection, select.POLLRDHUP)
+        if peer.poll(0):
+            return None
+        # SIGALRM encerra o processo mesmo se a inferência nativa travar. O socket é do systemd.
+        signal.setitimer(signal.ITIMER_REAL, self.inference_seconds)
+        try:
+            if self.path == '/api/live/listen':
+                return 200, {'text': self.server.speech.listen(pcm)}
+            audio = self.server.speech.speak(**body)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
         if audio is None:
             return 422, {'error': 'A fala ultrapassa 30 segundos.'}
         return 200, {'audio': audio}
@@ -173,6 +186,7 @@ class Worker(UnixStreamServer):
 
 def main():
     logging.disable(logging.CRITICAL)
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
     with Worker('', Handler, bind_and_activate=False) as server:
         server.socket.close()
         server.socket = socket.socket(fileno=3)

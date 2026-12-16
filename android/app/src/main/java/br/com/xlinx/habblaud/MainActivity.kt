@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
                 deliverable = { NotificationService.allowed(applicationContext) },
             )
             CompositionLocalProvider(LocalNotificationPlatform provides notifications, LocalArtifactPreview provides androidArtifactPreview) {
-                AndroidMarkdownImages { ZaplaudApp(store) }
+                AndroidDownloadPermissions { AndroidMarkdownImages { ZaplaudApp(store) } }
             }
         }
     }

@@ -464,6 +464,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     var asideOpen by remember(selected?.key) { mutableStateOf(false) }
     PlatformBackHandler(enabled = findOpen && !asideOpen && permissionSession == null) { closeFind() }
     var filesOpen by remember(listOrigin) { mutableStateOf(false) }
+    var notesOpen by remember(listOrigin) { mutableStateOf(false) }
     // Links locais abrem a prévia quando o cliente oferece um visualizador.
     var linkDownload by remember(api.origin, selected?.key) { mutableStateOf<String?>(null) }
     val appUriHandler = LocalUriHandler.current
@@ -671,6 +672,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                             onClick = { menuExpanded = false; reloadSessions() },
                         )
                         DropdownMenuItem(modifier = Modifier.testTag("files-menu"), text = { Text(stringResource(Res.string.files_title)) }, onClick = { menuExpanded = false; filesOpen = true })
+                        DropdownMenuItem(text = { Text(stringResource(Res.string.notes_title)) }, onClick = { menuExpanded = false; notesOpen = true })
                         DropdownMenuItem(text = { Text(stringResource(Res.string.settings)) }, onClick = { menuExpanded = false; settingsOpen = true })
                         DropdownMenuItem(modifier = Modifier.testTag("add-server"), text = { Text(stringResource(Res.string.add_server)) }, onClick = { menuExpanded = false; onLogin(null) })
                     }
@@ -734,7 +736,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     }
     val accounts = states.values.map { it.accounts }
     val weeklyQuotas = remember(accounts) { weeklyQuotas(accounts.flatten()) }
-    val listContent: @Composable ColumnScope.(ReadingState, Boolean) -> Unit = { state, highlight ->
+    val listContent: @Composable ColumnScope.(ReadingState, Boolean, Boolean) -> Unit = { state, highlight, showFab ->
             needsLogin.forEach { origin ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(serverLabel(origin), Modifier.weight(1f))
@@ -830,9 +832,14 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     colors = pillFieldColors(),
                 )
             }
-            val haptics = LocalHapticFeedback.current
             PullToRefreshBox(isRefreshing = reloadingSessions, onRefresh = ::reloadSessions, modifier = Modifier.fillMaxSize()) {
-            LazyColumn(state = sessionsList, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                state = sessionsList,
+                modifier = Modifier.fillMaxSize(),
+                // Os FABs ficam lado a lado: 56 dp de altura e 16 dp da margem do Scaffold.
+                contentPadding = PaddingValues(bottom = if (showFab) 72.dp else 0.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (items.isEmpty()) item(key = "empty") {
                     Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (query.isNotBlank()) {
@@ -933,7 +940,6 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     session.subagents.forEachIndexed { i, sub -> SubagentBranch(apis.getValue(session.key.origin), sub, last = i == session.subagents.lastIndex) { open(subSession(session, sub)) } }
                     }
                 }
-                if (weeklyQuotas.isNotEmpty()) item(key = "weekly-quotas") { WeeklyQuotaPanel(weeklyQuotas) }
                 if (recent && (recentFooter.days != null || recentPage.loading || recentPage.failed)) item(key = "recent-window") {
                     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         recentFooter.days?.let { days ->
@@ -1533,14 +1539,21 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 }
             }
     }
+    if (notesOpen) {
+        val notesApi = apis.getValue(listOrigin)
+        NotesScreen(notesApi, liveActive = liveCall != null, onUnauthorized = { onUnauthorized(listOrigin) }) { notesOpen = false }
+        return
+    }
+    val showListFab = cast.fabVisible && (selected != null || filter != null || apis.size == 1)
     BoxWithConstraints {
     if (maxWidth >= 840.dp) {
         PlatformSearchShortcut(enabled = true) { searchOpen = true }
         Row(Modifier.fillMaxSize()) {
             Scaffold(Modifier.width(360.dp).fillMaxHeight(), topBar = { listTopBar(sessionsStateWide) },
-                floatingActionButton = { if (selected != null || filter != null || apis.size == 1) cast.fab() }) { padding ->
+                bottomBar = { WeeklyQuotaFooter(weeklyQuotas) },
+                floatingActionButton = { if (showListFab) cast.fab() }) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listContent(sessionsStateWide, true)
+                    listContent(sessionsStateWide, true, showListFab)
                 }
             }
             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1561,13 +1574,15 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             }
         }
     } else {
-    Scaffold(floatingActionButton = { if (selected == null && (filter != null || apis.size == 1)) cast.fab() }, topBar = {
+    Scaffold(
+        bottomBar = { if (selected == null) WeeklyQuotaFooter(weeklyQuotas) },
+        floatingActionButton = { if (selected == null && showListFab) cast.fab() }, topBar = {
         if (selected == null) listTopBar(state) else conversationTopBar(selected, true)
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).then(findEscape).imePadding().background(if (selected == null) MaterialTheme.colorScheme.background else if (MaterialTheme.colorScheme.background.luminance() < 0.5f) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (selected == null) {
                 state.error?.let { error -> Text(stringResource(readingErrorResource(error)), color = MaterialTheme.colorScheme.error) }
-                listContent(state, false)
+                listContent(state, false, showListFab)
             } else conversationContent(selected, state)
         }
     }
@@ -2443,8 +2458,18 @@ internal fun chatMarkdownTypography() = markdownTypography(
 )
 
 @Composable
+private fun WeeklyQuotaFooter(quotas: List<WeeklyQuota>) {
+    if (quotas.isEmpty()) return
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        WeeklyQuotaPanel(quotas)
+    }
+}
+
+@Composable
 private fun WeeklyQuotaPanel(quotas: List<WeeklyQuota>) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 96.dp).verticalScroll(rememberScrollState())
+        .padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(stringResource(Res.string.quota_weekly_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val owner = LocalLifecycleOwner.current
         var now by remember { mutableLongStateOf(uiNowMillis()) }

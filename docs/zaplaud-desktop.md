@@ -1,5 +1,7 @@
 # Zaplaud desktop (Linux e macOS)
 
-Este guia descrevia o desktop Compose, removido em 2026-11-18. O desktop atual está em
-[`zaplaud-rs/README.md`](../zaplaud-rs/README.md). O histórico está nos planos
-[063](../plans/063-zaplaud-desktop-alvo-jvm.md) a [067](../plans/067-zaplaud-desktop-medir-e-decidir-rust.md).
+O cliente atual usa Kotlin Compose. Na pasta `android/`, rode `./gradlew :desktop:run` para iniciar na JVM.
+Para gerar o executável nativo com GraalVM 25, veja os [requisitos e comandos para Linux e macOS](zaplaud-paridade.md#desktop-kotlin-em-teste).
+No Linux, `desktop/native-linux.sh --pgo=/caminho/perfil.iprof` registra o SHA-256 do perfil em `desktop/build/native-linux/pgo.sha256`.
+
+O [cliente Rust](../zaplaud-rs/README.md) está em pausa. Mantenha a instalação como alternativa até homologar o desktop Kotlin.

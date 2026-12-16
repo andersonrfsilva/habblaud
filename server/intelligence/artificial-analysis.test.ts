@@ -26,6 +26,7 @@ it('busca todas as páginas, guarda só índices válidos, casa ids pelo slug e 
     const fetchFn = (async (url: string, init: RequestInit) => {
       urls.push(url);
       keys.push((init.headers as Record<string, string>)['x-api-key']);
+      expect(init.redirect).toBe('error');
       return new Response(JSON.stringify(pages[urls.length - 1]));
     }) as unknown as typeof fetch;
     let changes = 0;
@@ -49,6 +50,28 @@ it('busca todas as páginas, guarda só índices válidos, casa ids pelo slug e 
     again.load();
     expect(again.lookup(['claude-sonnet-5-5'])).toEqual({ 'claude-sonnet-5-5': 55 });
   } finally {
+    tmp.cleanup();
+  }
+});
+
+it('a paginação incompleta não substitui o cache válido', async () => {
+  const tmp = tempDir();
+  const file = join(tmp.dir, 'artificial-analysis.json');
+  let hasMore = false;
+  const fetchFn = (async () => Response.json({
+    data: [{ slug: 'a', evaluations: { artificial_analysis_intelligence_index: hasMore ? 99 : 10 } }],
+    pagination: { has_more: hasMore },
+  })) as typeof fetch;
+  const intel = new ModelIntelligence({ apiKey: 'k', file, fetch: fetchFn });
+  try {
+    await intel.refresh();
+    const saved = readFileSync(file, 'utf8');
+    hasMore = true;
+    await intel.refresh();
+    expect(intel.lookup(['a'])).toEqual({ a: 10 });
+    expect(readFileSync(file, 'utf8')).toBe(saved);
+  } finally {
+    intel.stop();
     tmp.cleanup();
   }
 });

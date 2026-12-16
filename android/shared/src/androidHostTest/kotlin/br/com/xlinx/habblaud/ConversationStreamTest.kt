@@ -86,7 +86,8 @@ class ConversationStreamTest {
         }.also { clients += it }
         val repo = ConversationRepository("https://example.test", { client }, {})
         val events = mutableListOf<Pair<Long, StreamEvent>>()
-        repo.stream("/api/stream", testScheduler.timeSource).collect { event ->
+        val disconnects = mutableListOf<Long>()
+        repo.stream({ "/api/stream" }, testScheduler.timeSource, onDisconnect = { disconnects += currentTime }).collect { event ->
             events += currentTime to event
         }
         assertEquals(
@@ -103,6 +104,7 @@ class ConversationStreamTest {
             ),
             events,
         )
+        assertEquals(listOf(0L, 3_000L, 21_999L, 44_999L, 46_999L, 50_999L, 58_999L), disconnects)
         assertEquals(7, requests)
     }
 

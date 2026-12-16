@@ -13,7 +13,7 @@ import type { CommandCodeEvent } from '../../../shared/commandcode-events';
 const SID = '7e254e8f-d04e-2405-4252-ec5722147de3';
 const OTHER = '246c50f0-243f-7f9c-bf63-435f12a9f063';
 
-it('reconstrói a sessão no cwd, lê acréscimos, encontra outra sessão e expira a antiga', () => {
+it('reconstrói a sessão no cwd, lê acréscimos, encontra outra sessão e expira a antiga', async () => {
   const tmp = tempDir();
   const dir = join(tmp.dir, '.commandcode');
   const project = join(dir, 'projects', 'tmp-cc-spike');
@@ -29,7 +29,7 @@ it('reconstrói a sessão no cwd, lê acréscimos, encontra outra sessão e expi
   const source = new CommandCodeSource({ accounts, office, dirs: [dir], now });
   const id = `commandcode:${SID}`;
   try {
-    source.start();
+    await source.start();
     expect(office.list()).toMatchObject([{ id, account: '.commandcode', provider: 'commandcode',
       roomId: normalizeCwd('/tmp/cc-spike'), title: 'Create And Read File', stats: { tokensOut: 971 } }]);
     expect(source.sources()).toMatchObject([{ provider: 'commandcode', sessions: 1 }]);
@@ -39,18 +39,38 @@ it('reconstrói a sessão no cwd, lê acréscimos, encontra outra sessão e expi
     appendFileSync(path, `${JSON.stringify({ type: 'message', id: '1234abcd', parentId: last.id, timestamp: new Date(clock).toISOString(),
       message: { role: 'assistant', content: [{ type: 'text', text: 'Resposta nova' }] }, usage: { outputTokens: 10 } })}\n`);
     copyFileSync(new URL('./fixtures/main-after-clear.jsonl', import.meta.url), join(project, `${OTHER}.jsonl`));
-    source.poll();
+    await source.poll();
     expect(office.list().find((a) => a.id === id)).toMatchObject({ status: 'idle', stats: { tokensOut: 981 } });
     expect(office.list().map((a) => a.id)).toContain(`commandcode:${OTHER}`);
 
     const old = new Date(clock - PRESENT_MS - 1_000);
     utimesSync(path, old, old);
-    source.poll();
+    await source.poll();
     expect(office.list().find((a) => a.id === id)?.status).toBe('offline');
     expect(source.transcriptPathOf(id)).toBeUndefined();
     expect(source.sources()[0].sessions).toBe(1);
   } finally {
     source.stop();
+    tmp.cleanup();
+  }
+});
+
+it('descobre a retomada de um transcript antigo em um projeto sem arquivos novos', async () => {
+  const { tmp, project, path, clock, office, source } = setup();
+  try {
+    mkdirSync(project, { recursive: true });
+    copyFileSync(new URL('./fixtures/main-tools.jsonl', import.meta.url), path);
+    const old = new Date(clock.now - PRESENT_MS - 1_000);
+    utimesSync(path, old, old);
+    utimesSync(project, old, old);
+    await source.poll();
+    expect(office.list()).toEqual([]);
+
+    appendFileSync(path, '\n');
+    utimesSync(path, new Date(clock.now), new Date(clock.now));
+    await source.poll();
+    expect(source.transcriptPathOf(`commandcode:${SID}`)).toBe(path);
+  } finally {
     tmp.cleanup();
   }
 });
@@ -84,7 +104,7 @@ it('aplica a aparência do personagem pedido à sessão do Command Code', () => 
   }
 });
 
-it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe chegam ao agente', () => {
+it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe chegam ao agente', async () => {
   const { tmp, projects, project, path, clock, office, source, ev } = setup();
   try {
     expect(source.applyModEvent(ev('heartbeat'))).toBe(false);
@@ -141,7 +161,7 @@ it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe 
     clock.now += 20_000;
     source.applyModEvent(ev('heartbeat'));
     clock.now += 20_000;
-    source.poll();
+    await source.poll();
     expect(office.list()[0]).toMatchObject({ status: 'working', stats: { tokensOut: 971 }, model: 'stealth/glyph-cluster:free' });
     expect(source.transcriptPathOf(`commandcode:${SID}`)).toBe(path);
   } finally {
@@ -149,7 +169,7 @@ it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe 
   }
 });
 
-it('sem evento do mod por 30 s a sessão sai, e session_end a tira na hora', () => {
+it('sem evento do mod por 30 s a sessão sai, e session_end a tira na hora', async () => {
   const { tmp, project, path, clock, office, source, ev } = setup();
   try {
     mkdirSync(project, { recursive: true });
@@ -158,14 +178,14 @@ it('sem evento do mod por 30 s a sessão sai, e session_end a tira na hora', () 
     source.applyModEvent(ev('session_start', { sessionFile: path }));
     expect(office.list()[0].status).toBe('idle');
     clock.now += 30_000;
-    source.poll();
+    await source.poll();
     expect(office.list()[0].status).toBe('idle');
     clock.now += 1;
-    source.poll();
+    await source.poll();
     expect(office.list()[0].status).toBe('offline');
     // Batimento atrasado não traz de volta; arquivo sem escrita nova também não.
     expect(source.applyModEvent(ev('heartbeat'))).toBe(true);
-    source.poll();
+    await source.poll();
     expect(office.list()[0].status).toBe('offline');
 
     clock.now += 1_000;
@@ -173,20 +193,20 @@ it('sem evento do mod por 30 s a sessão sai, e session_end a tira na hora', () 
     expect(office.list()[0].status).toBe('idle');
     expect(source.applyModEvent(ev('session_end'))).toBe(true);
     expect(office.list()[0].status).toBe('offline');
-    source.poll();
+    await source.poll();
     expect(office.list()[0].status).toBe('offline');
   } finally {
     tmp.cleanup();
   }
 });
 
-it('/clear (fim + início com id novo) troca a sessão do agente sem duplicar', () => {
+it('/clear (fim + início com id novo) troca a sessão do agente sem duplicar', async () => {
   const { tmp, office, source, ev } = setup();
   try {
     source.applyModEvent(ev('session_start', { cwd: '/tmp/cc-spike', cast: 'novo-1a2b3c4d' }));
     source.applyModEvent(ev('session_end'));
     source.applyModEvent(ev('session_start', { sessionId: OTHER, cwd: '/tmp/cc-spike', cast: 'novo-1a2b3c4d' }));
-    source.poll();
+    await source.poll();
     const present = office.list().filter((a) => a.status !== 'offline');
     expect(present).toMatchObject([{ id: `commandcode:${OTHER}`, sessionId: OTHER, status: 'idle', cast: 'novo-1a2b3c4d' }]);
   } finally {

@@ -22,6 +22,7 @@ import { isJsonContentType, isLoopbackHost } from './guard';
 import { remoteTokenOf, type RemoteFeature, type RemoteSessions } from './remote';
 import { handleSessionsRoute } from './sessions';
 import { handleLive } from './live';
+import { createNotesRoute } from '../notes/http';
 import { agentCatalog, unionCatalog, type Hub } from './sse';
 import { handleStatsRoute } from './stats';
 import type { TerminalStreams } from './terminal';
@@ -69,6 +70,7 @@ export interface ApiDeps {
    */
   messages?: (req: IncomingMessage, res: ServerResponse, path: string,
     commandsOf?: (id: string) => readonly { name: string }[] | undefined) => void;
+  notesFile?: string;
   /**
    * Bate-papo paralelo com o agente do omp (server/asides/http.ts): `page` serve /api/asides (a janela lateral do
    * terminal) e `progress` recebe a resposta da extensão em POST /api/omp/aside. Só existem com as mensagens ligadas
@@ -266,33 +268,56 @@ function sendFile(res: ServerResponse, data: Buffer, type: string, name: string,
   res.end(data);
 }
 
-/** Lê o corpo JSON. Exige `Content-Type: application/json` (barreira contra CSRF; ver http/guard.ts). */
-export function readJson(req: IncomingMessage, max = MAX_BODY): Promise<unknown> {
+/** Lê JSON (Content-Type obrigatório contra CSRF); com prazo, encerra a conexão por demora ou excesso. */
+export function readJson(req: IncomingMessage, max = MAX_BODY, deadlineMs?: number): Promise<unknown> {
   if (!isJsonContentType(req.headers['content-type'])) {
     req.resume();
     return Promise.reject(new HttpError(415, tr('envie o corpo como JSON (Content-Type: application/json)')));
   }
-  return new Promise((ok, fail) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    req.on('data', (c: Buffer) => {
-      size += c.length;
-      // Grande demais: continua drenando (sem guardar) para conseguir responder 413.
-      if (size > max) return void fail(new HttpError(413, tr('corpo grande demais')));
-      chunks.push(c);
-    });
-    req.on('end', () => {
-      if (size > max) return;
-      const raw = Buffer.concat(chunks).toString('utf8');
-      if (!raw.trim()) return ok({});
-      try {
-        ok(JSON.parse(raw));
-      } catch {
-        fail(new HttpError(400, tr('JSON inválido')));
-      }
-    });
-    req.on('error', fail);
-  });
+  const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  const timer = deadlineMs === undefined ? undefined : setTimeout(() => {
+    stop(new HttpError(408, tr('indisponível')));
+    req.destroy();
+  }, deadlineMs);
+
+  function cleanup() {
+    clearTimeout(timer);
+    req.off('data', data).off('end', end).off('error', stop).off('close', close);
+    chunks.length = 0;
+  }
+  function stop(err: Error) {
+    cleanup();
+    reject(err);
+  }
+  function close() {
+    stop(new HttpError(400, tr('pedido inválido')));
+  }
+  function data(c: Buffer) {
+    size += c.length;
+    if (size > max) {
+      stop(new HttpError(413, tr('corpo grande demais')));
+      // Outras rotas ainda drenam o corpo para poder responder 413.
+      if (deadlineMs === undefined) req.resume();
+      else req.destroy();
+      return;
+    }
+    chunks.push(c);
+  }
+  function end() {
+    const raw = Buffer.concat(chunks, size).toString('utf8');
+    cleanup();
+    if (!raw.trim()) return resolve({});
+    try {
+      resolve(JSON.parse(raw));
+    } catch {
+      reject(new HttpError(400, tr('JSON inválido')));
+    }
+  }
+
+  req.on('data', data).once('end', end).once('error', stop).once('close', close);
+  return promise;
 }
 
 /** Resumo da verificação de versão nova para o /api/health. */
@@ -347,6 +372,7 @@ export function modSummary(
 export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: ServerResponse, url: URL) => boolean {
   const { office, hub, accounts } = deps;
   const terminals = deps.terminal ? deps.terminals : undefined;
+  const notes = deps.notesFile ? createNotesRoute(deps.notesFile) : undefined;
 
   const isRemote = (req: IncomingMessage): boolean => !!deps.remote?.is(req);
   const authenticateCodexHook = createHookAuthenticator(deps.codexHookKey);
@@ -991,7 +1017,8 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       return true;
     }
     const live = path === '/api/live/start' || path === '/api/live/listen' || path === '/api/live/speak';
-    if (live || isMessagesPath(path)) {
+    const noteRoute = notes && /^\/api\/notes(?:\/([^/]+))?$/.exec(path);
+    if (live || noteRoute || isMessagesPath(path)) {
       // As mensagens entram na sessão como se você as tivesse digitado: a mesma trava (recurso ligado + Host local).
       if (!deps.messages) {
         sendJson(res, 403, {
@@ -999,10 +1026,17 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         });
       } else if (!trusted(req, 'messages')) {
         sendJson(res, 403, { error: denied(req, tr('mensagens só são mandadas pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
-      } else if (live) {
+      } else if (live || noteRoute) {
         if (!isRemote(req) || !remoteTokenOf(req)) sendJson(res, 403, { error: tr('faça login: abra o Habblaud por esta porta no navegador e entre com usuário e senha') });
-        else if (method !== 'POST') methodNotAllowed(res, 'POST');
-        else handleLive(req, res, path).catch(err => fail(res, err));
+        else if (noteRoute && notes) {
+          const id = noteRoute[1];
+          if (id ? method !== 'PUT' && method !== 'DELETE' : method !== 'GET' && method !== 'POST') {
+            methodNotAllowed(res, id ? 'PUT, DELETE' : 'GET, POST');
+          } else notes(req, res, method, id).catch(err => fail(res, err));
+        } else if (method !== 'POST') methodNotAllowed(res, 'POST');
+        else handleLive(req, res, path).catch(err => {
+          if (!res.destroyed && !req.socket.destroyed) fail(res, err);
+        });
       } else if (path === '/api/skills' && method !== 'GET') {
         methodNotAllowed(res, 'GET');
       } else if (path === '/api/skills') {

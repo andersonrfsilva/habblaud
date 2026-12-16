@@ -18,7 +18,11 @@ internal actual class NativeAvatarCache actual constructor() {
         if (bytes.size !in 24..1024 * 1024 || pngSignature.indices.any { bytes[it] != pngSignature[it] }) return null
         val header = ByteBuffer.wrap(bytes)
         if (header.getInt(12) != 0x49484452 || header.getInt(16) != 60 || header.getInt(20) != 60) return null
-        return runCatching { Image.makeFromEncoded(bytes).takeIf { it.width == 60 && it.height == 60 }?.toComposeImageBitmap() }.getOrNull()
+        return runCatching {
+            Image.makeFromEncoded(bytes).use { image ->
+                image.takeIf { it.width == 60 && it.height == 60 }?.toComposeImageBitmap()
+            }
+        }.getOrNull()
     }
     private fun remember(key: String, bitmap: ImageBitmap) = synchronized(memory) {
         memory.put(key, bitmap)?.let { memoryBytes -= it.width * it.height * 4 }

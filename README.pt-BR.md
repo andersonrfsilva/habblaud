@@ -33,8 +33,7 @@ Este é o fork [andersonrfsilva/habblaud](https://github.com/andersonrfsilva/hab
 ZeroClaw e clientes nativos Zaplaud. Referências do fork:
 
 - [Servidor, configuração e contratos das integrações](server/README.md).
-- Zaplaud: [Android e iPadOS](#aplicativo-android-zaplaud), [desktop Rust](zaplaud-rs/README.md)
-  e [instalação desktop](zaplaud-rs/packaging/README.md).
+- Zaplaud: [Android e iPadOS](#aplicativo-android-zaplaud) e [desktop Kotlin](docs/zaplaud-desktop.md).
 - [Recursos dos clientes e limites da validação](docs/zaplaud-paridade.md).
 - [Planos da revisão documental e estado da implementação](plans/README.md).
 
@@ -450,7 +449,8 @@ conversas permanecem no servidor.
 
 ### Desktop (Linux e macOS)
 
-O desktop do Zaplaud é o cliente nativo em Rust. Veja o [guia do Zaplaud desktop](zaplaud-rs/README.md).
+O [Zaplaud desktop](docs/zaplaud-desktop.md) usa Kotlin Compose no Linux e macOS, com builds JVM e nativos via GraalVM.
+O [cliente Rust](zaplaud-rs/README.md) está em pausa e continua disponível como alternativa.
 
 ### Aplicativo iPadOS (Zaplaud)
 

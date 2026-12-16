@@ -37,7 +37,7 @@ private val liveStatus = Modifier.semantics { liveRegion = LiveRegionMode.Polite
 
 val LocalArtifactPreview = staticCompositionLocalOf<(@Composable (HabblaudApi, String, String, () -> Unit) -> Unit)?> { null }
 
-internal data class Artifact(val key: String, val name: String)
+internal data class Artifact(val key: String, val name: String, val session: SessionKey? = null)
 
 @Composable
 internal fun ArtifactDialog(api: HabblaudApi, center: DownloadCenter, artifact: Artifact, onUnauthorized: () -> Unit, onClose: () -> Unit) {
@@ -49,10 +49,10 @@ internal fun ArtifactDialog(api: HabblaudApi, center: DownloadCenter, artifact: 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !desktop)) {
         Surface(Modifier.fillMaxSize().padding(16.dp), shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                DownloadActionGate { run, denied ->
+                DownloadActionGate(center) { run, denied ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        TextButton(onClick = { run { center.start(key, name) } }, enabled = center.running(key) == null) {
+                        TextButton(onClick = { run(artifact, false) }, enabled = center.running(key) == null) {
                             Text(stringResource(if (center.lastSaved(key) == null) Res.string.files_download else Res.string.files_download_again))
                         }
                         TextButton(onClick = onClose) { Text(stringResource(Res.string.files_close)) }
@@ -114,7 +114,7 @@ internal fun FilesSheet(api: HabblaudApi, center: DownloadCenter, onUnauthorized
         } finally { if (ticket == tickets[1]) listLoading = false }
     }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        DownloadActionGate { run, denied ->
+        DownloadActionGate(center) { run, denied ->
             Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().padding(horizontal = 16.dp).testTag("files-sheet"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(Res.string.files_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -178,9 +178,7 @@ internal fun FilesSheet(api: HabblaudApi, center: DownloadCenter, onUnauthorized
                                     if (!directory && canPreview) TextButton(onClick = { preview = Artifact(fileKey(full), entry.name) }) {
                                         Text(stringResource(Res.string.files_preview))
                                     }
-                                    if (!directory) FileActions(center, fileKey(full), entry.name, "files-download:${entry.name}", run) {
-                                        center.start(fileKey(full), entry.name)
-                                    }
+                                    if (!directory) FileActions(center, Artifact(fileKey(full), entry.name), "files-download:${entry.name}", run)
                                 }
                             }
                             if (current.truncated) item { Text(stringResource(Res.string.files_truncated, current.entries.size)) }
@@ -203,10 +201,10 @@ internal fun LinkDownloadSheet(api: HabblaudApi, center: DownloadCenter, path: S
         return
     }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        DownloadActionGate { run, denied ->
+        DownloadActionGate(center) { run, denied ->
             val name = path.substringAfterLast('/')
             LaunchedEffect(path) {
-                run { center.start(fileKey(path), name) }
+                run(Artifact(fileKey(path), name), false)
             }
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).testTag("link-download-sheet"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -223,7 +221,8 @@ internal fun LinkDownloadSheet(api: HabblaudApi, center: DownloadCenter, path: S
 
 /** Ações de uma linha: baixar; com download em andamento, desligada; depois de salvo, abrir e baixar novamente. */
 @Composable
-internal fun FileActions(center: DownloadCenter, key: String, name: String, tag: String, run: (() -> Unit) -> Unit, start: () -> Unit) {
+internal fun FileActions(center: DownloadCenter, artifact: Artifact, tag: String, run: (Artifact, Boolean) -> Unit) {
+    val (key, name) = artifact
     val active = center.running(key)
     val saved = center.lastSaved(key)
     when {
@@ -231,11 +230,11 @@ internal fun FileActions(center: DownloadCenter, key: String, name: String, tag:
         saved?.saved != null -> Column(horizontalAlignment = Alignment.End) {
             OpenButton(saved, name, Modifier.testTag("files-open:$name"))
             val again = stringResource(Res.string.files_download_again_named, name)
-            TextButton(onClick = { run(start) }, modifier = Modifier.testTag(tag).semantics { contentDescription = again }) { Text(stringResource(Res.string.files_download_again)) }
+            TextButton(onClick = { run(artifact, false) }, modifier = Modifier.testTag(tag).semantics { contentDescription = again }) { Text(stringResource(Res.string.files_download_again)) }
         }
         else -> {
             val label = stringResource(Res.string.files_download_named, name)
-            TextButton(onClick = { run(start) }, modifier = Modifier.testTag(tag).semantics { contentDescription = label }) { Text(stringResource(Res.string.files_download)) }
+            TextButton(onClick = { run(artifact, false) }, modifier = Modifier.testTag(tag).semantics { contentDescription = label }) { Text(stringResource(Res.string.files_download)) }
         }
     }
 }
@@ -251,7 +250,7 @@ private fun OpenButton(item: FileDownload, name: String, modifier: Modifier = Mo
 
 /** Downloads deste servidor, o mais novo em cima: uma linha por arquivo com estado, progresso e ações. */
 @Composable
-internal fun FileDownloads(center: DownloadCenter, run: (() -> Unit) -> Unit, maxHeight: androidx.compose.ui.unit.Dp = 216.dp) {
+internal fun FileDownloads(center: DownloadCenter, run: (Artifact, Boolean) -> Unit, maxHeight: androidx.compose.ui.unit.Dp = 216.dp) {
     val downloads = center.items
     if (downloads.isEmpty()) return
     HorizontalDivider()
@@ -267,7 +266,7 @@ internal fun FileDownloads(center: DownloadCenter, run: (() -> Unit) -> Unit, ma
 }
 
 @Composable
-private fun DownloadRow(item: FileDownload, run: (() -> Unit) -> Unit) {
+private fun DownloadRow(item: FileDownload, run: (Artifact, Boolean) -> Unit) {
     val saved = item.saved
     val error = item.error
     val total = item.total
@@ -303,9 +302,9 @@ private fun DownloadRow(item: FileDownload, run: (() -> Unit) -> Unit) {
             val cancel = stringResource(Res.string.files_cancel_named, item.name)
             IconButton(onClick = { item.job?.cancel() }) { Icon(Icons.Default.Close, cancel) }
         }
-        if (error != null && saved == null) item.retry?.let { retry ->
+        if (error != null && saved == null) {
             val label = stringResource(Res.string.files_retry_named, item.name)
-            TextButton(onClick = { run(retry) }, modifier = Modifier.testTag("files-retry:${item.name}").semantics { contentDescription = label }) { Text(stringResource(Res.string.files_retry)) }
+            TextButton(onClick = { run(item.artifact, true) }, modifier = Modifier.testTag("files-retry:${item.name}").semantics { contentDescription = label }) { Text(stringResource(Res.string.files_retry)) }
         }
         if (saved != null) OpenButton(item, item.name)
         if (saved != null && canShowDownloadFolder) IconButton(onClick = { try { showDownloadFolder(saved); item.error = null } catch (e: Exception) { item.error = e.message.orEmpty() } }) {

@@ -1064,7 +1064,8 @@ export function create(pi: OmpApi, deps: Deps): void {
   let catalog = { sent: undefined as string | undefined, pending: false };
   let busy = false;
   let liveTurn: {
-    ready: boolean;
+    ready?: boolean;
+    latest: Map<string, string>;
     pending: Map<string, string>;
     timer?: ReturnType<typeof setTimeout>;
     sending?: boolean;
@@ -1110,7 +1111,7 @@ export function create(pi: OmpApi, deps: Deps): void {
     queued++;
     const turn = liveTurn;
     const sent = queue.then(() => {
-      if (event === 'live_text' && liveTurn !== turn) return undefined;
+      if ((event === 'live_text' || event === 'live_probe') && liveTurn !== turn) return undefined;
       return request('POST', '/api/omp/events', body);
     }).finally(() => queued--);
     queue = sent;
@@ -1122,21 +1123,39 @@ export function create(pi: OmpApi, deps: Deps): void {
     liveTurn = undefined;
   }
 
+  function liveReply(reply: Reply | undefined): Rec | undefined {
+    try {
+      return ok(reply) ? JSON.parse(reply.text) as Rec : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   function scheduleLiveText(id: string): void {
     const turn = liveTurn;
-    if (!turn?.ready || turn.timer || turn.sending || !turn.pending.size) return;
+    if (turn?.ready === undefined || turn.timer || turn.sending || (turn.ready && !turn.pending.size)) return;
     turn.timer = setTimeout(async () => {
       turn.timer = undefined;
       turn.sending = true;
-      const updates = turn.pending;
-      turn.pending = new Map();
-      for (const [streamId, text] of updates) {
-        if (turn !== liveTurn) return;
-        await emit('live_text', id, { streamId, text });
+      if (!turn.ready) {
+        turn.ready = liveReply(await emit('live_probe', id))?.live === true;
+      } else {
+        const updates = turn.pending;
+        turn.pending = new Map();
+        for (const [streamId, text] of updates) {
+          if (turn !== liveTurn) return;
+          const reply = liveReply(await emit('live_text', id, { streamId, text }));
+          // Servidor antigo não retorna `live` no POST de texto; mantém o opt-in inicial.
+          if (!reply || reply.live === false) {
+            turn.ready = false;
+            turn.pending = new Map(turn.latest);
+            break;
+          }
+        }
       }
       turn.sending = false;
       if (turn === liveTurn) scheduleLiveText(id);
-    }, 150);
+    }, turn.ready ? 150 : 2_000);
     turn.timer.unref?.();
   }
 
@@ -1356,21 +1375,17 @@ export function create(pi: OmpApi, deps: Deps): void {
   observe('agent_start', (_e, _c, id) => {
     busy = true;
     stopLiveText();
-    const turn = { ready: false, pending: new Map<string, string>() };
+    const turn: NonNullable<typeof liveTurn> = { latest: new Map(), pending: new Map() };
     liveTurn = turn;
     void emit('agent_start', id).then((reply) => {
       if (turn !== liveTurn) return;
-      try {
-        const body = ok(reply) ? JSON.parse(reply.text) as Rec | null : undefined;
-        if (body?.ok === true && body.live === true) {
-          turn.ready = true;
-          scheduleLiveText(id);
-          return;
-        }
-      } catch {
-        // Servidor antigo ou resposta inválida: sem parciais.
+      const body = liveReply(reply);
+      if (body?.ok === true && typeof body.live === 'boolean') {
+        turn.ready = body.live;
+        scheduleLiveText(id);
+      } else {
+        stopLiveText();
       }
-      stopLiveText();
     });
   });
   observe('message_update', (event, _ctx, id) => {
@@ -1385,7 +1400,10 @@ export function create(pi: OmpApi, deps: Deps): void {
     const block = message.content[index];
     if (block?.type !== 'text' || typeof block.text !== 'string' || !block.text ||
         block.text.length - update.delta.length >= OMP_LIVE_TEXT_MAX) return;
-    liveTurn.pending.set(`${message.timestamp}:${index}`, block.text.slice(0, OMP_LIVE_TEXT_MAX));
+    const streamId = `${message.timestamp}:${index}`;
+    const text = block.text.slice(0, OMP_LIVE_TEXT_MAX);
+    liveTurn.latest.set(streamId, text);
+    liveTurn.pending.set(streamId, text);
     scheduleLiveText(id);
   });
   observe('agent_end', (_e, _c, id) => {

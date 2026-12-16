@@ -95,6 +95,7 @@ export class ModelIntelligence {
       for (let page = 1; page <= MAX_PAGES; page++) {
         const res = await this.fetchFn(`${URL}?page=${page}`, {
           headers: { 'x-api-key': this.opts.apiKey!, Accept: 'application/json' },
+          redirect: 'error',
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
         if (!res.ok) throw new Error(tr('o Artificial Analysis respondeu {0}', [res.status]));
@@ -104,6 +105,7 @@ export class ModelIntelligence {
           if (typeof m?.slug === 'string') entries.push([m.slug, m.evaluations?.artificial_analysis_intelligence_index]);
         }
         if (body.pagination?.has_more !== true) break;
+        if (page === MAX_PAGES) throw new Error(tr('paginação incompleta do Artificial Analysis'));
       }
       const before = JSON.stringify(this.cache?.scores ?? null);
       this.cache = { fetchedAt: this.now(), scores: validScores(entries) };

@@ -12,7 +12,7 @@ import type { RecentSession, RecentSessionsResponse, SessionSearchResponse } fro
 import { errMsg, log } from '../log';
 import { HISTORY_STEPS, historyWindow } from '../sources/history';
 import { readSessionSummary } from '../sources/session-summary';
-import { SEARCH_QUERY_MAX, SEARCH_QUERY_MIN, SessionSearch } from '../sources/search';
+import { SEARCH_QUERY_MAX, SEARCH_QUERY_MIN, SearchQueueFullError, SessionSearch } from '../sources/search';
 import type { SessionLookup } from '../sources/source';
 import { sendJson } from './app';
 import { isLoopbackHost } from './guard';
@@ -75,15 +75,31 @@ export function handleSessionsRoute(req: IncomingMessage, res: ServerResponse, p
     const window = historyWindow(Number(params.get('step') ?? 1));
     let index = searches.get(history);
     if (!index) searches.set(history, (index = new SessionSearch(history, (s) => !isTestSession(s))));
+    const abort = new AbortController();
+    const disconnect = () => abort.abort();
+    // O close da requisição também ocorre normalmente ao fim do GET. A resposta detecta desconexões depois disso.
+    const requestClose = () => { if (!req.complete) disconnect(); };
+    req.once('close', requestClose);
+    res.once('close', disconnect);
+    if (res.destroyed) disconnect();
     index
-      .search(query, { limit: window.limit, maxAgeMs: window.maxAgeMs })
+      .search(query, { limit: window.limit, maxAgeMs: window.maxAgeMs }, abort.signal)
       .then((hits) => {
+        if (abort.signal.aborted) return;
         const body: SessionSearchResponse = { hits, step: window.step };
         sendJson(res, 200, body);
       })
       .catch((err) => {
+        if (abort.signal.aborted) return;
+        if (err instanceof SearchQueueFullError) {
+          return sendJson(res, 429, { error: tr('muitas buscas em andamento; tente novamente') });
+        }
         log.warnOnce(`history-search:${errMsg(err)}`, tr('Histórico de sessões: falha na busca ({0}).', [errMsg(err)]));
         if (!res.headersSent) sendJson(res, 500, { error: tr('não foi possível buscar nas sessões') });
+      })
+      .finally(() => {
+        req.off('close', requestClose);
+        res.off('close', disconnect);
       });
     return;
   }

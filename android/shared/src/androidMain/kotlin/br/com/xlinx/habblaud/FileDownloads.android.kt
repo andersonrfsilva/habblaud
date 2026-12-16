@@ -12,6 +12,7 @@ import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -27,23 +28,43 @@ import kotlinx.coroutines.withContext
 private fun storageAllowed() = Build.VERSION.SDK_INT >= 29 ||
     storageContext.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
+private class DownloadPermission(val allowed: Boolean, val request: ((Boolean) -> Unit) -> Unit)
+private val LocalDownloadPermission = compositionLocalOf<DownloadPermission?> { null }
+
 @Composable
-actual fun DownloadPermissionGate(content: @Composable (allowed: Boolean, request: (onResult: (Boolean) -> Unit) -> Unit) -> Unit) {
+fun AndroidDownloadPermissions(content: @Composable () -> Unit) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(storageAllowed()) }
+    var asking by rememberSaveable { mutableStateOf(false) }
     var callback by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        allowed = it
-        callback?.invoke(it)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        allowed = granted
+        asking = false
+        val notify = callback
         callback = null
+        downloadRegistry.permissionResult(granted)
+        notify?.invoke(granted)
     }
     LifecycleResumeEffect(context) {
         allowed = storageAllowed()
         onPauseOrDispose { }
     }
-    content(allowed) { onResult ->
+    CompositionLocalProvider(LocalDownloadPermission provides DownloadPermission(allowed) { onResult ->
         callback = onResult
-        launcher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        if (!asking) {
+            asking = true
+            launcher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }, content = content)
+}
+
+@Composable
+actual fun DownloadPermissionGate(content: @Composable (allowed: Boolean, request: (onResult: (Boolean) -> Unit) -> Unit) -> Unit) {
+    val permission = LocalDownloadPermission.current
+    if (permission != null) content(permission.allowed, permission.request)
+    else AndroidDownloadPermissions {
+        val local = checkNotNull(LocalDownloadPermission.current)
+        content(local.allowed, local.request)
     }
 }
 actual val canShowDownloadFolder: Boolean = false

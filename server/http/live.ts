@@ -31,6 +31,10 @@ function liveBody(path: string, body: unknown) {
 export async function handleLive(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
   const socketPath = process.env.HABBLAUD_LIVE_SOCKET;
   if (!socketPath?.startsWith('/')) throw new HttpError(503, tr('desligado'));
+  const limit = path === '/api/live/listen' ? Math.ceil(INPUT_BYTES / 3) * 4 + 1024 : 8192;
+  const payload = liveBody(path, await readJson(req, limit, 20_000));
+  if (res.destroyed) return;
+  if (!payload) throw new HttpError(400, tr('pedido inválido'));
   if (active >= 2) throw new HttpError(429, tr('indisponível'));
   active++;
   const controller = new AbortController();
@@ -38,12 +42,6 @@ export async function handleLive(req: IncomingMessage, res: ServerResponse, path
   res.once('close', cancel);
   const timer = setTimeout(cancel, 45_000);
   try {
-    const limit = path === '/api/live/listen' ? Math.ceil(INPUT_BYTES / 3) * 4 + 1024 : 8192;
-    const body = await Promise.race([readJson(req, limit), once(controller.signal, 'abort').then(() => {
-      throw new HttpError(408, tr('indisponível'));
-    })]);
-    const payload = liveBody(path, body);
-    if (!payload) throw new HttpError(400, tr('pedido inválido'));
     const json = JSON.stringify(payload);
     const upstream = request({ socketPath, path, method: 'POST', agent: false, signal: controller.signal,
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(json) } });

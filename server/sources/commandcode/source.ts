@@ -10,7 +10,7 @@ import type { Office } from '../../model/office';
 import type { AgentSource } from '../source';
 import { FileTail } from '../tail';
 import { COMMANDCODE_PROJECTS, detectCommandCodeAccounts } from './accounts';
-import { isCommandCodeFile, PRESENT_MS, readCommandCodeHead, readCommandCodeTitle, scanCommandCodeFiles, type CommandCodeFile } from './files';
+import { discoverCommandCodeFiles, isCommandCodeFile, PRESENT_MS, readCommandCodeHead, readCommandCodeTitle, type CommandCodeFile } from './files';
 import type { CommandCodeLive } from './live';
 import { commandCodeTool, createCommandCodeState, parseCommandCodeLine, type CommandCodeState } from './parser';
 import { createCommandCodeTerminalParser } from './terminal';
@@ -81,6 +81,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
   private readonly errors = new Map<string, string>();
   private readonly now: () => number;
   private timer?: NodeJS.Timeout;
+  private scan?: { abort: AbortController; done: Promise<void> };
   private modActivity = 0;
 
   constructor(private readonly opts: Options) {
@@ -89,18 +90,22 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     this.entries = opts.accounts.setProviderAccounts(this.provider, opts.dirs.map((dir, i) => ({ dir, detected: detected[i] })));
   }
 
-  start(): void {
+  async start(): Promise<void> {
     if (this.timer) return;
     this.opts.office.beginBoot();
-    try { this.poll(); }
-    finally { this.opts.office.endBoot(); }
-    this.timer = setInterval(() => this.poll(), SCAN_MS);
+    this.timer = setInterval(() => {
+      if (this.scan) return;
+      void this.poll().catch((err) => log.warn(tr('Command Code: não foi possível atualizar as sessões ({0}).', [errMsg(err)])));
+    }, SCAN_MS);
     this.timer.unref();
+    try { await this.poll(); }
+    finally { this.opts.office.endBoot(); }
   }
 
   stop(): void {
     clearInterval(this.timer);
     this.timer = undefined;
+    this.scan?.abort.abort();
   }
 
   sources(): SourceInfo[] {
@@ -237,20 +242,33 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     this.opts.office.closeMain(id);
   }
 
-  poll(): void {
+  poll(): Promise<void> {
+    if (this.scan && !this.scan.abort.signal.aborted) return this.scan.done;
+    const abort = new AbortController();
+    const done = this.pollFiles(abort.signal).finally(() => {
+      if (this.scan?.abort === abort) this.scan = undefined;
+    });
+    this.scan = { abort, done };
+    return done;
+  }
+
+  private async pollFiles(signal: AbortSignal): Promise<void> {
     const now = this.now();
     const seen = new Set<string>();
+    const previous = new Map(this.trackers);
     for (const [id, at] of this.ended) if (now - at > PRESENT_MS) this.ended.delete(id);
     for (const account of this.entries) {
       this.errors.delete(account.id);
       try {
-        for (const file of scanCommandCodeFiles(account.dir)) {
+        for await (const file of discoverCommandCodeFiles(account.dir, signal)) {
+          if (signal.aborted) return;
           const id = `commandcode:${file.id}`;
           const mod = this.mods.get(id);
           if (mod && mod.account !== account) continue;
           const endedAt = this.ended.get(id);
           if (endedAt !== undefined && file.mtimeMs <= endedAt) continue;
           if ((!mod && now - file.mtimeMs > PRESENT_MS) || seen.has(id)) continue;
+          if (!isCommandCodeFile(account.dir, file.path)) continue;
           try {
             if (this.update(id, account, file, now)) {
               seen.add(id);
@@ -261,16 +279,18 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
           }
         }
       } catch (err) {
-        this.errors.set(account.id, errMsg(err));
+        if (!signal.aborted) this.errors.set(account.id, errMsg(err));
       }
+      if (signal.aborted) return;
     }
-    for (const id of this.trackers.keys()) {
-      if (seen.has(id)) continue;
+    for (const [id, tracker] of previous) {
+      if (seen.has(id) || this.trackers.get(id) !== tracker) continue;
       this.trackers.delete(id);
       if (!this.mods.has(id)) this.opts.office.closeMain(id);
     }
+    const finishedAt = this.now();
     for (const [id, mod] of this.mods) {
-      if (now - mod.at > COMMANDCODE_HEARTBEAT_LOST_MS) this.end(id, now);
+      if (finishedAt - mod.at > COMMANDCODE_HEARTBEAT_LOST_MS) this.end(id, finishedAt);
     }
   }
 

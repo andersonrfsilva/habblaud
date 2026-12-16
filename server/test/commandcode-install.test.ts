@@ -66,6 +66,22 @@ it('instala o loader do mod sem duplicar, grava a porta e tira só os hooks de s
   }
 });
 
+it('preserva loader e porta quando as configurações do Command Code são inválidas', async () => {
+  const tmp = tempDir();
+  try {
+    await run(tmp.dir, 'install', '--port', '13747');
+    const modFile = join(tmp.dir, '.commandcode', 'mods', 'habblaud.ts');
+    const oldLoader = `${readFileSync(modFile, 'utf8')}// versão anterior\n`;
+    writeFileSync(modFile, oldLoader);
+    writeFileSync(join(tmp.dir, '.commandcode', 'settings.json'), '{"hooks":[]}');
+    await expect(run(tmp.dir, 'install', '--port', '13748')).rejects.toThrow(/hooks fora do formato/);
+    expect(readFileSync(modFile, 'utf8')).toBe(oldLoader);
+    expect(JSON.parse(readFileSync(join(tmp.dir, '.habblaud', 'commandcode-mod.json'), 'utf8'))).toEqual({ port: 13747 });
+  } finally {
+    tmp.cleanup();
+  }
+});
+
 it('status consulta a saúde do servidor sem gravar nada', async () => {
   const tmp = tempDir();
   const server = createServer((req, res) => {

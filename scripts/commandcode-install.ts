@@ -144,6 +144,14 @@ async function main() {
   }
 
   if (current !== undefined && !isOurs(current)) throw new Error(`${modFile}: ${tr('já existe um habblaud.ts que não é do Habblaud; não vou sobrescrevê-lo')}`);
+  const settingsPath = join(home, '.commandcode', 'settings.json');
+  const settings = readSettings(settingsPath);
+  if ('error' in settings) throw new Error(`${settingsPath}: ${settings.error}`);
+  const cleaned = withoutOldHooks(settings.settings);
+  const nextConfig = savedPort !== port || !existsSync(config)
+    ? { ...('settings' in saved ? saved.settings : {}), port }
+    : undefined;
+
   if (current === content) console.log(`${modFile}: ${tr('o mod já está instalado e atualizado')}`);
   else {
     console.log(`${modFile}: ${current === undefined ? tr('mod instalado') : tr('mod atualizado (aponta para este repositório)')}`);
@@ -152,17 +160,13 @@ async function main() {
       writeFileSync(modFile, content, { mode: 0o644 });
     }
   }
-  if (savedPort !== port || !existsSync(config)) {
+  if (nextConfig) {
     console.log(`${config}: ${JSON.stringify({ port })}`);
     if (!dryRun) {
       mkdirSync(dirname(config), { recursive: true });
-      writeSettings(config, { ...('settings' in saved ? saved.settings : {}), port }, 'settings' in saved ? saved.raw : undefined, new Date());
+      writeSettings(config, nextConfig, 'settings' in saved ? saved.raw : undefined, new Date());
     }
   }
-  const settingsPath = join(home, '.commandcode', 'settings.json');
-  const settings = readSettings(settingsPath);
-  if ('error' in settings) throw new Error(`${settingsPath}: ${settings.error}`);
-  const cleaned = withoutOldHooks(settings.settings);
   if (cleaned) {
     console.log(`${settingsPath}: ${tr('hooks de shell antigos do Habblaud removidos')}`);
     if (!dryRun) {

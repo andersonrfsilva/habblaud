@@ -104,10 +104,17 @@ function clean(s: string, reminders: boolean): string {
  * Limpa e mascara no máximo `window` caracteres de `raw`. `cut` = o texto original era maior (e o fim
  * do recorte, onde poderia haver meio segredo, foi descartado). Todo corte posterior é seguro.
  */
-function safeText(raw: string, window: number, reminders = true): { text: string; cut: boolean } {
-  if (raw.length <= window) return { text: maskSecrets(clean(raw, reminders)), cut: false };
-  const masked = maskSecrets(clean(raw.slice(0, window), reminders));
-  return { text: masked.slice(0, Math.max(0, masked.length - TAIL_GUARD)), cut: true };
+function safeText(raw: string, window: number, reminders = true, partial = false): { text: string; cut: boolean } {
+  const cut = raw.length > window;
+  let text = clean(cut ? raw.slice(0, window) : raw, reminders);
+  if (partial) {
+    // Prefixos de chaves ainda incompletas podem não casar com a máscara.
+    let end = text.length;
+    while (end > 0 && !/\s/.test(text[end - 1])) end--;
+    text = text.slice(0, end);
+  }
+  const masked = maskSecrets(text);
+  return { text: cut ? masked.slice(0, Math.max(0, masked.length - TAIL_GUARD)) : masked, cut };
 }
 
 /** Corta um texto já mascarado em `max` caracteres e `maxLines` linhas, preservando as quebras. */
@@ -137,8 +144,8 @@ export interface Prepared {
  * Texto multilinha pronto para exibir: limpo, mascarado, sem linhas vazias nas pontas e cortado. Também usado pelo
  * terminal do Codex (sources/codex/terminal.ts), como `marked` e `oneLine`.
  */
-export function prepare(raw: string, max: number, maxLines = Infinity, reminders = true): Prepared {
-  const safe = safeText(raw, max * 2 + 1_024, reminders);
+export function prepare(raw: string, max: number, maxLines = Infinity, reminders = true, partial = false): Prepared {
+  const safe = safeText(raw, max * 2 + 1_024, reminders, partial);
   const c = clip(safe.text.replace(/^(?:[ \t]*\n)+/, '').trimEnd(), max, maxLines);
   return { text: c.text, truncated: c.truncated || safe.cut };
 }

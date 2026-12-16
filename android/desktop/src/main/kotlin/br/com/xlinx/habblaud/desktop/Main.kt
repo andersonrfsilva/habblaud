@@ -1,5 +1,9 @@
 package br.com.xlinx.habblaud.desktop
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
@@ -23,7 +27,9 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -34,6 +40,7 @@ import br.com.xlinx.habblaud.LocalDesktopWindow
 import br.com.xlinx.habblaud.LocalNotificationPlatform
 import br.com.xlinx.habblaud.NotificationPlatform
 import br.com.xlinx.habblaud.ZaplaudApp
+import br.com.xlinx.habblaud.data.desktopInstanceLockPath
 import br.com.xlinx.habblaud.dispatchDesktopBack
 import br.com.xlinx.habblaud.dispatchDesktopSearch
 import br.com.xlinx.habblaud.resources.Res
@@ -44,6 +51,9 @@ import dev.nucleusframework.composenativetray.tray.api.Tray
 import java.awt.Desktop
 import java.awt.EventQueue
 import java.awt.desktop.AppReopenedListener
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.WRITE
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.skia.FontMgr
@@ -83,11 +93,32 @@ private fun linuxWmClass() = runCatching {
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
-fun main() { linuxWmClass(); application {
-    CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides desktopErrors) {
-        DesktopApp()
+fun main() {
+    FileChannel.open(desktopInstanceLockPath(), CREATE, WRITE).use { channel ->
+        val lock = channel.tryLock()
+        linuxWmClass()
+        if (lock == null) {
+            application {
+                DialogWindow(onCloseRequest = ::exitApplication, title = "Zaplaud", resizable = false) {
+                    MaterialTheme {
+                        Column(Modifier.padding(24.dp)) {
+                            Text("O Zaplaud já está aberto")
+                            TextButton(onClick = ::exitApplication) { Text("OK") }
+                        }
+                    }
+                }
+            }
+            return
+        }
+        lock.use {
+            application {
+                CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides desktopErrors) {
+                    DesktopApp()
+                }
+            }
+        }
     }
-} }
+}
 
 @Composable
 private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {

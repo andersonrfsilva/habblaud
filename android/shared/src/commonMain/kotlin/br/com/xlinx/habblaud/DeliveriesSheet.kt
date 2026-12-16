@@ -24,13 +24,13 @@ import org.jetbrains.compose.resources.stringResource
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: DownloadCenter, onUnauthorized: () -> Unit, onClose: () -> Unit) {
-    var files by remember { mutableStateOf<List<Pair<Delivery, DeliveryAttachment>>>(emptyList()) }
-    var refresh by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
-    var loaded by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<StringResource?>(null) }
-    val ticket = remember { IntArray(1) }
     val sessionKey = deliverySessionKey(selected)
+    var files by remember(api, sessionKey) { mutableStateOf<List<Pair<Delivery, DeliveryAttachment>>>(emptyList()) }
+    var refresh by remember(api, sessionKey) { mutableIntStateOf(0) }
+    var loading by remember(api, sessionKey) { mutableStateOf(true) }
+    var loaded by remember(api, sessionKey) { mutableStateOf(false) }
+    var error by remember(api, sessionKey) { mutableStateOf<StringResource?>(null) }
+    val ticket = remember(api, sessionKey) { IntArray(1) }
     val canPreview = LocalArtifactPreview.current != null
     var preview by remember(api, sessionKey) { mutableStateOf<Artifact?>(null) }
     LaunchedEffect(api, sessionKey, refresh) {
@@ -41,7 +41,7 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
             // Os dados anteriores continuam visíveis durante a atualização e depois de uma falha.
             files = deliveriesOf(api.deliveries(sessionKey), sessionKey).flatMap { delivery -> delivery.attachments.map { delivery to it } }
             loaded = true
-            center.items.forEach { if (it.reloadRequested) it.reloaded = true }
+            center.deliveriesReloaded(sessionKey)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -54,12 +54,12 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
     }
 
     // Anexo expirado (404): recarrega a lista uma vez; só depois a linha diz que o item mudou.
-    val expired = center.items.filter { it.key.startsWith("delivery:") && it.errorStatus == 404 && !it.reloadRequested }
-    LaunchedEffect(expired.size) {
+    val expired = center.expiredDeliveries(sessionKey)
+    LaunchedEffect(expired) {
         if (expired.isNotEmpty()) { expired.forEach { it.reloadRequested = true }; refresh++ }
     }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        DownloadActionGate { run, denied ->
+        DownloadActionGate(center) { run, denied ->
             Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().padding(horizontal = 16.dp).testTag("deliveries-sheet"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(Res.string.deliveries_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -89,8 +89,8 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
                         files.isEmpty() -> Text(stringResource(Res.string.deliveries_empty), statusModifier)
                         else -> LazyColumn(Modifier.fillMaxSize()) {
                             items(files, key = { it.second.id }) { (delivery, attachment) ->
-                                val key = "delivery:${attachment.id}"
-                                val show = { preview = Artifact(key, attachment.name) }
+                                val artifact = Artifact("delivery:${attachment.id}", attachment.name, sessionKey)
+                                val show = { preview = artifact }
                                 val action = if (canPreview) Modifier.clickable(onClickLabel = stringResource(Res.string.files_preview), onClick = show) else Modifier
                                 Row(Modifier.fillMaxWidth().then(action).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -103,10 +103,7 @@ internal fun DeliveriesSheet(api: HabblaudApi, selected: SessionItem, center: Do
                                         )
                                     }
                                     if (canPreview) TextButton(onClick = show) { Text(stringResource(Res.string.files_preview)) }
-                                    FileActions(center, key, attachment.name, "deliveries-download:${attachment.name}", run) {
-                                        // Anexo expirado (404): recarrega a lista uma vez; a linha do download explica.
-                                        center.start(key, attachment.name)
-                                    }
+                                    FileActions(center, artifact, "deliveries-download:${attachment.name}", run)
                                 }
                                 HorizontalDivider()
                             }

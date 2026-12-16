@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import java.awt.Desktop
 import java.nio.file.Files
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
 import java.nio.file.Path
 import java.nio.file.Paths
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,9 @@ actual suspend fun createDownload(name: String): DownloadTarget {
 }
 
 internal class JvmDownloadTarget(private val directory: Path, private val name: String) : DownloadTarget {
+    private companion object {
+        val moveLock = Any()
+    }
     private val temporary = Files.createTempFile(directory, ".zaplaud-", ".part")
     private val output = try { Files.newOutputStream(temporary) } catch (error: Throwable) { Files.deleteIfExists(temporary); throw error }
     private var finished = false
@@ -54,17 +58,30 @@ internal class JvmDownloadTarget(private val directory: Path, private val name: 
                 check(!finished)
                 output.close()
                 var index = 0
+                var useLink = true
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     val destination = directory.resolve(numberedDownloadName(name, index++))
                     try {
                         // O hard link publica o arquivo inteiro atomicamente, sem substituir outro download.
-                        Files.createLink(destination, temporary)
+                        if (useLink) {
+                            try {
+                                Files.createLink(destination, temporary)
+                            } catch (error: FileAlreadyExistsException) {
+                                throw error
+                            } catch (_: UnsupportedOperationException) {
+                                useLink = false
+                            } catch (_: FileSystemException) {
+                                useLink = false
+                            }
+                        }
+                        // Na mesma pasta, sem ATOMIC_MOVE: essa opção pode sobrescrever o destino.
+                        if (!useLink) synchronized(moveLock) { Files.move(temporary, destination) }
                         published = destination
                         break
                     } catch (_: FileAlreadyExistsException) { }
                 }
-                Files.delete(temporary)
+                Files.deleteIfExists(temporary)
                 finished = true
                 val path = requireNotNull(published)
                 SavedDownload(path.toString(), path.fileName.toString())

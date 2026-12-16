@@ -83,27 +83,48 @@ private fun prose(source: String, from: Int, finished: Boolean, positions: IntAr
     visit(MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source))
 }
 
+private fun comesAfter(id: String?, earlier: String?): Boolean {
+    val time = id?.substringBefore(':')?.toLongOrNull() ?: return false
+    val previous = earlier?.substringBefore(':')?.toLongOrNull() ?: return false
+    return time > previous || time == previous &&
+        (id.substringAfter(':').toIntOrNull() ?: 0) > (earlier.substringAfter(':').toIntOrNull() ?: 0)
+}
+
 internal class LiveReply(before: List<TerminalEntry>, private val prompt: String) {
     private val history = before.mapTo(mutableSetOf()) { it.id }
     private val offsets = mutableMapOf<String, Int>()
     private var echo: String? = null
-    var answered = false
-        private set
 
-    fun take(entries: List<TerminalEntry>, finished: Boolean, partial: TerminalEntry? = null): List<String> = buildList {
+    private var worked = false
+
+    fun noteActivity() { worked = true }
+
+    fun canFinish(entries: List<TerminalEntry>): Boolean {
+        val user = promptIndex(entries)
+        return user >= 0 && (worked || user < entries.lastIndex)
+    }
+
+    private fun promptIndex(entries: List<TerminalEntry>): Int {
         val user = entries.indexOfLast { it.kind == "user" }
-        if (user < 0) return@buildList
+        if (user < 0) return -1
         val entry = entries[user]
-        if (entry.id in history) return@buildList
+        if (entry.id in history) return -1
         if (echo == null && entry.text.trim() == prompt) echo = entry.id
         check(entry.id == echo) { "Outra mensagem iniciou um turno." }
-        // O transcript pode chegar antes do último pacote parcial. Só ele confirma a resposta.
-        val pending = partial?.takeUnless { p -> entries.any { it.streamId == p.streamId } }
-        answered = false
+        return user
+    }
+
+    fun take(
+        entries: List<TerminalEntry>, finished: Boolean, partials: Collection<TerminalEntry> = emptyList(),
+    ): List<String> = buildList {
+        val user = promptIndex(entries)
+        if (user < 0) return@buildList
+        // Um bloco posterior só pode falar quando o transcript confirmar o anterior.
+        val pending = if (finished) null else partials.firstOrNull { p -> entries.none { it.streamId == p.streamId } }
         for (i in user + 1..entries.size) {
             val reply = entries.getOrNull(i) ?: pending ?: break
             if (reply.kind != "assistant" || reply.id in history || reply.text.isBlank()) continue
-            answered = reply !== pending
+            if (reply !== pending && pending != null && comesAfter(reply.streamId, pending.streamId)) continue
             val key = reply.streamId ?: reply.id
             val from = offsets[key] ?: 0
             if (from >= reply.text.length) continue

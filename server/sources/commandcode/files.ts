@@ -1,4 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs';
+import { lstat, readdir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { COMMANDCODE_PROJECTS } from './accounts';
 import { COMMANDCODE_SESSION_ID, commandCodeTitle, decode, parseCommandCodeHead, type CommandCodeHead } from './parser';
@@ -69,6 +70,31 @@ export function* scanCommandCodeFiles(dir: string, onlyId?: string): Generator<C
         const path = join(project, name);
         try {
           const st = lstatSync(path);
+          if (st.isFile()) yield { id, path, mtimeMs: st.mtimeMs, size: st.size, ino: st.ino };
+        } catch { /* Sumiu durante a varredura. */ }
+      }
+    } catch { /* Projeto removido ou sem leitura. */ }
+  }
+}
+
+/** Descoberta ao vivo: escrever num transcript antigo não muda o mtime da pasta do projeto. */
+export async function* discoverCommandCodeFiles(dir: string, signal: AbortSignal): AsyncGenerator<CommandCodeFile> {
+  const projects = join(await realpath(dir), COMMANDCODE_PROJECTS);
+  if (!(await lstat(projects)).isDirectory()) throw new Error('projects is not a regular directory');
+  for (const entry of await readdir(projects, { withFileTypes: true })) {
+    if (signal.aborted) return;
+    if (!entry.isDirectory()) continue;
+    const project = join(projects, entry.name);
+    try {
+      if (!(await lstat(project)).isDirectory()) continue;
+      for (const name of await readdir(project)) {
+        if (signal.aborted) return;
+        if (!name.endsWith('.jsonl')) continue;
+        const id = name.slice(0, -6);
+        if (!COMMANDCODE_SESSION_ID.test(id)) continue;
+        const path = join(project, name);
+        try {
+          const st = await lstat(path);
           if (st.isFile()) yield { id, path, mtimeMs: st.mtimeMs, size: st.size, ino: st.ino };
         } catch { /* Sumiu durante a varredura. */ }
       }

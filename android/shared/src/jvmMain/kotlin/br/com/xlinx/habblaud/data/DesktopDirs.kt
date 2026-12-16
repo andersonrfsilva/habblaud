@@ -23,3 +23,5 @@ private fun desktopDirectory(cache: Boolean): Path {
 internal val dataDir: Path get() = desktopDirectory(false)
 internal val cacheDir: Path get() = desktopDirectory(true)
 internal val settingsNode: Preferences get() = Preferences.userRoot().node(System.getProperty("zaplaud.prefsNode") ?: "br/com/xlinx/zaplaud-kotlin")
+
+fun desktopInstanceLockPath(): Path = dataDir.resolve("instance.lock")

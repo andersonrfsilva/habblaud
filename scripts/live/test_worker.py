@@ -2,6 +2,7 @@
 import base64
 import http.client
 import json
+import signal
 import socket
 import subprocess
 import sys
@@ -91,6 +92,61 @@ def test_worker():
                 process.wait()
 
 
+def test_worker_discards_cancelled_request_and_exits_on_stuck_inference():
+    with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as listener:
+        address = directory + '/live.sock'
+        listener.bind(address)
+        listener.listen()
+        fd = listener.fileno()
+        code = f'''
+import os, signal, sys
+os.dup2({fd}, 3)
+sys.path.insert(0, sys.argv[1])
+import worker
+
+class Speech:
+    def speak(self, text):
+        if text == 'cancelado':
+            os._exit(99)
+        signal.pause()
+
+worker.Speech = Speech
+worker.Handler.inference_seconds = 0.1
+worker.main()
+'''
+        with socket.socket(socket.AF_UNIX) as cancelled:
+            cancelled.connect(address)
+            body = b'{"text":"cancelado"}'
+            head = f'POST /api/live/speak HTTP/1.0\r\nContent-Length: {len(body)}\r\n\r\n'.encode()
+            cancelled.sendall(head + body)
+
+        process = subprocess.Popen([sys.executable, '-B', '-c', code, str(Path(__file__).parent.resolve())],
+                                   pass_fds=(fd,))
+        try:
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(10)
+                client.connect(address)
+                conn = http.client.HTTPConnection('localhost')
+                conn.sock = client
+                conn.request('POST', '/api/live/start', '{}')
+                assert conn.getresponse().read() == b'{"ready": true}'
+
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(10)
+                client.connect(address)
+                conn = http.client.HTTPConnection('localhost')
+                conn.sock = client
+                conn.request('POST', '/api/live/speak', '{"text":"travado"}')
+                assert client.recv(1) == b''
+            assert process.wait(timeout=5) == -signal.SIGALRM
+            assert listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+
 if __name__ == '__main__':
     test_speak_options()
     test_worker()
+    test_worker_discards_cancelled_request_and_exits_on_stuck_inference()

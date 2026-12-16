@@ -8,6 +8,7 @@ export const OMP_EVENT_KINDS = [
   'session_start',
   'agent_start',
   'agent_end',
+  'live_probe',
   'live_text',
   'tool_start',
   'tool_end',
@@ -165,9 +166,10 @@ export function parseOmpEvent(raw: unknown): OmpEvent | undefined {
   const sessionId = str(r?.sessionId, ID_MAX);
   if (!r || !sessionId || !isKind(r.event) || typeof r.at !== 'number' || !Number.isFinite(r.at)) return undefined;
   const out: OmpEvent = { event: r.event, sessionId, at: r.at };
-  if (r.event === 'live_text') {
-    if (!OMP_SESSION_ID.test(sessionId) || !Number.isSafeInteger(r.at) || r.at < 0
-      || typeof r.streamId !== 'string' || !/^\d{1,16}:\d{1,10}$/.test(r.streamId)
+  if (r.event === 'live_probe' || r.event === 'live_text') {
+    if (!OMP_SESSION_ID.test(sessionId) || !Number.isSafeInteger(r.at) || r.at < 0) return undefined;
+    if (r.event === 'live_probe') return r.streamId === undefined && r.text === undefined ? out : undefined;
+    if (typeof r.streamId !== 'string' || !/^\d{1,16}:\d{1,10}$/.test(r.streamId)
       || typeof r.text !== 'string' || !r.text.length || r.text.length > OMP_LIVE_TEXT_MAX) return undefined;
     return { ...out, streamId: r.streamId, text: r.text };
   }

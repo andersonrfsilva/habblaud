@@ -547,7 +547,7 @@ describe('porta remota', () => {
       expect(JSON.parse((await post('listen', { audio: 'AAA=' })).body)).toEqual({ text: '' });
       expect(JSON.parse((await post('speak', { text: 'Olá' })).body)).toEqual({ audio: 'AAA=' });
       expect((await post('listen', { audio: 'AA==' })).status).toBe(400);
-      expect((await post('listen', { audio: 'A'.repeat(860_000) })).status).toBe(413);
+      await expect(post('listen', { audio: 'A'.repeat(860_000) })).rejects.toMatchObject({ code: 'ECONNRESET' });
       expect((await post('speak', { text: 'a'.repeat(401) })).status).toBe(400);
       expect((await post('start', { path: '/outro' })).status).toBe(400);
       expect(calls).toEqual([
@@ -573,6 +573,30 @@ describe('porta remota', () => {
       expect(error.status).toBe(503);
       expect(error.body).not.toContain(socket);
       expect((await post('speak', { text: 'excesso' })).status).toBe(502);
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const uploads = Array.from({ length: 2 }, () => {
+        const req = http.request(`${h.remoteBase}/api/live/listen`, {
+          method: 'POST',
+          headers: { Cookie, 'Content-Type': 'application/json', 'Content-Length': 1000, Expect: '100-continue' },
+        });
+        const started = once(req, 'continue');
+        const { promise: closed, resolve } = Promise.withResolvers<void>();
+        req.once('close', resolve);
+        req.on('error', () => {});
+        req.flushHeaders();
+        return { req, started, closed };
+      });
+      try {
+        await Promise.all(uploads.map(({ started }) => started));
+        expect((await post('start', {})).status).toBe(200);
+        await vi.advanceTimersByTimeAsync(20_000);
+        await Promise.all(uploads.map(({ closed }) => closed));
+        expect((await post('start', {})).status).toBe(200);
+      } finally {
+        uploads.forEach(({ req }) => req.destroy());
+        vi.useRealTimers();
+      }
     } finally {
       vi.unstubAllEnvs();
       await once(worker.close(), 'close');

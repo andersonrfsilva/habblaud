@@ -32,13 +32,16 @@ O Habblaud tem interface em português, inglês, espanhol e francês. O portugu�
 
 ## Verificar uma mudança
 
-Antes de abrir o pull request, rode:
+Rode `npm run verify` (ou `bash scripts/verify.sh`) para verificar tipos, testes Node e traduções, testar Kotlin
+em uma cópia de `android/` e, se o ambiente Live estiver instalado, testar o worker com os modelos locais.
+Use `bash scripts/verify.sh <tag>` para verificar o snapshot da tag (`npm ci` em diretório temporário).
+`--dry-run` só mostra o plano. Rode também `npm run build` antes de abrir o pull request.
 
-```sh
-npm run typecheck
-npm test
-npm run build
-```
+`deploy/podman/deploy.sh <tag>` exige a verificação da tag, inclusive no rollback. Em uma máquina sem ambiente
+de build, verifique a mesma tag em outra máquina e use `deploy/podman/deploy.sh <tag> --skip-verify` para
+pular a verificação local. Se a release mudar as dependências Live, rode `deploy/podman/install-live.sh` do
+snapshot antes da publicação. O instalador preserva o ambiente anterior em `.venv.previous` no diretório dos
+modelos; se precisar revertê-lo, reinstale pelo snapshot anterior antes de publicar a tag anterior.
 
 Se a mudança tocar `android/`, rode `android/gradlew -p android :shared:testAndroidHostTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` com JDK 17 e o Android SDK com `platforms;android-37.0`. Rode os testes instrumentados em um emulador isolado com `python3 scripts/android-instrumented-ci.py`. A compilação do iPadOS requer um Mac (`scripts/ios-build.sh simulator`).
 

@@ -86,7 +86,9 @@ class ConversationRepository(private val origin: String, private val client: () 
     fun stream(path: () -> String): Flow<StreamEvent> = stream(path, TimeSource.Monotonic)
 
     internal fun stream(path: String, timeSource: TimeSource): Flow<StreamEvent> = stream({ path }, timeSource)
-    internal fun stream(path: () -> String, timeSource: TimeSource): Flow<StreamEvent> = flow {
+    internal fun stream(
+        path: () -> String, timeSource: TimeSource = TimeSource.Monotonic, onDisconnect: () -> Unit = {},
+    ): Flow<StreamEvent> = flow {
         var delayMs = 2000L
         var connection = 0
         var failures = 0
@@ -106,6 +108,7 @@ class ConversationRepository(private val origin: String, private val client: () 
                     }
                 }
             } catch (_: IOException) { failure = StreamEvent.Failure(null) }
+            onDisconnect()
             if (connectedAt?.elapsedNow()?.let { it >= 15.seconds } == true) {
                 delayMs = 2000L
                 failures = 0

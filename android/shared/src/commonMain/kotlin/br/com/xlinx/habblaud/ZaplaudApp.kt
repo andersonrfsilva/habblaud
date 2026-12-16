@@ -73,10 +73,10 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                 val apis = remember { mutableStateMapOf<String, HabblaudApi>() }
                 var needsLogin by remember { mutableStateOf<Set<String>>(emptySet()) }
                 LaunchedEffect(needsLogin) {
+                    needsLogin.forEach(downloadRegistry::drop)
                     LiveCall.current?.takeIf { it.item.key.origin in needsLogin }?.stop()
                 }
                 SideEffect {
-                    downloadRegistry.api = { apis[it] }
                     downloadRegistry.unauthorized = { needsLogin = needsLogin + it }
                 }
                 var loaded by remember { mutableStateOf(false) }

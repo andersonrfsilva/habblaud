@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.put
@@ -138,7 +140,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     private val terminalReady = MutableStateFlow(false)
     internal val liveReady: StateFlow<Boolean> = terminalReady
     // Só a ligação acompanha o texto provisório. Nunca entra no histórico nem no cache.
-    internal val liveText = MutableStateFlow<TerminalEntry?>(null)
+    internal val liveText = MutableStateFlow<Map<String, TerminalEntry>>(emptyMap())
     private var accessReady = false
     private var readingVisibleKey: SessionKey? = null
     private val conversation = ConversationState()
@@ -149,7 +151,8 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     private fun canSend(key: SessionKey, agentId: String): Boolean {
         val current = mutable.value
         return active && accessReady && current.connection == "connected" && current.messagesAllowed && current.messageGuard &&
-            (liveItem == null || (terminalReady.value && current.snapshotReady && current.selected?.agentId == agentId)) &&
+            (liveItem == null || (terminalReady.value && current.snapshotReady && current.selected?.agentId == agentId &&
+                !current.selected.permission)) &&
             current.selected?.key == key && current.sessions.any { it.key == key && it.agentId == agentId && it.canMessage }
     }
 
@@ -202,10 +205,17 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         else mutable.update { it.copy(error = if (e is IOException) "network" else "storage") }
     }
     private fun serverMarksChanged(data: String) {
-        val marks = wireJson.parseToJsonElement(data).jsonArray.mapNotNull { it as? JsonObject }.mapNotNull { o ->
-            val key = SessionKey(api.origin, o.string("provider") ?: return@mapNotNull null, o.string("account") ?: return@mapNotNull null, o.string("sessionId") ?: return@mapNotNull null)
-            key to SessionMarks(o.flag("pinned"), o.flag("favorite"))
-        }.toMap()
+        val marks = try {
+            wireJson.parseToJsonElement(data).jsonArray.associate { element ->
+                val o = element.jsonObject
+                val key = SessionKey(api.origin, requireNotNull(o.string("provider")),
+                    requireNotNull(o.string("account")), requireNotNull(o.string("sessionId")))
+                fun readFlag(name: String): Boolean = requireNotNull(
+                    (o[name] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull,
+                )
+                key to SessionMarks(readFlag("pinned"), readFlag("favorite"))
+            }
+        } catch (_: IllegalArgumentException) { return }
         scope.launch {
             try {
                 marksLock.withLock {
@@ -305,12 +315,17 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                             it.copy(connection = "connected", error = it.error.takeUnless { error -> error == "network" }, snapshotReady = false)
                         }
                         is StreamEvent.Failure -> failure(event, conversation = false)
-                        is StreamEvent.Data -> if (event.type == "snapshot") {
-                            applySnapshot(event.data)
-                            if (liveItem == null && repository.recentStale && !recentLoad.value.loading && recentJob?.isActive != true) {
-                                recentJob = scope.launch { refreshRecent(manual = false) }
+                        is StreamEvent.Data -> when (event.type) {
+                            "snapshot" -> {
+                                val snapshot = try { parseReaderSnapshot(event.data) }
+                                catch (_: IllegalArgumentException) { return@collect }
+                                applySnapshot(snapshot)
+                                if (liveItem == null && repository.recentStale && !recentLoad.value.loading && recentJob?.isActive != true) {
+                                    recentJob = scope.launch { refreshRecent(manual = false) }
+                                }
                             }
-                        } else if (liveItem == null && event.type == "marks") serverMarksChanged(event.data)
+                            "marks" -> if (liveItem == null) serverMarksChanged(event.data)
+                        }
                     }
                 }
             } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; if (e is ApiException && e.status == 401) unauthorized() else mutable.update { it.copy(connection = "offline", error = "network") } }
@@ -343,7 +358,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         try {
             val data = api.request("/api/snapshot")
             // Um snapshot recebido pelo SSE durante o pedido já atualizou a lista.
-            if (active && stateJob == job && revision == snapshotRevision) applySnapshot(data)
+            if (active && stateJob == job && revision == snapshotRevision) applySnapshot(parseReaderSnapshot(data))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (!active || stateJob != job) return
@@ -352,8 +367,11 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         }
     }
 
-    private fun applySnapshot(data: String) {
-        val snapshot = wireJson.parseToJsonElement(data).jsonObject
+    private fun parseReaderSnapshot(data: String): JsonObject = wireJson.parseToJsonElement(data).jsonObject.also { root ->
+        for (field in listOf("agents", "rooms", "accounts")) root[field]?.jsonArray?.forEach { it.jsonObject }
+    }
+
+    private fun applySnapshot(snapshot: JsonObject) {
         val sessions = repository.snapshot(snapshot)
         snapshotRevision++
         reconcileSessions(sessions, if (liveItem == null) parseAccounts(snapshot) else emptyList())
@@ -511,6 +529,9 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         val truncated = conversation.truncated
         val reduced = conversation.reduced
         mutable.update { it.copy(entries = entries, truncated = truncated, reduced = reduced) }
+        if (liveText.value.isNotEmpty()) liveText.update { pending ->
+            pending.filterKeys { id -> entries.none { it.streamId == id } }
+        }
     }
     private fun changed() { close(); mutable.update { it.copy(error = "changed") } }
     private fun failure(event: StreamEvent.Failure, conversation: Boolean) {
@@ -562,10 +583,12 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                 publishConversation()
             }
             var initialized = false
-            streams.stream({
+            streams.stream(path = {
                 val last = if (cachedKey == item.key || initialized) conversation.resumeAnchor() else null
                 val path = if (last == null) base else "$base?after=${encode(last.id)}&at=${last.at}"
                 if (target == null) path else path + (if (last == null) "?" else "&") + "live=1"
+            }, onDisconnect = {
+                if (target != null && token == generation) terminalReady.value = false
             }).collect { event ->
                 if (token != generation) return@collect
                 when (event) {
@@ -581,7 +604,11 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                                 if (obj.string("sessionId") != target.key.sessionId) return@collect
                                 val id = obj.string("streamId") ?: return@collect
                                 val text = obj.string("text") ?: return@collect
-                                liveText.value = TerminalEntry(id, "assistant", text, streamId = id)
+                                if (mutable.value.entries.any { it.streamId == id }) return@collect
+                                liveText.update { pending ->
+                                    if (id !in pending && pending.size >= 16) pending
+                                    else pending + (id to TerminalEntry(id, "assistant", text, streamId = id))
+                                }
                             }
                             return@collect
                         }
@@ -610,14 +637,16 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                                     changed(); return@collect
                                 }
                             }
-                            val items = obj.objects("entries").mapNotNull(TerminalEntry::parse)
+                            val items = if (target != null) requireNotNull(obj["entries"]).jsonArray.map { it.jsonObject }
+                                .mapNotNull(TerminalEntry::parse)
+                            else obj.objects("entries").mapNotNull(TerminalEntry::parse)
                             // `after` = o servidor achou a última entrada guardada e mandou só o resto: soma ao que já está na tela.
                             if (obj.string("after") != null && (cachedKey == item.key || initialized) &&
                                 conversation.resumeAnchor()?.id == obj.string("after")) conversation.append(items)
                             else conversation.init(items, obj.flag("truncated"))
                             if (cacheable) cachedKey = item.key
                             initialized = true
-                        } else if (event.type == "append" && initialized) {
+                        } else if (event.type == "append" && initialized && (target == null || terminalReady.value)) {
                             conversation.append(wireJson.parseToJsonElement(event.data).jsonArray.mapNotNull { (it as? kotlinx.serialization.json.JsonObject)?.let(TerminalEntry::parse) })
                         }
                         scheduleCacheSave()

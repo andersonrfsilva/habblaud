@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -407,4 +408,12 @@ actual class LocalStateStore(private val context: Context) : MessageStore {
 
 
 internal lateinit var storageContext: Context
-fun initializeStorage(context: Context) { storageContext = context.applicationContext }
+private val previewSweepStarted = java.util.concurrent.atomic.AtomicBoolean()
+
+fun initializeStorage(context: Context) {
+    val app = context.applicationContext
+    storageContext = app
+    if (previewSweepStarted.compareAndSet(false, true)) {
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { br.com.xlinx.habblaud.sweepAndroidPreviews(app.cacheDir) }
+    }
+}

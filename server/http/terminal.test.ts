@@ -264,7 +264,8 @@ it('entrega parcial OMP saneado só ao terminal live da sessão original e nunca
       method: 'POST', headers, body: { sessionId: sid, at: 1000, ...body },
     });
     const start = { event: 'agent_start' };
-    const partial = { event: 'live_text', streamId: '1000:0', text: 'parcial exclusivo \u001b[31mBearer abcdef123456\u001b[0m' };
+    const probe = { event: 'live_probe' };
+    const partial = { event: 'live_text', streamId: '1000:0', text: 'parcial exclusivo \u001b[31mBearer abcdef123456\u001b[0m ' };
     const fetchStream = async (path: string) => {
       const res = await fetch(`${env.base}${path}`);
       expect(res.status).toBe(200);
@@ -277,22 +278,38 @@ it('entrega parcial OMP saneado só ao terminal live da sessão original e nunca
     const global = await open(env.base, '/api/stream');
     expect((await open(env.base, `${terminal}?live=1`, { headers: { Host: 'habblaud.lan' } })).status).toBe(403);
     expect((await post(start)).json).toEqual({ ok: true, live: false });
+    expect((await post(probe)).json).toEqual({ ok: true, live: false });
+    expect((await post(partial)).json).toEqual({ ok: false, live: false });
 
     const otherLive = await fetchStream(`${route(`omp:${other}`)}?live=1`);
     expect((await post(start)).json).toEqual({ ok: true, live: false });
     const live = await fetchStream(`${terminal}?live=1`);
     expect((await post(start)).json).toEqual({ ok: true, live: true });
+    expect((await post(probe)).json).toEqual({ ok: true, live: true });
+    expect((await post({ ...probe, text: 'inesperado' })).status).toBe(400);
     expect((await post({ ...partial, streamId: 'invalid' })).status).toBe(400);
     expect((await post({ ...partial, text: 'x'.repeat(32_001) })).status).toBe(400);
     expect((await post(partial, { Host: 'habblaud.lan' })).status).toBe(403);
-    expect((await post(partial)).json).toEqual({ ok: true });
+    expect((await post(partial)).json).toEqual({ ok: true, live: true });
+    for (const [index, prefix] of ['AIza', 'hf_'].entries()) {
+      const block = { ...partial, streamId: `1001:${index}` };
+      const token = prefix + 'a'.repeat(30);
+      for (const suffix of [token.slice(0, 1), prefix, token.slice(0, -1), token + '\u001b]0;título com espaço\u0007', token + ' ']) {
+        await post({ ...block, text: `Chave: ${suffix}` });
+      }
+    }
+    expect((await post(partial)).json).toEqual({ ok: false, live: true });
     const later = await fetchStream(`${terminal}?live=1`);
     env.terminals.stop();
 
-    const event = 'event: live_text\ndata: ' + JSON.stringify({ sessionId: sid, streamId: partial.streamId, text: 'parcial exclusivo Bearer ***' });
     const raw = await live.done;
-    expect(raw).toContain(event);
-    expect(raw).not.toContain('abcdef123456');
+    expect(raw.split('\n\n').filter((chunk) => chunk.startsWith('event: live_text\n')).map((chunk) => JSON.parse(chunk.split('\ndata: ')[1]))).toEqual([
+      { sessionId: sid, streamId: partial.streamId, text: 'parcial exclusivo Bearer ***' },
+      { sessionId: sid, streamId: '1001:0', text: 'Chave:' },
+      { sessionId: sid, streamId: '1001:0', text: 'Chave: AIza***' },
+      { sessionId: sid, streamId: '1001:1', text: 'Chave:' },
+      { sessionId: sid, streamId: '1001:1', text: 'Chave: hf_***' },
+    ]);
     for (const stream of [regular, history, wrongOptIn, otherLive, later]) {
       expect(await stream.done).not.toMatch(/live_text|parcial exclusivo/);
     }

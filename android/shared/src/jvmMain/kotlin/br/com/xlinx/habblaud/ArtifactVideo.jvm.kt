@@ -31,6 +31,7 @@ private val localMedia = listOf(
 internal fun ArtifactVideo(path: Path) {
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var playing by remember { mutableStateOf(false) }
+    var ended by remember { mutableStateOf(false) }
     var position by remember { mutableDoubleStateOf(0.0) }
     var duration by remember { mutableDoubleStateOf(0.0) }
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -48,6 +49,7 @@ internal fun ArtifactVideo(path: Path) {
                 requests.receiveAsFlow().collectLatest { (play, start) ->
                     playing = play
                     if (!play && frame != null && start == position) return@collectLatest
+                    ended = false
                     message = null
                     try {
                         decodeVideo(path, start, play, hasAudio, { message = "Áudio indisponível" }) { image, time ->
@@ -55,7 +57,7 @@ internal fun ArtifactVideo(path: Path) {
                             position = time
                         }
                         if (play) {
-                            position = 0.0
+                            ended = true
                             playing = false
                         }
                     } catch (e: Exception) {
@@ -80,7 +82,7 @@ internal fun ArtifactVideo(path: Path) {
         message?.let { Text(it) }
         if (frame != null) Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = {
-                requests.trySend(!playing to position)
+                requests.trySend(!playing to if (ended) 0.0 else position)
             }) { Text(if (playing) "Pausar" else "Reproduzir") }
             if (duration > 0) Slider(
                 value = dragging ?: (position / duration).toFloat().coerceIn(0f, 1f),

@@ -102,7 +102,10 @@ internal suspend fun HttpClient.downloadDelivery(
     authorize: (HttpRequestBuilder) -> Unit = {},
     receive: (HttpResponse) -> Unit = {},
 ) {
-    prepareGet(origin + "/api/deliveries/file/" + attachmentId.encodeURLPathPart()) { authorize(this) }.execute { response ->
+    prepareGet(origin + "/api/deliveries/file/" + attachmentId.encodeURLPathPart()) {
+        attributes.put(backgroundDownload, Unit)
+        authorize(this)
+    }.execute { response ->
         receive(response)
         streamFileDownload(response, write, progress)
     }
@@ -113,6 +116,7 @@ suspend fun HabblaudApi.downloadFile(path: String, write: suspend (ByteArray, In
     client().prepareGet(origin + "/api/files/raw") {
         parameter("path", path)
         parameter("download", "1")
+        attributes.put(backgroundDownload, Unit)
         authorize(this)
     }.execute { response ->
         receive(response)
@@ -120,8 +124,16 @@ suspend fun HabblaudApi.downloadFile(path: String, write: suspend (ByteArray, In
     }
 }
 
+private const val DOWNLOAD_ERROR_MAX_BYTES = 64 * 1024L
+
 internal suspend fun streamFileDownload(response: HttpResponse, write: suspend (ByteArray, Int) -> Unit, progress: (Long, Long?) -> Unit = { _, _ -> }) {
-        if (!response.status.isSuccess()) throw apiError(response.status.value, response.headers[HttpHeaders.RetryAfter], response.bodyAsText())
+        if (!response.status.isSuccess()) {
+            val status = response.status.value
+            if ((response.contentLength() ?: 0) > DOWNLOAD_ERROR_MAX_BYTES) throw ApiException(status)
+            val body = response.bodyAsChannel().readBuffer(DOWNLOAD_ERROR_MAX_BYTES + 1)
+            if (body.size > DOWNLOAD_ERROR_MAX_BYTES) throw ApiException(status)
+            throw apiError(status, response.headers[HttpHeaders.RetryAfter], body.readByteArray().decodeToString())
+        }
         val total = response.contentLength()
         val channel = response.bodyAsChannel()
         val buffer = ByteArray(64 * 1024)

@@ -22,8 +22,9 @@ class DownloadCenterTest {
         val gate = CompletableDeferred<Unit>()
         var calls = 0
         val (center, scope) = center { _, write -> calls++; gate.await(); write(ByteArray(3), 3) }
-        val first = center.start("file:/a", "a")
-        val second = center.start("file:/a", "a")
+        val file = Artifact("file:/a", "a")
+        val first = center.start(file)
+        val second = center.start(file)
         advanceUntilIdle()
         assertSame(first, second)
         assertEquals(1, calls)
@@ -33,7 +34,7 @@ class DownloadCenterTest {
         assertEquals("a (1)", first.saved?.name)
         assertSame(first, center.lastSaved("file:/a"))
         assertNull(center.running("file:/a"))
-        val again = center.start("file:/a", "a")
+        val again = center.start(file)
         advanceUntilIdle()
         assertNotSame(first, again)
         assertEquals(2, center.items.size)
@@ -52,25 +53,62 @@ class DownloadCenterTest {
                 else -> awaitCancellation()
             }
         }
-        val item = center.start("delivery:x", "x")
+        val item = center.start(Artifact("delivery:x", "x"))
         advanceUntilIdle()
         assertEquals(404, item.errorStatus)
         assertEquals("gone", item.error)
         assertFalse(item.running)
-        val failed = center.start("file:/y", "y")
+        val file = Artifact("file:/y", "y")
+        val failed = center.start(file)
         advanceUntilIdle()
-        failed.retry!!()
+        center.start(file, retry = true)
         advanceUntilIdle()
         assertEquals(2, attempts)
         assertEquals(2, unauthorized)
         assertFalse(center.items.contains(failed))
-        val cancelled = center.start("file:/c", "c")
+        val cancelled = center.start(Artifact("file:/c", "c"))
         advanceUntilIdle()
         center.cancelAll()
         advanceUntilIdle()
         assertTrue(cancelled.cancelled)
         center.clearFinished()
         assertTrue(center.items.isEmpty())
+        scope.cancel()
+    }
+
+    @Test fun expiredAttachmentsAreAcknowledgedOnlyForTheirOwnSession() = runTest {
+        val (center, scope) = center { _, _ -> throw ApiException(404) }
+        val a = SessionKey("https://example.test", "claude", "account", "a")
+        val b = a.copy(sessionId = "b")
+        val first = center.start(Artifact("delivery:first", "first", a))
+        val second = center.start(Artifact("delivery:second", "second", b))
+        advanceUntilIdle()
+
+        assertEquals(listOf(second), center.expiredDeliveries(b))
+        center.expiredDeliveries(a).forEach { it.reloadRequested = true }
+        center.deliveriesReloaded(b)
+        assertFalse(first.reloaded)
+        assertFalse(second.reloaded)
+        center.deliveriesReloaded(a)
+        assertTrue(first.reloaded)
+        assertFalse(second.reloaded)
+        assertEquals(listOf(second), center.expiredDeliveries(b))
+        scope.cancel()
+    }
+
+    @Test fun permissionResultConsumesPendingDownloadsAtMostOnce() = runTest {
+        val calls = mutableListOf<String>()
+        val (center, scope) = center { key, _ -> calls += key }
+        val allowed = Artifact("file:/allowed", "allowed")
+        center.awaitPermission(Artifact("file:/denied", "denied"), false)
+        center.permissionResult(false)
+        center.awaitPermission(allowed, false)
+        center.awaitPermission(allowed, false)
+        center.permissionResult(true)
+        advanceUntilIdle()
+        center.permissionResult(true)
+        advanceUntilIdle()
+        assertEquals(listOf(allowed.key), calls)
         scope.cancel()
     }
 
@@ -90,15 +128,17 @@ class DownloadCenterTest {
 
     @Test fun registryKeepsTheCenterAcrossRecompositionsAndDropCancelsIt() = runTest {
         val scope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
-        val registry = DownloadRegistry(scope) { Target(it) }
+        var started = false
+        val registry = DownloadRegistry(scope) { started = true; awaitCancellation() }
         val first = registry.center("http://a")
         assertSame(first, registry.center("http://a"))
         assertNotSame(first, registry.center("http://b"))
-        // Sem API registrada o download falha com mensagem, sem derrubar o escopo.
-        val item = first.start("file:/x", "x")
+        val item = first.start(Artifact("file:/x", "x"))
         advanceUntilIdle()
-        assertNotNull(item.error)
+        assertTrue(started)
         registry.drop("http://a")
+        advanceUntilIdle()
+        assertTrue(item.cancelled)
         assertNotSame(first, registry.center("http://a"))
         scope.cancel()
     }

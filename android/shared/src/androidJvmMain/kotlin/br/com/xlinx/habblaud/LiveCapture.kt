@@ -6,6 +6,9 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.ShortBuffer
@@ -14,6 +17,7 @@ import kotlin.math.abs
 internal const val RATE = 16_000
 internal const val FRAME = RATE / 50 // 20 ms
 internal const val LEVELS_PER_SECOND = 20
+private const val MAX_PCM_BLOCKS = 3
 
 internal fun pcmLevel(samples: ShortBuffer, start: Int, end: Int): Int {
     var sum = 0L
@@ -78,20 +82,29 @@ internal class LiveTranscript(
     private var lastRequest = 0
     private var covered = -1
     private val prefix = StringBuilder()
+    private val outstanding = MutableStateFlow(0)
+    var captureLimited = false
+        private set
 
     fun append(samples: ShortArray, start: Int, end: Int) {
+        check(!captureLimited)
+        captureLimited = outstanding.updateAndGet { it + 1 } >= MAX_PCM_BLOCKS
         val previous = pending
         val block = pcm(samples, start, end)
         pending = scope.async {
-            previous?.join()
-            val text = listen(block).trim()
-            if (text.isNotEmpty()) {
-                if (prefix.isNotEmpty()) prefix.append(' ')
-                prefix.append(text)
-                check(prefix.length <= MESSAGE_TEXT_LIMIT)
-                preview(prefix.toString())
+            try {
+                previous?.join()
+                val text = listen(block).trim()
+                if (text.isNotEmpty()) {
+                    if (prefix.isNotEmpty()) prefix.append(' ')
+                    prefix.append(text)
+                    check(prefix.length <= MESSAGE_TEXT_LIMIT)
+                    preview(prefix.toString())
+                }
+                null
+            } finally {
+                outstanding.update { it - 1 }
             }
-            null
         }
         covered = -1
         lastRequest = 0
@@ -164,7 +177,9 @@ internal class LiveCapture(
         } else {
             transcript.update(samples, gate.start, count, gate.quiet)
         }
-        return false
+        if (!transcript.captureLimited) return false
+        wave.captureLimited = true
+        return true
     }
 
     suspend fun finish(): String {

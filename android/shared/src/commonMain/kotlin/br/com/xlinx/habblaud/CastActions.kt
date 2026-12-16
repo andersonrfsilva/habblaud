@@ -109,6 +109,7 @@ internal suspend fun pollCastJobs(refresh: Channel<Unit>, poll: suspend () -> Bo
 internal class CastActions(
     val actions: @Composable () -> Unit,
     val fab: @Composable () -> Unit,
+    val fabVisible: Boolean,
     val status: @Composable () -> Unit,
     val dismissFor: @Composable (SessionItem, () -> Unit) -> Unit,
 )
@@ -456,7 +457,7 @@ internal fun castActions(
             else submit("/api/agents/${id.encodeURLPathPart()}/dismiss", buildJsonObject {})
         }) { Text(stringResource(Res.string.cast_confirm)) }
     }, dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(Res.string.cancel)) } })
-    return CastActions(actions, fab, status, dismissFor)
+    return CastActions(actions, fab, availability == "available", status, dismissFor)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

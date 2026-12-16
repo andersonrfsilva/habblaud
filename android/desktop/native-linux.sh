@@ -2,7 +2,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${GRAALVM_HOME:?Defina GRAALVM_HOME (GraalVM 25)}"
-command -v secret-tool >/dev/null || { echo 'Instale libsecret (secret-tool).' >&2; exit 1; }
+version=$("$GRAALVM_HOME/bin/native-image" --version)
+printf '%s\n' "$version"
+[[ $version =~ ^native-image[[:blank:]]+25\. ]] || { echo 'Use GraalVM Native Image 25.x.' >&2; exit 1; }
+[[ -x /usr/bin/secret-tool || -x /usr/local/bin/secret-tool || -x /run/current-system/sw/bin/secret-tool ]] \
+    || { echo 'Instale libsecret (secret-tool).' >&2; exit 1; }
+pgo_hash=
+for arg in "$@"; do
+    case $arg in
+        --pgo) pgo_hash=$(sha256sum default.iprof) ;;
+        --pgo=*)
+            IFS=, read -ra profiles <<< "${arg#--pgo=}"
+            [[ ${#profiles[@]} -gt 0 ]] || { echo 'Informe o perfil PGO.' >&2; exit 1; }
+            pgo_hash=$(sha256sum -- "${profiles[@]}")
+            ;;
+    esac
+done
 ./gradlew --max-workers=2 :desktop:packageUberJarForCurrentOS
 out=$PWD/desktop/build/native-linux
 mkdir -p "$out/lib"
@@ -13,3 +28,8 @@ cp "$GRAALVM_HOME/lib/libjawt.so" "$out/lib/"
 "$GRAALVM_HOME/bin/native-image" --no-fallback --parallelism=4 -J-Xmx7g -O3 -R:MaxNewSize=16m "$@" \
     '-H:IncludeResources=(composeResources/.*|.*skiko.*so.*|META-INF/services/.*)' \
     -jar "$out/app.jar" "$out/zaplaud"
+if [[ -n $pgo_hash ]]; then
+    printf '%s\n' "$pgo_hash" > "$out/pgo.sha256"
+else
+    rm -f "$out/pgo.sha256"
+fi

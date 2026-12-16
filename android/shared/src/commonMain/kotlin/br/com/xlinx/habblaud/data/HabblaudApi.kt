@@ -23,6 +23,7 @@ import kotlin.io.encoding.Base64
 
 internal const val MERMAID_SVG_MAX_BYTES = 2 * 1024 * 1024
 private const val MERMAID_CACHE_MAX_BYTES = 16 * 1024 * 1024
+internal val backgroundDownload = AttributeKey<Unit>("habblaud-background-download")
 
 // Acessado na thread da interface; as instâncias da API não compartilham entradas.
 internal class MermaidSvgCache {
@@ -66,21 +67,41 @@ internal fun apiError(status: Int, retryAfter: String?, body: String): ApiExcept
     return ApiException(status, retryAfter, error?.string("code")?.ifEmpty { null }, error?.flag("attachmentsExpired") == true, error?.string("error")?.take(500)?.ifBlank { null })
 }
 
+internal class ApiRequests(private val client: HttpClient) : AutoCloseable {
+    private val active = MutableStateFlow(emptyMap<Job, Boolean>())
+    private val requestJob = AttributeKey<Job>("habblaud-request-job")
+
+    init {
+        client.monitor.subscribe(HttpRequestIsReadyForSending) { request ->
+            val job = request.executionContext
+            request.attributes.put(requestJob, job)
+            active.update { it + (job to request.attributes.contains(backgroundDownload)) }
+            job.invokeOnCompletion { active.update { it - job } }
+        }
+    }
+
+    fun cancelCalls() { cancelCalls(includeDownloads = false) }
+
+    fun cancelCalls(includeDownloads: Boolean, except: HttpResponse? = null) {
+        val exceptJob = except?.request?.attributes?.getOrNull(requestJob)
+        active.value.forEach { (job, download) ->
+            if (job !== exceptJob && (includeDownloads || !download)) job.cancel(CancellationException("Account requests cancelled"))
+        }
+    }
+
+    override fun close() { cancelCalls(includeDownloads = true); client.close() }
+}
+
 class HabblaudApi(val origin: String) : AutoCloseable {
     val attachments = Attachments()
     init { require(UrlPolicy.origin(origin) == origin) }
     val cookies = SessionCookieStore(origin)
     private val base = httpClient()
-    private val active = MutableStateFlow(emptySet<Job>())
-    private val requestJob = AttributeKey<Job>("habblaud-request-job")
+    private val requests = ApiRequests(base)
     private val cookieGeneration = AttributeKey<Long>("habblaud-cookie-generation")
     init {
         base.monitor.subscribe(HttpRequestIsReadyForSending) { request ->
-            val job = request.executionContext
-            request.attributes.put(requestJob, job)
             if (!request.attributes.contains(cookieGeneration)) request.attributes.put(cookieGeneration, cookies.generation())
-            active.update { it + job }
-            job.invokeOnCompletion { active.update { it - job } }
         }
         base.monitor.subscribe(HttpResponseReceived) { response ->
             val generation = response.request.attributes.getOrNull(cookieGeneration) ?: return@subscribe
@@ -99,7 +120,7 @@ class HabblaudApi(val origin: String) : AutoCloseable {
     }
     internal fun unauthorized(response: HttpResponse) {
         val generation = response.request.attributes.getOrNull(cookieGeneration) ?: return
-        if (cookies.clear(generation)) cancelCalls(response.request.attributes.getOrNull(requestJob))
+        if (cookies.clear(generation)) requests.cancelCalls(includeDownloads = true, except = response)
     }
     private suspend fun text(response: HttpResponse): String {
         receive(response)
@@ -209,7 +230,7 @@ class HabblaudApi(val origin: String) : AutoCloseable {
         println("Zaplaud mermaid: pedido falhou (${e::class.simpleName})")
         null
     }
-    suspend fun logout(): Boolean = try { request("/api/remote/logout", buildJsonObject {}); true } catch (_: IOException) { false } finally { cancelCalls(); cookies.clear() }
+    suspend fun logout(): Boolean = try { request("/api/remote/logout", buildJsonObject {}); true } catch (_: IOException) { false } finally { requests.cancelCalls(includeDownloads = true); cookies.clear() }
     suspend fun avatarBytes(path: String): ByteArray? {
         require(path.startsWith("/api/") && !path.startsWith("//"))
         var received = false
@@ -234,11 +255,8 @@ class HabblaudApi(val origin: String) : AutoCloseable {
             attempt()
         }
     }
-    private fun cancelCalls(except: Job?) {
-        active.value.forEach { if (it !== except) it.cancel(CancellationException("Account requests cancelled")) }
-    }
-    fun cancelCalls() { cancelCalls(null) }
-    override fun close() { cancelCalls(); base.close() }
+    fun cancelCalls() = requests.cancelCalls()
+    override fun close() = requests.close()
 }
 
 internal expect suspend fun platformUpload(api: HabblaudApi, name: String, mime: String, body: AttachmentBody): String

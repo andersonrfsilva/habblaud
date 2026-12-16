@@ -105,6 +105,10 @@
     <string name="live">Iniciar Live</string>
     <string name="live_starting">Live · Iniciando…</string>
     <string name="live_listening">Live · Ouvindo</string>
+    <string name="live_reconnecting">Live · Reconectando…</string>
+    <string name="live_permission_pending">Live · O agente pediu permissão</string>
+    <string name="live_question_pending">Live · O agente fez uma pergunta</string>
+    <string name="live_capture_limit">Limite de áudio atingido. Enviando o trecho gravado.</string>
     <string name="live_transcribing">Live · Transcrevendo…</string>
     <string name="live_waiting">Live · Aguardando resposta</string>
     <string name="live_paused">Live · Microfone pausado</string>
@@ -434,4 +438,25 @@
     <string name="skills_retry">Tentar de novo</string>
     <string name="skills_favorite">Favoritar</string>
     <string name="skills_unfavorite">Remover das favoritas</string>
+    <string name="notes_title">Anotações</string>
+    <string name="notes_unsupported">Este servidor ainda não tem anotações</string>
+    <string name="notes_empty">Nenhuma anotação ainda</string>
+    <string name="notes_new">Nova anotação</string>
+    <string name="notes_text">Texto da anotação</string>
+    <string name="notes_edit">Editar anotação</string>
+    <string name="notes_delete">Excluir anotação</string>
+    <string name="notes_delete_confirm">Excluir esta anotação?</string>
+    <string name="notes_save">Salvar</string>
+    <string name="notes_play">Ouvir anotação</string>
+    <string name="notes_stop_playing">Parar leitura</string>
+    <string name="notes_record">Ditar anotação</string>
+    <string name="notes_recording">Ouvindo…</string>
+    <string name="notes_transcribing">Transcrevendo…</string>
+    <string name="notes_stop_recording">Cancelar gravação</string>
+    <string name="notes_mic_denied">Permita o uso do microfone para ditar uma anotação</string>
+    <string name="notes_live_active">Encerre o Live para ouvir ou ditar anotações</string>
+    <string name="notes_limit">Limite de 500 anotações atingido</string>
+    <string name="notes_load_error">Não foi possível carregar as anotações</string>
+    <string name="notes_save_error">Não foi possível alterar as anotações</string>
+    <string name="notes_audio_error">Não foi possível usar o áudio das anotações</string>
 </resources>

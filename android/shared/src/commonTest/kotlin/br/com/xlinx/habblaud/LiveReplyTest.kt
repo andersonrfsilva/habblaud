@@ -6,7 +6,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class LiveReplyTest {
@@ -17,7 +16,6 @@ class LiveReplyTest {
         val old = listOf(prompt.copy(id = "old"), answer.copy(id = "old-a"))
         val reply = LiveReply(old, prompt.text)
         assertTrue(reply.take(old, true).isEmpty())
-        assertFalse(reply.answered)
         val current = old + prompt + answer
         assertEquals(listOf("Tudo bem?"), reply.take(current, false))
         assertTrue(reply.take(current, false).isEmpty())
@@ -31,27 +29,25 @@ class LiveReplyTest {
     @Test fun speaksBeforePersistenceThenContinuesOnceDespiteLatePreview() {
         val reply = LiveReply(emptyList(), prompt.text)
         val preview = answer.copy(id = "123:1", streamId = "123:1")
-        assertTrue(reply.take(emptyList(), false, preview).isEmpty())
-        assertEquals(listOf("Tudo bem?"), reply.take(listOf(prompt), false, preview))
-        assertFalse(reply.answered)
+        assertTrue(reply.take(emptyList(), false, listOf(preview)).isEmpty())
+        assertEquals(listOf("Tudo bem?"), reply.take(listOf(prompt), false, listOf(preview)))
         val more = preview.copy(text = "Tudo bem? Ainda aqui. Falta")
-        assertEquals(listOf("Ainda aqui."), reply.take(listOf(prompt), false, more))
+        assertEquals(listOf("Ainda aqui."), reply.take(listOf(prompt), false, listOf(more)))
         val final = Json.parseToJsonElement("""{"id":"jsonl:t1","kind":"assistant","text":"Tudo bem? Ainda aqui. Falta pouco","streamId":"123:1"}""")
         val saved = listOf(prompt, requireNotNull(TerminalEntry.parse(final.jsonObject)))
-        assertTrue(reply.take(saved, false, preview).isEmpty())
-        assertTrue(reply.answered)
-        assertEquals(listOf("Falta pouco"), reply.take(saved, true, more))
-        assertTrue(reply.take(saved, true, more).isEmpty())
+        assertTrue(reply.take(saved, false, listOf(preview)).isEmpty())
+        assertEquals(listOf("Falta pouco"), reply.take(saved, true, listOf(more)))
+        assertTrue(reply.take(saved, true, listOf(more)).isEmpty())
     }
 
-    @Test fun pendingSecondBlockPreventsEarlyFinish() {
+    @Test fun secondPartialWaitsForFirstBlockToBePersisted() {
         val reply = LiveReply(emptyList(), prompt.text)
         val first = answer.copy(text = "Um", streamId = "100:0")
         val second = answer.copy(id = "100:2", text = "Dois.", streamId = "100:2")
-        assertEquals(listOf("Um", "Dois."), reply.take(listOf(prompt, first), false, second))
-        assertFalse(reply.answered)
-        assertTrue(reply.take(listOf(prompt, first, second.copy(id = "saved:t2")), true, second).isEmpty())
-        assertTrue(reply.answered)
+        val previews = listOf(first, second)
+        assertTrue(reply.take(listOf(prompt), false, previews).isEmpty())
+        assertEquals(listOf("Um", "Dois."), reply.take(listOf(prompt, first), false, previews))
+        assertTrue(reply.take(listOf(prompt, first, second.copy(id = "saved:t2")), true, previews).isEmpty())
     }
     @Test fun startsLongStreamingSentenceBeforePeriodWithoutRepeatingWords() {
         val text = "Enquanto você fala eu já consigo preparar a transcrição da mensagem para que tudo fique pronto antes do envio"

@@ -1708,6 +1708,7 @@ export const FR: Readonly<Record<string, string>> = {
   "Histórico de sessões: falha ao listar ({0}).": "Historique des sessions : échec du listage ({0}).",
   "não foi possível listar as sessões": "impossible de lister les sessions",
   "não foi possível buscar nas sessões": "impossible de rechercher dans les sessions",
+  "muitas buscas em andamento; tente novamente": "trop de recherches en cours ; réessayez",
   "a busca precisa ter de {0} a {1} caracteres": "la recherche doit contenir de {0} à {1} caractères",
   "Histórico de sessões: falha na busca ({0}).": "Historique des sessions : échec de la recherche ({0}).",
   "endereço inválido": "adresse invalide",
@@ -2438,6 +2439,9 @@ export const FR: Readonly<Record<string, string>> = {
 
   // server/messages/registry.ts
   "a conversa do agente mudou (/clear ou /resume) antes da entrega": "la conversation de l'agent a changé (/clear ou /resume) avant la remise",
+  "a conversa do agente mudou": "la conversation de l'agent a changé",
+  "agente ou sessão inválida": "agent ou session invalide",
+  "catálogo de skills indisponível": "catalogue de skills indisponible",
 
   // server/pty/manager.ts
   "indisponível": "indisponible",
@@ -2744,6 +2748,8 @@ export const FR: Readonly<Record<string, string>> = {
   "✓ agente novo aberto no app do Claude em {0} com {1} anexos": "✓ nouvel agent dans {0} ouvert dans l'app Claude avec {1} pièces jointes",
   "✓ agente novo aberto no app do Claude em {0} com 1 anexo": "✓ nouvel agent dans {0} ouvert dans l'app Claude avec 1 pièce jointe",
   "pedido inválido": "demande invalide",
+  "anotação não encontrada": "note introuvable",
+  "limite de anotações atingido": "limite de notes atteinte",
   "✗ agente novo recusado: {0}": "✗ nouvel agent refusé : {0}",
   "✗ agente novo em {0}: {1}": "✗ nouvel agent dans {0} : {1}",
   "✓ ditado transcrito ({0}, {1} s)": "✓ dictée transcrite ({0}, {1} s)",
@@ -3728,6 +3734,8 @@ export const FR: Readonly<Record<string, string>> = {
   "o Artificial Analysis respondeu {0}": "Artificial Analysis a répondu {0}",
   "resposta do Artificial Analysis sem lista de modelos": "réponse d'Artificial Analysis sans liste de modèles",
   "Consulta do índice de inteligência falhou: {0}.": "La consultation de l'indice d'intelligence a échoué : {0}.",
+  "paginação incompleta do Artificial Analysis": "pagination incomplète d'Artificial Analysis",
+  "Command Code: não foi possível atualizar as sessões ({0}).": "Command Code : impossible d'actualiser les sessions ({0}).",
   "Agente {0} ainda não tinha conversa: abrindo uma sessão nova na mesma pasta.": "L'agent {0} n'avait pas encore de conversation : ouverture d'une nouvelle session dans le même dossier.",
   "Esperando você responder": "En attente de votre réponse",
   "{0} d {1} h": "{0} j {1} h",

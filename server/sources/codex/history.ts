@@ -121,17 +121,21 @@ export class CodexHistory implements HistoryProvider {
    */
   resolve(account: string, sessionId: string): HistoryResolveResult {
     if (!isThreadId(sessionId)) return { status: 400, error: tr('id de sessão inválido') };
+    return this.prepareResolve(account, [sessionId])(sessionId);
+  }
+
+  prepareResolve(account: string, sessionIds: readonly string[]): (sessionId: string) => HistoryResolveResult {
     const acc = this.opts.accounts().find((a) => a.id === account);
-    if (!acc) return { status: 404, error: tr('conta desconhecida') };
+    if (!acc) return () => ({ status: 404, error: tr('conta desconhecida') });
     let root: string;
     try {
       root = realpathSync(acc.dir);
     } catch {
-      return { status: 404, error: tr('sessão não encontrada') };
+      return () => ({ status: 404, error: tr('sessão não encontrada') });
     }
-    const id = sessionId.toLowerCase();
-    let best: { path: string; mtimeMs: number } | undefined;
-    let compressed = false;
+    const ids = new Set(sessionIds.map((id) => id.toLowerCase()));
+    const best = new Map<string, { path: string; mtimeMs: number }>();
+    const compressed = new Set<string>();
     for (const dir of rolloutDirs(acc.dir)) {
       let names: string[];
       try {
@@ -141,9 +145,9 @@ export class CodexHistory implements HistoryProvider {
       }
       for (const name of names) {
         const r = parseRolloutName(name);
-        if (!r || r.threadId !== id) continue;
+        if (!r || !ids.has(r.threadId)) continue;
         if (r.compressed) {
-          compressed = true;
+          compressed.add(r.threadId);
           continue;
         }
         try {
@@ -154,17 +158,28 @@ export class CodexHistory implements HistoryProvider {
           if (!st.isFile()) continue;
           // Thread revertido (mais de um rollout): vale o de última linha mais recente; o mtime só desempata.
           const found = { path: real, mtimeMs: st.mtimeMs };
-          if (!best || compareRollouts(found, best) > 0) best = found;
+          const previous = best.get(r.threadId);
+          if (!previous || compareRollouts(found, previous) > 0) best.set(r.threadId, found);
         } catch {
           // sumiu entre a listagem e a leitura
         }
       }
     }
-    if (best) {
-      const meta = readRolloutHead(best.path).meta;
-      return { path: best.path, provider: this.provider, createParser: () => createCodexTerminalParser({ meta }) };
-    }
-    return { status: 404, error: compressed ? tr('sessão compactada pelo Codex (.zst): ainda não dá para ler') : tr('sessão não encontrada') };
+    return (sessionId) => {
+      if (!isThreadId(sessionId)) return { status: 400, error: tr('id de sessão inválido') };
+      const id = sessionId.toLowerCase();
+      const file = best.get(id);
+      if (file) {
+        // A busca pode ceder a vez antes de usar o índice; não siga um link trocado nesse intervalo.
+        try {
+          if (realpathSync(file.path) === file.path && statSync(file.path).isFile()) {
+            const meta = readRolloutHead(file.path).meta;
+            return { path: file.path, provider: this.provider, createParser: () => createCodexTerminalParser({ meta }) };
+          }
+        } catch { /* Rollout removido após a varredura. */ }
+      }
+      return { status: 404, error: compressed.has(id) ? tr('sessão compactada pelo Codex (.zst): ainda não dá para ler') : tr('sessão não encontrada') };
+    };
   }
 
   /** Rollouts (um por thread: o mais recente) modificados dentro da janela. */

@@ -31,6 +31,7 @@ O Live usa `parec` e `pacat` no Linux (PulseAudio ou PipeWire com compatibilidad
 
 | Recurso | Kotlin | Rust | Observação |
 |---|---|---|---|
+| Zaplaud Live (conversa por voz) | Android e desktop: sim; iPad: não | não | Requer o worker Live no servidor; no desktop, veja os requisitos de áudio acima. |
 | Login, vários servidores, relogin por servidor | sim | sim | iPad: trocar temporariamente de app preserva a tela e os campos de login digitados. |
 | Abertura da lista sem esperar a resposta dos servidores | sim | sim | Ambos consultam os servidores em paralelo. Servidor sem cookie local válido mostra «Entrar de novo» na hora, sem esperar um 401. |
 | Lista: abertas/recentes, busca, filtro por servidor, não lidas, subagentes | sim | sim | Ambos releem Recentes quando uma sessão some do snapshot e não está no histórico. A conversa aberta só fica lida enquanto está na tela, acompanhando o fim, com o app em primeiro plano. Acesso revogado ao reler Recentes fecha a conversa. Histórico retomado passa à sessão ao vivo sem reabrir à mão. |

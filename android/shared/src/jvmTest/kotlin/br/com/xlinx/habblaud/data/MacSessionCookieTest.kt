@@ -22,4 +22,10 @@ class MacSessionCookieTest {
         val legacy = """{"origin":"https://example.com","cookie":"sid=one; Path=/"}"""
         assertEquals(legacy, decodeKeychainCookie(legacy))
     }
+
+    @Test
+    fun readsLegacyUtf8CookiesPrintedAsHexBySecurity() {
+        val legacy = """{"origin":"https://example.com","cookie":"sid=café"}"""
+        assertEquals(legacy, decodeKeychainCookie("7b226f726967696e223a2268747470733a2f2f6578616d706c652e636f6d222c22636f6f6b6965223a227369643d636166c3a9227d"))
+    }
 }

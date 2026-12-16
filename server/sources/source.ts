@@ -141,6 +141,8 @@ export interface SessionLookup {
    * 404 = conta ou sessão desconhecida.
    */
   resolve(account: string, sessionId: string): HistoryResolveResult;
+  /** Opcional: compartilha a varredura de arquivos entre os ids da mesma conta, só nesta busca. */
+  prepareResolve?(account: string, sessionIds: readonly string[]): ((sessionId: string) => HistoryResolveResult) | undefined;
 }
 
 /** Histórico de uma ferramenta: as sessões recentes das contas dela. */
@@ -185,8 +187,16 @@ export class HistorySet implements SessionLookup {
     return out.sort((a, b) => b.lastAt - a.lastAt).slice(0, window?.limit ?? this.limit);
   }
 
+  prepareResolve(account: string, sessionIds: readonly string[]): ((sessionId: string) => HistoryResolveResult) | undefined {
+    return this.ownerOf(account)?.prepareResolve?.(account, sessionIds);
+  }
+
+  private ownerOf(account: string): HistoryProvider | undefined {
+    return this.list_.find((p) => p.hasAccount(account)) ?? this.list_[0];
+  }
+
   resolve(account: string, sessionId: string): HistoryResolveResult {
-    const owner = this.list_.find((p) => p.hasAccount(account)) ?? this.list_[0];
+    const owner = this.ownerOf(account);
     return owner ? owner.resolve(account, sessionId) : { status: 404, error: tr('conta desconhecida') };
   }
 }

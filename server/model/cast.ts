@@ -144,7 +144,7 @@ export class CastStore {
   }
   bind(session: string, cast: string): void {
     this.bindings.set(session, { cast, at: this.now() });
-    this.trimBindings();
+    if (this.bindings.size > 4000) this.trimBindings();
     this.scheduleFlush();
   }
   unbind(session: string): void { if (this.bindings.delete(session)) this.scheduleFlush(); }

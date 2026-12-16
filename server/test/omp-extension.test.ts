@@ -328,6 +328,45 @@ describe('omp extension: eventos', () => {
     }
   });
 
+  it('sonda sem transmitir texto e envia o snapshot atual quando um leitor entra no meio do turno', async () => {
+    vi.useFakeTimers();
+    let live = false;
+    const t = setup({ home: tmp.dir, answer: ({ body }) =>
+      body?.event === 'agent_start' || body?.event === 'live_probe' || body?.event === 'live_text'
+        ? { status: 200, json: { ok: true, live } } : undefined });
+    const ctx = makeCtx();
+    const events = () => t.habblaud.of('/api/omp/events').flatMap(({ body }) => body?.event === 'live_probe' || body?.event === 'live_text' ? [body] : []);
+    try {
+      t.fire('agent_start', ctx);
+      t.fire('message_update', ctx, liveDelta('Bom'));
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(events()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(events()).toEqual([{ event: 'live_probe', sessionId: 'sess-1', at: 1000 }]);
+      t.fire('message_update', ctx, liveDelta('Bom dia ', ' dia '));
+      live = true;
+      await vi.advanceTimersByTimeAsync(2_150);
+      expect(events().map(({ event, text }) => [event, text])).toEqual([
+        ['live_probe', undefined], ['live_probe', undefined], ['live_text', 'Bom dia '],
+      ]);
+
+      live = false;
+      t.fire('message_update', ctx, liveDelta('Bom dia para todos ', 'para todos '));
+      await vi.advanceTimersByTimeAsync(150);
+      t.fire('message_update', ctx, liveDelta('Bom dia para todos vocês ', 'vocês '));
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(events().at(-1)?.text).toBe('Bom dia para todos ');
+      live = true;
+      await vi.advanceTimersByTimeAsync(151);
+      expect(events().slice(-2).map(({ event, text }) => [event, text])).toEqual([
+        ['live_probe', undefined], ['live_text', 'Bom dia para todos vocês '],
+      ]);
+    } finally {
+      await t.fire('session_shutdown', ctx);
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['no-reader', 'agent_end', 'session_switch'])('não transmite snapshots pendentes após %s', async (mode) => {
     vi.useFakeTimers();
     const start = Promise.withResolvers<Response>();

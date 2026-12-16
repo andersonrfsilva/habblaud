@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { RecentSession } from '../../shared/types';
 import { tempDir } from '../test/fixtures';
-import { SessionSearch } from './search';
+import { SearchQueueFullError, SessionSearch } from './search';
 import type { SessionLookup } from './source';
 import { createTerminalParser } from './terminal';
 
@@ -42,6 +42,54 @@ describe('busca nos prompts e respostas', () => {
 
     // "cobrança" está num comando (ferramenta) de a e num prompt de b: só b conta.
     expect((await search.search('COBRANCA', WINDOW)).map((h) => [h.sessionId, h.role, h.snippet])).toEqual([['b', 'user', 'Ajuste a cobrança']]);
+  });
+
+  it('limita a fila a quatro buscas e libera a vaga de uma busca cancelada', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let listings = 0;
+    const search = new SessionSearch({
+      ...lookup({}),
+      list: async () => {
+        listings++;
+        await gate;
+        return [];
+      },
+    });
+    const abort = new AbortController();
+    const active = search.search('pedido', WINDOW);
+    const cancelled = search.search('pedido', WINDOW, abort.signal);
+    const pending = Array.from({ length: 3 }, () => search.search('pedido', WINDOW));
+    try {
+      await expect(search.search('pedido', WINDOW)).rejects.toBeInstanceOf(SearchQueueFullError);
+      abort.abort();
+      await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+      pending.push(search.search('pedido', WINDOW));
+    } finally {
+      release();
+      await Promise.all([active, ...pending]);
+    }
+    expect(listings).toBe(5);
+  });
+
+  it('para antes de abrir a próxima sessão e permite uma nova busca completa', async () => {
+    const a = join(tmp.dir, 'interrompida-a.jsonl');
+    const b = join(tmp.dir, 'interrompida-b.jsonl');
+    writeFileSync(a, lines(user('u1', 0, 'primeiro pedido')));
+    writeFileSync(b, lines(user('u2', 1, 'segundo pedido')));
+    const abort = new AbortController();
+    const history = lookup({ a, b });
+    const original = history.resolve;
+    const opened: string[] = [];
+    history.resolve = (account, id) => {
+      opened.push(id);
+      if (opened.length === 1) abort.abort();
+      return original(account, id);
+    };
+    const search = new SessionSearch(history);
+    await expect(search.search('pedido', WINDOW, abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(opened).toEqual(['a']);
+    expect((await search.search('pedido', WINDOW)).map((hit) => hit.sessionId)).toEqual(['a', 'b']);
   });
 
   it('relê só o que o transcript ganhou e recomeça quando o arquivo é trocado', async () => {

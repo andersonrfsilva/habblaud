@@ -87,6 +87,10 @@ describe('histórico do Codex', () => {
     writeLines(reverted, [R.meta(A, { at }), R.user(A, 't', 'u', 'revertido', tie ? at : at - 1_000)]);
     home.touch(reverted, now);
     expect(history.resolve('.codex', A)).toMatchObject({ path: tie ? reverted : original });
+    const archived = home.rollout(ARCH, [R.meta(ARCH, { at }), R.user(ARCH, 't', 'u', 'arquivado', at)], { archived: true });
+    const resolve = history.prepareResolve('.codex', [A, ARCH]);
+    expect(resolve(A)).toMatchObject({ path: tie ? reverted : original });
+    expect(resolve(ARCH)).toMatchObject({ path: archived });
   });
 
   it('cache: o rollout só é relido quando muda', async () => {

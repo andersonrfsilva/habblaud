@@ -17,11 +17,15 @@ import { tr } from '../../shared/i18n';
 export async function handleOmpEvent(req: IncomingMessage, res: ServerResponse, deps: { live?: OmpLive; terminals?: TerminalStreams }): Promise<void> {
   const event = parseOmpEvent(await readJson(req));
   if (!event) throw new HttpError(400, tr('esperado um evento da extensão do omp ({event, sessionId, at, ...})'));
-  if (event.event === 'live_text') {
+  if (event.event === 'live_probe' || event.event === 'live_text') {
     const { sessionId, streamId, text } = event;
-    const ok = !!(deps.live && streamId && text && deps.terminals?.publishLiveText({ sessionId, streamId, text }));
-    sendJson(res, 200, { ok });
+    const ok = event.event === 'live_probe' || !!(deps.live && streamId && text && deps.terminals?.publishLiveText({ sessionId, streamId, text }));
+    const live = !!(deps.live && deps.terminals?.hasLiveReader(sessionId));
+    sendJson(res, 200, { ok, live });
     return;
+  }
+  if (event.event === 'agent_start' || event.event === 'agent_end' || event.event === 'session_shutdown') {
+    deps.terminals?.clearLiveText(event.sessionId);
   }
   let ok = false;
   if (deps.live) {

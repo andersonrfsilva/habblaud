@@ -12,6 +12,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud 1.18.0 — Anotações:** em Sessões › ⋮ › **Anotações**, digite ou dite notas pelo microfone e ouça cada uma com a voz e a velocidade do Live. As notas ficam no servidor e aparecem em todos os aparelhos. Também é possível editar, copiar e excluir. No iPad, só por texto.
+- **Zaplaud:** a cota semanal fica num rodapé fixo da lista de sessões, e o botão de novo agente aparece acima dele. A última sessão rola até ficar visível.
+- **Zaplaud Live:** a voz começa enquanto o agente ainda escreve a resposta, também quando você abre a conversa no meio do turno. Trocar de conversa mantém a ligação, e o avatar mostra se a sessão está ouvindo, falando ou pausada.
 - **Zaplaud Live no desktop:** clique no microfone ao lado de Enviar em uma conversa livre. Mude de janela sem interromper a ligação; sair da conversa encerra a captura. Voz, velocidade e pausa antes de enviar ficam em Configurações.
 
 - **Zaplaud 1.17.0 no Android:** ajuste o silêncio antes de enviar de 1 a 5 segundos em Configurações › Voz do Zaplaud Live. O padrão é 3 segundos. O Live não envia mais a mensagem só porque a gravação chegou a 20 segundos.
@@ -87,6 +90,12 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud Live:** um turno que termina sem texto volta a ouvir em vez de esperar cinco minutos e desligar. Um pedido de permissão ou uma pergunta do agente pausa a escuta até ser respondido. A pausa manual não encerra mais a ligação. Depois de uma queda de conexão, o Live só volta a ouvir quando a conversa estiver sincronizada. Uma fala muito longa é enviada até o limite, com aviso.
+- **Zaplaud Live:** trechos de senhas e chaves não aparecem nem são falados antes de a máscara reconhecê-los. Envios lentos de áudio não ocupam a voz de outros pedidos, e uma síntese travada reinicia o serviço de voz.
+- **Implantação:** o deploy e o rollback verificam a tag, atualizam o serviço de voz para o código publicado e conferem a síntese antes de concluir. A instalação das dependências de voz usa versões com hash e guarda a anterior para rollback.
+- **Zaplaud no Android:** downloads continuam ao sair do app, apagar a tela ou girar o aparelho. No Android 8 e 9, o download escolhido começa depois que você concede a permissão. Prévias temporárias antigas são apagadas ao abrir o app.
+- **Zaplaud no desktop:** só uma janela por perfil (a segunda avisa que o Zaplaud já está aberto). Downloads funcionam em pendrives FAT/exFAT. O vídeo mantém o último quadro e a posição ao terminar. No Linux, até três avisos ficam abertos ao mesmo tempo, com prioridade para pedidos de permissão.
+- **Servidor:** a busca de sessões para quando o app desiste e recusa filas longas. A procura de sessões do Command Code e do Codex não trava mais o servidor.
 - **Zaplaud Nativo no macOS:** maximizar (tela cheia) não trava mais a janela, o login fica no Chaveiro ao reabrir, os downloads vão para a pasta Downloads e o Live pode pedir acesso ao microfone. Parado, o app acorda o processador cerca de 45 vezes por segundo em vez de 170.
 - **Zaplaud desktop e Android:** imagens e diagramas grandes da conversa ocupam menos memória; a imagem ampliada continua na resolução original. Fechar uma conversa solta o histórico dela, e o Live pausado no desktop não fica mais acordando o processador.
 

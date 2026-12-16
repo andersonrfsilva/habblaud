@@ -210,7 +210,7 @@ interface Stream {
   res: ServerResponse;
   write: (chunk: string) => void;
   timer: ReturnType<typeof setInterval> | null;
-  live?: NonNullable<TerminalInit['session']> & { agentId: string };
+  live?: NonNullable<TerminalInit['session']> & { agentId: string; sent: Map<string, string> };
 }
 
 export class TerminalStreams {
@@ -267,7 +267,7 @@ export class TerminalStreams {
     for (const stream of this.streams) {
       const live = stream.live;
       if (live?.agentId === agentId && live.sessionId === sessionId && live.account === agent.account
-        && !stream.res.destroyed && !stream.res.writableEnded) yield stream;
+        && !stream.res.destroyed && !stream.res.writableEnded) yield { stream, sent: live.sent };
     }
   }
 
@@ -275,15 +275,20 @@ export class TerminalStreams {
     return this.liveReaders(sessionId.toLowerCase()).next().done === false;
   }
 
+  clearLiveText(sessionId: string): void {
+    for (const { sent } of this.liveReaders(sessionId.toLowerCase())) sent.clear();
+  }
+
   publishLiveText(event: TerminalLiveText): boolean {
     const sessionId = event.sessionId.toLowerCase();
+    let text: string | undefined;
     let chunk: string | undefined;
-    for (const stream of this.liveReaders(sessionId)) {
-      if (!chunk) {
-        const text = marked(prepare(event.text, TEXT_MAX));
-        if (!text.trim()) return false;
-        chunk = frame('live_text', { sessionId, streamId: event.streamId, text });
-      }
+    for (const { stream, sent } of this.liveReaders(sessionId)) {
+      text ??= marked(prepare(event.text, TEXT_MAX, Infinity, true, true));
+      if (!text.trim()) return false;
+      if (text === sent.get(event.streamId)) continue;
+      sent.set(event.streamId, text);
+      chunk ??= frame('live_text', { sessionId, streamId: event.streamId, text });
       this.write(stream, chunk);
     }
     return chunk !== undefined;
@@ -314,7 +319,7 @@ export class TerminalStreams {
     req.socket.setTimeout(0);
     req.socket.setNoDelay(true);
     const s: Stream = { res, write: openSse(req, res), timer: null };
-    if (live && init.session?.provider === 'omp') s.live = { ...init.session, agentId: id };
+    if (live && init.session?.provider === 'omp') s.live = { ...init.session, agentId: id, sent: new Map() };
     s.write('retry: 2000\n\n');
     this.streams.add(s);
     this.write(s, frame('init', sinceCached(init, req)));

@@ -4,12 +4,39 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class VoiceGateTest {
+    @Test fun stopsAtThreeQueuedBlocksAndTranscribesAllOfThem() = runTest {
+        val gate = VoiceGate(3)
+        val samples = ShortArray(RATE * 20)
+        val release = CompletableDeferred<Unit>()
+        val blocks = mutableListOf<Int>()
+        val transcript = LiveTranscript(this, {
+            blocks.add(it.size)
+            release.await()
+            "parte${blocks.size}"
+        }, {})
+        var count = 0
+        var frames = 0
+        while (!transcript.captureLimited && frames < 65 * 50) {
+            assertFalse(gate.finished(900))
+            count = gate.roll(samples, count + FRAME, transcript)
+            frames++
+            yield()
+        }
+        assertEquals(60 * 50, frames)
+        assertEquals(0, count)
+        assertTrue(transcript.captureLimited)
+        assertEquals(listOf(RATE * 20 * 2), blocks)
+        release.complete(Unit)
+        assertEquals("parte1 parte2 parte3", transcript.finish(samples, gate.start, count, gate.quiet))
+        assertEquals(List(3) { RATE * 20 * 2 }, blocks)
+    }
     @Test fun previewsWhileSpeakingAndOnlyReusesTheLastUninterruptedPause() = runTest {
         val samples = ShortArray(160000)
         val previews = mutableListOf<String>()

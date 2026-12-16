@@ -4,7 +4,7 @@
 // primeira busca. Sessões que saem da janela pedida saem do índice.
 import { setImmediate as nextTick } from 'node:timers/promises';
 import type { RecentSession, SessionSearchHit } from '../../shared/types';
-import type { HistoryWindow, SessionLookup } from './source';
+import type { HistoryResolveResult, HistoryWindow, SessionLookup } from './source';
 import { FileTail } from './tail';
 import type { TerminalParser } from './terminal';
 
@@ -13,6 +13,9 @@ const SNIPPET_BEFORE = 50;
 const SNIPPET_AFTER = 110;
 export const SEARCH_QUERY_MIN = 2;
 export const SEARCH_QUERY_MAX = 200;
+const MAX_QUEUED_SEARCHES = 4;
+
+export class SearchQueueFullError extends Error {}
 
 interface Entry {
   role: 'user' | 'assistant';
@@ -51,44 +54,80 @@ export function snippetOf(entry: { text: string; norm: string }, at: number, len
 export class SessionSearch {
   private readonly docs = new Map<string, Doc>();
   /** Uma atualização do índice por vez: duas buscas seguidas não leem o mesmo arquivo juntas. */
-  private queue: Promise<unknown> = Promise.resolve();
+  private running = false;
+  private readonly queue = new Set<() => void>();
 
   constructor(
     private readonly history: SessionLookup,
     private readonly include: (s: RecentSession) => boolean = () => true,
   ) {}
 
-  search(query: string, window: HistoryWindow): Promise<SessionSearchHit[]> {
-    const run = this.queue.then(() => this.run(query, window));
-    this.queue = run.catch(() => undefined);
-    return run;
+  async search(query: string, window: HistoryWindow, signal?: AbortSignal): Promise<SessionSearchHit[]> {
+    signal?.throwIfAborted();
+    if (this.running && this.queue.size >= MAX_QUEUED_SEARCHES) throw new SearchQueueFullError();
+    return new Promise((resolve, reject) => {
+      const cancel = () => {
+        this.queue.delete(start);
+        reject(signal?.reason);
+      };
+      const start = () => {
+        signal?.removeEventListener('abort', cancel);
+        this.queue.delete(start);
+        this.running = true;
+        void this.run(query, window, signal).then(resolve, reject).finally(() => {
+          this.running = false;
+          this.queue.values().next().value?.();
+        });
+      };
+      if (this.running) {
+        this.queue.add(start);
+        signal?.addEventListener('abort', cancel, { once: true });
+      } else start();
+    });
   }
 
-  private async run(query: string, window: HistoryWindow): Promise<SessionSearchHit[]> {
+  private async run(query: string, window: HistoryWindow, signal?: AbortSignal): Promise<SessionSearchHit[]> {
+    signal?.throwIfAborted();
     const needle = normalizeSearchText(query).replace(/ +/g, ' ').trim();
     const sessions = (await this.history.list(window)).filter(this.include);
+    signal?.throwIfAborted();
+    const idsByAccount = new Map<string, string[]>();
+    for (const { account, sessionId } of sessions) {
+      const ids = idsByAccount.get(account);
+      if (ids) ids.push(sessionId);
+      else idsByAccount.set(account, [sessionId]);
+    }
+    const resolvers = new Map<string, ((sessionId: string) => HistoryResolveResult) | undefined>();
     const seen = new Set<string>();
     const hits: SessionSearchHit[] = [];
     for (const s of sessions) {
-      const found = this.history.resolve(s.account, s.sessionId);
+      // Cede entre sessões, inclusive quando todos os transcripts já estão no índice.
+      await nextTick();
+      signal?.throwIfAborted();
+      if (!resolvers.has(s.account)) {
+        resolvers.set(s.account, this.history.prepareResolve?.(s.account, idsByAccount.get(s.account)!));
+      }
+      const found = resolvers.get(s.account)?.(s.sessionId) ?? this.history.resolve(s.account, s.sessionId);
       if ('error' in found) continue;
       seen.add(found.path);
       let doc: Doc;
       try {
-        doc = await this.update(found.path, found.createParser);
+        doc = await this.update(found.path, found.createParser, signal);
       } catch {
+        signal?.throwIfAborted();
         this.docs.delete(found.path); // transcript ilegível agora: fica de fora desta busca e recomeça na próxima
         continue;
       }
       const hit = matchDoc(doc, needle);
       if (hit) hits.push({ account: s.account, sessionId: s.sessionId, ...(s.provider ? { provider: s.provider } : {}), ...hit });
     }
+    signal?.throwIfAborted();
     for (const path of this.docs.keys()) if (!seen.has(path)) this.docs.delete(path);
     return hits;
   }
 
   /** Lê o que o transcript ganhou desde a última vez; arquivo trocado ou truncado recomeça do zero. */
-  private async update(path: string, createParser: () => TerminalParser): Promise<Doc> {
+  private async update(path: string, createParser: () => TerminalParser, signal?: AbortSignal): Promise<Doc> {
     let doc = this.docs.get(path);
     if (!doc) {
       doc = { tail: new FileTail(path), parser: createParser(), entries: new Map() };
@@ -110,6 +149,7 @@ export class SessionSearch {
       if (!r.more) break;
       // Arquivos grandes chegam em blocos: devolve a vez ao laço de eventos entre um bloco e outro.
       await nextTick();
+      signal?.throwIfAborted();
     }
     return doc;
   }

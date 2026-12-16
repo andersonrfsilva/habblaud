@@ -34,7 +34,7 @@ runtime, and native Zaplaud clients. Technical guides, currently in Portuguese:
 
 - [Server, configuration and integration contracts](server/README.md).
 - Zaplaud: [Android](README.pt-BR.md#aplicativo-android-zaplaud), [iPadOS](README.pt-BR.md#aplicativo-ipados-zaplaud),
-  [Rust desktop](zaplaud-rs/README.md) and [desktop installation](zaplaud-rs/packaging/README.md).
+  [Kotlin desktop](docs/zaplaud-desktop.md).
 - [Client capabilities and validation limits](docs/zaplaud-paridade.md).
 - [Documentation review plans and their implementation status](plans/README.md).
 
@@ -273,7 +273,8 @@ See the [iPadOS guide in Portuguese](README.pt-BR.md#aplicativo-ipados-zaplaud).
 
 ### Desktop (Linux and macOS)
 
-The Zaplaud desktop client for Linux and macOS is [the native Rust client](zaplaud-rs/README.md).
+[Zaplaud desktop](docs/zaplaud-desktop.md) uses Kotlin Compose on Linux and macOS, with JVM and GraalVM native builds.
+[The Rust client](zaplaud-rs/README.md) is paused and remains available as a fallback.
 
 ### Open on your phone (optional)
 
