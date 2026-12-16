@@ -21,6 +21,8 @@ Em `desktop/build/native-linux/`, execute `LD_LIBRARY_PATH="$PWD" ./zaplaud -Dja
 No Linux, deixe o Skiko tentar OpenGL antes de recorrer à CPU. Use `SKIKO_RENDER_API=SOFTWARE` apenas para diagnosticar problemas gráficos.
 Mantenha as bibliotecas ao lado do binário e `lib/libjawt.so`. O pacote nativo não precisa de `app.jar`.
 
+Para o executável macOS (arm64), no Mac: `GRAALVM_HOME` (GraalVM 25 com AWT no Darwin; no macmira, `~/opt/graalvm-ce-25.7.0-dev`), `JAVA_HOME` com JDK 17 para o Gradle e `ZAPLAUD_VERSION`. Rode `bash desktop/native-macos.sh`; sai `desktop/build/native-macos/Zaplaud Nativo.app`, assinado ad hoc, com dados em `~/Library/Application Support/Zaplaud Nativo`, sessão no Chaveiro (`security -i` pelo stdin) e stderr da última execução em `ultima-execucao.log`. A entrada `MacMain` mantém a thread principal no laço do AppKit (oracle/graal#13994). Os metadados JNI ficam em `desktop/native-macos/reachability-metadata.json`; classes que o AppKit chama de volta sem estar ali derrubam a ação (ex.: tela cheia). Depois de mudar o build, rode na sessão gráfica `bash desktop/macos-smoke/smoke.sh "<app>"`: tela cheia, zoom, redimensionar e minimizar, sem `Bad JNI lookup` nem `Java Exception` no log. Falta conferir à mão: digitar com acentos (´ ~ ç), ⌘C/⌘V, login após reabrir e Live com SoX.
+
 O Live usa `parec` e `pacat` no Linux (PulseAudio ou PipeWire com compatibilidade PulseAudio). No macOS, instale o SoX (`brew install sox`) e autorize o microfone para o Zaplaud. Clique no microfone ao lado de Enviar com a conversa livre e o rascunho vazio. Sair da conversa encerra a captura no desktop.
 
 ## Recursos

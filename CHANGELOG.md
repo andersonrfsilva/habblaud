@@ -86,6 +86,8 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud Nativo no macOS:** maximizar (tela cheia) não trava mais a janela, o login fica no Chaveiro ao reabrir, os downloads vão para a pasta Downloads e o Live pode pedir acesso ao microfone.
+
 - **Zaplaud com OMP:** imagens incorporadas aparecem na conversa sem precisar expandir o resumo.
   No desktop, imagens grandes não aparecem mais como blocos de texto em base64.
 - **Zaplaud desktop:** o título de Tarefas e o botão de fechar ficam no topo do painel de subagentes,
