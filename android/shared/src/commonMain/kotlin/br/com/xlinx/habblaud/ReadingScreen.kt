@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Mic
@@ -736,7 +737,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     }
     val accounts = states.values.map { it.accounts }
     val weeklyQuotas = remember(accounts) { weeklyQuotas(accounts.flatten()) }
-    val listContent: @Composable ColumnScope.(ReadingState, Boolean, Boolean) -> Unit = { state, highlight, showFab ->
+    val listContent: @Composable ColumnScope.(ReadingState, Boolean) -> Unit = { state, highlight ->
             needsLogin.forEach { origin ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(serverLabel(origin), Modifier.weight(1f))
@@ -837,7 +838,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 state = sessionsList,
                 modifier = Modifier.fillMaxSize(),
                 // Os FABs ficam lado a lado: 56 dp de altura e 16 dp da margem do Scaffold.
-                contentPadding = PaddingValues(bottom = if (showFab) 72.dp else 0.dp),
+                contentPadding = PaddingValues(bottom = 72.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (items.isEmpty()) item(key = "empty") {
@@ -1545,15 +1546,24 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
         return
     }
     val showListFab = cast.fabVisible && (selected != null || filter != null || apis.size == 1)
+    val listFabs: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val notesLabel = stringResource(Res.string.notes_title)
+            FloatingActionButton(onClick = { notesOpen = true }, modifier = Modifier.testTag("notes-fab")) {
+                Icon(Icons.Default.EditNote, contentDescription = notesLabel)
+            }
+            if (showListFab) cast.fab()
+        }
+    }
     BoxWithConstraints {
     if (maxWidth >= 840.dp) {
         PlatformSearchShortcut(enabled = true) { searchOpen = true }
         Row(Modifier.fillMaxSize()) {
             Scaffold(Modifier.width(360.dp).fillMaxHeight(), topBar = { listTopBar(sessionsStateWide) },
                 bottomBar = { WeeklyQuotaFooter(weeklyQuotas) },
-                floatingActionButton = { if (showListFab) cast.fab() }) { padding ->
+                floatingActionButton = listFabs) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listContent(sessionsStateWide, true, showListFab)
+                    listContent(sessionsStateWide, true)
                 }
             }
             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1576,13 +1586,13 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     } else {
     Scaffold(
         bottomBar = { if (selected == null) WeeklyQuotaFooter(weeklyQuotas) },
-        floatingActionButton = { if (selected == null && showListFab) cast.fab() }, topBar = {
+        floatingActionButton = { if (selected == null) listFabs() }, topBar = {
         if (selected == null) listTopBar(state) else conversationTopBar(selected, true)
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).then(findEscape).imePadding().background(if (selected == null) MaterialTheme.colorScheme.background else if (MaterialTheme.colorScheme.background.luminance() < 0.5f) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (selected == null) {
                 state.error?.let { error -> Text(stringResource(readingErrorResource(error)), color = MaterialTheme.colorScheme.error) }
-                listContent(state, false, showListFab)
+                listContent(state, false)
             } else conversationContent(selected, state)
         }
     }
