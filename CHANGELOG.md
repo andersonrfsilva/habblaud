@@ -59,6 +59,7 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud no macOS:** ⌘W e o botão vermelho escondem a janela sem encerrar o app; clique no ícone do Dock ou em "Abrir" na barra de menus para voltar à conversa como estava. ⌘Q encerra.
 - **Zaplaud:** ao abrir ou retomar uma conversa, o aviso de progresso flutua sobre a tela sem deslocar
   as mensagens. Depois da confirmação de sucesso, desaparece em 1,5 segundo.
 - **Zaplaud com OMP:** toque na seta para enviar ou, quando aparecer o quadrado vermelho, segure para parar
@@ -86,7 +87,8 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
-- **Zaplaud Nativo no macOS:** maximizar (tela cheia) não trava mais a janela, o login fica no Chaveiro ao reabrir, os downloads vão para a pasta Downloads e o Live pode pedir acesso ao microfone.
+- **Zaplaud Nativo no macOS:** maximizar (tela cheia) não trava mais a janela, o login fica no Chaveiro ao reabrir, os downloads vão para a pasta Downloads e o Live pode pedir acesso ao microfone. Parado, o app acorda o processador cerca de 45 vezes por segundo em vez de 170.
+- **Zaplaud desktop e Android:** imagens e diagramas grandes da conversa ocupam menos memória; a imagem ampliada continua na resolução original. Fechar uma conversa solta o histórico dela, e o Live pausado no desktop não fica mais acordando o processador.
 
 - **Zaplaud com OMP:** imagens incorporadas aparecem na conversa sem precisar expandir o resumo.
   No desktop, imagens grandes não aparecem mais como blocos de texto em base64.

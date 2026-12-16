@@ -107,14 +107,8 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
         val desktop = Desktop.getDesktop()
         val reopened = AppReopenedListener { EventQueue.invokeLater { show() } }
         desktop.addAppEventListener(reopened)
-        desktop.setQuitHandler { _, response ->
-            response.cancelQuit()
-            EventQueue.invokeLater { exitApplication() }
-        }
-        onDispose {
-            desktop.removeAppEventListener(reopened)
-            desktop.setQuitHandler(null)
-        }
+        // ⌘Q e o "Encerrar" do AppleScript seguem o QuitHandler padrão do AWT, que encerra o processo.
+        onDispose { desktop.removeAppEventListener(reopened) }
     }
     // Ícone na bandeja por StatusNotifierItem (DBus): é o que o waybar e o KDE mostram; a bandeja do AWT (XEmbed) não aparece neles.
     val openLabel = stringResource(Res.string.tray_open)
@@ -124,7 +118,9 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
         Divider()
         Item(label = quitLabel) { exitApplication() }
     }
-    if (windowOpen) Window(onCloseRequest = ::closeWindow, state = state, title = "Zaplaud",
+    // No macOS fechar só esconde: uma janela AWT descartada não solta suas superfícies (fica em NSApp.windows), e
+    // recriá-la a cada reabertura somaria ~90 MB. Escondida, a conversa e o estado continuam como estavam.
+    Window(onCloseRequest = ::closeWindow, state = state, visible = windowOpen, title = "Zaplaud",
         icon = painterResource(Res.drawable.ic_zaplaud),
         onPreviewKeyEvent = { e ->
             if (mac && e.type == KeyEventType.KeyDown && e.key == Key.W && e.isMetaPressed) {

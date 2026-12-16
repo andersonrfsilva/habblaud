@@ -255,7 +255,11 @@ rodou nesta sessão; a baseline mais recente do índice é a de 2026-11-26.
 | 182 | [Zaplaud nativo no macOS: abrir sem exceções Java na thread do AppKit](182-zaplaud-macos-nativo-excecoes-na-abertura.md) | P2 | S | 181 | DONE (2026-12-16; com os metadados do 181 a abertura registrou 0 `Java Exception` em 211 linhas de log; antes eram 3 em 17/17 execuções) |
 | 183 | [Zaplaud nativo no macOS: sessão no Chaveiro, sem perder o login ao reabrir](183-zaplaud-macos-nativo-chaveiro.md) | P1 | M | — | DONE em parte (2026-12-16, `f87172d`; `security -i` pelo stdin validado em chaveiro descartável; Chaveiro padrão só na sessão gráfica, não verificado) |
 | 184 | [Zaplaud nativo no macOS: roteiro de aceite que cobre o uso real](184-zaplaud-macos-nativo-roteiro-de-aceite.md) | P2 | M | 180–183 | DONE em parte (2026-12-16; `desktop/macos-smoke/` verde no macmira; checklist manual em `docs/zaplaud-paridade.md` pendente com o dono) |
-| 185 | [Zaplaud nativo no macOS: menos memória e menos acordadas em repouso](185-zaplaud-macos-nativo-consumo-em-repouso.md) | P1 | M | 180 | TODO |
+| 185 | [Zaplaud nativo no macOS: menos memória e menos acordadas em repouso](185-zaplaud-macos-nativo-consumo-em-repouso.md) | P1 | M | 180 | DONE — substituído por 186 |
+| 186 | [Zaplaud nativo no macOS: matriz de flags gráficas](186-zaplaud-macos-matriz-de-flags.md) | P1 | S | 185 | DONE — nenhuma flag nova reduz footprint; tabela em docs/zaplaud-paridade.md |
+| 187 | [Zaplaud no macOS: fechar a janela sem encerrar o app](187-zaplaud-macos-fechar-janela-sem-sair.md) | P1 | M | — | DONE — fechar esconde (descartar vaza ~90 MB por reabertura) |
+| 188 | [Imagens e Mermaid do chat no tamanho exibido](188-zaplaud-imagens-no-tamanho-exibido.md) | P2 | M | — | DONE |
+| 189 | [Live pausado sem timer e histórico solto ao fechar conversa](189-zaplaud-live-pausa-e-historico-fechado.md) | P3 | S | — | DONE |
 
 **Command Code, 170–177, mesclados e em produção (2026-12-02):** `~/apps/habblaud` (`producao`) avançou sem merge
 commit de `deed2c87` para `d7273efa`. Esse commit acrescenta ao 177 a montagem só leitura de `~/.commandcode/projects`
