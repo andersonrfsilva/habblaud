@@ -89,6 +89,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -2458,6 +2460,11 @@ internal fun chatMarkdownTypography() = markdownTypography(
     h4 = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
     h5 = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
     h6 = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+    // Link clicável em azul sublinhado, como no navegador; no tema escuro, um azul claro que se lê no fundo.
+    textLink = TextLinkStyles(SpanStyle(
+        color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF8AB4F8) else Color(0xFF0000EE),
+        textDecoration = TextDecoration.Underline,
+    )),
 )
 
 @Composable
