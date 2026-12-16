@@ -12,6 +12,14 @@ internal actual class SessionLock actual constructor() {
 
 @OptIn(ExperimentalForeignApi::class)
 internal actual class SecureSessionStorage actual constructor() {
+    // App de iPad no Mac sem assinatura de time não tem grupo de chaves (-34018); lá vale o Chaveiro de arquivo do macOS.
+    private var fileKeychain = false
+    private inline fun secure(operation: () -> Int): Int {
+        val status = operation()
+        if (status != errSecMissingEntitlement || fileKeychain) return status
+        fileKeychain = true
+        return operation()
+    }
     private fun <T> query(block: (CFMutableDictionaryRef) -> T): T = memScoped {
         val dictionary = CFDictionaryCreateMutable(null, 0, null, null) ?: error("Could not create Keychain query")
         val service = CFBridgingRetain("br.com.xlinx.habblaud.remote-session")
@@ -21,6 +29,7 @@ internal actual class SecureSessionStorage actual constructor() {
             CFDictionarySetValue(dictionary, kSecAttrService, service)
             CFDictionarySetValue(dictionary, kSecAttrAccount, account)
             CFDictionarySetValue(dictionary, kSecAttrSynchronizable, kCFBooleanFalse)
+            if (fileKeychain) CFDictionarySetValue(dictionary, kSecUseDataProtectionKeychain, kCFBooleanFalse)
             block(dictionary)
         } finally {
             CFRelease(dictionary)
@@ -30,10 +39,12 @@ internal actual class SecureSessionStorage actual constructor() {
     }
     actual fun read(): String? = memScoped {
         val result = alloc<CFTypeRefVar>()
-        val status = query {
-            CFDictionarySetValue(it, kSecReturnData, kCFBooleanTrue)
-            CFDictionarySetValue(it, kSecMatchLimit, kSecMatchLimitOne)
-            SecItemCopyMatching(it, result.ptr)
+        val status = secure {
+            query {
+                CFDictionarySetValue(it, kSecReturnData, kCFBooleanTrue)
+                CFDictionarySetValue(it, kSecMatchLimit, kSecMatchLimitOne)
+                SecItemCopyMatching(it, result.ptr)
+            }
         }
         if (status == errSecItemNotFound) return@memScoped null
         check(status == errSecSuccess) { "Keychain read failed: $status" }
@@ -47,17 +58,21 @@ internal actual class SecureSessionStorage actual constructor() {
         try {
             CFDictionarySetValue(attributes, kSecValueData, retained)
             CFDictionarySetValue(attributes, kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
-            var status = query { SecItemUpdate(it, attributes) }
-            if (status == errSecItemNotFound) status = query {
-                CFDictionarySetValue(it, kSecValueData, retained)
-                CFDictionarySetValue(it, kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
-                SecItemAdd(it, null)
+            val status = secure {
+                // kSecAttrAccessible só existe no Chaveiro de proteção de dados.
+                if (fileKeychain) CFDictionaryRemoveValue(attributes, kSecAttrAccessible)
+                val updated = query { SecItemUpdate(it, attributes) }
+                if (updated != errSecItemNotFound) updated else query {
+                    CFDictionarySetValue(it, kSecValueData, retained)
+                    if (!fileKeychain) CFDictionarySetValue(it, kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
+                    SecItemAdd(it, null)
+                }
             }
             check(status == errSecSuccess) { "Keychain save failed: $status" }
         } finally { CFRelease(attributes); CFRelease(retained) }
     }
     actual fun clear() {
-        val status = query { SecItemDelete(it) }
+        val status = secure { query { SecItemDelete(it) } }
         check(status == errSecSuccess || status == errSecItemNotFound) { "Keychain delete failed: $status" }
     }
 }
