@@ -41,6 +41,9 @@ import br.com.xlinx.habblaud.resources.ic_zaplaud
 import br.com.xlinx.habblaud.resources.tray_open
 import br.com.xlinx.habblaud.resources.tray_quit
 import dev.nucleusframework.composenativetray.tray.api.Tray
+import java.awt.Desktop
+import java.awt.EventQueue
+import java.awt.desktop.AppReopenedListener
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.skia.FontMgr
@@ -89,20 +92,46 @@ fun main() { linuxWmClass(); application {
 @Composable
 private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
     val state = rememberWindowState(size = DpSize(1100.dp, 760.dp))
-    var alertsToClose by remember { mutableStateOf<DesktopAlerts?>(null) }
+    val mac = remember { System.getProperty("os.name").startsWith("Mac", ignoreCase = true) }
+    var windowOpen by remember { mutableStateOf(true) }
     var frame by remember { mutableStateOf<ComposeWindow?>(null) }
-    fun quit() { alertsToClose?.close(); exitApplication() }
-    fun show() { state.isMinimized = false; frame?.let { it.toFront(); it.requestFocus() } }
+    fun closeWindow() { if (mac) windowOpen = false else exitApplication() }
+    fun show() {
+        state.isMinimized = false
+        windowOpen = true
+        frame?.let { it.toFront(); it.requestFocus() }
+    }
+    val alerts = remember { DesktopAlerts({ windowOpen && frame?.isFocused == true }, ::show) }
+    DisposableEffect(alerts) { onDispose { alerts.close() } }
+    if (mac) DisposableEffect(Unit) {
+        val desktop = Desktop.getDesktop()
+        val reopened = AppReopenedListener { EventQueue.invokeLater { show() } }
+        desktop.addAppEventListener(reopened)
+        desktop.setQuitHandler { _, response ->
+            response.cancelQuit()
+            EventQueue.invokeLater { exitApplication() }
+        }
+        onDispose {
+            desktop.removeAppEventListener(reopened)
+            desktop.setQuitHandler(null)
+        }
+    }
     // Ícone na bandeja por StatusNotifierItem (DBus): é o que o waybar e o KDE mostram; a bandeja do AWT (XEmbed) não aparece neles.
     val openLabel = stringResource(Res.string.tray_open)
     val quitLabel = stringResource(Res.string.tray_quit)
     Tray(icon = Res.drawable.ic_zaplaud, tooltip = "Zaplaud", primaryAction = ::show) {
         Item(label = openLabel) { show() }
         Divider()
-        Item(label = quitLabel) { quit() }
+        Item(label = quitLabel) { exitApplication() }
     }
-    Window(onCloseRequest = ::quit, state = state, title = "Zaplaud",
+    if (windowOpen) Window(onCloseRequest = ::closeWindow, state = state, title = "Zaplaud",
         icon = painterResource(Res.drawable.ic_zaplaud),
+        onPreviewKeyEvent = { e ->
+            if (mac && e.type == KeyEventType.KeyDown && e.key == Key.W && e.isMetaPressed) {
+                closeWindow()
+                true
+            } else false
+        },
         onKeyEvent = { e ->
             when {
                 e.type == KeyEventType.KeyUp && e.key == Key.Escape -> dispatchDesktopBack()
@@ -111,13 +140,6 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
             }
         }) {
         DisposableEffect(window) { frame = window; onDispose { frame = null } }
-        val alerts = remember(window) {
-            DesktopAlerts({ window.isFocused }, { state.isMinimized = false; window.toFront() })
-        }
-        DisposableEffect(alerts) {
-            alertsToClose = alerts
-            onDispose { alerts.close() }
-        }
         CompositionLocalProvider(
             LocalDesktopWindow provides LocalWindowInfo.current,
             LocalArtifactPreview provides desktopArtifactPreview,
