@@ -34,7 +34,7 @@ facultatif ZeroClaw et les clients natifs Zaplaud. Guides techniques, actuelleme
 
 - [Serveur, configuration et contrats des intégrations](server/README.md).
 - Zaplaud : [Android](README.pt-BR.md#aplicativo-android-zaplaud), [iPadOS](README.pt-BR.md#aplicativo-ipados-zaplaud),
-  [bureau Rust](zaplaud-rs/README.md) et [installation sur ordinateur](zaplaud-rs/packaging/README.md).
+  [bureau](docs/zaplaud-desktop.md). Le client Rust est abandonné ; son code reste seulement comme référence.
 - [Fonctionnalités des clients et limites de validation](docs/zaplaud-paridade.md).
 - [Plans de révision documentaire et état de leur mise en œuvre](plans/README.md).
 

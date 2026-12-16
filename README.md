@@ -274,7 +274,7 @@ See the [iPadOS guide in Portuguese](README.pt-BR.md#aplicativo-ipados-zaplaud).
 ### Desktop (Linux and macOS)
 
 [Zaplaud desktop](docs/zaplaud-desktop.md) uses Kotlin Compose on Linux and macOS, with JVM and GraalVM native builds.
-[The Rust client](zaplaud-rs/README.md) is paused and remains available as a fallback.
+[The Rust client](zaplaud-rs/README.md) is discontinued; its source stays in the repository for reference only.
 
 ### Open on your phone (optional)
 

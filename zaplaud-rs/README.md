@@ -1,5 +1,7 @@
 # Zaplaud desktop nativo
 
+> **Bloqueado desde 2026-12-16.** Este cliente não é mais mantido, compilado nem distribuído; o código fica só para consulta. O desktop atual é o [Zaplaud Kotlin](../docs/zaplaud-desktop.md).
+
 Cliente Rust + Slint para Linux e macOS. O comportamento do cliente Kotlin em `android/shared/src/commonMain` é a referência. A troca do desktop JVM procura reduzir o consumo de memória: metas de menos de 100 MiB PSS parado e menos de 300 ms até a janela mapeada. Não são garantias para qualquer máquina.
 
 Referências para as próximas fases: [rotas e streams](docs/contrato/01-rotas-e-streams.md), [regras e estado](docs/contrato/02-regras-e-estado.md), [telas e fixture](docs/contrato/03-telas-e-fixture.md). São um mapa de consulta; em divergência, o Kotlin vence.

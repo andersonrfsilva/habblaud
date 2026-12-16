@@ -6,8 +6,8 @@ do omp estão fazendo: servidor Node sem dependências de runtime (`server/`), p
 i18n:check`), e toda mudança visível entra em "Não lançado" no `CHANGELOG.md`. O resto está no `CONTRIBUTING.md`.
 
 Zaplaud: desenvolvimento em Kotlin (`android/shared/src/commonMain`) para Android, iPad e desktop Compose.
-Rust em pausa por decisão do dono: não duplicar mudanças em `zaplaud-rs/` nem remover o cliente instalado antes da
-homologação. Critérios e limites em [`docs/zaplaud-paridade.md`](docs/zaplaud-paridade.md).
+Rust bloqueado por decisão do dono (2026-12-16): `zaplaud-rs/` fica só como fonte de consulta; não altere, compile
+nem instale. Limites em [`docs/zaplaud-paridade.md`](docs/zaplaud-paridade.md).
 
 Testes em emulador, simulador, Xvfb ou nos aparelhos do dono só com autorização expressa dele. Pedido de mudança:
 implementar e compilar.

@@ -1,13 +1,13 @@
 # Paridade entre os clientes Zaplaud
 
-**Rust em pausa.** Novas funcionalidades vão para `android/shared/src/commonMain` (Android, iPad e desktop
+**Rust bloqueado (2026-12-16).** Novas funcionalidades vão para `android/shared/src/commonMain` (Android, iPad e desktop
 Compose). Textos ficam no `strings.xml` comum. Integrações do sistema, metadados do Native Image e builds
 por plataforma continuam específicos. A tabela registra o histórico mobile/Rust, não certifica o desktop Kotlin.
 
-O desktop Rust continua disponível para retorno. Não retirar antes de homologar Linux e macOS com o dono:
-login após reinício, logout, conversa longa, streaming, Markdown/Mermaid, anexos, notificações e uma semana
-de uso. Comparar memória e abertura na mesma carga (referências: 100 MiB PSS e 300 ms até a janela).
-Manter dados, preferências e chaveiro separados. Não importar cookies do Rust.
+O desktop Rust não é mais mantido, compilado nem distribuído. `zaplaud-rs/` guarda só o código-fonte, sem
+`target/` nem caches; a coluna Rust abaixo é histórica. O desktop é o Kotlin (Linux e macOS). Ainda falta
+homologar com o dono: login após reinício, logout, conversa longa, streaming, Markdown/Mermaid, anexos,
+notificações e uma semana de uso. Não importar cookies do Rust.
 
 ## Desktop Kotlin em teste
 
@@ -131,8 +131,6 @@ do parágrafo que a cita.
 - Kotlin: testes de host com `android/gradlew -p android :shared:testAndroidHostTest`. A instrumentação usa
   `python3 scripts/android-instrumented-ci.py` com emulador isolado. No Mac, `scripts/ios-native-tests.sh` e
   `scripts/ios-smoke.sh` exercitam o simulador.
-- Rust: `cargo test --workspace --locked` em `zaplaud-rs/` cobre o workspace e o contrato com o servidor.
-  Os roteiros gráficos também podem rodar em X11 via Xvfb.
 - Os testes de integração usam o servidor isolado de `scripts/android-smoke.ts`, não a instalação de produção.
   Consulte os resultados registrados no [índice dos planos](../plans/README.md).
 
@@ -141,8 +139,7 @@ do parágrafo que a cita.
 - [Android](../.github/workflows/android.yml): testes de host, lint e builds debug e release; instrumentação em
   emulador API 35 quando há KVM, com artefatos de diagnóstico.
 - [iPadOS](../.github/workflows/ios.yml): build, testes nativos e smoke no simulador Apple Silicon; IPA sem assinatura.
-- [Zaplaud Rust](../.github/workflows/zaplaud-rs.yml): testes do workspace e do contrato, roteiros de conversa,
-  teclado e acessibilidade nos dois temas em Xvfb e, fora de pull requests, empacotamento Linux.
+- [Zaplaud Rust](../.github/workflows/zaplaud-rs.yml): bloqueado com o cliente; não reativar.
 - [CI](../.github/workflows/ci.yml): tipos, traduções TypeScript, testes e build do projeto Node no Ubuntu e no Windows.
   O gate de traduções não verifica Markdown.
 

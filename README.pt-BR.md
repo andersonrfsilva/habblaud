@@ -450,7 +450,7 @@ conversas permanecem no servidor.
 ### Desktop (Linux e macOS)
 
 O [Zaplaud desktop](docs/zaplaud-desktop.md) usa Kotlin Compose no Linux e macOS, com builds JVM e nativos via GraalVM.
-O [cliente Rust](zaplaud-rs/README.md) está em pausa e continua disponível como alternativa.
+O [cliente Rust](zaplaud-rs/README.md) foi descontinuado; o código-fonte fica no repositório só para consulta.
 
 ### Aplicativo iPadOS (Zaplaud)
 
