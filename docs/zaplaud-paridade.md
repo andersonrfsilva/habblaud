@@ -153,9 +153,18 @@ do parágrafo que a cita.
 - HTTP 200 em `/api/files/raw` não comprova exibição. Confira a entrada `assistant` no SSE da conversa e a tela sem expandir a resposta. Um PNG de 25.798 bytes gerou uma mensagem de 34.637 caracteres: o resumo automático ocultava a imagem mesmo desligando «Resumir respostas», e o desktop dividia o base64 em texto. Teste com texto antes e depois da imagem, nos dois modos de resumo.
 - Validação do usuário: PNG visível no M35 e no andersonix (cliente Rust), clientes `v2026.12.13.7` com servidor e extensão `v2026.12.13.6`. O M54 ficou offline; não considerar a tentativa de envio da `.4` uma instalação confirmada.
 
+### Live, anotações e publicação (2026-12-16)
+
+- A voz durante a geração (`live_text`) vem da extensão OMP. Salas abertas só a recebem após `/restart`; `/reload-plugins` não recarrega hooks de extensão OMP. Reinicie apenas salas ociosas: status `idle`, sem subagente nem tarefa `in_progress` e com o rodapé `π ·` no tmux.
+- Android: `HttpClient.close()` interrompe streams OkHttp em andamento (`Parent job is Completed`), mesmo sem cancelar o pedido. Por isso cada centro de download tem a própria API, fechada no `drop(origin)` (logout, remoção do servidor, 401). Não volte a baixar pela API da tela.
+- Instrumentação no emulador que já tem o app: na cópia em `/tmp`, troque `applicationId` e o `namespace` do `shared` por sufixo `.livetest` e use o nome completo da `MainActivity`; desinstale os três pacotes ao fim.
+- `java -jar` com o JAR de `:desktop:packageUberJarForCurrentOS` falha ao carregar a classe principal por causa das assinaturas: remova `META-INF/*.SF`, `*.RSA` e `*.DSA` de uma cópia antes de testar.
+- Os testes de interface com fixture no emulador têm 13 falhas idênticas em `b717c551` e em `v2026.12.16.1`; não são regressão das mudanças de Live e anotações.
+
 ### Conferência manual pendente
 
 - Abertura e retomada automáticas: conferir em Android e iPad com e sem contato livre. No desktop, `cast-smoke.py` passou nos dois cenários com `xvfb-run -a -s '-screen 0 1920x1080x24'` e `WINIT_X11_SCALE_FACTOR=1`; a tela padrão falhou em `X_GetImage` (`BadMatch`). O teste isolado do seletor ZeroClaw passou, mas o roteiro completo parou no login por Tab.
+- 2026-12-16: servidor `v2026.12.16.1`; M35 com Zaplaud 1.18.3 (`v2026.12.16.4`); andersonix com o nativo de `v2026.12.16.2` (1.18.1, sem o ditado que salva sozinho nem o botão segurado); macmira sem atualização. Falta conferir com microfone real: Live com voz em streaming, ditado de anotações e o botão segurado. O usuário relatou no 1.18.1 que o ditado nunca encerrava sozinho; a causa não foi confirmada (suspeita: ruído ambiente). O layout da cota em rodapé só foi visto no desktop.
 - M35: Zaplaud 1.8 (9), tag `v2026.12.12.4`, instalado sobre a 1.7 com a mesma assinatura e SHA-256 do APK conferido no aparelho. A lista foi validada no emulador Android e em prévia do desktop, não no M35 nem no iPad.
 - O merge `e83d2e2d` foi implantado no Habblaud e instalado no M35, M54, Linux local, Andersonix e MacBook Air da Mira. A atualização Android preservou as instalações existentes; o APK foi conferido por hash nos dois aparelhos. O encerramento com um agente real não foi exercitado.
 - iPad: falta Xcode completo e identidade de assinatura válida no Mac disponível. Instalação, VoiceOver, persistência após reassinatura, atualização e renovação pelo SideStore e convivência com Tailscale seguem sem verificação.
