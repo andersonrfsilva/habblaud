@@ -164,6 +164,7 @@ internal class LiveCapture(
     suspend fun accept(n: Int): Boolean {
         count += n
         if (count % FRAME != 0) return false
+        if (wave.stopRequested) return true
         val level = pcmLevel(input, count - FRAME, count)
         if (count >= nextLevel) {
             wave.add(level)

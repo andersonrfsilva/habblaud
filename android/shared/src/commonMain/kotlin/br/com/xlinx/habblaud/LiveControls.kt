@@ -175,6 +175,8 @@ internal class VoiceWave {
     var partial by mutableStateOf("")
     var transcribing by mutableStateOf(false)
     var captureLimited by mutableStateOf(false)
+    /** Pede para encerrar a gravação já e transcrever o que foi captado (sem esperar o silêncio). */
+    var stopRequested by mutableStateOf(false)
     private val bars = FloatArray(48)
     private var next by mutableIntStateOf(0)
 

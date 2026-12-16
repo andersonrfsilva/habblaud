@@ -15,6 +15,7 @@ do meio (0.**3**.0).
 - **Zaplaud 1.18.0 — Anotações:** em Sessões › ⋮ › **Anotações**, digite ou dite notas pelo microfone e ouça cada uma com a voz e a velocidade do Live. As notas ficam no servidor e aparecem em todos os aparelhos. Também é possível editar, copiar e excluir. No iPad, só por texto.
 - **Zaplaud:** a cota semanal fica num rodapé fixo da lista de sessões, e os botões de novo agente aparecem acima dele. A última sessão rola até ficar visível.
 - **Zaplaud 1.18.1:** um botão de **Anotações** fica ao lado dos botões de nova sessão na lista.
+- **Zaplaud 1.18.2:** ao ditar uma anotação, o texto aparece enquanto você fala. A nota é salva sozinha quando você para de falar ou toca em parar, que agora transcreve o que foi gravado em vez de descartar.
 - **Zaplaud Live:** a voz começa enquanto o agente ainda escreve a resposta, também quando você abre a conversa no meio do turno. Trocar de conversa mantém a ligação, e o avatar mostra se a sessão está ouvindo, falando ou pausada.
 - **Zaplaud Live no desktop:** clique no microfone ao lado de Enviar em uma conversa livre. Mude de janela sem interromper a ligação; sair da conversa encerra a captura. Voz, velocidade e pausa antes de enviar ficam em Configurações.
 

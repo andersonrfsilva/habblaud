@@ -5,7 +5,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.yield
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -37,6 +42,27 @@ class VoiceGateTest {
         assertEquals("parte1 parte2 parte3", transcript.finish(samples, gate.start, count, gate.quiet))
         assertEquals(List(3) { RATE * 20 * 2 }, blocks)
     }
+    @Test fun manualStopTranscribesSpeechWithoutWaitingForSilence() = runTest {
+        // VoiceWave desenha a onda pela thread principal.
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try { manualStop() } finally { Dispatchers.resetMain() }
+    }
+
+    private suspend fun TestScope.manualStop() {
+        val wave = VoiceWave()
+        val sent = mutableListOf<Int>()
+        val capture = LiveCapture(3, this, wave) { sent.add(it.size); "anotação ditada" }
+        repeat(50) { // 1 s de fala contínua, sem pausa
+            capture.samples.fill(900, capture.count, capture.count + FRAME)
+            assertFalse(capture.accept(FRAME))
+        }
+        wave.stopRequested = true
+        capture.samples.fill(900, capture.count, capture.count + FRAME)
+        assertTrue(capture.accept(FRAME))
+        assertEquals("anotação ditada", capture.finish())
+        assertEquals(1, sent.size)
+    }
+
     @Test fun previewsWhileSpeakingAndOnlyReusesTheLastUninterruptedPause() = runTest {
         val samples = ShortArray(160000)
         val previews = mutableListOf<String>()

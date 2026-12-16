@@ -459,4 +459,5 @@
     <string name="notes_load_error">Não foi possível carregar as anotações</string>
     <string name="notes_save_error">Não foi possível alterar as anotações</string>
     <string name="notes_audio_error">Não foi possível usar o áudio das anotações</string>
+    <string name="notes_nothing_heard">Nenhuma fala reconhecida. Tente de novo mais perto do microfone.</string>
 </resources>

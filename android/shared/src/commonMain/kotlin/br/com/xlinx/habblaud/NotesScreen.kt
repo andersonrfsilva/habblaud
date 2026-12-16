@@ -161,12 +161,23 @@ internal fun NotesScreen(api: HabblaudApi, liveActive: Boolean, onUnauthorized: 
         audioJob = job
         job.start()
     }
+    fun saveDraft() = mutate {
+        val note = api.createNote(draft.text, draft.mainlySpoken())
+        notes = listOf(note) + (notes ?: emptyList())
+        draft.edit("")
+    }
     val record = rememberNotesMicrophone(
         onGranted = {
             if (!saving && draft.text.length < NOTE_MAX_TEXT) useAudio { service ->
                 val wave = VoiceWave()
                 recording = wave
-                draft.append(service.audio.record(wave, api::liveListen))
+                val heard = service.audio.record(wave, api::liveListen)
+                if (heard.isBlank()) error = Res.string.notes_nothing_heard
+                else {
+                    draft.append(heard)
+                    // Ditado salva sozinho; o texto digitado antes entra na mesma anotação.
+                    saveDraft()
+                }
             }
         },
         onDenied = { error = Res.string.notes_mic_denied },
@@ -196,7 +207,7 @@ internal fun NotesScreen(api: HabblaudApi, liveActive: Boolean, onUnauthorized: 
                         if (media != null) {
                             val wave = recording
                             IconButton(
-                                onClick = { if (wave != null) audioJob?.cancel() else record() },
+                                onClick = { if (wave != null) wave.stopRequested = true else record() },
                                 enabled = wave != null || (audioJob == null && !liveActive && !saving && draft.text.length < NOTE_MAX_TEXT),
                             ) {
                                 Icon(if (wave != null) Icons.Default.Stop else Icons.Default.Mic,
@@ -208,15 +219,12 @@ internal fun NotesScreen(api: HabblaudApi, liveActive: Boolean, onUnauthorized: 
                                 Text(stringResource(if (wave.transcribing) Res.string.notes_transcribing else Res.string.notes_recording),
                                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.labelMedium)
                                 if (!wave.transcribing) wave.Draw(Modifier.fillMaxWidth().height(16.dp))
+                                if (wave.partial.isNotBlank()) Text(wave.partial, style = MaterialTheme.typography.bodySmall, maxLines = 3)
                             }
                         }
-                        Button(enabled = !saving && recording == null && draft.text.isNotBlank(), onClick = {
-                            mutate {
-                                val note = api.createNote(draft.text, draft.mainlySpoken())
-                                notes = listOf(note) + current
-                                draft.edit("")
-                            }
-                        }) { Text(stringResource(Res.string.notes_save)) }
+                        Button(enabled = !saving && recording == null && draft.text.isNotBlank(), onClick = ::saveDraft) {
+                            Text(stringResource(Res.string.notes_save))
+                        }
                     }
                     if (liveActive) Text(stringResource(Res.string.notes_live_active), style = MaterialTheme.typography.bodySmall)
                 }
