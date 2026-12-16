@@ -2015,7 +2015,6 @@ internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<Terminal
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = markdownColor(text = if (entry.kind == "user") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface),
                                 typography = chatMarkdownTypography(),
-                                dimens = chatMarkdownDimens(),
                                 annotator = if (find != null) conversationMarkdownAnnotator else defaultMarkdownAnnotator,
                                 components = if (find != null) conversationMarkdownComponents(api, find) else plainComponents,
                             )

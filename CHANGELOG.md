@@ -93,6 +93,7 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud 1.18.4:** tabelas cabem na tela do celular. Cada coluna fica com a largura do seu conteúdo e o texto quebra em várias linhas, em vez de colunas iguais que escondiam as últimas fora da tela. Só tabelas que não cabem mesmo rolam para o lado.
 - **Zaplaud Live:** um turno que termina sem texto volta a ouvir em vez de esperar cinco minutos e desligar. Um pedido de permissão ou uma pergunta do agente pausa a escuta até ser respondido. A pausa manual não encerra mais a ligação. Depois de uma queda de conexão, o Live só volta a ouvir quando a conversa estiver sincronizada. Uma fala muito longa é enviada até o limite, com aviso.
 - **Zaplaud Live:** trechos de senhas e chaves não aparecem nem são falados antes de a máscara reconhecê-los. Envios lentos de áudio não ocupam a voz de outros pedidos, e uma síntese travada reinicia o serviço de voz.
 - **Implantação:** o deploy e o rollback verificam a tag, atualizam o serviço de voz para o código publicado e conferem a síntese antes de concluir. A instalação das dependências de voz usa versões com hash e guarda a anterior para rollback.

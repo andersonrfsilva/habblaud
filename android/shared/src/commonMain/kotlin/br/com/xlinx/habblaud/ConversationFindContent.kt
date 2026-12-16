@@ -38,7 +38,6 @@ import com.mikepenz.markdown.compose.LocalMarkdownPadding
 import com.mikepenz.markdown.compose.components.MarkdownComponentModel
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownCodeBackground
-import com.mikepenz.markdown.compose.elements.MarkdownTable
 import com.mikepenz.markdown.compose.elements.MarkdownText
 import com.mikepenz.markdown.compose.elements.material.MarkdownBasicText
 import com.mikepenz.markdown.utils.EntityConverter
@@ -136,11 +135,12 @@ internal fun conversationMarkdownComponents(api: HabblaudApi, find: FindRowRende
     codeFence = { if (it.node.startOffset in find.blocks) FindMarkdownCode(it, find) else MermaidCodeFence(it, api) },
     codeBlock = { if (it.node.startOffset in find.blocks) FindMarkdownCode(it, find) else CopyableCodeBlock(it) },
     table = { model ->
-        MarkdownTable(
-            content = model.content, node = model.node, style = model.typography.table,
-            headerBlock = { content, row, width, style -> FindTableRow(content, row, width, style.copy(fontWeight = FontWeight.Bold), find) },
-            rowBlock = { content, row, width, style -> FindTableRow(content, row, width, style, find) },
-        )
+        val settings = annotatorSettings()
+        ChatTable(model.content, model.node, model.typography.table) { cell, style ->
+            FindMarkedText(model.content.buildMarkdownAnnotatedString(cell, style, settings), find, cell.startOffset) { marked, modifier, layout ->
+                MarkdownBasicText(marked, style, modifier, onTextLayout = layout)
+            }
+        }
     },
 )
 
@@ -152,22 +152,6 @@ private fun FindMarkdownText(model: MarkdownComponentModel, style: TextStyle, fi
     val headingModifier = if (heading) Modifier.semantics { heading() } else Modifier
     FindMarkedText(text, find, model.node.startOffset, headingModifier) { marked, modifier, layout ->
         MarkdownText(marked, modifier, style, onTextLayout = { result, _ -> layout(result) })
-    }
-}
-
-@Composable
-private fun FindTableRow(content: String, row: ASTNode, tableWidth: Dp, style: TextStyle, find: FindRowRender) {
-    val settings = annotatorSettings()
-    val padding = LocalMarkdownDimens.current.tableCellPadding
-    Row(modifier = Modifier.widthIn(min = tableWidth), verticalAlignment = Alignment.Top) {
-        for (cell in row.children) if (cell.type == CELL) {
-            val text = content.buildMarkdownAnnotatedString(cell, style, settings)
-            Column(Modifier.weight(1f).padding(padding)) {
-                FindMarkedText(text, find, cell.startOffset) { marked, modifier, layout ->
-                    MarkdownBasicText(marked, style, modifier, onTextLayout = layout)
-                }
-            }
-        }
     }
 }
 

@@ -142,7 +142,6 @@ internal fun ArtifactPreview(
                                     modifier = Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 800.dp).padding(16.dp),
                                     colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
                                     typography = chatMarkdownTypography(),
-                                    dimens = chatMarkdownDimens(),
                                     components = remember(api) { conversationMarkdownComponents(api, null) },
                                 )
                             } else items(lines.size) { Text(lines[it], fontFamily = FontFamily.Monospace) }
