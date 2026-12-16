@@ -34,7 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Mic
@@ -1547,13 +1546,8 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     }
     val showListFab = cast.fabVisible && (selected != null || filter != null || apis.size == 1)
     val listFabs: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val notesLabel = stringResource(Res.string.notes_title)
-            FloatingActionButton(onClick = { notesOpen = true }, modifier = Modifier.testTag("notes-fab")) {
-                Icon(Icons.Default.EditNote, contentDescription = notesLabel)
-            }
-            if (showListFab) cast.fab()
-        }
+        NotesFab(apis.getValue(listOrigin), liveActive = liveCall != null, onOpen = { notesOpen = true },
+            onUnauthorized = { onUnauthorized(listOrigin) }) { if (showListFab) cast.fab() }
     }
     BoxWithConstraints {
     if (maxWidth >= 840.dp) {

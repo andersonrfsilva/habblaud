@@ -452,7 +452,7 @@
     <string name="notes_record">Ditar anotação</string>
     <string name="notes_recording">Ouvindo…</string>
     <string name="notes_transcribing">Transcrevendo…</string>
-    <string name="notes_stop_recording">Cancelar gravação</string>
+    <string name="notes_stop_recording">Parar e salvar</string>
     <string name="notes_mic_denied">Permita o uso do microfone para ditar uma anotação</string>
     <string name="notes_live_active">Encerre o Live para ouvir ou ditar anotações</string>
     <string name="notes_limit">Limite de 500 anotações atingido</string>
@@ -460,4 +460,5 @@
     <string name="notes_save_error">Não foi possível alterar as anotações</string>
     <string name="notes_audio_error">Não foi possível usar o áudio das anotações</string>
     <string name="notes_nothing_heard">Nenhuma fala reconhecida. Tente de novo mais perto do microfone.</string>
+    <string name="notes_saved">Anotação salva</string>
 </resources>

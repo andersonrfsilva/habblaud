@@ -1,5 +1,6 @@
 package br.com.xlinx.habblaud
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,6 +9,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -16,6 +18,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -27,6 +32,7 @@ import br.com.xlinx.habblaud.resources.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -100,6 +106,90 @@ internal class NoteDraft {
             }
         }
         return voice > count / 2
+    }
+}
+
+/**
+ * Botão de Anotações da lista: tocar abre a tela; segurar dita uma anotação ali mesmo.
+ * A gravação termina no silêncio ou ao tocar de novo, e a nota é salva sem sair da lista.
+ */
+@Composable
+internal fun NotesFab(api: HabblaudApi, liveActive: Boolean, onOpen: () -> Unit, onUnauthorized: () -> Unit, trailing: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val media = rememberNotesAudio(api.origin)
+    var wave by remember(api) { mutableStateOf<VoiceWave?>(null) }
+    var job by remember(api) { mutableStateOf<Job?>(null) }
+    var status by remember(api) { mutableStateOf<StringResource?>(null) }
+    var failed by remember(api) { mutableStateOf(false) }
+    LaunchedEffect(liveActive) { if (liveActive) job?.cancel() }
+    LifecycleStartEffect(api) { onStopOrDispose { job?.cancel() } }
+    LaunchedEffect(status) { if (status != null) { delay(4_000); status = null } }
+    fun show(message: StringResource, error: Boolean) { status = message; failed = error }
+    val record = rememberNotesMicrophone(
+        onGranted = {
+            if (media != null && job == null && !liveActive) {
+                status = null
+                val next = VoiceWave()
+                val launched = scope.launch(start = CoroutineStart.LAZY) {
+                    var saving = false
+                    try {
+                        val draft = NoteDraft()
+                        draft.append(media.audio.record(next, api::liveListen))
+                        if (draft.text.isBlank()) show(Res.string.notes_nothing_heard, true)
+                        else {
+                            saving = true
+                            api.createNote(draft.text, spoken = true)
+                            show(Res.string.notes_saved, false)
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        if (e is ApiException && e.status == 401) onUnauthorized()
+                        show(when {
+                            e is ApiException && e.status == 409 -> Res.string.notes_limit
+                            saving -> Res.string.notes_save_error
+                            else -> Res.string.notes_audio_error
+                        }, true)
+                    } finally { wave = null; job = null }
+                }
+                wave = next
+                job = launched
+                launched.start()
+            }
+        },
+        onDenied = { show(Res.string.notes_mic_denied, true) },
+    )
+    val current = wave
+    val canDictate = media != null && current == null
+    val openLabel = stringResource(Res.string.notes_title)
+    val holdLabel = stringResource(Res.string.notes_record)
+    val stopLabel = stringResource(Res.string.notes_stop_recording)
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val message = status
+        if (current != null || message != null) Surface(Modifier.widthIn(max = 280.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp, shadowElevation = 3.dp) {
+            Column(Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+                if (current != null) {
+                    Text(stringResource(if (current.transcribing) Res.string.notes_transcribing else Res.string.notes_recording), style = MaterialTheme.typography.labelMedium)
+                    if (!current.transcribing) current.Draw(Modifier.width(220.dp).height(16.dp))
+                    if (current.partial.isNotBlank()) Text(current.partial, style = MaterialTheme.typography.bodySmall, maxLines = 3)
+                } else if (message != null) Text(stringResource(message), style = MaterialTheme.typography.bodySmall,
+                    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(Modifier.size(56.dp).testTag("notes-fab"), shape = FloatingActionButtonDefaults.shape,
+                color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, shadowElevation = 6.dp) {
+                Box(Modifier.fillMaxSize().semantics { contentDescription = if (current != null) stopLabel else openLabel }.combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = if (current != null) stopLabel else openLabel,
+                    onLongClickLabel = holdLabel.takeIf { canDictate },
+                    onLongClick = { if (liveActive) show(Res.string.notes_live_active, true) else if (canDictate) record() },
+                    onClick = { if (current != null) current.stopRequested = true else onOpen() },
+                ), contentAlignment = Alignment.Center) {
+                    Icon(if (current != null) Icons.Default.Stop else Icons.Default.EditNote, contentDescription = null)
+                }
+            }
+            trailing()
+        }
     }
 }
 
