@@ -21,6 +21,18 @@ Em `desktop/build/native-linux/`, execute `LD_LIBRARY_PATH="$PWD" ./zaplaud -Dja
 No Linux, deixe o Skiko tentar OpenGL antes de recorrer à CPU. Use `SKIKO_RENDER_API=SOFTWARE` apenas para diagnosticar problemas gráficos.
 Mantenha as bibliotecas ao lado do binário e `lib/libjawt.so`. O pacote nativo não precisa de `app.jar`.
 
+No homex, o GraalVM 25 só existe em `/tmp/zapgraal.VSaL/graal`, que o systemd-tmpfiles pode apagar; sem ele, baixe
+de novo antes do próximo build nativo. Gere o release a partir de `git archive <tag>` numa pasta de `/tmp` (copie
+`android/local.properties`); a assinatura do APK vem de `~/.gradle/gradle.properties`. No andersonix
+(`ssh -o HostKeyAlias=100.87.7.108 anderson@10.10.10.247`), o nativo fica em `~/.local/opt/zaplaud-kotlin`, aberto
+por `launch`: troque `zaplaud` e as `.so` (sem `app.jar`), guarde o anterior como `zaplaud.prev-<versão>` e, se o
+app estava aberto, reabra com `systemd-run --user` levando `DISPLAY`/`WAYLAND_DISPLAY`/`DBUS_SESSION_BUS_ADDRESS`
+do processo antigo.
+
+Para conferir layout sem aparelho, um teste descartável em `jvmTest` com `ImageComposeScene` grava PNG; a primeira
+chamada de `render()` sai em branco, renderize alguns quadros antes. Se o Kotlin falhar com
+`Incremental compilation failed ... DirtyData`, rode com `-Pkotlin.incremental=false`.
+
 Para o executável macOS (arm64), no Mac: `GRAALVM_HOME` (GraalVM 25 com AWT no Darwin; no macmira, `~/opt/graalvm-ce-25.7.0-dev`), `JAVA_HOME` com JDK 17 para o Gradle e `ZAPLAUD_VERSION`. Rode `bash desktop/native-macos.sh`; sai `desktop/build/native-macos/Zaplaud Nativo.app`, assinado ad hoc, com dados em `~/Library/Application Support/Zaplaud Nativo`, sessão no Chaveiro (`security -i` pelo stdin) e stderr da última execução em `ultima-execucao.log`. A entrada `MacMain` mantém a thread principal no laço do AppKit (oracle/graal#13994). Os metadados JNI ficam em `desktop/native-macos/reachability-metadata.json`; classes que o AppKit chama de volta sem estar ali derrubam a ação (ex.: tela cheia). Depois de mudar o build, rode na sessão gráfica `bash desktop/macos-smoke/smoke.sh "<app>"`: tela cheia, zoom, redimensionar e minimizar, sem `Bad JNI lookup` nem `Java Exception` no log. Falta conferir à mão: digitar com acentos (´ ~ ç), ⌘C/⌘V, login após reabrir e Live com SoX.
 
 Consumo no macOS: `bash desktop/macos-smoke/consumo.sh "<app>" "SEM|" "LANCADOR|<flags do lançador>"` (Mac na tomada, sem uso) fecha o app, sobe cada variante com o perfil real, mede repouso, rolagem de 20 s e janela escondida (minimizada, ou fechada com `ZAPLAUD_CONSUMO_FECHAR=1`) e reabre o app. A base do script não tem as flags do Skiko: passe-as na variante. Em 2026-12-16 (macmira, janela 1100×760 Retina): o executável nativo fica em 186–232 MB em repouso contra ~300 MB do mesmo código na JVM 17 (medido na tela de login, perfil vazio); a variação vem de quantas superfícies de janela (12,5 MB cada) estão alocadas, 5 a 8. As flags do lançador baixam as acordadas de ~170/s para ~45/s em repouso e de ~890/s para ~130/s com a janela fechada, e dobram a CPU na rolagem (24% para 46–49% de um núcleo), porque sem vsync os quadros não têm limite. Não mudaram o footprint: Java2D em OpenGL ou Metal (a janela AWT já usa `CGLLayer`), cache de GPU de 24M. Skiko em software (`SOFTWARE_COMPAT`) não abre no binário nativo (falta `sun.java2d.loops.SetDrawLineANY` nos metadados). No macOS, ⌘W e o botão vermelho escondem a janela e o app segue no Dock; clique no Dock ou "Abrir" na bandeja a mostra de novo, com a conversa como estava. Esconder solta ~20 MB. Descartar a janela não serve: a `AWTWindow` descartada continua em `NSApp.windows` com suas superfícies, na JVM também, e cada reabertura somaria ~90 MB.
