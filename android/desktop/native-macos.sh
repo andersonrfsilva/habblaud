@@ -14,7 +14,7 @@ cp desktop/build/compose/jars/Zaplaud-macos-*.jar "$work/app.jar"
 # As assinaturas dos JARs de origem não cobrem o manifesto agregado.
 zip -dq "$work/app.jar" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' || test $? = 12
 # -J-Xmx: o Mac de build tem 8 GiB.
-"$GRAALVM_HOME/bin/native-image" --no-fallback --parallelism=3 -J-Xmx3800m -O3 \
+"$GRAALVM_HOME/bin/native-image" --no-fallback --parallelism=3 -J-Xmx3800m -O3 -R:MaxNewSize=16m \
     -H:+UnlockExperimentalVMOptions --add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED \
     -H:ConfigurationFileDirectories="$PWD/desktop/native-macos" -Djava.awt.headless=false \
     '-H:IncludeResources=(composeResources/.*|.*skiko.*dylib.*|META-INF/services/.*|.*/native/darwin-aarch64/.*)' \
@@ -43,8 +43,11 @@ cd "$(dirname "$0")/../Resources/runtime"
 profile="$HOME/Library/Application Support/Zaplaud Nativo"
 mkdir -p "$profile"
 # Dados e preferências separados do Zaplaud.app (JVM); a sessão fica no Chaveiro.
+# Skiko: sem vsync o CVDisplayLink não fica acordando a 60 Hz com a janela parada; 2 drawables e cache de GPU limitado.
 exec "$PWD/zaplaud" -Djava.home="$PWD" -Djava.awt.headless=false -Dzaplaud.dataDir="$profile/data" \
-    -Dzaplaud.prefsNode=br/com/xlinx/zaplaud-nativo -Xmx256m 2>"$profile/ultima-execucao.log"
+    -Dzaplaud.prefsNode=br/com/xlinx/zaplaud-nativo -Xmx256m \
+    -Dskiko.vsync.enabled=false -Dskiko.buffering=DOUBLE -Dskiko.gpu.resourceCacheLimit=48M \
+    2>"$profile/ultima-execucao.log"
 SH
 chmod 755 "$app/Contents/MacOS/Zaplaud Nativo"
 
