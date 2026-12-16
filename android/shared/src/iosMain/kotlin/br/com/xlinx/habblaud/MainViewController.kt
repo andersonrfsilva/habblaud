@@ -2,6 +2,9 @@
 package br.com.xlinx.habblaud
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.ComposeUiFlags
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.isDialogAnimationEnabled
 import androidx.compose.ui.window.ComposeUIViewController
 import platform.Foundation.*
 import platform.UIKit.*
@@ -12,7 +15,11 @@ import br.com.xlinx.habblaud.data.discardPickedDocuments
 
 private val LocalPresenter = staticCompositionLocalOf<UIViewController> { error("Compose host controller is missing") }
 
+@OptIn(ExperimentalComposeUiApi::class)
 fun MainViewController(): UIViewController {
+    // Compose 1.12.2: fechar diálogo animado com mouse (Mac, iPad com trackpad) aborta o app
+    // em DialogAppearanceController.hideDialogWithAnimation ao remover a camada. Sem animação, a camada fecha direto.
+    ComposeUiFlags.isDialogAnimationEnabled = false
     lateinit var controller: UIViewController
     controller = ComposeUIViewController {
         CompositionLocalProvider(
