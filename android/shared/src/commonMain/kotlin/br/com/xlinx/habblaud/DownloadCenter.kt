@@ -5,6 +5,9 @@ import br.com.xlinx.habblaud.data.ApiException
 import br.com.xlinx.habblaud.data.HabblaudApi
 import br.com.xlinx.habblaud.data.downloadDelivery
 import br.com.xlinx.habblaud.data.downloadFile
+import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.coroutines.*
 
 internal class FileDownload(val key: String, val name: String) {
@@ -86,17 +89,31 @@ internal class DownloadRegistry(
 ) {
     @Volatile var api: (String) -> HabblaudApi? = { null }
     @Volatile var unauthorized: (String) -> Unit = {}
-    private val centers = mutableMapOf<String, DownloadCenter>()
+    // synchronized não existe no Kotlin/Native; o mapa é trocado inteiro por CAS. Criar um DownloadCenter não tem
+    // efeito colateral, então o perdedor de uma corrida só é descartado.
+    @OptIn(ExperimentalAtomicApi::class)
+    private val centers = AtomicReference(emptyMap<String, DownloadCenter>())
 
-    fun center(origin: String): DownloadCenter = synchronized(centers) {
-        centers.getOrPut(origin) {
-            DownloadCenter(scope, { unauthorized(origin) }, create) { key, write, progress ->
+    @OptIn(ExperimentalAtomicApi::class)
+    fun center(origin: String): DownloadCenter {
+        while (true) {
+            val current = centers.load()
+            current[origin]?.let { return it }
+            val created = DownloadCenter(scope, { unauthorized(origin) }, create) { key, write, progress ->
                 (api(origin) ?: error("Servidor indisponível")).downloadKey(key, write, progress)
             }
+            if (centers.compareAndSet(current, current + (origin to created))) return created
         }
     }
 
-    fun drop(origin: String) { synchronized(centers) { centers.remove(origin) }?.cancelAll() }
+    @OptIn(ExperimentalAtomicApi::class)
+    fun drop(origin: String) {
+        while (true) {
+            val current = centers.load()
+            val removed = current[origin] ?: return
+            if (centers.compareAndSet(current, current - origin)) return removed.cancelAll()
+        }
+    }
 }
 
 internal val downloadRegistry = DownloadRegistry(CoroutineScope(SupervisorJob() + Dispatchers.Default))
