@@ -31,9 +31,11 @@ do processo antigo.
 
 Tempo de build (homex, 16 núcleos, 2026-12-16): o native-image `-O3` leva ~6 min (3,5 min só em "Compiling methods",
 quase igual com 4 ou 16 threads); `ZAPLAUD_RAPIDO=1 bash desktop/native-linux.sh` usa `-Ob` e leva ~1,7 min, com
-binário mais lento: serve para testar no andersonix, nunca para a tag de release. Ordem para iterar: layout e lógica
-em `jvmTest` (segundos), depois o build rápido no aparelho, e só o `-O3` da tag no fim. Copie para o andersonix com
-`rsync -z --compress-choice=zstd` (o binário de 210 MB cai para ~80 MB; pelo Wi-Fi sem compressão levou ~5 min).
+binário mais lento. Para instalar no andersonix, use `bash android/desktop/install-andersonix.sh <tag>`: gera da tag
+em `/tmp/zaplaud-build` (árvore mantida entre execuções, então o Gradle é incremental), copia com zstd e reabre o app;
+~2,5 min do comando ao app aberto (medido: 195 s frio, 152 s incremental). `--release` usa `-O3` (~7 min). Ordem para
+iterar: layout e lógica em `jvmTest` (segundos), depois o script. O deploy do servidor (`deploy/podman/deploy.sh`,
+~4 min com o `verify.sh`) só quando `server/`, `shared/` ou `scripts/` mudaram, e não em paralelo com o build nativo.
 
 Para conferir layout sem aparelho, um teste descartável em `jvmTest` com `ImageComposeScene` grava PNG; a primeira
 chamada de `render()` sai em branco, renderize alguns quadros antes. Se o Kotlin falhar com
