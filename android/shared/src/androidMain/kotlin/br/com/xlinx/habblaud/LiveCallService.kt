@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -96,9 +97,36 @@ class LiveCallService : Service() {
                 }
             }
         }
-        if (owner == null) stopSelf(startId)
+        if (owner == null) {
+            if (intent?.action == "start") {
+                enterForeground(startingNotification())
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
+            stopSelf(startId)
+        }
         return START_NOT_STICKY
     }
+
+    // Android requires startForeground before any stop after startForegroundService; microphone type needs RECORD_AUDIO on 34+.
+    private fun enterForeground(notification: Notification): Boolean = try {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val mic = if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+            startForeground(NOTE, notification, mic or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(NOTE, notification)
+        }
+        true
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    private fun startingNotification(): Notification = Notification.Builder(this, CHANNEL)
+        .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+        .setContentTitle(applicationInfo.loadLabel(packageManager))
+        .setContentText("Live · Iniciando…")
+        .setVisibility(Notification.VISIBILITY_PRIVATE)
+        .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
+        .build()
 
     private suspend fun serve(call: LiveCall) {
         val manager = checkNotNull(getSystemService(AudioManager::class.java))
@@ -113,12 +141,15 @@ class LiveCallService : Service() {
         var watching = false
         var focused = false
         try {
+            if (!enterForeground(notification(call, "Live · Iniciando…"))) {
+                pending?.takeIf { it.first == call.id }?.second?.invoke(FAILED)
+                return
+            }
             if (!notificationsAllowed()) {
                 pending?.second?.invoke(BLOCKED)
                 return
             }
             check(checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED)
-            startForeground(NOTE, notification(call, "Live · Iniciando…"))
             focused = manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             check(focused && manager.mode == AudioManager.MODE_NORMAL)
             wake = checkNotNull(getSystemService(PowerManager::class.java))

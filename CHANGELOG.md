@@ -102,6 +102,7 @@ do meio (0.**3**.0).
 
 - Deploy no homex não deixa mais o Habblaud fora do ar quando é chamado de um shell com umask 077: o snapshot sai legível pelo contêiner.
 - Mudança de configuração do omp pedida pelo agente não trava mais o turno quando o cartão de aprovação expira no Zaplaud: a mudança é recusada e o agente pode pedir de novo.
+- Zaplaud Android: iniciar o Live com notificações ou microfone bloqueados no meio do caminho não fecha mais o app.
 - **Zaplaud 1.18.5:** tabela escrita logo abaixo de um título, sem linha em branco, aparece como tabela, e não como texto corrido.
 - **Zaplaud 1.18.8 no desktop:** o bate-papo paralelo deixou de usar os botões que derrubaram o app com "O Zaplaud encontrou um erro".
 - **Zaplaud 1.18.4:** tabelas cabem na tela do celular. Cada coluna fica com a largura do seu conteúdo e o texto quebra em várias linhas, em vez de colunas iguais que escondiam as últimas fora da tela. Só tabelas que não cabem mesmo rolam para o lado. Links clicáveis aparecem em azul sublinhado, como no navegador, e não mais em negrito na cor do texto.
