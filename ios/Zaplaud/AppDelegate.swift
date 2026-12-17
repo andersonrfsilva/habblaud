@@ -27,7 +27,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             equals.attributes = .hidden
             commands.append(equals)
         }
-        builder.insertChild(UIMenu(title: "", options: .displayInline, children: commands), atStartOfMenu: .view)
+        insert(commands, id: "br.com.xlinx.zaplaud.fonte", into: .view, atStart: true, builder: builder)
 
         // Atalhos do desktop (Linux) com ⌘. O Editar > Localizar do sistema usa ⌘F/⌘G/⌘J e não age no Compose;
         // atalho repetido no menu derruba o UIKit, então o submenu sai antes de entrar o nosso.
@@ -39,7 +39,22 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             UIKeyCommand(title: "Dispensar", action: #selector(shortcutDismiss), input: "d", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "Nova sessão", action: #selector(shortcutNewSession), input: "n", modifierFlags: [.command, .shift]),
         ]
-        builder.insertChild(UIMenu(title: "", options: .displayInline, children: shortcuts), atEndOfMenu: .edit)
+        insert(shortcuts, id: "br.com.xlinx.zaplaud.atalhos", into: .edit, atStart: false, builder: builder)
+    }
+
+    /// Insere sem derrubar o app: pula menu pai ausente e atalho que o sistema já usa (o UIKit aborta nesses casos).
+    private func insert(_ commands: [UIKeyCommand], id: String, into parent: UIMenu.Identifier, atStart: Bool, builder: UIMenuBuilder) {
+        guard builder.menu(for: parent) != nil, builder.menu(for: UIMenu.Identifier(id)) == nil else { return }
+        var taken = Set<String>()
+        func collect(_ element: UIMenuElement) {
+            if let menu = element as? UIMenu { menu.children.forEach(collect) }
+            else if let key = element as? UIKeyCommand, let input = key.input { taken.insert("\(input)|\(key.modifierFlags.rawValue)") }
+        }
+        if let root = builder.menu(for: .root) { collect(root) }
+        let free = commands.filter { key in key.input.map { !taken.contains("\($0)|\(key.modifierFlags.rawValue)") } ?? true }
+        guard !free.isEmpty else { return }
+        let menu = UIMenu(title: "", identifier: UIMenu.Identifier(id), options: .displayInline, children: free)
+        if atStart { builder.insertChild(menu, atStartOfMenu: parent) } else { builder.insertChild(menu, atEndOfMenu: parent) }
     }
 
     // Esc com campo de texto focado no Mac: volta como no Linux (o Compose só soltaria o foco).
