@@ -1906,7 +1906,8 @@ export function create(pi: OmpApi, deps: Deps): void {
     if (!id) return;
     try {
       const outcome = await poll(id, signal);
-      if (outcome?.kind === 'habblaud') respond(outcome.allowed);
+      // Cartão expirado ou solto sem decisão: recusa, senão o diálogo do terminal (ask.timeout 0) espera para sempre.
+      if (outcome) respond(outcome.kind === 'habblaud' && outcome.allowed);
     } finally {
       if (signal.aborted) await withdraw(id);
     }

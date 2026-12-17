@@ -1096,6 +1096,48 @@ describe('omp extension: modo de decisão', () => {
     expect(decisions).toEqual([behavior === 'allow']);
   });
 
+  it.each([
+    ['expirado', { status: 200, json: { status: 'released', reason: 'expired' } }],
+    ['solto', { status: 200, json: { status: 'released', reason: 'gone' } }],
+    ['desconhecido (404)', { status: 404, json: {} }],
+  ] as const)('cartão de cfg:// %s recusa a mudança em vez de deixar o diálogo do terminal esperando', async (_caso, wait) => {
+    const listeners = new Map<string, (data: unknown) => void>();
+    setup({
+      home: tmp.dir,
+      shared: { mainSessionId: 'sess-1' },
+      pi: { events: { on: (channel, handler) => listeners.set(channel, handler) } },
+      answer: (c) => c.path === '/api/permissions' ? { status: 201, json: { id: 'p1' } } : c.path.endsWith('/wait') ? wait : undefined,
+    });
+    const decisions: boolean[] = [];
+    await listeners.get('cfg:approval')?.({
+      sessionId: 'sess-1', cwd: '/projetos/demo', signal: new AbortController().signal,
+      request: { path: 'prewalk.auto', previous: '"off"', value: '"suggest"', save: true },
+      respond: (allowed: boolean) => decisions.push(allowed),
+    });
+    expect(decisions).toEqual([false]);
+  });
+
+  it('cfg:// decidido no terminal (sinal abortado) não responde de novo', async () => {
+    const listeners = new Map<string, (data: unknown) => void>();
+    const t = setup({
+      home: tmp.dir,
+      shared: { mainSessionId: 'sess-1' },
+      pi: { events: { on: (channel, handler) => listeners.set(channel, handler) } },
+      answer: (c) => c.path === '/api/permissions' ? { status: 201, json: { id: 'p1' } } : c.path.endsWith('/wait') ? 'hang' : undefined,
+    });
+    const ac = new AbortController();
+    const decisions: boolean[] = [];
+    const done = listeners.get('cfg:approval')?.({
+      sessionId: 'sess-1', cwd: '/projetos/demo', signal: ac.signal,
+      request: { path: 'prewalk.auto', previous: '"off"', value: '"suggest"', save: true },
+      respond: (allowed: boolean) => decisions.push(allowed),
+    });
+    await vi.waitFor(() => expect(t.habblaud.calls.some((c) => c.path.endsWith('/wait'))).toBe(true));
+    ac.abort();
+    await done;
+    expect(decisions).toEqual([]);
+  });
+
   it('recusa no Habblaud: bloqueia com o motivo escrito (ou "recusado no Habblaud"), o diálogo é cancelado', async () => {
     for (const [message, reason] of [['não apague essa pasta', 'não apague essa pasta'], [undefined, 'recusado no Habblaud']] as const) {
       const t = setup({
