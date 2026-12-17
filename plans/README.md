@@ -269,12 +269,12 @@ HB-03 e HB-04 já estavam corrigidos (ver "Findings considered and rejected").
 | 187 | [Zaplaud no macOS: fechar a janela sem encerrar o app](187-zaplaud-macos-fechar-janela-sem-sair.md) | P1 | M | — | DONE — fechar esconde (descartar vaza ~90 MB por reabertura) |
 | 188 | [Imagens e Mermaid do chat no tamanho exibido](188-zaplaud-imagens-no-tamanho-exibido.md) | P2 | M | — | DONE |
 | 189 | [Live pausado sem timer e histórico solto ao fechar conversa](189-zaplaud-live-pausa-e-historico-fechado.md) | P3 | S | — | DONE |
-| 190 | [Deploy do homex funciona com umask 077 de quem chama](190-deploy-independente-do-umask.md) (HB-01) | P1 | S | — | TODO |
-| 191 | [Aprovação de `cfg://` recusa quando o cartão expira ou some](191-aprovacao-cfg-recusa-quando-o-cartao-some.md) (GAP-1) | P1 | S | — | TODO |
-| 192 | [`LiveCallService` entra em primeiro plano antes de qualquer saída](192-live-servico-em-primeiro-plano-antes-de-parar.md) (HB-07) | P1 | S | — (rodar no emulador exige autorização) | TODO |
-| 193 | [Testes em emulador, simulador, Xvfb ou aparelho do dono só com autorização explícita](193-testes-em-aparelho-so-com-autorizacao.md) (HB-05) | P2 | S | — | TODO |
-| 194 | [Gate de release sem verde com vermelho conhecido: quarentena explícita](194-gate-de-release-sem-verde-com-vermelho-conhecido.md) (HB-06) | P2 | M | 193; emulador autorizado | TODO |
-| 195 | [Toolchain nativo: GraalVM de release fixado por checksum, fora do `/tmp`](195-toolchain-nativo-fixado-fora-do-tmp.md) (HB-02) | P2 | M | 193 (só a trava do `install-andersonix.sh`) | TODO — parte macOS espera decisão do dono (opções A/B/C no plano) |
+| 190 | [Deploy do homex funciona com umask 077 de quem chama](190-deploy-independente-do-umask.md) (HB-01) | P1 | S | — | PARCIAL — código d753682f; falta tag+deploy (autorização) (2026-12-17) |
+| 191 | [Aprovação de `cfg://` recusa quando o cartão expira ou some](191-aprovacao-cfg-recusa-quando-o-cartao-some.md) (GAP-1) | P1 | S | — | PARCIAL — código 522d1b29; falta tag+deploy (2026-12-17) |
+| 192 | [`LiveCallService` entra em primeiro plano antes de qualquer saída](192-live-servico-em-primeiro-plano-antes-de-parar.md) (HB-07) | P1 | S | — (rodar no emulador exige autorização) | PARCIAL — código c18b012f; falta teste instrumentado no emulador (2026-12-17) |
+| 193 | [Testes em emulador, simulador, Xvfb ou aparelho do dono só com autorização explícita](193-testes-em-aparelho-so-com-autorizacao.md) (HB-05) | P2 | S | — | FEITO — 027013a6 (2026-12-17) |
+| 194 | [Gate de release sem verde com vermelho conhecido: quarentena explícita](194-gate-de-release-sem-verde-com-vermelho-conhecido.md) (HB-06) | P2 | M | 193; emulador autorizado | PARCIAL — eff03381; falta lista de falhas (emulador) (2026-12-17) |
+| 195 | [Toolchain nativo: GraalVM de release fixado por checksum, fora do `/tmp`](195-toolchain-nativo-fixado-fora-do-tmp.md) (HB-02) | P2 | M | 193 (só a trava do `install-andersonix.sh`) | PARCIAL — Linux 075d5c0c/c3b1809a; falta instalar no andersonix; macOS aguarda decisão (2026-12-17) |
 
 **Command Code, 170–177, mesclados e em produção (2026-12-02):** `~/apps/habblaud` (`producao`) avançou sem merge
 commit de `deed2c87` para `d7273efa`. Esse commit acrescenta ao 177 a montagem só leitura de `~/.commandcode/projects`
