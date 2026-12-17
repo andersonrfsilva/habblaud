@@ -1,18 +1,14 @@
 package br.com.xlinx.habblaud
 
 import androidx.compose.foundation.HorizontalScrollbar
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,7 +25,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -114,40 +109,15 @@ internal fun ArtifactPdf(path: Path) {
                 Text(failure ?: "Carregando PDF…", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         } else key(image) {
-            ZoomPicture(BitmapPainter(image), "Página $page de $total", zoom, fitPage = false)
+            ZoomPicture(BitmapPainter(image), "Página $page de $total", zoom, fitPage = false, desktopZoomScrollbars)
         }
     }
 }
 
-@Composable
-internal fun ArtifactImage(painter: Painter, name: String) {
-    var zoom by remember { mutableIntStateOf(100) }
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.CenterVertically) { ZoomButtons(zoom) { zoom = it } }
-        ZoomPicture(painter, name, zoom, fitPage = true)
-    }
+private val desktopZoomScrollbars: ZoomScrollbars = { vertical, horizontal ->
+    VerticalScrollbar(rememberScrollbarAdapter(vertical), Modifier.align(Alignment.CenterEnd))
+    HorizontalScrollbar(rememberScrollbarAdapter(horizontal), Modifier.align(Alignment.BottomCenter))
 }
 
 @Composable
-private fun ZoomButtons(zoom: Int, change: (Int) -> Unit) {
-    TextButton(onClick = { change(zoom - 25) }, enabled = zoom > 50) { Text("Reduzir") }
-    Text("$zoom%")
-    TextButton(onClick = { change(zoom + 25) }, enabled = zoom < 300) { Text("Ampliar") }
-}
-
-@Composable
-private fun ZoomPicture(painter: Painter, label: String, zoom: Int, fitPage: Boolean) {
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = if (fitPage) Alignment.Center else Alignment.TopCenter) {
-        val vertical = rememberScrollState()
-        val horizontal = rememberScrollState()
-        val ratio = painter.intrinsicSize.height / painter.intrinsicSize.width
-        val base = if (fitPage) minOf(maxWidth, maxHeight / ratio) else maxWidth
-        val maxSide = with(LocalDensity.current) { 16000.toDp() }
-        val width = minOf(base * (zoom / 100f), maxSide, maxSide / ratio)
-        Box(Modifier.verticalScroll(vertical).horizontalScroll(horizontal)) {
-            Image(painter, label, Modifier.size(width, width * ratio))
-        }
-        VerticalScrollbar(rememberScrollbarAdapter(vertical), Modifier.align(Alignment.CenterEnd))
-        HorizontalScrollbar(rememberScrollbarAdapter(horizontal), Modifier.align(Alignment.BottomCenter))
-    }
-}
+internal fun ArtifactImage(painter: Painter, name: String) = ZoomableArtifactImage(painter, name, desktopZoomScrollbars)
