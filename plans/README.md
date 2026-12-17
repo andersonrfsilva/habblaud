@@ -273,8 +273,10 @@ HB-03 e HB-04 já estavam corrigidos (ver "Findings considered and rejected").
 | 191 | [Aprovação de `cfg://` recusa quando o cartão expira ou some](191-aprovacao-cfg-recusa-quando-o-cartao-some.md) (GAP-1) | P1 | S | — | PARCIAL — código 522d1b29; falta tag+deploy (2026-12-17) |
 | 192 | [`LiveCallService` entra em primeiro plano antes de qualquer saída](192-live-servico-em-primeiro-plano-antes-de-parar.md) (HB-07) | P1 | S | — (rodar no emulador exige autorização) | FEITO — c18b012f, 30085a6a (canal criado antes do startForeground); teste instrumentado verde no emulador, controle falha sem a correção (2026-12-17) |
 | 193 | [Testes em emulador, simulador, Xvfb ou aparelho do dono só com autorização explícita](193-testes-em-aparelho-so-com-autorizacao.md) (HB-05) | P2 | S | — | FEITO — 027013a6 (2026-12-17) |
-| 194 | [Gate de release sem verde com vermelho conhecido: quarentena explícita](194-gate-de-release-sem-verde-com-vermelho-conhecido.md) (HB-06) | P2 | M | 193; emulador autorizado | FEITO — eff03381, a5982c84, acb20e21; 9 falhas antigas em quarentena (não 13), suíte 361/0. Pendente novo: `systemBackReturnsToSessionsThenExits` travou 1 em 3 rodadas e o roteiro não tem timeout (2026-12-17) |
+| 194 | [Gate de release sem verde com vermelho conhecido: quarentena explícita](194-gate-de-release-sem-verde-com-vermelho-conhecido.md) (HB-06) | P2 | M | 193; emulador autorizado | FEITO — eff03381, a5982c84, acb20e21; 9 falhas antigas em quarentena (não 13), suíte 361/0. Pendente novo: `systemBackReturnsToSessionsThenExits` travou 1 em 3 rodadas e o roteiro não tem timeout (2026-12-17) → planos 196 e 197 |
 | 195 | [Toolchain nativo: GraalVM de release fixado por checksum, fora do `/tmp`](195-toolchain-nativo-fixado-fora-do-tmp.md) (HB-02) | P2 | M | 193 (só a trava do `install-andersonix.sh`) | PARCIAL — Linux 075d5c0c/c3b1809a; falta instalar no andersonix; macOS aguarda decisão (2026-12-17) |
+| 196 | [Suíte instrumentada com prazo de 40 min, `force-stop` no aparelho e `--continue`](196-instrumentados-com-prazo-e-continue.md) | P2 | S | — (Passo 4 no emulador exige autorização) | TODO |
+| 197 | [Travamento intermitente no `@Before` do `FixtureUiInstrumentedTest`: pilha e correção](197-instrumentado-que-trava-no-before.md) | P2 | M | 196 só para o Passo 5; emulador autorizado | TODO |
 
 **Command Code, 170–177, mesclados e em produção (2026-12-02):** `~/apps/habblaud` (`producao`) avançou sem merge
 commit de `deed2c87` para `d7273efa`. Esse commit acrescenta ao 177 a montagem só leitura de `~/.commandcode/projects`
@@ -381,6 +383,9 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 
 ## Dependency notes
 
+- 196–197 (execução do 194, `d4ebea94`): independentes. O 196 dá prazo ao roteiro de CI e roda sem emulador até o
+  Passo 3. O 197 investiga a trava com um laço próprio (`am instrument`) e só usa o roteiro de CI, já com o prazo do
+  196, na rodada completa do Passo 5.
 - 190–195 (auditoria Codex, `b9f1cbed`): 190, 191 e 192 são independentes e podem ir em qualquer ordem. 194 depende
   do 193 (a trava `ZAPLAUD_TESTE_AUTORIZADO`/`ANDROID_SERIAL` usada para rodar a suíte instrumentada). 192 e 195
   citam a trava do 193 quando ele já existir, mas não esperam por ele. 193, 194 e 195 mexem em roteiros diferentes;
@@ -641,6 +646,12 @@ releia a evidência: é de `c8fd8c83`.
 
 ## Findings considered and rejected
 
+- Trava de aparelho físico no `scripts/device-guard.sh` (`d4ebea94`, 2026-12-17; tablet `SM_T113NU` em
+  `10.10.10.181:5555` no `adb` do homex): já existe. O alvo `android` recusa `ANDROID_SERIAL` que não começa com
+  `emulator-`, a menos que `ZAPLAUD_APARELHO_FISICO` seja igual ao serial (`device-guard.sh:19-26`, teste em
+  `server/test/device-guard.test.ts:15-19`). O `android-screens.sh` (alvo `android-emulator`) só escolhe dispositivos
+  `emulator-*` do `adb devices` e usa `adb -s`. O Gradle e o `adb` sem `-s` respeitam `ANDROID_SERIAL`. Com isso, o
+  tablet não é usado por engano, e não há plano.
 - Integração do Command Code (`56d36e53`, 2026-12-02), considerados e descartados:
   - "Usar o Command Code Go pela API, como provedor do omp": a cota do Go não paga a API pública da Command Code
     ("the Go allowance never pays an API request", commandcode.ai/docs/provider). Só o CLI usa o Go.
