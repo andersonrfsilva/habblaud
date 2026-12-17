@@ -3,7 +3,6 @@ package br.com.xlinx.habblaud
 import br.com.xlinx.habblaud.resources.allStringResources
 
 import androidx.compose.runtime.*
-import androidx.compose.ui.text.input.TextFieldValue
 import br.com.xlinx.habblaud.data.SessionKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.compose.resources.StringResource
@@ -28,8 +27,9 @@ val LocalNotificationPlatform = staticCompositionLocalOf<NotificationPlatform> {
 /**
  * Teclas de atalho do desktop (Cmd no macOS): Search Ctrl+F, Aside Ctrl+J (bate-papo paralelo),
  * DocumentClose Ctrl+Shift+E, Dismiss Ctrl+Shift+D, NewSession Ctrl+Shift+N.
+ * Send: Return sem modificadores no iPad/Mac (comando de tecla do AppDelegate); o desktop envia pelo próprio campo.
  */
-enum class KeyShortcut { Search, Aside, DocumentClose, Dismiss, NewSession }
+enum class KeyShortcut { Search, Aside, DocumentClose, Dismiss, NewSession, Send }
 @Composable expect fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit)
 private class ShortcutEntry(var enabled: Boolean, var action: () -> Unit)
 private val shortcutStacks = KeyShortcut.entries.associateWith { mutableListOf<ShortcutEntry>() }
@@ -39,18 +39,14 @@ private val shortcutStacks = KeyShortcut.entries.associateWith { mutableListOf<S
     SideEffect { entry.enabled = enabled; entry.action = action }
     DisposableEffect(entry, shortcut) { val stack = shortcutStacks.getValue(shortcut); stack += entry; onDispose { stack -= entry } }
 }
+/** Algum handler habilitado para o atalho: o host só toma a tecla nesse caso (senão ela segue para o sistema). */
+fun desktopShortcutReady(shortcut: KeyShortcut): Boolean = shortcutStacks.getValue(shortcut).any { it.enabled }
 /** Chamada pelo host na tecla do atalho; true se algum handler consumiu. */
 fun dispatchDesktopShortcut(shortcut: KeyShortcut): Boolean =
     shortcutStacks.getValue(shortcut).lastOrNull { it.enabled }?.let { it.action(); true } ?: false
 expect fun platformSendsOnEnter(): Boolean
 /** iOS com teclado físico (e Mac): o Return chega como ação do teclado, não como evento de tecla; a ação Enviar manda a mensagem. */
 expect fun platformImeSends(): Boolean
-/** Shift físico pressionado agora (iOS/Mac, onde o Return chega sem modificadores); nos outros, false. */
-expect fun platformShiftPressed(): Boolean
-/** A edição é só um "\n" no lugar da seleção, com o cursor logo depois: o Return do teclado. */
-internal fun isReturnInsertion(old: TextFieldValue, new: TextFieldValue): Boolean =
-    new.selection.collapsed && new.selection.start == old.selection.min + 1 &&
-        new.text == old.text.replaceRange(old.selection.min, old.selection.max, "\n")
 @Composable expect fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit
 @Composable expect fun animationsEnabled(): Boolean
 @Composable expect fun appVersion(): String

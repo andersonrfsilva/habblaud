@@ -26,8 +26,6 @@ import platform.Foundation.*
 import platform.UIKit.*
 import platform.UniformTypeIdentifiers.UTTypeItem
 import platform.GameController.GCKeyboard
-import platform.GameController.GCKeyCodeLeftShift
-import platform.GameController.GCKeyCodeRightShift
 import platform.darwin.NSObject
 import br.com.xlinx.habblaud.data.retainPickedDocuments
 import br.com.xlinx.habblaud.data.discardPickedDocuments
@@ -58,6 +56,8 @@ fun performEscapeBack() { if (escapeGoesBack()) EscapeBackInput.back() }
 
 /** Atalhos ⌘F, ⌘J, ⌘⇧E, ⌘⇧D e ⌘⇧N do menu (AppDelegate), na mesma pilha do desktop. */
 fun performShortcut(name: String): Boolean = KeyShortcut.entries.firstOrNull { it.name == name }?.let(::dispatchDesktopShortcut) ?: false
+/** O AppDelegate só toma o Return quando o campo de mensagem focado quer enviar; senão a tecla segue para o texto. */
+fun shortcutReady(name: String): Boolean = KeyShortcut.entries.firstOrNull { it.name == name }?.let(::desktopShortcutReady) ?: false
 
 /** Comandos ⌘+, ⌘- e ⌘0 do menu (AppDelegate): 1 aumenta, -1 diminui, 0 volta ao normal. */
 fun stepFontScale(step: Int) {
@@ -110,9 +110,6 @@ private fun MacDesktop(content: @Composable () -> Unit) {
 actual fun platformSendsOnEnter(): Boolean = true
 // shortcut: lido ao compor o campo; conectar o teclado com o campo já aberto só vale ao reabrir a conversa.
 actual fun platformImeSends(): Boolean = macDesktop || GCKeyboard.coalescedKeyboard != null
-actual fun platformShiftPressed(): Boolean = GCKeyboard.coalescedKeyboard?.keyboardInput?.let {
-    it.buttonForKeyCode(GCKeyCodeLeftShift)?.pressed == true || it.buttonForKeyCode(GCKeyCodeRightShift)?.pressed == true
-} == true
 @Composable actual fun appVersion(): String = remember {
     val bundle = NSBundle.mainBundle
     val name = bundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: return@remember ""

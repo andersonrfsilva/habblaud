@@ -61,8 +61,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     // Sem campo focado o Esc segue para o Compose, que já o trata como voltar.
     override var keyCommands: [UIKeyCommand]? {
         let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeBack))
-        if #available(iOS 15.0, *) { escape.wantsPriorityOverSystemBehavior = true }
-        return [escape]
+        // Return sem modificadores envia a mensagem; Shift+Return e colar não passam por aqui e quebram linha.
+        let send = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnSend))
+        if #available(iOS 15.0, *) { escape.wantsPriorityOverSystemBehavior = true; send.wantsPriorityOverSystemBehavior = true }
+        return [escape, send]
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -71,10 +73,15 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             guard let input = FirstResponder.current as? UITextInput, input.markedTextRange == nil else { return false }
             return MainViewControllerKt.escapeGoesBack()
         }
+        if action == #selector(returnSend) {
+            guard let input = FirstResponder.current as? UITextInput, input.markedTextRange == nil else { return false }
+            return MainViewControllerKt.shortcutReady(name: "Send")
+        }
         return super.canPerformAction(action, withSender: sender)
     }
 
     @objc private func escapeBack() { MainViewControllerKt.performEscapeBack() }
+    @objc private func returnSend() { _ = MainViewControllerKt.performShortcut(name: "Send") }
     @objc private func shortcutSearch() { _ = MainViewControllerKt.performShortcut(name: "Search") }
     @objc private func shortcutAside() { _ = MainViewControllerKt.performShortcut(name: "Aside") }
     @objc private func shortcutDocumentClose() { _ = MainViewControllerKt.performShortcut(name: "DocumentClose") }
