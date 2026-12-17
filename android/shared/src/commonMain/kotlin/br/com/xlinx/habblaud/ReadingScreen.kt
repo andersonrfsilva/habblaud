@@ -12,11 +12,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.progressSemantics
@@ -473,7 +469,6 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     val desktop = LocalDesktopWindow.current != null
     var wide by remember { mutableStateOf(false) }
     var asidePinned by remember { mutableStateOf(false) }
-    var asideWidth by remember { mutableStateOf(380.dp) }
     val asideAgent = selected?.agentId?.takeIf { selected.key.provider == "omp" && !selected.sub }
     val asideDocked = desktop && wide && asidePinned && asideAgent != null
     LaunchedEffect(asideDocked, asideAgent) { if (asideDocked) controller.asides.open(asideAgent!!) else if (!asideOpen) controller.asides.close() }
@@ -1566,7 +1561,8 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     }
     BoxWithConstraints {
     SideEffect { wide = maxWidth >= 1000.dp }
-    val maxAside = (maxWidth - 720.dp).coerceAtLeast(280.dp)
+    // Largura fixa de 380 dp; entre 1000 e 1100 dp de janela encolhe para a conversa manter 360.
+    val asideWidth = (maxWidth - 720.dp).coerceIn(280.dp, 380.dp)
     PlatformAsideShortcut(enabled = asideAgent != null) {
         when {
             maxWidth >= 1000.dp -> asidePinned = !asidePinned
@@ -1600,13 +1596,9 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     }
                 }
                 if (asideDocked) {
-                    val density = LocalDensity.current
-                    val drag = rememberDraggableState { delta -> asideWidth = (asideWidth - with(density) { delta.toDp() }).coerceIn(280.dp, maxAside) }
-                    Box(Modifier.width(8.dp).fillMaxHeight().pointerHoverIcon(resizeHorizontalPointer).draggable(drag, Orientation.Horizontal).testTag("aside-resize"), contentAlignment = Alignment.Center) {
-                        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     CompositionLocalProvider(LocalUriHandler provides conversationUriHandler, LocalMarkdownFileDownload provides fileDownloader) {
-                        AsidePane(controller.asides, api, Modifier.width(asideWidth.coerceIn(280.dp, maxAside)).fillMaxHeight()) { asidePinned = false }
+                        AsidePane(controller.asides, api, Modifier.width(asideWidth).fillMaxHeight()) { asidePinned = false }
                     }
                 }
             }

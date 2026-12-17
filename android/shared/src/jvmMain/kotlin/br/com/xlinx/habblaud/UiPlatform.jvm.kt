@@ -39,7 +39,6 @@ private val asideStack = mutableListOf<ShortcutEntry>()
 fun dispatchDesktopSearch(): Boolean = dispatch(searchStack)
 /** Chamada pelo host em Ctrl+J/Cmd+J; true se algum handler consumiu. */
 fun dispatchDesktopAside(): Boolean = dispatch(asideStack)
-actual val resizeHorizontalPointer = androidx.compose.ui.input.pointer.PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR))
 actual fun platformSendsOnEnter(): Boolean = true
 @Composable actual fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit {
     val callback by rememberUpdatedState(onResult)

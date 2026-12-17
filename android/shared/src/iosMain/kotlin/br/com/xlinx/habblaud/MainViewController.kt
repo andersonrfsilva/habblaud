@@ -36,7 +36,6 @@ fun MainViewController(): UIViewController {
 @Composable actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) { }
 @Composable actual fun PlatformSearchShortcut(enabled: Boolean, onSearch: () -> Unit) { }
 @Composable actual fun PlatformAsideShortcut(enabled: Boolean, onToggle: () -> Unit) { }
-actual val resizeHorizontalPointer: androidx.compose.ui.input.pointer.PointerIcon get() = androidx.compose.ui.input.pointer.PointerIcon.Default
 actual fun platformSendsOnEnter(): Boolean = false
 @Composable actual fun appVersion(): String = remember {
     val bundle = NSBundle.mainBundle
