@@ -5,8 +5,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
-/** Papéis do omp que as Configurações trocam (modelRoles global da conta padrão do servidor). */
-val EDITABLE_ROLES = listOf("default", "task", "plan", "advisor", "tiny")
+/** Papéis do omp que as Configurações trocam (modelRoles global da conta padrão do servidor); igual a OMP_EDITABLE_ROLES. */
+val EDITABLE_ROLES = listOf("default", "smol", "slow", "vision", "plan", "commit", "tiny", "memory", "task", "advisor", "widget", "image", "web", "speech", "dictation", "judge")
 
 /** `provedor/modelo` sem espaço nem controle: o mesmo formato que o servidor aceita para um papel. */
 val ROLE_MODEL = Regex("^[A-Za-z0-9][\\w.-]*/[^\\s\\x00-\\x1f\\x7f]{1,200}$")

@@ -43,8 +43,9 @@ export const CAST_IDLE_MINUTES = 120;
 /** Prefixo do id de quem foi chamado como "Novo" (fora do elenco): POST /api/cast/new; nome e visual são sorteados. */
 export const NEW_CAST_PREFIX = 'novo-';
 
-/** Papéis do omp que a tela de Configurações troca (modelRoles global da conta padrão, `omp config`). */
-export const OMP_EDITABLE_ROLES = ['default', 'task', 'plan', 'advisor', 'tiny'] as const;
+/** Papéis do omp que a tela de Configurações troca (modelRoles global da conta padrão, `omp config`): todos os de
+ * MODEL_ROLE_IDS (oh-my-pi config/model-roles), na mesma ordem. */
+export const OMP_EDITABLE_ROLES = ['default', 'smol', 'slow', 'vision', 'plan', 'commit', 'tiny', 'memory', 'task', 'advisor', 'widget', 'image', 'web', 'speech', 'dictation', 'judge'] as const;
 export type OmpEditableRole = (typeof OMP_EDITABLE_ROLES)[number];
 /** Valor de um papel: `provedor/modelo` com `:raciocínio` opcional; null apaga o papel (volta ao padrão do omp). */
 export type OmpRoles = Partial<Record<OmpEditableRole, string | null>>;

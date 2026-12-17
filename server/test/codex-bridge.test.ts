@@ -172,7 +172,7 @@ describe('rodada do elenco', () => {
     const roles: OmpRolesIO = { report: () => current, refresh: async (dir) => { current = { task: `lido de ${dir}` }; }, write: async (dir, r) => { writes.push({ dir, r }); } };
     const jobs = [
       { id: 'ok', op: 'roles', cast: '', agentDir: codexHome, roles: { default: 'anthropic/claude-opus-5-5:high', task: 'openai-codex/gpt-6-luna:high', plan: null } },
-      { id: 'role', op: 'roles', cast: '', agentDir: codexHome, roles: { smol: 'a/b' } },
+      { id: 'role', op: 'roles', cast: '', agentDir: codexHome, roles: { inexistente: 'a/b' } },
       { id: 'value', op: 'roles', cast: '', agentDir: codexHome, roles: { task: '--x' } },
       { id: 'dir', op: 'roles', cast: '', agentDir: join(tmp.dir, 'missing'), roles: { task: 'a/b' } },
     ];

@@ -155,9 +155,9 @@ describe('CastLauncher', () => {
   it('papéis: valida no servidor, vai para a conta padrão, termina no ack; o que o auxiliar lê aparece em roles()', () => {
     const { launcher } = setup();
     expect(launcher.setRoles({ roles: { task: 'a/b' } })).toMatchObject({ status: 503 });
-    launcher.poll({ roles: { task: 'openai/gpt:high', default: 'x/y', smol: 'a/b', plan: 'sem-barra' } });
+    launcher.poll({ roles: { task: 'openai/gpt:high', default: 'x/y', inexistente: 'a/b', plan: 'sem-barra' } });
     expect(launcher.roles()).toEqual({ roles: { default: 'x/y', task: 'openai/gpt:high' }, pending: false });
-    for (const bad of [{}, { roles: {} }, { roles: { smol: 'a/b' } }, { roles: { task: 'gpt' } }, { roles: { task: '-x/y' } }, { roles: { task: 'a/b c' } }, { roles: { task: 3 } }])
+    for (const bad of [{}, { roles: {} }, { roles: { inexistente: 'a/b' } }, { roles: { task: 'gpt' } }, { roles: { task: '-x/y' } }, { roles: { task: 'a/b c' } }, { roles: { task: 3 } }])
       expect(launcher.setRoles(bad)).toMatchObject({ status: 422 });
     const submitted = launcher.setRoles({ roles: { default: 'anthropic/opus:high', task: 'openai/gpt-6:low', advisor: null } });
     if (!('job' in submitted)) throw new Error('roles failed');

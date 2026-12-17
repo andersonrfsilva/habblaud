@@ -549,9 +549,20 @@ private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, 
 
 private fun roleLabel(role: String) = when (role) {
     "default" -> Res.string.role_main
-    "task" -> Res.string.role_task
+    "smol" -> Res.string.role_smol
+    "slow" -> Res.string.role_slow
+    "vision" -> Res.string.role_vision
     "plan" -> Res.string.role_plan
+    "commit" -> Res.string.role_commit
     "tiny" -> Res.string.role_tiny
+    "memory" -> Res.string.role_memory
+    "task" -> Res.string.role_task
+    "widget" -> Res.string.role_widget
+    "image" -> Res.string.role_image
+    "web" -> Res.string.role_web
+    "speech" -> Res.string.role_speech
+    "dictation" -> Res.string.role_dictation
+    "judge" -> Res.string.role_judge
     else -> Res.string.role_advisor
 }
 

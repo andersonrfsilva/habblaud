@@ -9,6 +9,17 @@
     <string name="role_plan">Plan</string>
     <string name="role_advisor">Advisor</string>
     <string name="role_tiny">Tiny (resumos)</string>
+    <string name="role_smol">Smol (rápido)</string>
+    <string name="role_slow">Slow (raciocínio longo)</string>
+    <string name="role_vision">Vision (imagens)</string>
+    <string name="role_commit">Commit (mensagens de commit)</string>
+    <string name="role_memory">Memory (memória)</string>
+    <string name="role_widget">Widget (painéis de tarefas)</string>
+    <string name="role_image">Image (gerar imagens)</string>
+    <string name="role_web">Web (busca na web)</string>
+    <string name="role_speech">Speech (voz)</string>
+    <string name="role_dictation">Dictation (ditado)</string>
+    <string name="role_judge">Judge (avaliação)</string>
     <string name="role_default">Padrão do omp</string>
     <string name="role_pick_model">Modelo</string>
     <string name="role_pick_thinking">Raciocínio</string>
