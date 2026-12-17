@@ -190,7 +190,7 @@ Capacidade 26, chaveiro, pacotes (`cargo-deb`, `cargo-generate-rpm`; `.app`/`.dm
 
 - [ ] As 27 linhas da tabela de paridade marcadas como feitas, cada uma com teste ou captura.
 - [ ] `cargo test --workspace` e o job de CI verdes.
-- [ ] Medição da fase 6 abaixo dos limites, registrada em `plans/074-resultado.md`.
+- [ ] Medição da fase 6 abaixo dos limites, registrada em `plans/arquivo/074-resultado.md`.
 - [ ] Decisão da fase 0 executada; `docs/zaplaud-desktop.md` descreve só o cliente que ficou.
 
 ## Condições de PARADA

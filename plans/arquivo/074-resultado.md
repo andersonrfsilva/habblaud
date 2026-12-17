@@ -1,7 +1,7 @@
 # Plano 074: resultado da execução (cliente desktop do Zaplaud em Rust + Slint)
 
 Executado em 2026-11-10 por ordem do dono, depois da medição do Zaplaud Compose no miranote (418–490 MiB de memória,
-3,5–10% de CPU parado). Branch `feat/zaplaud-rs`, commit `6d19879`. Código em [`zaplaud-rs/`](../zaplaud-rs/README.md).
+3,5–10% de CPU parado). Branch `feat/zaplaud-rs`, commit `6d19879`. Código em [`zaplaud-rs/`](../../zaplaud-rs/README.md).
 
 ## Estado
 
