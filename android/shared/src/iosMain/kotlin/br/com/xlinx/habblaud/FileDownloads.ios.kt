@@ -14,16 +14,34 @@ import platform.UIKit.*
 
 @Composable
 actual fun DownloadPermissionGate(content: @Composable (allowed: Boolean, request: (onResult: (Boolean) -> Unit) -> Unit) -> Unit) = content(true) { it(true) }
-actual val canShowDownloadFolder: Boolean = false
-actual val openDownloadIsShare: Boolean = true
+/** Mac (Catalyst ou app iPad no Mac): baixa em ~/Downloads e abre no app padrão, como no Linux. */
+private val runsOnMac: Boolean = NSProcessInfo.processInfo.let { it.macCatalystApp || it.iOSAppOnMac }
+actual val canShowDownloadFolder: Boolean get() = runsOnMac
+actual val openDownloadIsShare: Boolean get() = !runsOnMac
+
+private fun appDownloadDirectory(): String {
+    val directory = "${NSHomeDirectory()}/Documents/Downloads"
+    check(NSFileManager.defaultManager.createDirectoryAtPath(directory, true, mapOf(NSFileProtectionKey to NSFileProtectionComplete), null)) { "Não foi possível criar a pasta Downloads." }
+    return directory
+}
+
+/** ~/Downloads do usuário no Mac; null se indisponível (sandbox, permissão), e aí vale a pasta do app. */
+private fun macDownloadDirectory(): String? {
+    if (!runsOnMac) return null
+    val url = NSFileManager.defaultManager.URLsForDirectory(NSDownloadsDirectory, NSUserDomainMask).firstOrNull() as? NSURL ?: return null
+    val path = url.path ?: return null
+    if (!NSFileManager.defaultManager.createDirectoryAtPath(path, true, null, null)) return null
+    return path.takeIf { NSFileManager.defaultManager.isWritableFileAtPath(it) }
+}
 
 actual suspend fun createDownload(name: String): DownloadTarget {
     var target: IosDownloadTarget? = null
     try {
         return withContext(Dispatchers.IO) {
-            val directory = "${NSHomeDirectory()}/Documents/Downloads"
-            check(NSFileManager.defaultManager.createDirectoryAtPath(directory, true, mapOf(NSFileProtectionKey to NSFileProtectionComplete), null)) { "Não foi possível criar a pasta Downloads." }
-            IosDownloadTarget(directory, sanitizedDownloadName(name)).also { target = it }
+            val name = sanitizedDownloadName(name)
+            val created = macDownloadDirectory()?.let { runCatching { IosDownloadTarget(it, name) }.getOrNull() }
+                ?: IosDownloadTarget(appDownloadDirectory(), name)
+            created.also { target = it }
         }
     } catch (error: Throwable) { withContext(NonCancellable + Dispatchers.IO) { target?.abort() }; throw error }
 }
@@ -98,6 +116,15 @@ private class IosDownloadTarget(private val directory: String, private val name:
 actual fun openDownload(file: SavedDownload) {
     check(NSThread.isMainThread) { "Abra o download na thread principal." }
     val url = NSURL.URLWithString(file.location) ?: error("Download indisponível.")
+    // No Mac, URL de arquivo abre no app padrão; se o sistema recusar, cai no compartilhamento.
+    if (runsOnMac) {
+        UIApplication.sharedApplication.openURL(url, emptyMap<Any?, Any>()) { opened -> if (!opened) shareDownload(url) }
+        return
+    }
+    shareDownload(url)
+}
+
+private fun shareDownload(url: NSURL) {
     var presenter = UIApplication.sharedApplication.keyWindow?.rootViewController ?: error("Nenhuma janela disponível.")
     while (presenter.presentedViewController != null) presenter = requireNotNull(presenter.presentedViewController)
     val sheet = UIActivityViewController(activityItems = listOf(url), applicationActivities = null)
@@ -105,5 +132,8 @@ actual fun openDownload(file: SavedDownload) {
     presenter.presentViewController(sheet, animated = true, completion = null)
 }
 actual fun showDownloadFolder(file: SavedDownload) {
-    error("A pasta Downloads não pode ser aberta nesta plataforma.")
+    check(runsOnMac) { "A pasta Downloads não pode ser aberta nesta plataforma." }
+    val folder = NSURL.URLWithString(file.location)?.URLByDeletingLastPathComponent ?: error("Download indisponível.")
+    // URL de pasta abre no Finder (Catalyst não expõe "selecionar arquivo" do NSWorkspace).
+    UIApplication.sharedApplication.openURL(folder, emptyMap<Any?, Any>(), null)
 }
