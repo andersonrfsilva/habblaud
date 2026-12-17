@@ -35,7 +35,8 @@ fun MainViewController(): UIViewController {
 // Navigation always has an explicit accessible back control on iPad.
 @Composable actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) { }
 @Composable actual fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit) { }
-actual fun platformSendsOnEnter(): Boolean = false
+// Só o teclado físico gera evento de tecla; o Return do teclado da tela continua quebrando linha.
+actual fun platformSendsOnEnter(): Boolean = true
 @Composable actual fun appVersion(): String = remember {
     val bundle = NSBundle.mainBundle
     val name = bundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: return@remember ""

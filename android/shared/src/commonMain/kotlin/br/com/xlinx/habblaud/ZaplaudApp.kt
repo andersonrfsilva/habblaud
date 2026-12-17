@@ -6,6 +6,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -264,6 +267,15 @@ private fun LoginForm(
     var retryUntil by remember { mutableLongStateOf(0L) }
     var pendingApi by remember { mutableStateOf<HabblaudApi?>(null) }
     val scope = rememberCoroutineScope()
+    // O campo de texto do Compose no iPad não troca de campo com Tab do teclado físico.
+    val focusManager = LocalFocusManager.current
+    val tabMoves = Modifier.onPreviewKeyEvent {
+        if (it.key != Key.Tab || it.isCtrlPressed || it.isAltPressed || it.isMetaPressed) false
+        else {
+            if (it.type == KeyEventType.KeyDown) focusManager.moveFocus(if (it.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
+            true
+        }
+    }
     DisposableEffect(Unit) { onDispose { pendingApi?.close() } }
     fun connect() {
         val origin = UrlPolicy.origin(url)
@@ -342,9 +354,9 @@ private fun LoginForm(
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(Res.string.connection), style = MaterialTheme.typography.headlineMedium)
-            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().testTag("server-url"), enabled = !busy, label = { Text(stringResource(Res.string.server_url)) }, singleLine = true)
-            OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth().testTag("username"), label = { Text(stringResource(Res.string.user)) }, singleLine = true)
-            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().testTag("password"), label = { Text(stringResource(Res.string.password)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().testTag("server-url").then(tabMoves), enabled = !busy, label = { Text(stringResource(Res.string.server_url)) }, singleLine = true)
+            OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth().testTag("username").then(tabMoves), label = { Text(stringResource(Res.string.user)) }, singleLine = true)
+            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().testTag("password").then(tabMoves), label = { Text(stringResource(Res.string.password)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
             Button(modifier = Modifier.fillMaxWidth().testTag("login-submit"), enabled = !busy && user.isNotEmpty() && password.isNotEmpty(), onClick = { requestLogin() }) { Text(stringResource(Res.string.login)) }
             if (busy) CircularProgressIndicator()
             if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
