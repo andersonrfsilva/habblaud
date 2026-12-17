@@ -73,6 +73,13 @@ private fun activateSession() {
         session.setActive(true, null)) { "Áudio indisponível. Outro aplicativo pode estar usando o microfone." }
 }
 
+// Devolve o áudio aos outros apps; durante uma chamada Live a sessão só fecha quando ela termina.
+internal fun releaseSession(force: Boolean = false) {
+    if (force || LiveCall.current == null) {
+        AVAudioSession.sharedInstance().setActive(false, AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation, null)
+    }
+}
+
 private fun now() = NSDate().timeIntervalSince1970
 
 internal class IosLiveAudio : LiveAudio {
@@ -135,6 +142,7 @@ internal class IosLiveAudio : LiveAudio {
                 input.removeTapOnBus(0u)
                 engine.stop()
                 chunks.close()
+                releaseSession()
             }
             capture.finish()
         }
@@ -180,6 +188,7 @@ internal class IosLiveAudio : LiveAudio {
                 }
             } finally {
                 player.stop()
+                releaseSession()
             }
         }
 
