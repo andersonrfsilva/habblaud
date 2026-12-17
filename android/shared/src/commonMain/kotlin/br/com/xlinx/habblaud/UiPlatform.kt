@@ -3,6 +3,7 @@ package br.com.xlinx.habblaud
 import br.com.xlinx.habblaud.resources.allStringResources
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.input.TextFieldValue
 import br.com.xlinx.habblaud.data.SessionKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.compose.resources.StringResource
@@ -44,6 +45,12 @@ fun dispatchDesktopShortcut(shortcut: KeyShortcut): Boolean =
 expect fun platformSendsOnEnter(): Boolean
 /** iOS com teclado físico (e Mac): o Return chega como ação do teclado, não como evento de tecla; a ação Enviar manda a mensagem. */
 expect fun platformImeSends(): Boolean
+/** Shift físico pressionado agora (iOS/Mac, onde o Return chega sem modificadores); nos outros, false. */
+expect fun platformShiftPressed(): Boolean
+/** A edição é só um "\n" no lugar da seleção, com o cursor logo depois: o Return do teclado. */
+internal fun isReturnInsertion(old: TextFieldValue, new: TextFieldValue): Boolean =
+    new.selection.collapsed && new.selection.start == old.selection.min + 1 &&
+        new.text == old.text.replaceRange(old.selection.min, old.selection.max, "\n")
 @Composable expect fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit
 @Composable expect fun animationsEnabled(): Boolean
 @Composable expect fun appVersion(): String

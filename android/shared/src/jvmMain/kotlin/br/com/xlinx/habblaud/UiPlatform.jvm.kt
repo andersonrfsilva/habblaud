@@ -26,6 +26,7 @@ fun dispatchDesktopBack(): Boolean = backStack.lastOrNull { it.enabled }?.let { 
 @Composable actual fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit) = RegisterShortcut(shortcut, enabled, action)
 actual fun platformSendsOnEnter(): Boolean = true
 actual fun platformImeSends(): Boolean = false
+actual fun platformShiftPressed(): Boolean = false
 @Composable actual fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit {
     val callback by rememberUpdatedState(onResult)
     val title = stringResource(Res.string.attach_files)

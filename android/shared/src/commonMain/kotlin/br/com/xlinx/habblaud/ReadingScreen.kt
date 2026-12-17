@@ -1456,7 +1456,10 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     // Shift chega como tecla própria; o Return com Shift só aparece como ação Enviar (iOS).
                     val shiftHeld = remember { booleanArrayOf(false) }
                     val onInput: (TextFieldValue) -> Unit = { value ->
-                            if (value.text == draft.body) fieldValue = value
+                            // iOS/Mac: o Return do teclado físico chega como "\n" digitado, sem evento de tecla nem ação Enviar.
+                            if (platformImeSends() && skillKey == null && !shiftHeld[0] && !platformShiftPressed() &&
+                                isReturnInsertion(inputValue, value)) send()
+                            else if (value.text == draft.body) fieldValue = value
                             else if (currentSession() && value.text.length <= MESSAGE_TEXT_LIMIT - (draftText.length - draft.body.length)) {
                                 fieldValue = value
                                 controller.messages.edit(text = draft.encode(value.text))
