@@ -37,6 +37,8 @@ REQUIRED_SHARED = {
     'SessionCookieStoreTest', 'LocalStateStoreTest',
     'PersistenceFailureInstrumentedTest', 'AlertWatcherInstrumentedTest',
 }
+# Rodada verde de 2026-12-17: ~3 min de testes; o resto é build e instalação. Passou disso, travou.
+GRADLE_TIMEOUT = 40 * 60
 
 
 def fresh(files, started):
@@ -65,6 +67,16 @@ def validate_results(files) -> tuple[int, int, int]:
             f'{tests} tests, {failures} failures, {errors} errors; missing classes: {missing}'
         )
     return tests, failures, errors
+
+
+def wait_for_gradle(gradle, fixture, timeout):
+    deadline = time.monotonic() + timeout
+    while gradle.poll() is None:
+        if fixture.poll() is not None:
+            raise RuntimeError('Fixture exited during tests')
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f'Instrumented tests exceeded {timeout} s; stopping Gradle and the test packages')
+        time.sleep(0.5)
 
 
 def self_test():
@@ -108,6 +120,27 @@ def self_test():
         current = fresh(files, started)
         assert not current
         expect_rejection(current, '0 tests')
+
+    stuck = subprocess.Popen(['sleep', '30'])
+    alive = subprocess.Popen(['sleep', '30'])
+    try:
+        try:
+            wait_for_gradle(stuck, alive, 0.2)
+        except RuntimeError as error:
+            assert 'exceeded' in str(error), str(error)
+        else:
+            raise AssertionError('Expected timeout')
+        alive.kill(); alive.wait()
+        try:
+            wait_for_gradle(stuck, alive, 30)
+        except RuntimeError as error:
+            assert 'Fixture exited' in str(error), str(error)
+        else:
+            raise AssertionError('Expected fixture exit')
+    finally:
+        for process in (stuck, alive):
+            process.kill()
+            process.wait()
 
     print('self-test ok')
     return 0
@@ -191,17 +224,14 @@ def main():
             reverses.append(files_port)
         started = time.time()
         gradle = subprocess.Popen([
-            './gradlew', '--max-workers=4', ':shared:connectedAndroidDeviceTest', ':app:connectedDebugAndroidTest',
+            './gradlew', '--max-workers=4', '--continue', ':shared:connectedAndroidDeviceTest', ':app:connectedDebugAndroidTest',
             '-Pandroid.testInstrumentationRunnerArguments.fixture=true',
             f'-Pandroid.testInstrumentationRunnerArguments.fixtureLocalPort={port}',
             f'-Pandroid.testInstrumentationRunnerArguments.filesOrigin={files_fixtures[0][1]}',
             f'-Pandroid.testInstrumentationRunnerArguments.filesDeniedOrigin={files_fixtures[1][1]}',
             f'-Pandroid.testInstrumentationRunnerArguments.filesName={files_name}',
         ], cwd='android', start_new_session=True)
-        while gradle.poll() is None:
-            if fixture.poll() is not None:
-                raise RuntimeError('Fixture exited during tests')
-            time.sleep(0.5)
+        wait_for_gradle(gradle, fixture, GRADLE_TIMEOUT)
         if gradle.returncode:
             return gradle.returncode
         if fixture.poll() is not None:
@@ -214,6 +244,12 @@ def main():
         return 0
     finally:
         if gradle is not None and gradle.poll() is None:
+            # Matar o Gradle não para a instrumentação no aparelho.
+            for package in ('br.com.xlinx.habblaud', 'br.com.xlinx.habblaud.test', 'br.com.xlinx.habblaud.shared.test'):
+                try:
+                    subprocess.run(['adb', 'shell', 'am', 'force-stop', package], check=False, timeout=30)
+                except subprocess.TimeoutExpired:
+                    print(f'adb force-stop {package} timed out', file=sys.stderr)
             os.killpg(gradle.pid, signal.SIGTERM)
             gradle.wait()
         if not succeeded:
