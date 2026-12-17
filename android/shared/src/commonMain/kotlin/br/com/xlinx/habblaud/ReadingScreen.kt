@@ -721,10 +721,26 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 ompTools(selected.key.provider) && sessionControlsAvailable(selected, state),
                 selected.model, selected.thinking, availableModels, composer.controlPending || awaitingCatalog)
             if (agentId != null) {
-                if (choices.isNotEmpty()) Row(
+                // Atalhos de sessão: as mesmas regras dos itens do menu ⋮ (documentar só no omp, nova sessão com confirmação).
+                val main = !selected.sub
+                val canControl = main && callKey != selected.key && sessionControlsAvailable(selected, state) && !composer.loading && !composer.sending
+                val documentClose = main && selected.key.provider == "omp"
+                val newSession = main && supportsSessionControl(selected.key.provider) && supportsNewSession(selected.key.provider)
+                val dismiss = cast.dismissSelected
+                if (choices.isNotEmpty() || documentClose || newSession || dismiss != null) Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (documentClose) AssistChip(modifier = Modifier.testTag("shortcut-document-close"),
+                        enabled = canControl && composer.key == selected.key,
+                        onClick = { controller.messages.documentAndClose(agentId) },
+                        label = { Text(stringResource(Res.string.session_document_close)) })
+                    if (dismiss != null) AssistChip(modifier = Modifier.testTag("shortcut-dismiss"), onClick = dismiss,
+                        label = { Text(stringResource(Res.string.cast_dismiss)) })
+                    if (newSession) AssistChip(modifier = Modifier.testTag("shortcut-new-session"),
+                        enabled = canControl && !composer.controlPending,
+                        onClick = { confirmNew = true },
+                        label = { Text(stringResource(Res.string.session_new)) })
                     choices.forEach { choice ->
                         val model = shortModel(choice.model)
                         val label = if (choice.thinking == null) model else "$model · ${thinkingLabel(choice.thinking)}"

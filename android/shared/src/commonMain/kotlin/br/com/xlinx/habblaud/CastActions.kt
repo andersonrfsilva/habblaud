@@ -112,6 +112,8 @@ internal class CastActions(
     val fabVisible: Boolean,
     val status: @Composable () -> Unit,
     val dismissFor: @Composable (SessionItem, () -> Unit) -> Unit,
+    /** Atalho do cabeçalho: dispensar o contato da conversa aberta; nulo quando não cabe. */
+    val dismissSelected: (() -> Unit)?,
 )
 
 @Composable
@@ -457,7 +459,21 @@ internal fun castActions(
             else submit("/api/agents/${id.encodeURLPathPart()}/dismiss", buildJsonObject {})
         }) { Text(stringResource(Res.string.cast_confirm)) }
     }, dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(Res.string.cancel)) } })
-    return CastActions(actions, fab, availability == "available", status, dismissFor)
+    // O elenco só é lido quando preciso: carrega antes de abrir a confirmação, que confere se o contato ainda pode sair.
+    val dismissSelected = if (showDismiss && connected && availability == "available" && !sending && !activeJob) {
+        {
+            val session = selected
+            scope.launch {
+                try { if (!newAgent) loadMembers() } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (e is ApiException && e.status == 401) onUnauthorized()
+                }
+                target = session; dialog = "dismiss"
+            }
+            Unit
+        }
+    } else null
+    return CastActions(actions, fab, availability == "available", status, dismissFor, dismissSelected)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
