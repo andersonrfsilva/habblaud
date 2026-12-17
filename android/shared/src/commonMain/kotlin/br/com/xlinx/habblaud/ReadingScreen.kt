@@ -469,6 +469,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     // Bate-papo paralelo do agente aberto: some ao trocar de conversa (o controlador também fecha).
     var asideOpen by remember(selected?.key) { mutableStateOf(false) }
     // Desktop largo: painel fixo à direita da conversa, que segue a conversa aberta até ser fechado (Ctrl+J).
+    // Só encaixa com 1000 dp: lista e conversa mantêm 360 dp cada e o painel, 280; abaixo disso usa a folha.
     val desktop = LocalDesktopWindow.current != null
     var wide by remember { mutableStateOf(false) }
     var asidePinned by remember { mutableStateOf(false) }
@@ -1564,12 +1565,17 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             onUnauthorized = { onUnauthorized(listOrigin) }) { if (showListFab) cast.fab() }
     }
     BoxWithConstraints {
-    SideEffect { wide = maxWidth >= 840.dp }
-    // A conversa e a lista mantêm ao menos 360 dp cada; o painel paralelo fica entre 280 dp e o que sobra.
+    SideEffect { wide = maxWidth >= 1000.dp }
     val maxAside = (maxWidth - 720.dp).coerceAtLeast(280.dp)
+    PlatformAsideShortcut(enabled = asideAgent != null) {
+        when {
+            maxWidth >= 1000.dp -> asidePinned = !asidePinned
+            asideOpen -> { asideOpen = false; controller.asides.close() }
+            else -> { controller.asides.open(asideAgent!!); asideOpen = true }
+        }
+    }
     if (maxWidth >= 840.dp) {
         PlatformSearchShortcut(enabled = true) { searchOpen = true }
-        PlatformAsideShortcut(enabled = asideAgent != null) { asidePinned = !asidePinned }
         Row(Modifier.fillMaxSize()) {
             Scaffold(Modifier.width(360.dp).fillMaxHeight(), topBar = { listTopBar(sessionsStateWide) },
                 bottomBar = { WeeklyQuotaFooter(weeklyQuotas) },

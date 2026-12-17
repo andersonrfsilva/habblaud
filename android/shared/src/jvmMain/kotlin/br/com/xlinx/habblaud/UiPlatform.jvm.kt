@@ -23,23 +23,22 @@ private val backStack = mutableListOf<BackEntry>()
 }
 /** Chamada pelo host ao soltar Esc; true se algum handler consumiu. */
 fun dispatchDesktopBack(): Boolean = backStack.lastOrNull { it.enabled }?.let { it.onBack(); true } ?: false
-private class SearchEntry(var enabled: Boolean, var onSearch: () -> Unit)
-private val searchStack = mutableListOf<SearchEntry>()
-@Composable actual fun PlatformSearchShortcut(enabled: Boolean, onSearch: () -> Unit) {
-    val entry = remember { SearchEntry(enabled, onSearch) }
-    SideEffect { entry.enabled = enabled; entry.onSearch = onSearch }
-    DisposableEffect(entry) { searchStack += entry; onDispose { searchStack -= entry } }
+/** Atalho de teclado do desktop: o handler habilitado mais recente de cada pilha recebe a tecla. */
+private class ShortcutEntry(var enabled: Boolean, var action: () -> Unit)
+@Composable private fun RegisterShortcut(stack: MutableList<ShortcutEntry>, enabled: Boolean, action: () -> Unit) {
+    val entry = remember { ShortcutEntry(enabled, action) }
+    SideEffect { entry.enabled = enabled; entry.action = action }
+    DisposableEffect(entry) { stack += entry; onDispose { stack -= entry } }
 }
+private fun dispatch(stack: List<ShortcutEntry>): Boolean = stack.lastOrNull { it.enabled }?.let { it.action(); true } ?: false
+private val searchStack = mutableListOf<ShortcutEntry>()
+private val asideStack = mutableListOf<ShortcutEntry>()
+@Composable actual fun PlatformSearchShortcut(enabled: Boolean, onSearch: () -> Unit) = RegisterShortcut(searchStack, enabled, onSearch)
+@Composable actual fun PlatformAsideShortcut(enabled: Boolean, onToggle: () -> Unit) = RegisterShortcut(asideStack, enabled, onToggle)
 /** Chamada pelo host em Ctrl+F/Cmd+F; true se algum handler consumiu. */
-fun dispatchDesktopSearch(): Boolean = searchStack.lastOrNull { it.enabled }?.let { it.onSearch(); true } ?: false
-private val asideStack = mutableListOf<SearchEntry>()
-@Composable actual fun PlatformAsideShortcut(enabled: Boolean, onToggle: () -> Unit) {
-    val entry = remember { SearchEntry(enabled, onToggle) }
-    SideEffect { entry.enabled = enabled; entry.onSearch = onToggle }
-    DisposableEffect(entry) { asideStack += entry; onDispose { asideStack -= entry } }
-}
+fun dispatchDesktopSearch(): Boolean = dispatch(searchStack)
 /** Chamada pelo host em Ctrl+J/Cmd+J; true se algum handler consumiu. */
-fun dispatchDesktopAside(): Boolean = asideStack.lastOrNull { it.enabled }?.let { it.onSearch(); true } ?: false
+fun dispatchDesktopAside(): Boolean = dispatch(asideStack)
 actual val resizeHorizontalPointer = androidx.compose.ui.input.pointer.PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR))
 actual fun platformSendsOnEnter(): Boolean = true
 @Composable actual fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit {
