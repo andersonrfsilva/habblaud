@@ -206,7 +206,7 @@ describe('rodada do elenco', () => {
     const log = join(tmp.dir, 'omp-preset.log');
     const omp = join(tmp.dir, 'omp-preset');
     writeFileSync(omp, `#!/bin/sh\necho "$*" >> '${log}'\n[ "$2" = get ] || exit 0\ncase "$3" in\n` +
-      `modelPresets) echo '{"value":{"rapido":{"modelRoles":{"default":"a/b:low","task":"c/d"},"defaultThinkingLevel":"low"},"outro":{"modelRoles":{"default":"e/f"}}}}' ;;\n` +
+      `modelPresets) echo '{"value":{"rapido":{"modelRoles":{"default":"a/b:low","task":"c/d"},"defaultThinkingLevel":"low"},"outro":{"modelRoles":{"default":"e/f"}},"${'n'.repeat(45)}":{"modelRoles":{"default":"g/h","vazio":""}}}}' ;;\n` +
       `modelRoles) echo '{"value":{"default":"x/y","plan":"z/w"}}' ;;\ndefaultThinkingLevel) echo '{"value":"high"}' ;;\nesac\n`, { mode: 0o755 });
     const io = ompRoles(omp);
     await io.preset!(codexHome, 'apply', 'rapido');
@@ -217,8 +217,9 @@ describe('rodada do elenco', () => {
     expect(sets).toEqual([
       'config set modelRoles {"default":"a/b:low","task":"c/d"}',
       'config set defaultThinkingLevel low',
-      'config set modelPresets {"rapido":{"modelRoles":{"default":"a/b:low","task":"c/d"},"defaultThinkingLevel":"low"},"outro":{"modelRoles":{"default":"e/f"}},"atual":{"modelRoles":{"default":"x/y","plan":"z/w"},"defaultThinkingLevel":"high"}}',
-      'config set modelPresets {"rapido":{"modelRoles":{"default":"a/b:low","task":"c/d"},"defaultThinkingLevel":"low"}}',
+      // O preset de nome longo (oculto no app) e seu papel vazio sobrevivem intactos a salvar e apagar outros.
+      `config set modelPresets {"rapido":{"modelRoles":{"default":"a/b:low","task":"c/d"},"defaultThinkingLevel":"low"},"outro":{"modelRoles":{"default":"e/f"}},"${'n'.repeat(45)}":{"modelRoles":{"default":"g/h","vazio":""}},"atual":{"modelRoles":{"default":"x/y","plan":"z/w"},"defaultThinkingLevel":"high"}}`,
+      `config set modelPresets {"rapido":{"modelRoles":{"default":"a/b:low","task":"c/d"},"defaultThinkingLevel":"low"},"${'n'.repeat(45)}":{"modelRoles":{"default":"g/h","vazio":""}}}`,
     ]);
   });
   it.runIf(UNIX)('ompRoles: junta ao modelRoles atual, apaga com null e grava o mapa inteiro pela conta pedida', async () => {

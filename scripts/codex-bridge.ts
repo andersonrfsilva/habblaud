@@ -414,9 +414,10 @@ export function ompRoles(omp: string, now: () => number = Date.now): OmpRolesIO 
       try { cache = { dir, at: now(), roles: await read(dir), presets: parsePresets(await get(dir, 'modelPresets')) }; } catch { cache = undefined; }
     },
     async preset(dir, action, name) {
-      const presets = parsePresets(await get(dir, 'modelPresets'));
+      // Grava sobre o mapa bruto: presets que o app não mostra (nome longo, formato que o omp aceita e o app não) ficam.
+      const raw = { ...(rec(await get(dir, 'modelPresets')) ?? {}) };
       if (action === 'apply') {
-        const preset = presets[name];
+        const preset = parsePresets(raw)[name];
         if (!preset) throw new Error(tr('preset não encontrado'));
         await set(dir, 'modelRoles', JSON.stringify(preset.modelRoles));
         if (preset.defaultThinkingLevel) await set(dir, 'defaultThinkingLevel', preset.defaultThinkingLevel);
@@ -424,10 +425,10 @@ export function ompRoles(omp: string, now: () => number = Date.now): OmpRolesIO 
         if (action === 'save') {
           const level = await get(dir, 'defaultThinkingLevel');
           const modelRoles = Object.fromEntries(Object.entries(await read(dir)).filter(([, v]) => v.trim() !== ''));
-          presets[name] = typeof level === 'string' ? { modelRoles, defaultThinkingLevel: level } : { modelRoles };
-        } else if (!(name in presets)) throw new Error(tr('preset não encontrado'));
-        else delete presets[name];
-        await set(dir, 'modelPresets', JSON.stringify(presets));
+          raw[name] = typeof level === 'string' ? { modelRoles, defaultThinkingLevel: level } : { modelRoles };
+        } else if (!Object.hasOwn(raw, name)) throw new Error(tr('preset não encontrado'));
+        else delete raw[name];
+        await set(dir, 'modelPresets', JSON.stringify(raw));
       }
       cache = undefined;
     },
