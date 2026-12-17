@@ -22,7 +22,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         ]
         if #available(iOS 16.0, *) {
             // ⌘= sem Shift também aumenta, como nos navegadores.
-            let equals = UIKeyCommand(title: "Aumentar fonte", action: #selector(fontBigger), input: "=", modifierFlags: .command)
+            // Ação própria: dois comandos com a mesma ação (e propertyList) no menu derrubam o UIKit na abertura.
+            let equals = UIKeyCommand(title: "Aumentar fonte", action: #selector(fontBiggerEquals), input: "=", modifierFlags: .command)
             equals.attributes = .hidden
             commands.append(equals)
         }
@@ -66,6 +67,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     @objc private func shortcutNewSession() { _ = MainViewControllerKt.performShortcut(name: "NewSession") }
 
     @objc private func fontBigger() { MainViewControllerKt.stepFontScale(step: 1) }
+    @objc private func fontBiggerEquals() { MainViewControllerKt.stepFontScale(step: 1) }
     @objc private func fontSmaller() { MainViewControllerKt.stepFontScale(step: -1) }
     @objc private func fontNormal() { MainViewControllerKt.stepFontScale(step: 0) }
 }
