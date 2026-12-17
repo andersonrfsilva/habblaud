@@ -184,8 +184,19 @@ do parágrafo que a cita.
 - `java -jar` com o JAR de `:desktop:packageUberJarForCurrentOS` falha ao carregar a classe principal por causa das assinaturas: remova `META-INF/*.SF`, `*.RSA` e `*.DSA` de uma cópia antes de testar.
 - Os testes de interface com fixture no emulador têm 13 falhas idênticas em `b717c551` e em `v2026.12.16.1`; não são regressão das mudanças de Live e anotações.
 
+### Zaplaud iPad no Mac, anotações e avisos (2026-12-17)
+
+- No macmira, o app do iPad roda como Catalyst sem assinatura de time: `bash scripts/ipad-mac-install.sh` numa cópia do repositório no Mac (hoje `/tmp/zaplaud-ipad`) compila, monta `~/Applications/Zaplaud iPad.app` (`br.com.xlinx.zaplaud.ipad`, ícone gerado de `android/desktop/icons/zaplaud.png`) e reabre. Leva ~11 min. Antes de rodar, confira `pgrep -fl "ios-build|xcodebuild"` no Mac: cancelar o SSH daqui não para o build lá, e dois builds simultâneos deixaram o Mac de 8 GB em swap e travado ao sair da hibernação.
+- Sem time, o Chaveiro devolve `-34018` (também com o Chaveiro de arquivo); a sessão vai para `~/Library/Application Support/br.com.xlinx.zaplaud.ipad/remote-session` (0600, pasta 0700). Assinar com time devolve a sessão ao Chaveiro.
+- UIKit aborta na abertura (`_UIMenuBuilder insertChildMenu`) com comando de teclado repetido no menu ou menu pai ausente; o `AppDelegate` insere com identificador próprio e pula atalho já usado.
+- No Catalyst, o Return do teclado físico chega ao campo Compose como `"\n"` digitado, sem evento de tecla nem `ImeAction.Send`. O envio vem de `UIKeyCommand("\r")` no `AppDelegate`, que só toma a tecla quando `shortcutReady("Send")` (campo de mensagem focado, sem skill aberta) e sem texto em composição. Não deduzir Return pelo texto: colar uma quebra de linha é igual.
+- Anotações: o servidor manda `event: notes` (só a revisão, nunca o texto) às visões `reader` e `desktop` ao conectar e a cada gravação; a tela recarrega por `GET /api/notes` e só marca a revisão como vista depois do GET.
+- Avisos: desktop e iPad/Mac (`whileOpenOnly`) só vigiam com o app aberto e eram ligados apenas ao mudar a opção, logar ou sair; agora o `ZaplaudApp` religa na abertura. O Android sobe o serviço no `MainActivity` e no boot.
+- O homex não tem mais cliente Zaplaud (só o servidor); o desktop Linux de uso é o andersonix.
+
 ### Conferência manual pendente
 
+- 2026-12-17: servidor e APK 1.18.11 em `v2026.12.17` (APK enviado ao M35 por Taildrop, instalação não confirmada). Zaplaud iPad no macmira com o código da tag, sem conferir Return, Shift+Return, colar e senha lembrada após ⌘Q. Pendentes: `bash android/desktop/install-andersonix.sh v2026.12.17 --release` (andersonix offline) e Zaplaud Nativo do Mac (ainda 2026.12.16.6).
 - Abertura e retomada automáticas: conferir em Android e iPad com e sem contato livre. No desktop, `cast-smoke.py` passou nos dois cenários com `xvfb-run -a -s '-screen 0 1920x1080x24'` e `WINIT_X11_SCALE_FACTOR=1`; a tela padrão falhou em `X_GetImage` (`BadMatch`). O teste isolado do seletor ZeroClaw passou, mas o roteiro completo parou no login por Tab.
 - 2026-12-16: Zaplaud 1.18.10 (`v2026.12.16.12`, teclas Ctrl/Cmd+Shift+E, D e N) **não instalado** no andersonix: build nativo OK, mas o host estava offline (LAN e Tailscale). Pendente: `bash android/desktop/install-andersonix.sh v2026.12.16.12`; depois conferir as três teclas no app real. APK não gerado.
 - 2026-12-16 18h: Zaplaud 1.18.4 (`v2026.12.16.5`, tabelas e links azuis) no M35 (hash do APK conferido) e no andersonix (nativo sem PGO, anterior em `zaplaud.prev-1.18.1`).
