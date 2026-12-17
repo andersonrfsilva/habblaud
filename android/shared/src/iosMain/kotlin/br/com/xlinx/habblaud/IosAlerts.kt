@@ -22,7 +22,8 @@ import platform.darwin.dispatch_get_main_queue
  * Avisos locais (permissão pedida, resposta pronta) no iPad e no Mac, com as mesmas regras do desktop:
  * só enquanto o processo vive e só quando o app não está em primeiro plano. Tocar no aviso abre a sessão.
  */
-private object IosAlerts : NSObject(), UNUserNotificationCenterDelegateProtocol {
+// Objeto Kotlin não pode estender classe Objective-C no Kotlin/Native (falha no link do framework); uma instância global faz o papel.
+private class IosAlertsCenter : NSObject(), UNUserNotificationCenterDelegateProtocol {
     private val scope = MainScope()
     private var job: Job? = null
     // O delegate do centro é fraco: este objeto global o mantém vivo. Identificador do aviso → sessão.
@@ -77,6 +78,8 @@ private object IosAlerts : NSObject(), UNUserNotificationCenterDelegateProtocol 
         withCompletionHandler()
     }
 }
+
+private val IosAlerts = IosAlertsCenter()
 
 @Composable
 internal fun iosNotificationPlatform(): NotificationPlatform = remember {
