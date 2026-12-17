@@ -22,12 +22,17 @@ No Linux, deixe o Skiko tentar OpenGL antes de recorrer à CPU. Use `SKIKO_RENDE
 Mantenha as bibliotecas ao lado do binário e `lib/libjawt.so`. O pacote nativo não precisa de `app.jar`.
 
 No homex, o GraalVM 25 só existe em `/tmp/zapgraal.VSaL/graal`, que o systemd-tmpfiles pode apagar; sem ele, baixe
-de novo antes do próximo build nativo. Gere o release a partir de `git archive <tag>` numa pasta de `/tmp` (copie
+de novo antes do próximo build nativo. Gere o release a partir de `git archive <tag>` (copie
 `android/local.properties`); a assinatura do APK vem de `~/.gradle/gradle.properties`. No andersonix
-(`ssh -o HostKeyAlias=100.87.7.108 anderson@10.10.10.247`), o nativo fica em `~/.local/opt/zaplaud-kotlin`, aberto
-por `launch`: troque `zaplaud` e as `.so` (sem `app.jar`), guarde o anterior como `zaplaud.prev-<versão>` e, se o
-app estava aberto, reabra com `systemd-run --user` levando `DISPLAY`/`WAYLAND_DISPLAY`/`DBUS_SESSION_BUS_ADDRESS`
-do processo antigo.
+(`ssh -o HostKeyAlias=100.87.7.108 anderson@10.10.10.247`, shell fish: mande scripts por `bash -s`), o nativo fica
+em `~/.local/opt/zaplaud-kotlin`, aberto por `launch`; `android/desktop/install-andersonix.sh` faz a troca (anterior
+em `zaplaud.prev`) e reabre o app com `systemd-run --user`. O Wayland de lá não deixa o `xdotool` trazer a janela
+para a frente: teste de teclado e clique no app real depende do usuário.
+
+Material3 `IconButton`/`TextButton`/`Surface(onClick)` em item de `LazyColumn` ou em painel que some derrubaram o
+desktop com `IllegalStateException: visitAncestors called on an unattached node` (`ChildSemanticsNode`, Compose
+1.12.2; o `invalidateSemantics` não checa nó desativado). Sem reprodução em teste; no painel paralelo foram trocados
+por `Modifier.clickable`. Se voltar, o stack fica em `~/.zaplaud-kotlin/ultimo-erro.txt` no andersonix.
 
 Tempo de build (homex, 16 núcleos, 2026-12-16): o native-image `-O3` leva ~6 min (3,5 min só em "Compiling methods",
 quase igual com 4 ou 16 threads); `ZAPLAUD_RAPIDO=1 bash desktop/native-linux.sh` usa `-Ob` e leva ~1,7 min, com

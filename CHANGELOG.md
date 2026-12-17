@@ -12,6 +12,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud 1.18.9 — presets de papéis:** em Configurações, abaixo dos papéis do omp, aplique um preset (troca todos os papéis e o raciocínio padrão, como o `/preset`), salve os papéis atuais com um nome ou apague um preset. O preset em uso aparece marcado.
+- **Zaplaud 1.18.8:** Configurações listam os 16 papéis do omp (smol, slow, vision, commit, memory, widget, image, web, speech, dictation e judge, além dos que já existiam).
+- **Zaplaud 1.18.6 no desktop:** o bate-papo paralelo fica num painel fixo à direita da conversa; **Ctrl+J** (Cmd+J no Mac) abre e fecha. Com a janela abaixo de 1000 dp, abre como folha.
 - **Zaplaud 1.18.0 — Anotações:** em Sessões › ⋮ › **Anotações**, digite ou dite notas pelo microfone e ouça cada uma com a voz e a velocidade do Live. As notas ficam no servidor e aparecem em todos os aparelhos. Também é possível editar, copiar e excluir. No iPad, só por texto.
 - **Zaplaud:** a cota semanal fica num rodapé fixo da lista de sessões, e os botões de novo agente aparecem acima dele. A última sessão rola até ficar visível.
 - **Zaplaud 1.18.1:** um botão de **Anotações** fica ao lado dos botões de nova sessão na lista.
@@ -93,6 +96,8 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud 1.18.5:** tabela escrita logo abaixo de um título, sem linha em branco, aparece como tabela, e não como texto corrido.
+- **Zaplaud 1.18.8 no desktop:** o bate-papo paralelo deixou de usar os botões que derrubaram o app com "O Zaplaud encontrou um erro".
 - **Zaplaud 1.18.4:** tabelas cabem na tela do celular. Cada coluna fica com a largura do seu conteúdo e o texto quebra em várias linhas, em vez de colunas iguais que escondiam as últimas fora da tela. Só tabelas que não cabem mesmo rolam para o lado. Links clicáveis aparecem em azul sublinhado, como no navegador, e não mais em negrito na cor do texto.
 - **Zaplaud Live:** um turno que termina sem texto volta a ouvir em vez de esperar cinco minutos e desligar. Um pedido de permissão ou uma pergunta do agente pausa a escuta até ser respondido. A pausa manual não encerra mais a ligação. Depois de uma queda de conexão, o Live só volta a ouvir quando a conversa estiver sincronizada. Uma fala muito longa é enviada até o limite, com aviso.
 - **Zaplaud Live:** trechos de senhas e chaves não aparecem nem são falados antes de a máscara reconhecê-los. Envios lentos de áudio não ocupam a voz de outros pedidos, e uma síntese travada reinicia o serviço de voz.
