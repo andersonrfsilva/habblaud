@@ -43,6 +43,7 @@ import br.com.xlinx.habblaud.ZaplaudApp
 import br.com.xlinx.habblaud.data.desktopInstanceLockPath
 import br.com.xlinx.habblaud.dispatchDesktopBack
 import br.com.xlinx.habblaud.dispatchDesktopSearch
+import br.com.xlinx.habblaud.dispatchDesktopAside
 import br.com.xlinx.habblaud.resources.Res
 import br.com.xlinx.habblaud.resources.ic_zaplaud
 import br.com.xlinx.habblaud.resources.tray_open
@@ -163,6 +164,7 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
             when {
                 e.type == KeyEventType.KeyUp && e.key == Key.Escape -> dispatchDesktopBack()
                 e.type == KeyEventType.KeyDown && e.key == Key.F && (e.isCtrlPressed || e.isMetaPressed) -> dispatchDesktopSearch()
+                e.type == KeyEventType.KeyDown && e.key == Key.J && (e.isCtrlPressed || e.isMetaPressed) -> dispatchDesktopAside()
                 else -> false
             }
         }) {

@@ -12,7 +12,11 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.progressSemantics
@@ -464,6 +468,14 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     }
     // Bate-papo paralelo do agente aberto: some ao trocar de conversa (o controlador também fecha).
     var asideOpen by remember(selected?.key) { mutableStateOf(false) }
+    // Desktop largo: painel fixo à direita da conversa, que segue a conversa aberta até ser fechado (Ctrl+J).
+    val desktop = LocalDesktopWindow.current != null
+    var wide by remember { mutableStateOf(false) }
+    var asidePinned by remember { mutableStateOf(false) }
+    var asideWidth by remember { mutableStateOf(380.dp) }
+    val asideAgent = selected?.agentId?.takeIf { selected.key.provider == "omp" && !selected.sub }
+    val asideDocked = desktop && wide && asidePinned && asideAgent != null
+    LaunchedEffect(asideDocked, asideAgent) { if (asideDocked) controller.asides.open(asideAgent!!) else if (!asideOpen) controller.asides.close() }
     PlatformBackHandler(enabled = findOpen && !asideOpen && permissionSession == null) { closeFind() }
     var filesOpen by remember(listOrigin) { mutableStateOf(false) }
     var notesOpen by remember(listOrigin) { mutableStateOf(false) }
@@ -607,7 +619,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         enabled = canControl && composer.key == selected?.key && !composer.loading && !composer.sending,
                         onClick = { controller.messages.documentAndClose(agentId!!); close() })
                     DropdownMenuItem(text = { Text(stringResource(Res.string.shake)) }, enabled = canChangeModel, onClick = { controller.messages.shake(agentId!!); close() })
-                    DropdownMenuItem(modifier = Modifier.testTag("aside-menu"), text = { Text(stringResource(Res.string.aside_menu)) }, enabled = canControl, onClick = { controller.asides.open(agentId!!); asideOpen = true; close() })
+                    DropdownMenuItem(modifier = Modifier.testTag("aside-menu"), text = { Text(stringResource(Res.string.aside_menu)) }, enabled = canControl, onClick = { if (desktop && wide) asidePinned = true else { controller.asides.open(agentId!!); asideOpen = true }; close() })
                 }
                 dismissItem()
             }
@@ -1552,8 +1564,12 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             onUnauthorized = { onUnauthorized(listOrigin) }) { if (showListFab) cast.fab() }
     }
     BoxWithConstraints {
+    SideEffect { wide = maxWidth >= 840.dp }
+    // A conversa e a lista mantêm ao menos 360 dp cada; o painel paralelo fica entre 280 dp e o que sobra.
+    val maxAside = (maxWidth - 720.dp).coerceAtLeast(280.dp)
     if (maxWidth >= 840.dp) {
         PlatformSearchShortcut(enabled = true) { searchOpen = true }
+        PlatformAsideShortcut(enabled = asideAgent != null) { asidePinned = !asidePinned }
         Row(Modifier.fillMaxSize()) {
             Scaffold(Modifier.width(360.dp).fillMaxHeight(), topBar = { listTopBar(sessionsStateWide) },
                 bottomBar = { WeeklyQuotaFooter(weeklyQuotas) },
@@ -1575,6 +1591,16 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         Column(Modifier.fillMaxSize().then(findEscape).imePadding().background(if (MaterialTheme.colorScheme.background.luminance() < 0.5f) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             conversationContent(selected, conversationState!!)
                         }
+                    }
+                }
+                if (asideDocked) {
+                    val density = LocalDensity.current
+                    val drag = rememberDraggableState { delta -> asideWidth = (asideWidth - with(density) { delta.toDp() }).coerceIn(280.dp, maxAside) }
+                    Box(Modifier.width(8.dp).fillMaxHeight().pointerHoverIcon(resizeHorizontalPointer).draggable(drag, Orientation.Horizontal).testTag("aside-resize"), contentAlignment = Alignment.Center) {
+                        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    CompositionLocalProvider(LocalUriHandler provides conversationUriHandler, LocalMarkdownFileDownload provides fileDownloader) {
+                        AsidePane(controller.asides, api, Modifier.width(asideWidth.coerceIn(280.dp, maxAside)).fillMaxHeight()) { asidePinned = false }
                     }
                 }
             }

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,6 +43,23 @@ import com.mikepenz.markdown.m3.markdownColor
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AsideSheet(asides: AsideController, api: HabblaudApi, onClose: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        AsideContent(asides, api, Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().imePadding().padding(horizontal = 16.dp))
+    }
+}
+
+/** Desktop: o mesmo bate-papo num painel fixo ao lado da conversa; ao abrir, o cursor já está na pergunta. */
+@Composable
+internal fun AsidePane(asides: AsideController, api: HabblaudApi, modifier: Modifier, onClose: () -> Unit) {
+    Surface(modifier.testTag("aside-pane"), color = MaterialTheme.colorScheme.surface) {
+        AsideContent(asides, api, Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 8.dp), focusOnOpen = true) {
+            IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.aside_close)) }
+        }
+    }
+}
+
+@Composable
+private fun AsideContent(asides: AsideController, api: HabblaudApi, modifier: Modifier, focusOnOpen: Boolean = false, actions: @Composable () -> Unit = {}) {
     val state by asides.state.collectAsState()
     val topic = state.topic
     val turns = topic?.turns.orEmpty()
@@ -71,7 +89,7 @@ internal fun AsideSheet(asides: AsideController, api: HabblaudApi, onClose: () -
     var draft by remember { mutableStateOf("") }
     val inputFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    var focusNew by remember { mutableIntStateOf(0) }
+    var focusNew by remember { mutableIntStateOf(if (focusOnOpen) 1 else 0) }
     // "Nova conversa": o cursor vai para a pergunta depois que o menu fecha (senão o menu devolve o foco ao botão).
     LaunchedEffect(focusNew) {
         if (focusNew == 0) return@LaunchedEffect
@@ -79,14 +97,14 @@ internal fun AsideSheet(asides: AsideController, api: HabblaudApi, onClose: () -
         inputFocus.requestFocus()
         keyboard?.show()
     }
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().imePadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(Res.string.aside_title), style = MaterialTheme.typography.titleLarge)
                     Text(stringResource(Res.string.aside_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TopicPicker(state, asides) { focusNew++ }
+                actions()
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -118,7 +136,6 @@ internal fun AsideSheet(asides: AsideController, api: HabblaudApi, onClose: () -
                     }
                 }
             }
-        }
     }
 }
 

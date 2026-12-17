@@ -32,6 +32,15 @@ private val searchStack = mutableListOf<SearchEntry>()
 }
 /** Chamada pelo host em Ctrl+F/Cmd+F; true se algum handler consumiu. */
 fun dispatchDesktopSearch(): Boolean = searchStack.lastOrNull { it.enabled }?.let { it.onSearch(); true } ?: false
+private val asideStack = mutableListOf<SearchEntry>()
+@Composable actual fun PlatformAsideShortcut(enabled: Boolean, onToggle: () -> Unit) {
+    val entry = remember { SearchEntry(enabled, onToggle) }
+    SideEffect { entry.enabled = enabled; entry.onSearch = onToggle }
+    DisposableEffect(entry) { asideStack += entry; onDispose { asideStack -= entry } }
+}
+/** Chamada pelo host em Ctrl+J/Cmd+J; true se algum handler consumiu. */
+fun dispatchDesktopAside(): Boolean = asideStack.lastOrNull { it.enabled }?.let { it.onSearch(); true } ?: false
+actual val resizeHorizontalPointer = androidx.compose.ui.input.pointer.PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR))
 actual fun platformSendsOnEnter(): Boolean = true
 @Composable actual fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit {
     val callback by rememberUpdatedState(onResult)

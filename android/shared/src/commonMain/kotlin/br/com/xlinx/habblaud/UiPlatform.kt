@@ -25,6 +25,10 @@ val LocalNotificationPlatform = staticCompositionLocalOf<NotificationPlatform> {
 
 @Composable expect fun PlatformBackHandler(enabled: Boolean = true, onBack: () -> Unit)
 @Composable expect fun PlatformSearchShortcut(enabled: Boolean, onSearch: () -> Unit)
+/** Ctrl+J/Cmd+J no desktop: abre e fecha o bate-papo paralelo. */
+@Composable expect fun PlatformAsideShortcut(enabled: Boolean, onToggle: () -> Unit)
+/** Cursor da borda arrastável de painel (seta dupla horizontal no desktop). */
+expect val resizeHorizontalPointer: androidx.compose.ui.input.pointer.PointerIcon
 expect fun platformSendsOnEnter(): Boolean
 @Composable expect fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit
 @Composable expect fun animationsEnabled(): Boolean

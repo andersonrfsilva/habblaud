@@ -20,6 +20,8 @@ import java.util.Date
 import java.util.Locale
 @Composable actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
 @Composable actual fun PlatformSearchShortcut(enabled: Boolean, onSearch: () -> Unit) { }
+@Composable actual fun PlatformAsideShortcut(enabled: Boolean, onToggle: () -> Unit) { }
+actual val resizeHorizontalPointer: androidx.compose.ui.input.pointer.PointerIcon get() = androidx.compose.ui.input.pointer.PointerIcon.Default
 actual fun platformSendsOnEnter(): Boolean = false
 @Composable actual fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit {
     val callback by rememberUpdatedState(onResult)
