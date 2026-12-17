@@ -1435,9 +1435,8 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     controller.messages.edit(text = text)
                     inputFocus.requestFocus()
                 }
-                if (showPredictions) {
-                    key(selected.key) { PredictionChoices(selected.predictions, ::acceptPrediction) }
-                }
+                // Fica composto mesmo sem previsões visíveis: o diálogo aberto não some se elas piscarem.
+                key(selected.key) { PredictionChoices(selected.predictions, ::acceptPrediction, visible = showPredictions) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     val attachLabel = stringResource(Res.string.attach_files)
                     val sendLabel = stringResource(Res.string.send_message)
@@ -2575,12 +2574,14 @@ private fun WeeklyQuotaPanel(quotas: List<WeeklyQuota>) {
 }
 
 @Composable
-internal fun PredictionChoices(predictions: List<String>, onAccept: (String) -> Unit) {
-    var expanded by remember(predictions) { mutableStateOf(false) }
+internal fun PredictionChoices(predictions: List<String>, onAccept: (String) -> Unit, visible: Boolean = true) {
+    // O diálogo guarda as opções do momento em que abriu. Antes o estado era chaveado na lista e ficava
+    // dentro do if de visibilidade: qualquer nova lista ou ocultação momentânea fechava o diálogo no mesmo quadro.
+    var opened by remember { mutableStateOf<List<String>?>(null) }
     val title = stringResource(Res.string.prediction_title)
     val choices = predictions.take(4)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { expanded = true }) { Text(title) }
+    if (visible) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { opened = choices }) { Text(title) }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             choices.forEach { text ->
                 val description = stringResource(Res.string.prediction_chip, text)
@@ -2592,17 +2593,17 @@ internal fun PredictionChoices(predictions: List<String>, onAccept: (String) -> 
             }
         }
     }
-    if (expanded) AlertDialog(
-        onDismissRequest = { expanded = false },
+    opened?.let { shown -> AlertDialog(
+        onDismissRequest = { opened = null },
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                choices.forEachIndexed { index, text ->
+                shown.forEachIndexed { index, text ->
                     if (index > 0) HorizontalDivider()
                     Text(
                         text,
                         Modifier.fillMaxWidth().clickable(role = Role.Button) {
-                            expanded = false
+                            opened = null
                             onAccept(text)
                         }.heightIn(min = 48.dp).padding(vertical = 12.dp),
                         style = MaterialTheme.typography.bodyLarge,
@@ -2610,6 +2611,6 @@ internal fun PredictionChoices(predictions: List<String>, onAccept: (String) -> 
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { expanded = false }) { Text(stringResource(Res.string.cancel)) } },
-    )
+        confirmButton = { TextButton(onClick = { opened = null }) { Text(stringResource(Res.string.cancel)) } },
+    ) }
 }

@@ -17,7 +17,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import br.com.xlinx.habblaud.data.*
 import br.com.xlinx.habblaud.resources.*
 import org.jetbrains.compose.resources.*
@@ -367,4 +370,28 @@ private fun LoginForm(
             if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
         }
     }
+}
+
+/**
+ * Tipografia do desktop (Linux e Mac): corpo em Light sem espaçamento extra, títulos em negrito.
+ * O Linux passa a família que tem as duas faces; o Mac usa a fonte do sistema.
+ */
+fun desktopTypography(family: FontFamily = FontFamily.Default): Typography {
+    val base = Typography()
+    val light = FontWeight.Light
+    val bold = FontWeight.Bold
+    return base.copy(
+        bodyLarge = base.bodyLarge.copy(fontFamily = family, fontWeight = light, letterSpacing = 0.sp),
+        bodyMedium = base.bodyMedium.copy(fontFamily = family),
+        bodySmall = base.bodySmall.copy(fontFamily = family),
+        titleLarge = base.titleLarge.copy(fontFamily = family, fontWeight = bold),
+        // A lista reserva o negrito para conversas não lidas.
+        titleMedium = base.titleMedium.copy(fontFamily = family, fontWeight = light, letterSpacing = 0.5.sp),
+        titleSmall = base.titleSmall.copy(fontFamily = family, fontWeight = bold),
+        headlineMedium = base.headlineMedium.copy(fontFamily = family, fontWeight = bold),
+        headlineSmall = base.headlineSmall.copy(fontFamily = family, fontWeight = bold),
+        labelLarge = base.labelLarge.copy(fontFamily = family),
+        labelMedium = base.labelMedium.copy(fontFamily = family),
+        labelSmall = base.labelSmall.copy(fontFamily = family),
+    )
 }

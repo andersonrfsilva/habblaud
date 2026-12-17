@@ -41,6 +41,7 @@ import br.com.xlinx.habblaud.LocalDesktopWindow
 import br.com.xlinx.habblaud.LocalNotificationPlatform
 import br.com.xlinx.habblaud.NotificationPlatform
 import br.com.xlinx.habblaud.ZaplaudApp
+import br.com.xlinx.habblaud.desktopTypography
 import br.com.xlinx.habblaud.data.LocalStateStore
 import br.com.xlinx.habblaud.data.desktopInstanceLockPath
 import androidx.compose.ui.input.key.KeyEvent
@@ -67,30 +68,15 @@ import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontStyle
 
 @OptIn(ExperimentalTextApi::class)
-private fun desktopTypography(): Typography {
-    val base = Typography()
+private fun linuxTypography(): Typography {
     // Uma família com as duas faces evita que o sistema sintetize o negrito a partir da regular.
     val name = listOf("Noto Sans", "Arial", "DejaVu Sans").firstOrNull { name ->
         FontMgr.default.matchFamily(name).use { faces ->
             faces.matchStyle(FontStyle.NORMAL)?.use { it.fontStyle.weight == 400 } == true &&
                 faces.matchStyle(FontStyle.BOLD)?.use { it.fontStyle.weight >= 700 } == true
         }
-    } ?: return base
-    val family = FontFamily(name)
-    return base.copy(
-        bodyLarge = base.bodyLarge.copy(fontFamily = family, fontWeight = FontWeight.Light, letterSpacing = 0.sp),
-        bodyMedium = base.bodyMedium.copy(fontFamily = family),
-        bodySmall = base.bodySmall.copy(fontFamily = family),
-        titleLarge = base.titleLarge.copy(fontFamily = family, fontWeight = FontWeight.Bold),
-        // A lista reserva o negrito para conversas não lidas.
-        titleMedium = base.titleMedium.copy(fontFamily = family, fontWeight = FontWeight.Light, letterSpacing = 0.5.sp),
-        titleSmall = base.titleSmall.copy(fontFamily = family, fontWeight = FontWeight.Bold),
-        headlineMedium = base.headlineMedium.copy(fontFamily = family, fontWeight = FontWeight.Bold),
-        headlineSmall = base.headlineSmall.copy(fontFamily = family, fontWeight = FontWeight.Bold),
-        labelLarge = base.labelLarge.copy(fontFamily = family),
-        labelMedium = base.labelMedium.copy(fontFamily = family),
-        labelSmall = base.labelSmall.copy(fontFamily = family),
-    )
+    } ?: return Typography()
+    return desktopTypography(FontFamily(name))
 }
 
 /** No Xwayland o app_id da janela é o WM_CLASS; "zaplaud" casa com zaplaud.desktop e o dock acha o ícone. Só existe no Linux (XToolkit). */
@@ -204,7 +190,7 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
                     setEnabledFromSettings = { on, result -> alerts.setEnabled(on); result(on) }, whileOpenOnly = true)
             },
         ) {
-            MaterialTheme(typography = remember { desktopTypography() }) { ZaplaudApp() }
+            MaterialTheme(typography = remember { linuxTypography() }) { ZaplaudApp() }
         }
     }
 }

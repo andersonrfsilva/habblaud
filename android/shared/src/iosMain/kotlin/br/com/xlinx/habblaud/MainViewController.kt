@@ -1,7 +1,23 @@
 @file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 package br.com.xlinx.habblaud
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.uikit.OnFocusBehavior
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.NavigationEventInput
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.isDialogAnimationEnabled
@@ -21,6 +37,26 @@ private val LocalPresenter = staticCompositionLocalOf<UIViewController> { error(
 private val fontScope = MainScope()
 private val fontStore by lazy { LocalStateStore() }
 
+/** App do iPad rodando no Mac: janela com mouse e teclado físico, tratada como o desktop do Linux. */
+private val macDesktop: Boolean = NSProcessInfo.processInfo.let { it.isMacCatalystApp() || it.isiOSAppOnMac() }
+
+/** Entrada do Esc vindo do menu (AppDelegate): dispara o mesmo voltar que o Esc sem campo focado. */
+private object EscapeBackInput : NavigationEventInput() {
+    var hasHandlers = false
+    override fun onHasEnabledHandlersChanged(hasEnabledHandlers: Boolean) { hasHandlers = hasEnabledHandlers }
+    fun back() = dispatchOnBackCompleted()
+}
+
+/**
+ * Esc com campo de texto focado no Mac: o Compose só solta o foco (TextInputConnection.handleEscape);
+ * no Linux o mesmo Esc fecha a busca, o diálogo ou a tela. O AppDelegate só chama com texto sem composição (IME).
+ */
+fun escapeGoesBack(): Boolean = macDesktop && EscapeBackInput.hasHandlers
+fun performEscapeBack() { if (escapeGoesBack()) EscapeBackInput.back() }
+
+/** Atalhos ⌘F, ⌘J, ⌘⇧E, ⌘⇧D e ⌘⇧N do menu (AppDelegate), na mesma pilha do desktop. */
+fun performShortcut(name: String): Boolean = KeyShortcut.entries.firstOrNull { it.name == name }?.let(::dispatchDesktopShortcut) ?: false
+
 /** Comandos ⌘+, ⌘- e ⌘0 do menu (AppDelegate): 1 aumenta, -1 diminui, 0 volta ao normal. */
 fun stepFontScale(step: Int) {
     fontScope.launch { fontStore.stepFontScale(step) }
@@ -33,26 +69,45 @@ fun MainViewController(): UIViewController {
     ComposeUiFlags.isDialogAnimationEnabled = false
     installIosErrorReporting()
     lateinit var controller: UIViewController
-    controller = ComposeUIViewController {
+    // No Mac não há teclado virtual: nada de empurrar a tela para cima do teclado ao focar um campo.
+    controller = ComposeUIViewController(configure = { if (macDesktop) onFocusBehavior = OnFocusBehavior.DoNothing }) {
         CompositionLocalProvider(
             LocalPresenter provides controller,
             LocalNotificationPlatform provides iosNotificationPlatform(),
             LocalArtifactPreview provides iosArtifactPreview,
+            LocalDesktopWindow provides if (macDesktop) LocalWindowInfo.current else null,
         ) {
-            ZaplaudApp()
+            if (macDesktop) MacDesktop { ZaplaudApp() } else ZaplaudApp()
         }
     }
     return controller
 }
 
-// Navigation always has an explicit accessible back control on iPad.
-@Composable actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) { }
-@Composable actual fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit) { }
+/**
+ * Mac: tipografia do desktop na fonte do sistema e sem insets de teclado/barra inferior, que no Mac só deslocam
+ * o compositor (o campo continua no rodapé, como no Linux). O topo segue respeitado por causa da barra de título.
+ */
+@Composable
+private fun MacDesktop(content: @Composable () -> Unit) {
+    val dispatcher = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
+    if (dispatcher != null) DisposableEffect(dispatcher) {
+        dispatcher.addInput(EscapeBackInput)
+        onDispose { dispatcher.removeInput(EscapeBackInput) }
+    }
+    MaterialTheme(typography = remember { desktopTypography() }) {
+        Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.ime.union(WindowInsets.navigationBars))) { content() }
+    }
+}
+
+// iPad: a navegação tem botão de voltar explícito. Mac: o Esc vira voltar, como no desktop do Linux.
+@Composable actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
+    if (macDesktop) NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = enabled, onBackCompleted = onBack)
+}
+@Composable actual fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit) = RegisterShortcut(shortcut, enabled, action)
 // O Compose no iOS consome o Enter antes dos modificadores (vira insertText("\n")); o envio vem de platformImeSends.
 actual fun platformSendsOnEnter(): Boolean = true
 // shortcut: lido ao compor o campo; conectar o teclado com o campo já aberto só vale ao reabrir a conversa.
-actual fun platformImeSends(): Boolean = NSProcessInfo.processInfo.let { it.isMacCatalystApp() || it.isiOSAppOnMac() } ||
-    GCKeyboard.coalescedKeyboard != null
+actual fun platformImeSends(): Boolean = macDesktop || GCKeyboard.coalescedKeyboard != null
 @Composable actual fun appVersion(): String = remember {
     val bundle = NSBundle.mainBundle
     val name = bundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: return@remember ""

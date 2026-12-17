@@ -30,6 +30,17 @@ val LocalNotificationPlatform = staticCompositionLocalOf<NotificationPlatform> {
  */
 enum class KeyShortcut { Search, Aside, DocumentClose, Dismiss, NewSession }
 @Composable expect fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit)
+private class ShortcutEntry(var enabled: Boolean, var action: () -> Unit)
+private val shortcutStacks = KeyShortcut.entries.associateWith { mutableListOf<ShortcutEntry>() }
+/** Pilha comum aos hosts com teclado físico (desktop e Mac): o handler habilitado mais recente de cada atalho recebe a tecla. */
+@Composable internal fun RegisterShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit) {
+    val entry = remember { ShortcutEntry(enabled, action) }
+    SideEffect { entry.enabled = enabled; entry.action = action }
+    DisposableEffect(entry, shortcut) { val stack = shortcutStacks.getValue(shortcut); stack += entry; onDispose { stack -= entry } }
+}
+/** Chamada pelo host na tecla do atalho; true se algum handler consumiu. */
+fun dispatchDesktopShortcut(shortcut: KeyShortcut): Boolean =
+    shortcutStacks.getValue(shortcut).lastOrNull { it.enabled }?.let { it.action(); true } ?: false
 expect fun platformSendsOnEnter(): Boolean
 /** iOS com teclado físico (e Mac): o Return chega como ação do teclado, não como evento de tecla; a ação Enviar manda a mensagem. */
 expect fun platformImeSends(): Boolean
