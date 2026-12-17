@@ -31,11 +31,13 @@ fun MainViewController(): UIViewController {
     // Compose 1.12.2: fechar diálogo animado com mouse (Mac, iPad com trackpad) aborta o app
     // em DialogAppearanceController.hideDialogWithAnimation ao remover a camada. Sem animação, a camada fecha direto.
     ComposeUiFlags.isDialogAnimationEnabled = false
+    installIosErrorReporting()
     lateinit var controller: UIViewController
     controller = ComposeUIViewController {
         CompositionLocalProvider(
             LocalPresenter provides controller,
-            LocalNotificationPlatform provides NotificationPlatform(false, {}, {}, { _, _ -> error("Notifications are unavailable on iOS") }),
+            LocalNotificationPlatform provides iosNotificationPlatform(),
+            LocalArtifactPreview provides iosArtifactPreview,
         ) {
             ZaplaudApp()
         }
