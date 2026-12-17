@@ -185,6 +185,42 @@ describe('rodada do elenco', () => {
     await castRound(async (path, body) => { bodies.push(body); return { status: 200, json: path.endsWith('/poll') ? { jobs: [] } : {} }; }, async () => {}, () => {}, { port: 12345, dataDir: tmp.dir, roles });
     expect(bodies.at(-1)).toEqual({ roles: { task: `lido de ${codexHome}` } });
   });
+  it('presets: só ações e nomes válidos chegam ao omp, e os presets lidos vão no próximo poll', async () => {
+    const calls: unknown[] = [];
+    const presets = { rapido: { modelRoles: { default: 'a/b' } } };
+    const roles: OmpRolesIO = { report: () => undefined, presets: () => presets, refresh: async () => {}, write: async () => {}, preset: async (dir, action, name) => { calls.push({ dir, action, name }); } };
+    const jobs = [
+      { id: 'ok', op: 'preset', cast: '', agentDir: codexHome, action: 'save', name: 'rapido' },
+      { id: 'action', op: 'preset', cast: '', agentDir: codexHome, action: 'rename', name: 'rapido' },
+      { id: 'name', op: 'preset', cast: '', agentDir: codexHome, action: 'apply', name: '--x' },
+      { id: 'dir', op: 'preset', cast: '', agentDir: join(tmp.dir, 'missing'), action: 'apply', name: 'rapido' },
+    ];
+    const bodies: unknown[] = [];
+    const post: Post = async (path, body) => { bodies.push(body); return { status: 200, json: path.endsWith('/poll') ? { jobs } : {} }; };
+    const result = await castRound(post, async () => {}, () => {}, { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', roles });
+    expect(result).toMatchObject({ results: [{ id: 'ok', ok: true }, { id: 'action', ok: false }, { id: 'name', ok: false }, { id: 'dir', ok: false }] });
+    expect(calls).toEqual([{ dir: codexHome, action: 'save', name: 'rapido' }]);
+    expect(bodies[0]).toEqual({ presets });
+  });
+  it.runIf(UNIX)('ompRoles.preset: aplica trocando o modelRoles inteiro e o raciocínio; salva os atuais; apaga só o pedido', async () => {
+    const log = join(tmp.dir, 'omp-preset.log');
+    const omp = join(tmp.dir, 'omp-preset');
+    writeFileSync(omp, `#!/bin/sh\necho "$*" >> '${log}'\n[ "$2" = get ] || exit 0\ncase "$3" in\n` +
+      `modelPresets) echo '{"value":{"rapido":{"modelRoles":{"default":"a/b:low","task":"c/d"},"defaultThinkingLevel":"low"},"outro":{"modelRoles":{"default":"e/f"}}}}' ;;\n` +
+      `modelRoles) echo '{"value":{"default":"x/y","plan":"z/w"}}' ;;\ndefaultThinkingLevel) echo '{"value":"high"}' ;;\nesac\n`, { mode: 0o755 });
+    const io = ompRoles(omp);
+    await io.preset!(codexHome, 'apply', 'rapido');
+    await io.preset!(codexHome, 'save', 'atual');
+    await io.preset!(codexHome, 'delete', 'outro');
+    await expect(io.preset!(codexHome, 'apply', 'nenhum')).rejects.toThrow();
+    const sets = readFileSync(log, 'utf8').trim().split('\n').filter((l) => l.startsWith('config set'));
+    expect(sets).toEqual([
+      'config set modelRoles {"default":"a/b:low","task":"c/d"}',
+      'config set defaultThinkingLevel low',
+      'config set modelPresets {"rapido":{"modelRoles":{"default":"a/b:low","task":"c/d"},"defaultThinkingLevel":"low"},"outro":{"modelRoles":{"default":"e/f"}},"atual":{"modelRoles":{"default":"x/y","plan":"z/w"},"defaultThinkingLevel":"high"}}',
+      'config set modelPresets {"rapido":{"modelRoles":{"default":"a/b:low","task":"c/d"},"defaultThinkingLevel":"low"}}',
+    ]);
+  });
   it.runIf(UNIX)('ompRoles: junta ao modelRoles atual, apaga com null e grava o mapa inteiro pela conta pedida', async () => {
     const log = join(tmp.dir, 'omp.log');
     const omp = join(tmp.dir, 'omp');

@@ -2732,6 +2732,7 @@ export const EN: Readonly<Record<string, string>> = {
   "✓ agente novo aberto no app do Claude em {0} com {1} anexos": "✓ new agent in {0} opened in the Claude app with {1} attachments",
   "✓ agente novo aberto no app do Claude em {0} com 1 anexo": "✓ new agent in {0} opened in the Claude app with 1 attachment",
   "pedido inválido": "invalid request",
+  "preset não encontrado": "preset not found",
   "anotação não encontrada": "note not found",
   "limite de anotações atingido": "note limit reached",
   "✗ agente novo recusado: {0}": "✗ new agent rejected: {0}",

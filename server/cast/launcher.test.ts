@@ -169,6 +169,27 @@ describe('CastLauncher', () => {
     // Logo após o ack (antes de o auxiliar reler), roles() já mostra o que foi gravado.
     expect(launcher.roles()).toEqual({ roles: { default: 'anthropic/opus:high', task: 'openai/gpt-6:low' }, pending: false });
   });
+  it('presets: o auxiliar informa, o servidor filtra; aplicar, salvar e apagar viram tarefa e refletem no ack', () => {
+    const { launcher } = setup();
+    expect(launcher.setRoles({ preset: { action: 'apply', name: 'rapido' } })).toMatchObject({ status: 503 });
+    launcher.poll({ roles: { default: 'x/y' }, presets: { rapido: { modelRoles: { default: 'a/b:low', inexistente: 'c/d', task: 'sem-barra' }, defaultThinkingLevel: 'low' }, '9ruim': { modelRoles: {} }, semPapeis: {} } });
+    expect(launcher.roles()).toEqual({ roles: { default: 'x/y' }, presets: { rapido: { modelRoles: { default: 'a/b:low' }, defaultThinkingLevel: 'low' } }, pending: false });
+    for (const bad of [{ preset: {} }, { preset: { action: 'rename', name: 'a' } }, { preset: { action: 'save', name: '1a' } }, { preset: { action: 'save', name: 'a b' } }, { preset: { action: 'apply', name: 'x'.repeat(41) } }])
+      expect(launcher.setRoles(bad)).toMatchObject({ status: 422 });
+    const apply = launcher.setRoles({ preset: { action: 'apply', name: 'rapido' } });
+    if (!('job' in apply)) throw new Error('preset failed');
+    expect(launcher.roles().pending).toBe(true);
+    const [job] = launcher.poll();
+    expect(job).toEqual({ id: apply.job.id, op: 'preset', cast: '', agentDir: '/tmp', action: 'apply', name: 'rapido' });
+    launcher.ack({ results: [{ id: job.id, ok: true }] });
+    expect(launcher.roles()).toMatchObject({ roles: { default: 'a/b:low' }, pending: false });
+    const save = launcher.setRoles({ preset: { action: 'save', name: 'copia' } });
+    const del = launcher.setRoles({ preset: { action: 'delete', name: 'rapido' } });
+    if (!('job' in save) || !('job' in del)) throw new Error('preset failed');
+    launcher.poll();
+    launcher.ack({ results: [{ id: save.job.id, ok: true }, { id: del.job.id, ok: true }] });
+    expect(launcher.roles().presets).toEqual({ copia: { modelRoles: { default: 'a/b:low' } } });
+  });
   it('fails a start without a session and queues a stop', () => {
     const { launcher, time } = setup();
     launcher.poll();

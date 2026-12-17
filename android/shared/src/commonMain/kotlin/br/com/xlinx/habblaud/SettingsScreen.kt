@@ -35,6 +35,10 @@ import br.com.xlinx.habblaud.data.WINDOW_SEVEN_DAY
 import br.com.xlinx.habblaud.data.WINDOW_SEVEN_DAY_OPUS
 import br.com.xlinx.habblaud.data.WINDOW_SEVEN_DAY_SONNET
 import br.com.xlinx.habblaud.data.EDITABLE_ROLES
+import br.com.xlinx.habblaud.data.PRESET_NAME
+import br.com.xlinx.habblaud.data.RolePreset
+import br.com.xlinx.habblaud.data.activePreset
+import br.com.xlinx.habblaud.data.parseRolePresets
 import br.com.xlinx.habblaud.data.MODEL_SHORTCUT_SLOTS
 import br.com.xlinx.habblaud.data.ROLE_MODEL
 import br.com.xlinx.habblaud.data.joinRole
@@ -215,6 +219,7 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
     }
     // Papéis do omp (global): o auxiliar do host lê e grava o modelRoles; recarrega enquanto a tela está aberta.
     var roles by remember(origin) { mutableStateOf<Map<String, String>?>(null) }
+    var presets by remember(origin) { mutableStateOf<Map<String, RolePreset>?>(null) }
     var rolesStatus by remember(origin) { mutableStateOf("loading") }
     var rolesPending by remember(origin) { mutableStateOf(false) }
     var rolesRefresh by remember(origin) { mutableIntStateOf(0) }
@@ -228,6 +233,7 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                 val r = wireJson.parseToJsonElement(api.request("/api/cast/roles")).jsonObject
                 val reported = r["roles"] as? JsonObject
                 if (reported != null) roles = EDITABLE_ROLES.mapNotNull { role -> reported.string(role)?.let { role to it } }.toMap()
+                parseRolePresets(r["presets"])?.let { presets = it }
                 rolesPending = r["pending"]?.toString() == "true"
                 rolesStatus = when {
                     r["available"]?.toString() != "true" -> "unavailable"
@@ -260,6 +266,25 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                 rolesError = true
                 if (e is ApiException && e.status == 401) { authenticated = false; runtime = null; summaryHttp = false; roles = null }
             } finally { submittingRole = false }
+        }
+    }
+    // Presets (`/preset` do omp): aplicar, salvar os papéis atuais ou apagar, gravados pelo auxiliar no config global.
+    var openPreset by remember(origin) { mutableStateOf<String?>(null) }
+    var savingPreset by remember(origin) { mutableStateOf(false) }
+    var presetError by remember(origin) { mutableStateOf(false) }
+    var submittingPreset by remember(origin) { mutableStateOf(false) }
+    fun presetAction(action: String, name: String) {
+        if (!ompTools(runtime) || !authenticated || submittingPreset) return
+        presetError = false; submittingPreset = true
+        scope.launch {
+            try {
+                api.request("/api/cast/roles", buildJsonObject { put("preset", buildJsonObject { put("action", action); put("name", name) }) })
+                rolesPending = true; openPreset = null; savingPreset = false; rolesRefresh++
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                presetError = true
+                if (e is ApiException && e.status == 401) { authenticated = false; runtime = null; summaryHttp = false; roles = null }
+            } finally { submittingPreset = false }
         }
     }
     // Retenção zero do Command Code (servidor): a opção só aparece quando GET /api/cast/commandcode responde 200.
@@ -369,7 +394,66 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                     if (rolesPending) Hint(Res.string.roles_saving)
                     if (rolesError) Hint(Res.string.roles_error)
                     Hint(Res.string.roles_hint)
+
+                    Section(Res.string.settings_presets)
+                    val canEditPresets = rolesStatus == "available" && !rolesPending && !submittingPreset
+                    val active = activePreset(roles, presets)
+                    if (presets.isNullOrEmpty()) Hint(Res.string.presets_empty)
+                    presets?.forEach { (name, preset) ->
+                        val count = pluralStringResource(Res.plurals.preset_roles, preset.roles.size, preset.roles.size)
+                        val detail = listOfNotNull(count, preset.thinking?.let { thinkingLabel(it) }, stringResource(Res.string.preset_active).takeIf { name == active }).joinToString(" · ")
+                        Column(Modifier.fillMaxWidth().clickable(enabled = canEditPresets, role = Role.Button) { presetError = false; openPreset = name }
+                            .padding(horizontal = 16.dp, vertical = 10.dp).testTag("preset-$name")) {
+                            Text(name, style = MaterialTheme.typography.bodyLarge)
+                            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Text(stringResource(Res.string.preset_save_current), Modifier.fillMaxWidth().clickable(enabled = canEditPresets && roles != null, role = Role.Button) { presetError = false; savingPreset = true }
+                        .padding(horizontal = 16.dp, vertical = 12.dp).testTag("preset-save"), color = if (canEditPresets) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f), style = MaterialTheme.typography.labelLarge)
+                    if (presetError) Hint(Res.string.preset_error)
+                    Hint(Res.string.presets_hint)
                 }
+            }
+            openPreset?.let { name -> presets?.get(name)?.let { preset ->
+                AlertDialog(onDismissRequest = { if (!submittingPreset) openPreset = null }, title = { Text(name) },
+                    text = {
+                        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (presetError) Text(stringResource(Res.string.preset_error), color = MaterialTheme.colorScheme.error)
+                            EDITABLE_ROLES.forEach { role -> preset.roles[role]?.let { value ->
+                                val (model, level) = splitRole(value)
+                                Column {
+                                    Text(stringResource(roleLabel(role)), style = MaterialTheme.typography.labelLarge)
+                                    Text(if (level == null) modelLabel(model) else "${modelLabel(model)} · ${thinkingLabel(level)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            } }
+                            preset.thinking?.let { Text(stringResource(Res.string.preset_thinking, thinkingLabel(it)), style = MaterialTheme.typography.bodySmall) }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { presetAction("apply", name) }, enabled = !submittingPreset) { Text(stringResource(Res.string.preset_apply)) } },
+                    dismissButton = {
+                        Row {
+                            TextButton(onClick = { presetAction("delete", name) }, enabled = !submittingPreset) { Text(stringResource(Res.string.preset_delete), color = MaterialTheme.colorScheme.error) }
+                            TextButton(onClick = { openPreset = null }, enabled = !submittingPreset) { Text(stringResource(Res.string.cancel)) }
+                        }
+                    })
+            } }
+            if (savingPreset) {
+                var name by remember { mutableStateOf(activePreset(roles, presets) ?: "") }
+                val valid = PRESET_NAME.matches(name)
+                AlertDialog(onDismissRequest = { if (!submittingPreset) savingPreset = false }, title = { Text(stringResource(Res.string.preset_save_current)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (presetError) Text(stringResource(Res.string.preset_error), color = MaterialTheme.colorScheme.error)
+                            OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth().testTag("preset-name"), label = { Text(stringResource(Res.string.preset_name)) }, singleLine = true,
+                                isError = name.isNotEmpty() && !valid)
+                            when {
+                                name.isNotEmpty() && !valid -> Text(stringResource(Res.string.preset_name_invalid), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                presets?.containsKey(name) == true -> Text(stringResource(Res.string.preset_replaces), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { presetAction("save", name) }, enabled = valid && !submittingPreset) { Text(stringResource(Res.string.preset_save)) } },
+                    dismissButton = { TextButton(onClick = { savingPreset = false }, enabled = !submittingPreset) { Text(stringResource(Res.string.cancel)) } })
             }
             editingRole?.let { role ->
                 RoleDialog(

@@ -37,6 +37,23 @@
     <string name="roles_error">Não foi possível gravar o papel.</string>
     <string name="roles_hint">Vale para todas as sessões omp novas da conta padrão do servidor.</string>
     <string name="roles_load_error">Não foi possível ler os papéis do omp.</string>
+    <string name="settings_presets">Presets de papéis</string>
+    <string name="presets_empty">Nenhum preset salvo.</string>
+    <string name="presets_hint">Aplicar troca todos os papéis e o raciocínio padrão do omp, como o /preset; vale para sessões novas.</string>
+    <string name="preset_save_current">Salvar papéis atuais como preset</string>
+    <string name="preset_name">Nome do preset</string>
+    <string name="preset_name_invalid">Comece com letra; depois letras, números, - ou _.</string>
+    <string name="preset_replaces">Já existe um preset com esse nome; ele será substituído.</string>
+    <string name="preset_apply">Aplicar</string>
+    <string name="preset_delete">Apagar</string>
+    <string name="preset_save">Salvar</string>
+    <string name="preset_active">em uso</string>
+    <string name="preset_thinking">Raciocínio padrão: %1$s</string>
+    <string name="preset_error">Não foi possível alterar o preset.</string>
+    <plurals name="preset_roles">
+        <item quantity="one">%1$d papel</item>
+        <item quantity="other">%1$d papéis</item>
+    </plurals>
     <string name="role_type_model">Ou digite provedor/modelo</string>
     <string name="role_use">Usar</string>
     <string name="app_name">Zaplaud</string>

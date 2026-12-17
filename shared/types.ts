@@ -49,6 +49,11 @@ export const OMP_EDITABLE_ROLES = ['default', 'smol', 'slow', 'vision', 'plan', 
 export type OmpEditableRole = (typeof OMP_EDITABLE_ROLES)[number];
 /** Valor de um papel: `provedor/modelo` com `:raciocínio` opcional; null apaga o papel (volta ao padrão do omp). */
 export type OmpRoles = Partial<Record<OmpEditableRole, string | null>>;
+/** Nome de preset de papéis do omp (mesma regra do omp em config/model-presets, com limite de tamanho). */
+export const OMP_PRESET_NAME = /^[a-zA-Z][\w-]{0,39}$/;
+/** Preset de papéis (`modelPresets.<nome>` global do omp): aplicar troca o modelRoles inteiro e o raciocínio padrão. */
+export interface OmpPreset { modelRoles: Record<string, string>; defaultThinkingLevel?: string }
+export type OmpPresetAction = 'apply' | 'save' | 'delete';
 
 export type CastJob =
   /** `folder` ausente: o auxiliar abre na pasta pessoal do host. */
@@ -59,13 +64,15 @@ export type CastJob =
     | { runtime: 'commandcode'; agentDir?: never; zdr: boolean; trust: boolean }
   ))
   | { id: string; op: 'stop'; cast: string; runtime?: 'commandcode' }
-  | { id: string; op: 'roles'; cast: ''; agentDir: string; roles: OmpRoles };
+  | { id: string; op: 'roles'; cast: ''; agentDir: string; roles: OmpRoles }
+  /** `save` grava os papéis e o raciocínio atuais como `name`; `apply` os troca pelos do preset; `delete` o apaga. */
+  | { id: string; op: 'preset'; cast: ''; agentDir: string; action: OmpPresetAction; name: string };
 
 export interface CastJobInfo {
   id: string;
   cast: string;
   runtime?: 'commandcode';
-  op: 'start' | 'stop' | 'roles';
+  op: 'start' | 'stop' | 'roles' | 'preset';
   status: 'queued' | 'sent' | 'waiting' | 'done' | 'failed';
   error?: string;
 }

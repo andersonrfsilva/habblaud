@@ -8,6 +8,26 @@ import kotlinx.serialization.json.jsonObject
 /** Papéis do omp que as Configurações trocam (modelRoles global da conta padrão do servidor); igual a OMP_EDITABLE_ROLES. */
 val EDITABLE_ROLES = listOf("default", "smol", "slow", "vision", "plan", "commit", "tiny", "memory", "task", "advisor", "widget", "image", "web", "speech", "dictation", "judge")
 
+/** Preset de papéis do omp (`modelPresets.<nome>`): os papéis e, se gravado, o raciocínio padrão. */
+data class RolePreset(val roles: Map<String, String>, val thinking: String?)
+
+/** Mesma regra de nome do servidor (OMP_PRESET_NAME). */
+val PRESET_NAME = Regex("^[a-zA-Z][\\w-]{0,39}$")
+
+/** `presets` de GET /api/cast/roles, em ordem de nome. */
+fun parseRolePresets(raw: kotlinx.serialization.json.JsonElement?): Map<String, RolePreset>? {
+    val o = raw as? kotlinx.serialization.json.JsonObject ?: return null
+    return o.mapNotNull { (name, v) ->
+        val p = v as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+        val roles = (p["modelRoles"] as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (role, value) -> (value as? JsonPrimitive)?.takeIf { it.isString }?.let { role to it.content } }?.toMap() ?: return@mapNotNull null
+        name to RolePreset(roles, (p["defaultThinkingLevel"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
+    }.sortedBy { it.first.lowercase() }.toMap()
+}
+
+/** Preset cujos papéis são exatamente os atuais (o raciocínio padrão não chega ao app, então não entra na conta). */
+fun activePreset(roles: Map<String, String>?, presets: Map<String, RolePreset>?): String? =
+    if (roles == null) null else presets?.entries?.firstOrNull { it.value.roles == roles }?.key
+
 /** `provedor/modelo` sem espaço nem controle: o mesmo formato que o servidor aceita para um papel. */
 val ROLE_MODEL = Regex("^[A-Za-z0-9][\\w.-]*/[^\\s\\x00-\\x1f\\x7f]{1,200}$")
 

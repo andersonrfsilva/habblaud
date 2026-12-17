@@ -36,6 +36,15 @@ class MarkdownLinksTest {
         )
         unchanged.forEach { assertEquals(it, markdownTableBreaks(it), it) }
     }
+    @Test fun rolePresetsParseAndActiveMatchesExactRoles() {
+        val presets = br.com.xlinx.habblaud.data.parseRolePresets(br.com.xlinx.habblaud.data.wireJson.parseToJsonElement(
+            """{"zeta":{"modelRoles":{"default":"a/b"}},"Alfa":{"modelRoles":{"default":"a/b","task":"c/d"},"defaultThinkingLevel":"low"},"ruim":{"x":1}}"""))!!
+        assertEquals(listOf("Alfa", "zeta"), presets.keys.toList())
+        assertEquals("low", presets.getValue("Alfa").thinking)
+        assertEquals("zeta", br.com.xlinx.habblaud.data.activePreset(mapOf("default" to "a/b"), presets))
+        assertEquals(null, br.com.xlinx.habblaud.data.activePreset(mapOf("default" to "a/b", "plan" to "e/f"), presets))
+        assertFalse(br.com.xlinx.habblaud.data.PRESET_NAME.matches("1a"))
+    }
     @Test fun imageSourcesRequireConsentOnlyForRemoteImagesAndIgnoreCode() {
         val destinations = listOf(
             "data:image/png;base64,aGVsbG8=" to ImageKind.DATA,

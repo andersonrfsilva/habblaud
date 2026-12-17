@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
-import { CAST_IDLE_MINUTES, NEW_CAST_PREFIX, OMP_EDITABLE_ROLES, type AgentInfo, type CastJob, type CastJobInfo, type CastMember, type OmpRoles } from '../../shared/types';
+import { CAST_IDLE_MINUTES, NEW_CAST_PREFIX, OMP_EDITABLE_ROLES, OMP_PRESET_NAME, type AgentInfo, type CastJob, type CastJobInfo, type CastMember, type OmpPreset, type OmpRoles } from '../../shared/types';
 import { tr } from '../../shared/i18n';
 import { HOST_PRESENCE_MS, KEEP_MS, PROMPT_MAX, QUEUED_TIMEOUT_MS, SENT_TIMEOUT_MS } from '../spawn/spawn';
 import { normalizeCwd } from '../model/rooms';
@@ -159,9 +159,9 @@ export class CastLauncher {
     return { job: this.enqueue({ id: randomUUID(), op: 'stop', cast: agent.cast }) };
   }
   /** Modelos dos papéis editáveis da conta padrão, como o auxiliar leu por último (`omp config get modelRoles`). */
-  roles(): { roles?: Partial<Record<string, string>>; pending: boolean } {
-    const pending = [...this.entries.values()].some((e) => e.job.op === 'roles' && (e.info.status === 'queued' || e.info.status === 'sent'));
-    return { ...(this.lastRoles ? { roles: { ...this.lastRoles } } : {}), pending };
+  roles(): { roles?: Partial<Record<string, string>>; presets?: Record<string, OmpPreset>; pending: boolean } {
+    const pending = [...this.entries.values()].some((e) => (e.job.op === 'roles' || e.job.op === 'preset') && (e.info.status === 'queued' || e.info.status === 'sent'));
+    return { ...(this.lastRoles ? { roles: { ...this.lastRoles } } : {}), ...(this.lastPresets ? { presets: structuredClone(this.lastPresets) } : {}), pending };
   }
   /** Pasta da conta padrão: o auxiliar lê dela os papéis que manda a cada rodada. */
   rolesDir(): string | undefined { return this.opts.zeroclaw ? undefined : this.opts.account(undefined); }
@@ -169,6 +169,15 @@ export class CastLauncher {
   setRoles(raw: unknown): { job: CastJobInfo } | { status: number; error: string } {
     if (this.opts.zeroclaw) return { status: 422, error: 'ZeroClaw não oferece papéis OMP' };
     const body = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+    // `{preset: {action, name}}`: aplica, salva os papéis atuais ou apaga um preset (modelPresets do omp).
+    if ('preset' in body) {
+      const p = body.preset && typeof body.preset === 'object' ? body.preset as Record<string, unknown> : {};
+      if ((p.action !== 'apply' && p.action !== 'save' && p.action !== 'delete') || typeof p.name !== 'string' || !OMP_PRESET_NAME.test(p.name)) return { status: 422, error: tr('pedido inválido') };
+      if (!this.available()) return { status: 503, error: tr('auxiliar do host desligado (npm run codex:bridge)') };
+      const dir = this.rolesDir();
+      if (!dir) return { status: 422, error: tr('conta não encontrada') };
+      return { job: this.enqueue({ id: randomUUID(), op: 'preset', cast: '', agentDir: dir, action: p.action, name: p.name }) };
+    }
     const input = body.roles && typeof body.roles === 'object' && !Array.isArray(body.roles) ? body.roles as Record<string, unknown> : undefined;
     const roles: OmpRoles = {};
     for (const [role, value] of Object.entries(input ?? {})) {
@@ -182,6 +191,7 @@ export class CastLauncher {
     return { job: this.enqueue({ id: randomUUID(), op: 'roles', cast: '', agentDir, roles }) };
   }
   private lastRoles: Partial<Record<string, string>> | undefined;
+  private lastPresets: Record<string, OmpPreset> | undefined;
   /** Abertos agora pelo Habblaud (sessão hb-* ou chamada em andamento); quem já está sendo dispensado não conta. */
   private openCount(): number {
     this.syncZeroClaw();
@@ -301,6 +311,18 @@ export class CastLauncher {
       const roles = Object.fromEntries(OMP_EDITABLE_ROLES.flatMap((r) => typeof reported[r] === 'string' && ROLE_VALUE.test(reported[r]) ? [[r, reported[r]]] : []));
       if (JSON.stringify(roles) !== JSON.stringify(this.lastRoles)) { this.lastRoles = roles; this.opts.changed(); }
     }
+    const reportedPresets = raw && typeof raw === 'object' && 'presets' in raw && raw.presets && typeof raw.presets === 'object' ? raw.presets as Record<string, unknown> : undefined;
+    if (reportedPresets) {
+      const presets: Record<string, OmpPreset> = {};
+      for (const [name, value] of Object.entries(reportedPresets)) {
+        const v = value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+        const roles = v?.modelRoles && typeof v.modelRoles === 'object' ? v.modelRoles as Record<string, unknown> : undefined;
+        if (!OMP_PRESET_NAME.test(name) || !roles) continue;
+        const modelRoles = Object.fromEntries(OMP_EDITABLE_ROLES.flatMap((r) => typeof roles[r] === 'string' && ROLE_VALUE.test(roles[r]) ? [[r, roles[r]]] : []));
+        presets[name] = typeof v?.defaultThinkingLevel === 'string' && /^[a-z]{1,20}$/.test(v.defaultThinkingLevel) ? { modelRoles, defaultThinkingLevel: v.defaultThinkingLevel } : { modelRoles };
+      }
+      if (JSON.stringify(presets) !== JSON.stringify(this.lastPresets)) { this.lastPresets = presets; this.opts.changed(); }
+    }
     const open = raw && typeof raw === 'object' && 'open' in raw && Array.isArray(raw.open) ? raw.open.filter((c): c is string => typeof c === 'string' && /^[a-z0-9-]{1,40}$/.test(c)) : undefined;
     if (open) {
       let changed = false;
@@ -323,7 +345,7 @@ export class CastLauncher {
       if (!e || e.runtime !== 'host' || e.info.status !== 'sent') continue;
       // O Command Code não emite SessionEnd; para dispensá-lo, a confirmação do tmux basta.
       const commandcodeStopped = e.job.op === 'stop' && e.job.runtime === 'commandcode';
-      e.info.status = r.ok === true ? (e.job.op === 'roles' || commandcodeStopped ? 'done' : 'waiting') : 'failed';
+      e.info.status = r.ok === true ? (e.job.op === 'roles' || e.job.op === 'preset' || commandcodeStopped ? 'done' : 'waiting') : 'failed';
       if (r.ok !== true) e.info.error = typeof r.error === 'string' ? r.error.slice(0, 300) : tr('o auxiliar não abriu a sessão');
       e.at = this.now();
       if (r.ok === true && e.job.op === 'start') this.opened.set(e.job.cast, this.now());
@@ -333,6 +355,15 @@ export class CastLauncher {
         const roles = { ...this.lastRoles };
         for (const [role, value] of Object.entries(e.job.roles)) { if (value === null) delete roles[role]; else roles[role] = value; }
         this.lastRoles = roles;
+      }
+      // Mesma ideia para os presets: até a próxima leitura do auxiliar, mostra o efeito esperado.
+      if (r.ok === true && e.job.op === 'preset') {
+        const { action, name } = e.job;
+        const presets = { ...this.lastPresets };
+        if (action === 'apply' && presets[name]) this.lastRoles = { ...presets[name].modelRoles };
+        else if (action === 'save') presets[name] = { modelRoles: Object.fromEntries(Object.entries(this.lastRoles ?? {}).filter((x): x is [string, string] => typeof x[1] === 'string')) };
+        else if (action === 'delete') delete presets[name];
+        this.lastPresets = presets;
       }
       this.opts.changed();
     }

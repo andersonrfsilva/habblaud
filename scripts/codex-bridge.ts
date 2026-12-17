@@ -34,7 +34,7 @@ import { tr } from '../shared/i18n';
 import { createCliRunner, createOpener, folderProblem, launch, parseSpawn, type CliRunner, type Opener, type SpawnHow } from '../server/spawn/spawn';
 import { runnableClaudeBin } from '../server/claude-bin';
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_SPAWN, attachmentsRoot, promptWithAttachments, safeFileName } from '../server/spawn/attachments';
-import { OMP_EDITABLE_ROLES, type AttachmentDescriptor } from '../shared/types';
+import { OMP_EDITABLE_ROLES, OMP_PRESET_NAME, type AttachmentDescriptor, type OmpPreset } from '../shared/types';
 import { createWhisperTranscriber, findWhisper, type Transcriber } from '../server/dictation/whisper';
 import { checkFile, insideKnownFolder, tempRoots } from '../server/deliveries/files';
 import { discoverClaudeDirs } from '../server/accounts/detect';
@@ -374,24 +374,62 @@ export async function openCasts(tmux: string | undefined): Promise<string[]> {
 export interface OmpRolesIO {
   /** Último lido (vai no próximo poll); relê a pasta `dir` se passou de 30 s ou se mudou. */
   report(): Record<string, string> | undefined;
+  /** Presets (`modelPresets`) lidos junto com os papéis. */
+  presets?(): Record<string, OmpPreset> | undefined;
   refresh(dir: string): Promise<void>;
   /** Junta `roles` ao modelRoles atual (null apaga) e grava o mapa inteiro; a próxima rodada relê. */
   write(dir: string, roles: Record<string, string | null>): Promise<void>;
+  /** Aplica, salva (papéis e raciocínio atuais) ou apaga o preset `name`, como o `/preset` do omp no config global. */
+  preset?(dir: string, action: 'apply' | 'save' | 'delete', name: string): Promise<void>;
+}
+
+/** `modelPresets` como o omp aceita: papéis com seletor não vazio e raciocínio opcional em texto. */
+function parsePresets(raw: unknown): Record<string, OmpPreset> {
+  const out: Record<string, OmpPreset> = {};
+  for (const [name, value] of Object.entries(rec(raw) ?? {})) {
+    const roles = rec(rec(value)?.modelRoles);
+    if (!OMP_PRESET_NAME.test(name) || !roles) continue;
+    const modelRoles = Object.fromEntries(Object.entries(roles).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1].trim() !== ''));
+    const level = rec(value)?.defaultThinkingLevel;
+    out[name] = typeof level === 'string' ? { modelRoles, defaultThinkingLevel: level } : { modelRoles };
+  }
+  return out;
 }
 
 export function ompRoles(omp: string, now: () => number = Date.now): OmpRolesIO {
-  let cache: { dir: string; at: number; roles: Record<string, string> } | undefined;
+  let cache: { dir: string; at: number; roles: Record<string, string>; presets: Record<string, OmpPreset> } | undefined;
   const env = (dir: string) => ({ ...process.env, PI_CODING_AGENT_DIR: dir });
-  const read = async (dir: string): Promise<Record<string, string>> => {
-    const { stdout } = await exec(omp, ['config', 'get', 'modelRoles', '--json'], { timeout: 10_000, windowsHide: true, env: env(dir) });
-    const value = rec(rec(JSON.parse(stdout))?.value) ?? {};
-    return Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  const get = async (dir: string, key: string): Promise<unknown> => {
+    const { stdout } = await exec(omp, ['config', 'get', key, '--json'], { timeout: 10_000, windowsHide: true, env: env(dir) });
+    return rec(JSON.parse(stdout))?.value;
   };
+  const set = (dir: string, key: string, value: string) => exec(omp, ['config', 'set', key, value], { timeout: 10_000, windowsHide: true, env: env(dir) });
+  const read = async (dir: string): Promise<Record<string, string>> =>
+    Object.fromEntries(Object.entries(rec(await get(dir, 'modelRoles')) ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'));
   return {
     report: () => cache?.roles,
+    presets: () => cache?.presets,
     async refresh(dir) {
       if (cache && cache.dir === dir && now() - cache.at < 30_000) return;
-      try { cache = { dir, at: now(), roles: await read(dir) }; } catch { cache = undefined; }
+      try { cache = { dir, at: now(), roles: await read(dir), presets: parsePresets(await get(dir, 'modelPresets')) }; } catch { cache = undefined; }
+    },
+    async preset(dir, action, name) {
+      const presets = parsePresets(await get(dir, 'modelPresets'));
+      if (action === 'apply') {
+        const preset = presets[name];
+        if (!preset) throw new Error(tr('preset não encontrado'));
+        await set(dir, 'modelRoles', JSON.stringify(preset.modelRoles));
+        if (preset.defaultThinkingLevel) await set(dir, 'defaultThinkingLevel', preset.defaultThinkingLevel);
+      } else {
+        if (action === 'save') {
+          const level = await get(dir, 'defaultThinkingLevel');
+          const modelRoles = Object.fromEntries(Object.entries(await read(dir)).filter(([, v]) => v.trim() !== ''));
+          presets[name] = typeof level === 'string' ? { modelRoles, defaultThinkingLevel: level } : { modelRoles };
+        } else if (!(name in presets)) throw new Error(tr('preset não encontrado'));
+        else delete presets[name];
+        await set(dir, 'modelPresets', JSON.stringify(presets));
+      }
+      cache = undefined;
     },
     async write(dir, roles) {
       const merged: Record<string, string> = await read(dir);
@@ -399,7 +437,7 @@ export function ompRoles(omp: string, now: () => number = Date.now): OmpRolesIO 
         if (value === null) delete merged[role];
         else merged[role] = value;
       }
-      await exec(omp, ['config', 'set', 'modelRoles', JSON.stringify(merged)], { timeout: 10_000, windowsHide: true, env: env(dir) });
+      await set(dir, 'modelRoles', JSON.stringify(merged));
       cache = undefined;
     },
   };
@@ -411,7 +449,8 @@ const ROLE_VALUE = /^[A-Za-z0-9][\w.-]*\/[^\s\x00-\x1f\x7f]{1,200}$/;
 export async function castRound(post: Post, run: CastRun, log: (line: string) => void = () => {}, opts: { port: number; dataDir: string; omp?: string; commandcode?: string; tmux?: string; list?: () => Promise<string[]>; roles?: OmpRolesIO }): Promise<RoundResult> {
   // As sessões abertas vão junto: o servidor reconstrói quem pode ser dispensado depois de reiniciar. Os papéis também.
   const reported = opts.roles?.report();
-  const polled = await post('/api/host/cast/poll', { ...(opts.list ? { open: await opts.list() } : {}), ...(reported ? { roles: reported } : {}) });
+  const presets = opts.roles?.presets?.();
+  const polled = await post('/api/host/cast/poll', { ...(opts.list ? { open: await opts.list() } : {}), ...(reported ? { roles: reported } : {}), ...(presets ? { presets } : {}) });
   if (!polled) return { state: 'down' };
   const jobs = rec(polled.json)?.jobs;
   if (polled.status !== 200 || !Array.isArray(jobs)) return { state: 'refused', status: polled.status };
@@ -427,6 +466,13 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
         if (!opts.roles || typeof job.agentDir !== 'string' || !isAbsolute(job.agentDir) || !isDir(join(job.agentDir, 'sessions')) || !roles || !Object.keys(roles).length
           || Object.entries(roles).some(([role, value]) => !(OMP_EDITABLE_ROLES as readonly string[]).includes(role) || (value !== null && (typeof value !== 'string' || !ROLE_VALUE.test(value))))) throw new Error(tr('pedido inválido'));
         await opts.roles.write(job.agentDir, roles as Record<string, string | null>);
+        results.push({ id, ok: true });
+        continue;
+      }
+      if (job?.op === 'preset') {
+        if (!opts.roles?.preset || typeof job.agentDir !== 'string' || !isAbsolute(job.agentDir) || !isDir(join(job.agentDir, 'sessions'))
+          || (job.action !== 'apply' && job.action !== 'save' && job.action !== 'delete') || typeof job.name !== 'string' || !OMP_PRESET_NAME.test(job.name)) throw new Error(tr('pedido inválido'));
+        await opts.roles.preset(job.agentDir, job.action, job.name);
         results.push({ id, ok: true });
         continue;
       }
