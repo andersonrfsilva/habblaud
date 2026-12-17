@@ -5,6 +5,8 @@
 # Cortar release: _geral/release.sh tag <repo> (ou git tag -a vX.Y.Z). Uso: deploy/podman/deploy.sh <tag>.
 # Rollback: deploy/podman/deploy.sh <tag anterior>.
 set -euo pipefail
+# O snapshot vira imagem e é lido pelo uid do contêiner (keep-id): não herdar o umask 077 de quem chama.
+umask 022
 
 tag=${1:?uso: deploy/podman/deploy.sh <tag anotada> [--skip-verify]}
 if [[ $# -gt 2 || ( $# == 2 && $2 != --skip-verify ) ]]; then
@@ -31,6 +33,7 @@ if [[ ! -f $dir/node_modules/.package-lock.json || ! -f $dir/.release-commit || 
   "$release_sh" export "$repo" "$tag" "$tmp" >/dev/null
   printf '%s\n' "$commit" > "$tmp/.release-commit"
   (cd "$tmp" && npm ci --no-audit --no-fund --loglevel=error)
+  chmod -R u+rwX,go+rX,go-w -- "$tmp"  # mktemp -d cria 700; o resto já sai 644/755 com o umask acima
   mv -T "$tmp" "$dir"
   trap - EXIT
 fi
