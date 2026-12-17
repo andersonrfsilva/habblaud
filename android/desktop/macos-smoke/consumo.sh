@@ -4,6 +4,7 @@
 # rolagem e a janela escondida (minimizada; fechada com ZAPLAUD_CONSUMO_FECHAR=1), e reabre o app no fim.
 # Uma linha por variante.
 set -euo pipefail
+bash "$(dirname "$0")/../../../scripts/device-guard.sh" macos-gui
 app=$(cd "$1" && pwd); shift
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)

@@ -5,6 +5,13 @@ do omp estão fazendo: servidor Node sem dependências de runtime (`server/`), p
 (`shared/`). Todo texto visível passa por `tr('texto em PT')`, com as traduções em `shared/locales/` (`npm run
 i18n:check`), e toda mudança visível entra em "Não lançado" no `CHANGELOG.md`. O resto está no `CONTRIBUTING.md`.
 
+Testes em emulador, simulador, Xvfb, na sessão gráfica ou nos aparelhos e máquinas do dono (M35, M54, andersonix,
+macmira) só com autorização expressa dele nesta sessão, que nomeie o alvo; "confere aí" ou pedido de mudança não é
+autorização. Pedido de mudança: implementar e compilar. Com a autorização, rode o roteiro com
+ZAPLAUD_TESTE_AUTORIZADO=1 e, no Android, ANDROID_SERIAL=<serial> (aparelho físico também exige
+ZAPLAUD_APARELHO_FISICO=<serial>). Nunca injete toque, tecla ou mouse (`adb shell input`, `uiautomator`,
+`launchctl asuser`, `xdotool`) na sessão real do dono sem essa autorização.
+
 ## AVISO — Habblaud World: dados verdadeiros
 
 O código em `shared/world/` e `server/world/` decide o que o Habblaud envia ao Habblaud World. Modificá-lo (ou qualquer

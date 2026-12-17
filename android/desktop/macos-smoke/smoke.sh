@@ -3,6 +3,7 @@
 # Abre o app com perfil temporário, entra e sai da tela cheia, zoom, redimensiona, minimiza e restaura.
 # Falha com app parado, passo não concluído ou exceção JNI/Java registrada pelo AppKit.
 set -euo pipefail
+bash "$(dirname "$0")/../../../scripts/device-guard.sh" macos-gui
 app=$(cd "$1" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)

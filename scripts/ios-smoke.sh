@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+bash "$(dirname "$0")/device-guard.sh" ios-simulator
 [[ $(uname -s) == Darwin ]] || { echo 'iOS smoke requires macOS and Xcode.' >&2; exit 1; }
 command -v xcodebuild >/dev/null || { echo 'Xcode is not installed or selected.' >&2; exit 1; }
 cd "$(dirname "$0")/.."

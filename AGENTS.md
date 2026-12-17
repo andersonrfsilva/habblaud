@@ -9,8 +9,12 @@ Zaplaud: desenvolvimento em Kotlin (`android/shared/src/commonMain`) para Androi
 Rust bloqueado por decisão do dono (2026-12-16): `zaplaud-rs/` fica só como fonte de consulta; não altere, compile
 nem instale. Limites em [`docs/zaplaud-paridade.md`](docs/zaplaud-paridade.md).
 
-Testes em emulador, simulador, Xvfb ou nos aparelhos do dono só com autorização expressa dele. Pedido de mudança:
-implementar e compilar.
+Testes em emulador, simulador, Xvfb, na sessão gráfica ou nos aparelhos e máquinas do dono (M35, M54, andersonix,
+macmira) só com autorização expressa dele nesta sessão, que nomeie o alvo; "confere aí" ou pedido de mudança não é
+autorização. Pedido de mudança: implementar e compilar. Com a autorização, rode o roteiro com
+ZAPLAUD_TESTE_AUTORIZADO=1 e, no Android, ANDROID_SERIAL=<serial> (aparelho físico também exige
+ZAPLAUD_APARELHO_FISICO=<serial>). Nunca injete toque, tecla ou mouse (`adb shell input`, `uiautomator`,
+`launchctl asuser`, `xdotool`) na sessão real do dono sem essa autorização.
 
 ## AVISO — Habblaud World: dados verdadeiros
 

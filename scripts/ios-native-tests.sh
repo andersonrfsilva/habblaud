@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+bash "$(dirname "$0")/device-guard.sh" ios-simulator
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Native iOS tests require Apple Silicon macOS and Xcode.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
 python3 - <<'PY'

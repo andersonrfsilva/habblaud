@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import selectors
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -66,6 +67,9 @@ def stop_fixture(child):
 
 
 def main():
+    guard = subprocess.run(['bash', str(Path(__file__).with_name('device-guard.sh')), 'android'], check=False)
+    if guard.returncode:
+        return guard.returncode
     fixtures = []
     reverses = []
     with tempfile.TemporaryDirectory(prefix='zaplaud-files-') as temporary:
@@ -120,4 +124,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

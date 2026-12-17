@@ -116,6 +116,9 @@ def self_test():
 def main():
     if sys.argv[1:] == ['--self-test']:
         return self_test()
+    guard = subprocess.run(['bash', str(Path(__file__).with_name('device-guard.sh')), 'android'], check=False)
+    if guard.returncode:
+        return guard.returncode
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, interrupt)

@@ -8,6 +8,7 @@ set -euo pipefail
 tag=${1:?uso: install-andersonix.sh <tag> [--release]}
 [[ ${2:-} == --release || -z ${2:-} ]] || { echo 'uso: install-andersonix.sh <tag> [--release]' >&2; exit 2; }
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+bash "$repo/scripts/device-guard.sh" andersonix
 [[ $(git -C "$repo" cat-file -t "refs/tags/$tag") == tag ]] || { echo "Tag anotada inválida: $tag" >&2; exit 2; }
 export GRAALVM_HOME=${GRAALVM_HOME:-/tmp/zapgraal.VSaL/graal} JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}
 [[ ${2:-} == --release ]] || export ZAPLAUD_RAPIDO=1
