@@ -3,6 +3,8 @@
 package br.com.xlinx.habblaud.data
 
 import kotlinx.cinterop.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -70,6 +72,8 @@ private object StateDisk {
     }
     fun ensureInitialized() = Unit
 }
+// Disco e JSON fora da thread principal; o mutex mantém exclusão e ordem de escrita.
+private suspend fun <T> withDiskLock(block: () -> T): T = StateDisk.lock.withLock { withContext(Dispatchers.IO) { block() } }
 private fun Map<String, JsonElement>.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
 private fun messageDecode(value: JsonElement?): MessageLocalState {
     val o = value as? JsonObject ?: return MessageLocalState()
@@ -108,8 +112,8 @@ actual class LocalStateStore actual constructor() : MessageStore {
         }
         return data
     }
-    private suspend fun <T> read(block: (MutableMap<String, JsonElement>) -> T): T = StateDisk.lock.withLock { block(readState()) }
-    private suspend fun change(block: (MutableMap<String, JsonElement>) -> Unit) = StateDisk.lock.withLock { val data = readState(); block(data); StateDisk.save(data) }
+    private suspend fun <T> read(block: (MutableMap<String, JsonElement>) -> T): T = withDiskLock { block(readState()) }
+    private suspend fun change(block: (MutableMap<String, JsonElement>) -> Unit) = withDiskLock { val data = readState(); block(data); StateDisk.save(data) }
     private fun hash(prefix: String, key: SessionKey) = prefix + tag(key.origin) + "_" + storageHash(key.serialize())
     actual suspend fun usesAttachment(uri: String): Boolean = read { data -> data.filterKeys { it.startsWith("message_") }.values.any { messageDecode(it).draft.attachments.any { a -> a.uri == uri } } }
     actual override suspend fun message(key: SessionKey): MessageLocalState = read { messageDecode(it[hash("message_", key)]) }
@@ -120,9 +124,9 @@ actual class LocalStateStore actual constructor() : MessageStore {
     }
     actual suspend fun lastSession(): SessionKey? = read { it.string("last_session")?.let { value -> runCatching { SessionKey.deserialize(value) }.getOrNull() } }
     actual suspend fun setLastSession(key: SessionKey?) = change { if (key == null) it.remove("last_session") else it["last_session"] = JsonPrimitive(key.serialize()) }
-    internal actual suspend fun setLastSession(key: SessionKey?, write: ConversationWrite) = StateDisk.lock.withLock {
+    internal actual suspend fun setLastSession(key: SessionKey?, write: ConversationWrite) = withDiskLock {
         val data = readState()
-        if (write.epoch != conversationEpoch(write.origin) || write.origin !in origins(data) || (key != null && key.origin != write.origin) || write.sequence <= StateDisk.sessionWritten) return@withLock
+        if (write.epoch != conversationEpoch(write.origin) || write.origin !in origins(data) || (key != null && key.origin != write.origin) || write.sequence <= StateDisk.sessionWritten) return@withDiskLock
         if (key == null) data.remove("last_session") else data["last_session"] = JsonPrimitive(key.serialize())
         StateDisk.save(data); StateDisk.sessionWritten = write.sequence
     }
@@ -133,9 +137,9 @@ actual class LocalStateStore actual constructor() : MessageStore {
     internal actual var beforeConversationWrite: suspend () -> Unit = {}
     internal actual var afterConversationWrite: () -> Unit = {}
     internal actual suspend fun setConversation(key: SessionKey, entries: List<TerminalEntry>, truncated: Boolean, write: ConversationWrite, summaries: Map<String, String>, reading: ConversationReading) {
-        try { beforeConversationWrite(); StateDisk.lock.withLock {
+        try { beforeConversationWrite(); withDiskLock {
             val data = readState()
-            if (write.origin != key.origin || write.epoch != conversationEpoch(key.origin) || key.origin !in origins(data) || write.sequence <= (StateDisk.written[key] ?: 0)) return@withLock
+            if (write.origin != key.origin || write.epoch != conversationEpoch(key.origin) || key.origin !in origins(data) || write.sequence <= (StateDisk.written[key] ?: 0)) return@withDiskLock
             protectedWrite(conversationPath(key, data), encodeConversation(entries, truncated, summaries, reading)); StateDisk.written[key] = write.sequence
         } } finally { afterConversationWrite() }
     }
@@ -143,7 +147,7 @@ actual class LocalStateStore actual constructor() : MessageStore {
     actual suspend fun setRetryUntil(origin: String, until: Long) { StateDisk.settings.setObject(NSNumber(longLong = until), "retry_" + storageHash(origin)) }
     actual suspend fun servers(): List<String> = read { origins(it) }
     actual suspend fun addServer(origin: String) = withContext(NonCancellable) {
-        StateDisk.lock.withLock {
+        withDiskLock {
             val data = readState()
             val servers = origins(data)
             if (origin !in servers) {
@@ -165,7 +169,7 @@ actual class LocalStateStore actual constructor() : MessageStore {
         }
 
     actual suspend fun removeServer(origin: String) = withContext(NonCancellable) {
-        StateDisk.lock.withLock {
+        withDiskLock {
             val data = readState()
             val tag = tag(origin)
             data["servers"] = JsonArray(origins(data).filterNot { it == origin }.map(::JsonPrimitive))
@@ -183,7 +187,7 @@ actual class LocalStateStore actual constructor() : MessageStore {
         }
     }
     actual suspend fun clear() = withContext(NonCancellable) {
-        StateDisk.lock.withLock {
+        withDiskLock {
             val data = readState()
             val servers = origins(data)
             data.clear(); data["conversation_generation"] = JsonPrimitive(NSUUID().UUIDString)
@@ -255,9 +259,9 @@ actual class LocalStateStore actual constructor() : MessageStore {
         check(origin in origins(it)) { "Connection changed" }
         it["seen_replies_${tag(origin)}"] = JsonObject(seen.mapValues { JsonPrimitive(it.value) })
     }
-    internal actual suspend fun setSeenReplies(origin: String, seen: Map<String, Long>, epoch: Long) = StateDisk.lock.withLock {
+    internal actual suspend fun setSeenReplies(origin: String, seen: Map<String, Long>, epoch: Long) = withDiskLock {
         val data = readState()
-        if (epoch != conversationEpoch(origin) || origin !in origins(data)) return@withLock
+        if (epoch != conversationEpoch(origin) || origin !in origins(data)) return@withDiskLock
         data["seen_replies_${tag(origin)}"] = JsonObject(seen.mapValues { JsonPrimitive(it.value) })
         StateDisk.save(data)
     }
