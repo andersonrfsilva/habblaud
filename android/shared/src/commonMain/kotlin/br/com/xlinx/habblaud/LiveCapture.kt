@@ -9,9 +9,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.ShortBuffer
 import kotlin.math.abs
 
 internal const val RATE = 16_000
@@ -19,7 +16,7 @@ internal const val FRAME = RATE / 50 // 20 ms
 internal const val LEVELS_PER_SECOND = 20
 private const val MAX_PCM_BLOCKS = 3
 
-internal fun pcmLevel(samples: ShortBuffer, start: Int, end: Int): Int {
+internal fun pcmLevel(samples: ShortArray, start: Int, end: Int): Int {
     var sum = 0L
     for (i in start until end) sum += abs(samples[i].toInt())
     return (sum / (end - start)).toInt()
@@ -144,9 +141,13 @@ internal class LiveTranscript(
     }
 
     private fun pcm(samples: ShortArray, start: Int, end: Int): ByteArray {
-        val bytes = ByteBuffer.allocate((end - start) * 2).order(ByteOrder.LITTLE_ENDIAN)
-        bytes.asShortBuffer().put(samples, start, end - start)
-        return bytes.array()
+        val bytes = ByteArray((end - start) * 2)
+        for (i in start until end) {
+            val sample = samples[i].toInt()
+            bytes[(i - start) * 2] = sample.toByte()
+            bytes[(i - start) * 2 + 1] = (sample shr 8).toByte()
+        }
+        return bytes
     }
 }
 
@@ -156,7 +157,6 @@ internal class LiveCapture(
     val samples = ShortArray(RATE * 20)
     var count = 0
         private set
-    private val input = ShortBuffer.wrap(samples)
     private var nextLevel = RATE / LEVELS_PER_SECOND
     private val gate = VoiceGate(silenceSeconds)
     private val transcript = LiveTranscript(scope, listen) { wave.partial = it }
@@ -165,7 +165,7 @@ internal class LiveCapture(
         count += n
         if (count % FRAME != 0) return false
         if (wave.stopRequested) return true
-        val level = pcmLevel(input, count - FRAME, count)
+        val level = pcmLevel(samples, count - FRAME, count)
         if (count >= nextLevel) {
             wave.add(level)
             nextLevel += RATE / LEVELS_PER_SECOND

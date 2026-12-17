@@ -27,6 +27,7 @@
         <string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string>
         <string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string>
     </array>
+    <key>NSMicrophoneUsageDescription</key><string>Gravar sua voz para o Zaplaud Live e para ditar anotações.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Conectar ao servidor Habblaud escolhido por você na rede local ou Tailscale.</string>
     <!-- Arbitrary user-selected HTTP origins require an ATS exception. The shared app asks consent
          before every HTTP login, restricts cookies to the exact origin, refuses redirects, and

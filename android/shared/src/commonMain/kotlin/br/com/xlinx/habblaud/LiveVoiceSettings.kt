@@ -12,7 +12,7 @@ import br.com.xlinx.habblaud.data.string
 import br.com.xlinx.habblaud.data.wireJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.jsonObject
-import java.util.Locale
+import kotlin.math.roundToInt
 
 private val liveVoices = mapOf("pf_dora" to "Dora", "pm_alex" to "Alex", "pm_santa" to "Santa", "piper_faber" to "Faber (Piper)")
 
@@ -119,7 +119,7 @@ internal fun LiveVoiceSettingsContent(
                     }
                 }
             }
-            val rate = String.format(Locale.forLanguageTag("pt-BR"), "%.2f×", speed)
+            val rate = (speed * 100).roundToInt().let { "${it / 100},${(it % 100).toString().padStart(2, '0')}×" }
             Text("Velocidade global: $rate", style = MaterialTheme.typography.bodyMedium)
             Slider(value = speed, onValueChange = {
                 preview = false
