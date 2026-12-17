@@ -13,9 +13,23 @@ internal actual class SessionLock actual constructor() {
 @OptIn(ExperimentalForeignApi::class)
 internal actual class SecureSessionStorage actual constructor() {
     // shortcut: build sem assinatura de time (app de iPad rodando no Mac para teste) não tem grupo de chaves (-34018)
-    // e o Catalyst não aceita o Chaveiro de arquivo; a sessão fica só na memória. Assinar com time remove isso.
+    // e o Catalyst não aceita o Chaveiro de arquivo; a sessão vai para um arquivo 0600 em pasta 0700 do usuário.
+    // Assinar com time devolve a sessão ao Chaveiro.
     private var noKeychain = false
-    private var memory: String? = null
+    private val fallbackDir by lazy {
+        (NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true).first() as String) +
+            "/br.com.xlinx.zaplaud.ipad"
+    }
+    private val fallbackFile get() = "$fallbackDir/remote-session"
+    private fun fileRead(): String? = NSString.stringWithContentsOfFile(fallbackFile, NSUTF8StringEncoding, null)
+    private fun fileWrite(value: String) {
+        val files = NSFileManager.defaultManager
+        files.createDirectoryAtPath(fallbackDir, true, mapOf(NSFilePosixPermissions to 0x1C0), null)
+        files.setAttributes(mapOf(NSFilePosixPermissions to 0x1C0), fallbackDir, null)
+        val bytes = (value as NSString).dataUsingEncoding(NSUTF8StringEncoding) ?: error("Invalid session encoding")
+        check(files.createFileAtPath(fallbackFile, bytes, mapOf(NSFilePosixPermissions to 0x180))) { "Session file save failed" }
+        files.setAttributes(mapOf(NSFilePosixPermissions to 0x180), fallbackFile, null)
+    }
     private fun <T> query(block: (CFMutableDictionaryRef) -> T): T = memScoped {
         val dictionary = CFDictionaryCreateMutable(null, 0, null, null) ?: error("Could not create Keychain query")
         val service = CFBridgingRetain("br.com.xlinx.habblaud.remote-session")
@@ -34,21 +48,21 @@ internal actual class SecureSessionStorage actual constructor() {
     }
     private fun missing(status: Int) = (status == errSecMissingEntitlement).also { if (it) noKeychain = true }
     actual fun read(): String? = memScoped {
-        if (noKeychain) return@memScoped memory
+        if (noKeychain) return@memScoped fileRead()
         val result = alloc<CFTypeRefVar>()
         val status = query {
             CFDictionarySetValue(it, kSecReturnData, kCFBooleanTrue)
             CFDictionarySetValue(it, kSecMatchLimit, kSecMatchLimitOne)
             SecItemCopyMatching(it, result.ptr)
         }
-        if (missing(status)) return@memScoped memory
+        if (missing(status)) return@memScoped fileRead()
         if (status == errSecItemNotFound) return@memScoped null
         check(status == errSecSuccess) { "Keychain read failed: $status" }
         val data = CFBridgingRelease(result.value) as NSData
         NSString.create(data = data, encoding = NSUTF8StringEncoding)?.toString() ?: error("Invalid Keychain session")
     }
     actual fun write(value: String) {
-        if (noKeychain) { memory = value; return }
+        if (noKeychain) { fileWrite(value); return }
         val bytes = (value as NSString).dataUsingEncoding(NSUTF8StringEncoding) ?: error("Invalid session encoding")
         val retained = CFBridgingRetain(bytes) ?: error("Could not bridge session")
         val attributes = CFDictionaryCreateMutable(null, 0, null, null) ?: error("Could not create Keychain attributes")
@@ -61,15 +75,14 @@ internal actual class SecureSessionStorage actual constructor() {
                 CFDictionarySetValue(it, kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
                 SecItemAdd(it, null)
             }
-            if (missing(status)) { memory = value; return }
+            if (missing(status)) { fileWrite(value); return }
             check(status == errSecSuccess) { "Keychain save failed: $status" }
         } finally { CFRelease(attributes); CFRelease(retained) }
     }
     actual fun clear() {
-        memory = null
-        if (noKeychain) return
+        if (noKeychain) { NSFileManager.defaultManager.removeItemAtPath(fallbackFile, null); return }
         val status = query { SecItemDelete(it) }
-        if (missing(status)) return
+        if (missing(status)) { NSFileManager.defaultManager.removeItemAtPath(fallbackFile, null); return }
         check(status == errSecSuccess || status == errSecItemNotFound) { "Keychain delete failed: $status" }
     }
 }
