@@ -65,6 +65,15 @@ autorização dele) e grava amostras e a decisão do canal de mensagens; 171–1
 leitura mapearam servidor, clientes e o pacote; os trechos citados nos planos foram relidos pelo autor. Nenhum teste
 rodou nesta sessão; a baseline mais recente do índice é a de 2026-11-26.
 
+190–195: 2026-12-17, a partir da auditoria do trabalho do Codex de 2026-12-10 a 16
+(`_geral/dados/entregas/auditoria-codex-2026-12-10a16.md`, achados HB-01, HB-02, HB-05, HB-06, HB-07 e GAP-1), no
+commit `b9f1cbed`. Cada trecho citado foi relido no código desse commit; nenhum teste, build, emulador ou deploy rodou
+no planejamento. Diferente dos planos antigos deste índice: **um checkout e um branch (`main`)**, sem branch,
+worktree ou stash; commit só das próprias linhas (namespace `commit`); publicação só por tag anotada
+(`_geral/release.sh tag`) e `deploy/podman/deploy.sh`; emulador, aparelho, máquina do dono e produção são passos
+"STOP: peça autorização". Se houver mudanças não commitadas de outro agente (ex.: notas, SSE), não as toque.
+HB-03 e HB-04 já estavam corrigidos (ver "Findings considered and rejected").
+
 ## Execution order & status
 
 | Plan | Title | Priority | Effort | Depends on | Status |
@@ -260,6 +269,12 @@ rodou nesta sessão; a baseline mais recente do índice é a de 2026-11-26.
 | 187 | [Zaplaud no macOS: fechar a janela sem encerrar o app](187-zaplaud-macos-fechar-janela-sem-sair.md) | P1 | M | — | DONE — fechar esconde (descartar vaza ~90 MB por reabertura) |
 | 188 | [Imagens e Mermaid do chat no tamanho exibido](188-zaplaud-imagens-no-tamanho-exibido.md) | P2 | M | — | DONE |
 | 189 | [Live pausado sem timer e histórico solto ao fechar conversa](189-zaplaud-live-pausa-e-historico-fechado.md) | P3 | S | — | DONE |
+| 190 | [Deploy do homex funciona com umask 077 de quem chama](190-deploy-independente-do-umask.md) (HB-01) | P1 | S | — | TODO |
+| 191 | [Aprovação de `cfg://` recusa quando o cartão expira ou some](191-aprovacao-cfg-recusa-quando-o-cartao-some.md) (GAP-1) | P1 | S | — | TODO |
+| 192 | [`LiveCallService` entra em primeiro plano antes de qualquer saída](192-live-servico-em-primeiro-plano-antes-de-parar.md) (HB-07) | P1 | S | — (rodar no emulador exige autorização) | TODO |
+| 193 | [Testes em emulador, simulador, Xvfb ou aparelho do dono só com autorização explícita](193-testes-em-aparelho-so-com-autorizacao.md) (HB-05) | P2 | S | — | TODO |
+| 194 | [Gate de release sem verde com vermelho conhecido: quarentena explícita](194-gate-de-release-sem-verde-com-vermelho-conhecido.md) (HB-06) | P2 | M | 193; emulador autorizado | TODO |
+| 195 | [Toolchain nativo: GraalVM de release fixado por checksum, fora do `/tmp`](195-toolchain-nativo-fixado-fora-do-tmp.md) (HB-02) | P2 | M | 193 (só a trava do `install-andersonix.sh`) | TODO — parte macOS espera decisão do dono (opções A/B/C no plano) |
 
 **Command Code, 170–177, mesclados e em produção (2026-12-02):** `~/apps/habblaud` (`producao`) avançou sem merge
 commit de `deed2c87` para `d7273efa`. Esse commit acrescenta ao 177 a montagem só leitura de `~/.commandcode/projects`
@@ -366,6 +381,11 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 
 ## Dependency notes
 
+- 190–195 (auditoria Codex, `b9f1cbed`): 190, 191 e 192 são independentes e podem ir em qualquer ordem. 194 depende
+  do 193 (a trava `ZAPLAUD_TESTE_AUTORIZADO`/`ANDROID_SERIAL` usada para rodar a suíte instrumentada). 192 e 195
+  citam a trava do 193 quando ele já existir, mas não esperam por ele. 193, 194 e 195 mexem em roteiros diferentes;
+  o único arquivo comum é `android/desktop/install-andersonix.sh` (193 põe a trava, 195 troca caminhos): quem vier
+  depois preserva a mudança do outro.
 - Command Code (`56d36e53`), planos 170–174, **em série**: 170 → 171 → 172 → 173 → 174. O 170 produz as amostras
   (`server/sources/commandcode/fixtures/`) e `docs/commandcode-formato.md` que os outros leem antes de começar. O 173
   só vale se o 170 decidir o canal **B (tmux)**; com A (mod do `cmd`) ou C (`cmd -p --session`), o advisor reescreve
@@ -629,6 +649,11 @@ releia a evidência: é de `c8fd8c83`.
   - "Reaproveitar o parser do omp": o formato é parecido (Pi v3), mas `usage` fica fora de `message`, os papéis são
     `user`/`assistant`/`tool` com blocos `tool_result`, e o omp tem linha de título e `session_exit`. Fonte própria,
     com o omp só como molde de estrutura.
+- Auditoria Codex 2026-12-10 a 16 (conferido em `b9f1cbed`, 2026-12-17), já corrigidos antes do plano:
+  - HB-03 (binários instalados da árvore suja): `android/desktop/install-andersonix.sh:11,21` exige tag anotada e
+    gera de `git archive "$tag"`.
+  - HB-04 (versão do APK congelada): `android/app/build.gradle.kts:15-16` está em `versionCode = 31`,
+    `versionName = "1.18.11"` e sobe a cada release.
 - Auditoria para lançamento comercial (`c8fd8c83`, 2026-11-26), considerados e descartados:
   - "Tenants consultam o World e o GitHub do upstream": já desligado, `omp-tenant/bin/omp-tenant:338`
     (`HABBLAUD_WORLD=0 HABBLAUD_UPDATE_CHECK=0`). Vale só para a instalação própria, onde o World vem ligado.
