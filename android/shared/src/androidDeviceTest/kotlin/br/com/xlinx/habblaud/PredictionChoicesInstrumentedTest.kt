@@ -14,7 +14,7 @@ class PredictionChoicesInstrumentedTest {
     @Test fun expandedChoicesWrapAndSelectTheFullDraft() {
         val choices = listOf("Revisar", "Executar os testes", "Mostrar o resultado", "Verifique ${"cada alteração e ".repeat(25)}resuma.")
         var draft = ""
-        compose.setContent { MaterialTheme { PredictionChoices(choices) { draft = it } } }
+        compose.setContent { MaterialTheme { PredictionChoices(choices, onAccept = { draft = it }) } }
         compose.onNodeWithText("Sugestões").performClick()
         val rows = choices.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
         assertTrue(rows.zipWithNext().all { (a, b) -> a.bottom <= b.top })
