@@ -147,6 +147,7 @@
     <string name="live_preparing">Live · Preparando voz…</string>
     <string name="live_speaking">Live · Falando</string>
     <string name="live_skip">Pular fala</string>
+    <string name="live_send_now">Enviar agora sem esperar silêncio</string>
     <string name="live_stop">Parar Live</string>
     <string name="live_return">Voltar à conversa do Live</string>
     <string name="live_error">Live encerrado. Confira a conexão e a última mensagem antes de tentar de novo.</string>

@@ -9,6 +9,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -275,6 +277,11 @@ internal fun LivePanel(
             }
             if (!listening && !paused) IconButton(onClick = onPause) {
                 Icon(Icons.Default.Pause, stringResource(Res.string.live_pause_call))
+            }
+            // Ambiente com ruído: o silêncio pode nunca chegar; encerra a fala e envia o que foi captado.
+            if (listening) FilledIconButton(onClick = { wave.stopRequested = true }, enabled = !wave.stopRequested,
+                modifier = Modifier.testTag("live-send-now")) {
+                Icon(Icons.AutoMirrored.Filled.Send, stringResource(Res.string.live_send_now))
             }
             FilledIconButton(onClick = onStop, colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) {

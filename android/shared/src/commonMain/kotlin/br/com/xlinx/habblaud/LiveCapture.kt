@@ -185,6 +185,9 @@ internal class LiveCapture(
 
     suspend fun finish(): String {
         wave.transcribing = true
-        return transcript.finish(samples, gate.start, count, gate.quiet)
+        // Envio manual antes de a voz ser reconhecida no ruído: transcreve tudo o que foi captado.
+        // Captação em silêncio (parar sem falar, inclusive nas anotações) continua sem texto.
+        val start = if (gate.start < 0 && wave.stopRequested && count > 0 && pcmLevel(samples, 0, count) > 120) 0 else gate.start
+        return transcript.finish(samples, start, count, gate.quiet)
     }
 }

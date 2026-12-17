@@ -48,6 +48,32 @@ class VoiceGateTest {
         try { manualStop() } finally { Dispatchers.resetMain() }
     }
 
+    @Test fun manualStopInSteadyNoiseSendsWhatWasCaptured() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val wave = VoiceWave()
+            val sent = mutableListOf<Int>()
+            val capture = LiveCapture(3, this, wave) { sent.add(it.size); "fala no ruído" }
+            repeat(150) { // 3 s de ruído constante: o início de voz nunca é confirmado e o silêncio nunca chega
+                capture.samples.fill(150, capture.count, capture.count + FRAME)
+                assertFalse(capture.accept(FRAME))
+            }
+            wave.stopRequested = true
+            capture.samples.fill(150, capture.count, capture.count + FRAME)
+            assertTrue(capture.accept(FRAME))
+            assertEquals("fala no ruído", capture.finish())
+            assertEquals(listOf(capture.count * 2), sent)
+            // Parar em silêncio não manda áudio nenhum para transcrever.
+            val quietWave = VoiceWave()
+            val quiet = LiveCapture(3, this, quietWave) { sent.add(it.size); "inventado" }
+            repeat(50) { assertFalse(quiet.accept(FRAME)) }
+            quietWave.stopRequested = true
+            assertTrue(quiet.accept(FRAME))
+            assertEquals("", quiet.finish())
+            assertEquals(1, sent.size)
+        } finally { Dispatchers.resetMain() }
+    }
+
     private suspend fun TestScope.manualStop() {
         val wave = VoiceWave()
         val sent = mutableListOf<Int>()
