@@ -14,7 +14,7 @@ dest=$root/$version
 home=$dest
 [[ $platform == macos-* ]] && home=$dest/Contents/Home  # o tar da Oracle para macOS põe o JDK em Contents/Home
 installed() { grep -qx "GRAALVM_VERSION=\"$version\"" "$home/release" 2>/dev/null; }
-verified() { printf '%s  %s\n' "$sha" "$1" | "${sum[@]}" -c --status 2>/dev/null; }
+verified() { [[ -f $1 ]] && printf '%s  %s\n' "$sha" "$1" | "${sum[@]}" -c --status >/dev/null 2>&1; }  # stdout é só o GRAALVM_HOME
 
 case ${1:-} in
     '') installed || { echo "GraalVM $version não instalado em $dest; rode bash android/desktop/graalvm.sh --install." >&2; exit 1; } ;;
