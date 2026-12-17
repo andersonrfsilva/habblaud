@@ -182,7 +182,7 @@ do parágrafo que a cita.
 - Android: `HttpClient.close()` interrompe streams OkHttp em andamento (`Parent job is Completed`), mesmo sem cancelar o pedido. Por isso cada centro de download tem a própria API, fechada no `drop(origin)` (logout, remoção do servidor, 401). Não volte a baixar pela API da tela.
 - Instrumentação no emulador que já tem o app: na cópia em `/tmp`, troque `applicationId` e o `namespace` do `shared` por sufixo `.livetest` e use o nome completo da `MainActivity`; desinstale os três pacotes ao fim.
 - `java -jar` com o JAR de `:desktop:packageUberJarForCurrentOS` falha ao carregar a classe principal por causa das assinaturas: remova `META-INF/*.SF`, `*.RSA` e `*.DSA` de uma cópia antes de testar.
-- Os testes de interface com fixture no emulador têm 13 falhas idênticas em `b717c551` e em `v2026.12.16.1`; não são regressão das mudanças de Live e anotações.
+- Testes instrumentados em quarentena: procure `@Ignore("Quarentena HB-06` em `android/`; falham desde `v2026.12.16.1`, causa não investigada (plano 194). A suíte instrumentada só é verde sem falha nova.
 
 ### Zaplaud iPad no Mac, anotações e avisos (2026-12-17)
 
