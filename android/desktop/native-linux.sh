@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${GRAALVM_HOME:?Defina GRAALVM_HOME (GraalVM 25)}"
-version=$("$GRAALVM_HOME/bin/native-image" --version)
-printf '%s\n' "$version"
-[[ $version =~ ^native-image[[:blank:]]+25\. ]] || { echo 'Use GraalVM Native Image 25.x.' >&2; exit 1; }
+GRAALVM_HOME=${GRAALVM_HOME:-$(bash desktop/graalvm.sh)}
+pinned=$(awk '$1 == "linux-x64" {print $2}' desktop/graalvm.lock)
+grep -qx "GRAALVM_VERSION=\"$pinned\"" "$GRAALVM_HOME/release" \
+    || { echo "GRAALVM_HOME não é o GraalVM fixado ($pinned em desktop/graalvm.lock)." >&2; exit 1; }
+"$GRAALVM_HOME/bin/native-image" --version
 [[ -x /usr/bin/secret-tool || -x /usr/local/bin/secret-tool || -x /run/current-system/sw/bin/secret-tool ]] \
     || { echo 'Instale libsecret (secret-tool).' >&2; exit 1; }
 pgo_hash=
@@ -14,6 +15,9 @@ for arg in "$@"; do
         --pgo=*)
             IFS=, read -ra profiles <<< "${arg#--pgo=}"
             [[ ${#profiles[@]} -gt 0 ]] || { echo 'Informe o perfil PGO.' >&2; exit 1; }
+            for p in "${profiles[@]}"; do
+                [[ $(realpath -m -- "$p") != /tmp/* ]] || { echo 'Perfil PGO em /tmp não é reproduzível; guarde-o fora do /tmp.' >&2; exit 1; }
+            done
             pgo_hash=$(sha256sum -- "${profiles[@]}")
             ;;
     esac

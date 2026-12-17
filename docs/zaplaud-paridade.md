@@ -15,14 +15,14 @@ Em `android/`, `./gradlew :desktop:run` inicia a versão JVM. No Linux instale `
 com o serviço de segredos desbloqueado. O aplicativo guarda a sessão, não a senha. Não use
 `-Dzaplaud.keyring=memory` fora de testes: descarta a sessão ao sair.
 
-Para o executável Linux, use JDK 21 para Gradle, `zip`, GCC e `GRAALVM_HOME` apontando para GraalVM 25.
+Para o executável Linux, use JDK 21 para Gradle, `zip`, GCC e o GraalVM fixado em `android/desktop/graalvm.lock`
+(instale com `bash desktop/graalvm.sh --install`; os scripts o encontram sozinhos).
 Rode `bash desktop/native-linux.sh` (opcional: `--pgo=/caminho/perfil.iprof` gerado com `--pgo-sampling`).
 Em `desktop/build/native-linux/`, execute `LD_LIBRARY_PATH="$PWD" ./zaplaud -Djava.home="$PWD"`.
 No Linux, deixe o Skiko tentar OpenGL antes de recorrer à CPU. Use `SKIKO_RENDER_API=SOFTWARE` apenas para diagnosticar problemas gráficos.
 Mantenha as bibliotecas ao lado do binário e `lib/libjawt.so`. O pacote nativo não precisa de `app.jar`.
 
-No homex, o GraalVM 25 só existe em `/tmp/zapgraal.VSaL/graal`, que o systemd-tmpfiles pode apagar; sem ele, baixe
-de novo antes do próximo build nativo. Gere o release a partir de `git archive <tag>` (copie
+Gere o release a partir de `git archive <tag>` (copie
 `android/local.properties`); a assinatura do APK vem de `~/.gradle/gradle.properties`. No andersonix
 (`ssh -o HostKeyAlias=100.87.7.108 anderson@10.10.10.247`, shell fish: mande scripts por `bash -s`), o nativo fica
 em `~/.local/opt/zaplaud-kotlin`, aberto por `launch`; `android/desktop/install-andersonix.sh` faz a troca (anterior
