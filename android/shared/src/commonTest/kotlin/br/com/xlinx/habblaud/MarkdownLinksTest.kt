@@ -25,6 +25,17 @@ class MarkdownLinksTest {
         val nested = "[![alt](https://example.test/image)](https://example.test/page)"
         assertEquals("[[alt](https://example.test/image)](https://example.test/page)", markdownImageLinks(nested))
     }
+    @Test fun tableRightAfterParagraphGetsBlankLineOutsideCode() {
+        val glued = "**Tráfego**\n| Fonte | Número |\n|---|---|\n| UTM | 62 |"
+        assertEquals("**Tráfego**\n\n| Fonte | Número |\n|---|---|\n| UTM | 62 |", markdownTableBreaks(glued))
+        val unchanged = listOf(
+            "Antes\n\n| a | b |\n|---|---|",
+            "```\ntexto\n| a | b |\n|---|---|\n```",
+            "Título\n---",
+            "| a | b |\n|---|---|\n| 1 | 2 |",
+        )
+        unchanged.forEach { assertEquals(it, markdownTableBreaks(it), it) }
+    }
     @Test fun imageSourcesRequireConsentOnlyForRemoteImagesAndIgnoreCode() {
         val destinations = listOf(
             "data:image/png;base64,aGVsbG8=" to ImageKind.DATA,

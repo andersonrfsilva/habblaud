@@ -1070,7 +1070,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         } ?: return@map emptyList()
                         val cached = memo[entry.id]
                         if (cached?.first == raw) cached.second else {
-                            val blocks = if (entry.kind == "system") listOf(FindBlock(0, raw)) else findMarkdownBlocks(markdownImageLinks(raw))
+                            val blocks = if (entry.kind == "system") listOf(FindBlock(0, raw)) else findMarkdownBlocks(chatMarkdown(raw))
                             memo[entry.id] = raw to blocks
                             blocks
                         }
@@ -2009,7 +2009,7 @@ internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<Terminal
                             // retainState: reprocessar o texto mantém a resposta desenhada. Sem isso, cada recomposição
                             // voltava a resposta ao estado "carregando" (poucas linhas) por um quadro, e a lista invertida
                             // pulava milhares de pixels.
-                            val markdown = rememberMarkdownState(remember(entry.text) { markdownImageLinks(entry.text) }, retainState = true)
+                            val markdown = rememberMarkdownState(remember(entry.text) { chatMarkdown(entry.text) }, retainState = true)
                             // Fora da busca, os componentes são os mesmos entre recomposições: o Markdown é pulado, como antes.
                             val plainComponents = remember(api) { conversationMarkdownComponents(api, null) }
                             Markdown(

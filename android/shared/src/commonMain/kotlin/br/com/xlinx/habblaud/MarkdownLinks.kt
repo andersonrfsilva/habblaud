@@ -18,6 +18,37 @@ internal fun isHttpMarkdownLink(uri: String): Boolean {
     return runCatching { Url(uri).host.isNotBlank() }.getOrDefault(false)
 }
 
+/** Texto de mensagem pronto para o renderizador: tabelas coladas em parágrafo separadas e imagens como links. */
+internal fun chatMarkdown(source: String): String = markdownImageLinks(markdownTableBreaks(source))
+
+private val TABLE_DELIMITER = Regex("""^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$""")
+private val FENCE = Regex("""^ {0,3}(`{3,}|~{3,})""")
+
+/**
+ * No GFM (GitHub), a tabela interrompe o parágrafo: "**Título**" e logo abaixo "| a | b |" já é tabela. O parser do
+ * renderizador exige linha em branco antes e mostra tudo como texto corrido; aqui ela é inserida, fora de blocos de código.
+ */
+internal fun markdownTableBreaks(source: String): String {
+    if ("|" !in source || "-" !in source) return source
+    val lines = source.split('\n')
+    var fence: String? = null
+    var changed = false
+    val out = StringBuilder(source.length + 8)
+    lines.forEachIndexed { i, line ->
+        val marker = FENCE.find(line)?.groupValues?.get(1)
+        if (fence == null && marker != null) fence = marker
+        else if (fence != null && marker != null && marker[0] == fence!![0] && marker.length >= fence!!.length && line.trim() == marker) fence = null
+        else if (fence == null && i > 0 && '|' in line && lines[i - 1].isNotBlank() && '|' !in lines[i - 1] &&
+            lines.getOrNull(i + 1)?.let { '|' in it && TABLE_DELIMITER.matches(it) } == true) {
+            out.append('\n')
+            changed = true
+        }
+        if (i > 0) out.append('\n')
+        out.append(line)
+    }
+    return if (changed) out.toString() else source
+}
+
 /** Como no desktop, imagens viram links; o AST preserva código, escapes e referências sem buscar conteúdo remoto. */
 internal fun markdownImageLinks(source: String): String {
     if ("![" !in source) return source
