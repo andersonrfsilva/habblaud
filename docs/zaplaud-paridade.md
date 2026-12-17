@@ -29,6 +29,12 @@ por `launch`: troque `zaplaud` e as `.so` (sem `app.jar`), guarde o anterior com
 app estava aberto, reabra com `systemd-run --user` levando `DISPLAY`/`WAYLAND_DISPLAY`/`DBUS_SESSION_BUS_ADDRESS`
 do processo antigo.
 
+Tempo de build (homex, 16 núcleos, 2026-12-16): o native-image `-O3` leva ~6 min (3,5 min só em "Compiling methods",
+quase igual com 4 ou 16 threads); `ZAPLAUD_RAPIDO=1 bash desktop/native-linux.sh` usa `-Ob` e leva ~1,7 min, com
+binário mais lento: serve para testar no andersonix, nunca para a tag de release. Ordem para iterar: layout e lógica
+em `jvmTest` (segundos), depois o build rápido no aparelho, e só o `-O3` da tag no fim. Copie para o andersonix com
+`rsync -z --compress-choice=zstd` (o binário de 210 MB cai para ~80 MB; pelo Wi-Fi sem compressão levou ~5 min).
+
 Para conferir layout sem aparelho, um teste descartável em `jvmTest` com `ImageComposeScene` grava PNG; a primeira
 chamada de `render()` sai em branco, renderize alguns quadros antes. Se o Kotlin falhar com
 `Incremental compilation failed ... DirtyData`, rode com `-Pkotlin.incremental=false`.

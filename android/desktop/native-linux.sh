@@ -25,7 +25,9 @@ cp desktop/build/compose/jars/Zaplaud-linux-*.jar "$out/app.jar"
 # As assinaturas dos JARs de origem não cobrem o manifesto agregado.
 zip -dq "$out/app.jar" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' || test $? = 12
 cp "$GRAALVM_HOME/lib/libjawt.so" "$out/lib/"
-"$GRAALVM_HOME/bin/native-image" --no-fallback --parallelism=4 -J-Xmx7g -O3 -R:MaxNewSize=16m "$@" \
+# ZAPLAUD_RAPIDO=1: -Ob (~1,7 min contra ~6 do -O3, binário mais lento) para testar no aparelho; release continua -O3.
+opt=-O3; [[ ${ZAPLAUD_RAPIDO:-} == 1 ]] && opt=-Ob
+"$GRAALVM_HOME/bin/native-image" --no-fallback --parallelism="${ZAPLAUD_NATIVE_JOBS:-$(nproc)}" -J-Xmx7g "$opt" -R:MaxNewSize=16m "$@" \
     '-H:IncludeResources=(composeResources/.*|.*skiko.*so.*|META-INF/services/.*)' \
     -jar "$out/app.jar" "$out/zaplaud"
 if [[ -n $pgo_hash ]]; then
