@@ -12,6 +12,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud 1.18.11 — Live em lugar barulhento:** enquanto o Live ouve, o botão **Enviar agora** encerra a fala e envia o que foi captado, sem esperar o silêncio.
+- **Zaplaud 1.18.11 — Anotações sincronizadas:** criar, editar ou apagar uma anotação atualiza a tela de Anotações aberta nos outros aparelhos, sem reabrir.
+- **Zaplaud 1.18.11 no desktop e no iPad/Mac:** os avisos de permissão e de resposta pronta voltam a funcionar ao reabrir o app, sem precisar religar a opção.
 - **Zaplaud 1.18.10 no desktop — teclas de atalho da conversa** (Cmd no Mac): **Ctrl+Shift+E** documenta para encerrar (omp), **Ctrl+Shift+D** dispensa o contato e **Ctrl+Shift+N** abre nova sessão (omp e ZeroClaw). Fazem o mesmo que os itens do menu ⋮, com as mesmas confirmações.
 - **Zaplaud 1.18.9 — presets de papéis:** em Configurações, abaixo dos papéis do omp, aplique um preset (troca todos os papéis e o raciocínio padrão, como o `/preset`), salve os papéis atuais com um nome ou apague um preset. O preset em uso aparece marcado.
 - **Zaplaud 1.18.8:** Configurações listam os 16 papéis do omp (smol, slow, vision, commit, memory, widget, image, web, speech, dictation e judge, além dos que já existiam).
