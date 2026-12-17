@@ -3,6 +3,9 @@ package br.com.xlinx.habblaud
 import br.com.xlinx.habblaud.resources.*
 import org.jetbrains.compose.resources.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,7 +56,11 @@ internal fun AsideSheet(asides: AsideController, api: HabblaudApi, onClose: () -
 internal fun AsidePane(asides: AsideController, api: HabblaudApi, modifier: Modifier, onClose: () -> Unit) {
     Surface(modifier.testTag("aside-pane"), color = MaterialTheme.colorScheme.surface) {
         AsideContent(asides, api, Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 8.dp), focusOnOpen = true) {
-            IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.aside_close)) }
+            // IconButton/TextButton do Material3 buscam o pai na semântica e derrubaram o app no desktop quando o nó já
+            // estava desligado (IllegalStateException "visitAncestors called on an unattached node"); clickable não busca.
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.aside_close))
+            }
         }
     }
 }
@@ -174,9 +181,10 @@ private fun AsideTurnView(turn: AsideTurn, api: HabblaudApi) {
             Markdown(remember(turn.answer) { chatMarkdown(turn.answer) }, modifier = Modifier.fillMaxWidth(), colors = markdownColor(text = MaterialTheme.colorScheme.onSurface), typography = chatMarkdownTypography(), components = markdownComponents(codeFence = { MermaidCodeFence(it, api) }, codeBlock = { CopyableCodeBlock(it) }, table = wrappingTable))
         }
         if (turn.answer.isNotEmpty()) MarkdownImages(turn.answer, api)
-        if (turn.answer.isNotEmpty()) TextButton(onClick = { clipboard.setText(AnnotatedString(turn.answer)) }, modifier = Modifier.align(Alignment.End)) {
-            Text(stringResource(Res.string.copy))
-        }
+        // Sem TextButton: item de lista reciclado fica desligado e a semântica do Material3 quebra (ver AsidePane).
+        if (turn.answer.isNotEmpty()) Text(stringResource(Res.string.copy),
+            Modifier.align(Alignment.End).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { clipboard.setText(AnnotatedString(turn.answer)) }.padding(horizontal = 12.dp, vertical = 10.dp),
+            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
         val status = when (turn.status) {
             "queued" -> stringResource(Res.string.aside_queued)
             "running" -> if (turn.answer.isEmpty()) stringResource(Res.string.aside_thinking) else null
