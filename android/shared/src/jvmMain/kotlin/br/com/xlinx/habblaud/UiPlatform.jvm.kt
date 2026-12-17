@@ -35,6 +35,7 @@ private val shortcutStacks = KeyShortcut.entries.associateWith { mutableListOf<S
 fun dispatchDesktopShortcut(shortcut: KeyShortcut): Boolean =
     shortcutStacks.getValue(shortcut).lastOrNull { it.enabled }?.let { it.action(); true } ?: false
 actual fun platformSendsOnEnter(): Boolean = true
+actual fun platformImeSends(): Boolean = false
 @Composable actual fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit {
     val callback by rememberUpdatedState(onResult)
     val title = stringResource(Res.string.attach_files)

@@ -1454,10 +1454,9 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         !composer.loading && !composer.sending && composer.unavailable.isEmpty() &&
                         (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
                     fun send() { if (canSend) sendDraft() }
-                    MessageCursor(inputValue) { focusModifier, fieldColors ->
-                    TextField(
-                        inputValue,
-                        { value ->
+                    // Shift chega como tecla própria; o Return com Shift só aparece como ação Enviar (iOS).
+                    val shiftHeld = remember { booleanArrayOf(false) }
+                    val onInput: (TextFieldValue) -> Unit = { value ->
                             if (value.text == draft.body) fieldValue = value
                             else if (currentSession() && value.text.length <= MESSAGE_TEXT_LIMIT - (draftText.length - draft.body.length)) {
                                 fieldValue = value
@@ -1467,8 +1466,13 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                         (value.text.startsWith('/') && value.selection.end == value.text.length))
                                 skillStorageError = false
                             }
-                        },
+                        }
+                    MessageCursor(inputValue) { focusModifier, fieldColors ->
+                    TextField(
+                        inputValue,
+                        onInput,
                         Modifier.weight(1f).testTag("message-input").then(focusModifier).focusRequester(inputFocus).onPreviewKeyEvent { event ->
+                            shiftHeld[0] = event.isShiftPressed
                             if (completing && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                                 editingSkill = false
                                 return@onPreviewKeyEvent true
@@ -1488,8 +1492,14 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                 else -> false
                             }
                         },
-                        keyboardOptions = if (skillKey != null) KeyboardOptions(imeAction = ImeAction.Search) else KeyboardOptions.Default,
-                        keyboardActions = KeyboardActions(onSearch = { skillKey?.invoke(Key.Enter) }),
+                        keyboardOptions = if (skillKey != null) KeyboardOptions(imeAction = ImeAction.Search)
+                            else if (platformImeSends()) KeyboardOptions(imeAction = ImeAction.Send) else KeyboardOptions.Default,
+                        keyboardActions = KeyboardActions(onSearch = { skillKey?.invoke(Key.Enter) }, onSend = {
+                            if (!shiftHeld[0]) send()
+                            else inputValue.selection.let { at ->
+                                onInput(TextFieldValue(inputValue.text.replaceRange(at.min, at.max, "\n"), TextRange(at.min + 1)))
+                            }
+                        }),
                         enabled = !composer.loading,
                         label = { Text(stringResource(Res.string.message_text)) },
                         supportingText = if (composer.draft.text.length >= 18000) { { Text("${composer.draft.text.length}/$MESSAGE_TEXT_LIMIT") } } else null,

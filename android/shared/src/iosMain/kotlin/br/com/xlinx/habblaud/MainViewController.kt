@@ -9,6 +9,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import platform.Foundation.*
 import platform.UIKit.*
 import platform.UniformTypeIdentifiers.UTTypeItem
+import platform.GameController.GCKeyboard
 import platform.darwin.NSObject
 import br.com.xlinx.habblaud.data.retainPickedDocuments
 import br.com.xlinx.habblaud.data.discardPickedDocuments
@@ -45,8 +46,11 @@ fun MainViewController(): UIViewController {
 // Navigation always has an explicit accessible back control on iPad.
 @Composable actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) { }
 @Composable actual fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit) { }
-// Só o teclado físico gera evento de tecla; o Return do teclado da tela continua quebrando linha.
+// O Compose no iOS consome o Enter antes dos modificadores (vira insertText("\n")); o envio vem de platformImeSends.
 actual fun platformSendsOnEnter(): Boolean = true
+// shortcut: lido ao compor o campo; conectar o teclado com o campo já aberto só vale ao reabrir a conversa.
+actual fun platformImeSends(): Boolean = NSProcessInfo.processInfo.let { it.isMacCatalystApp() || it.isiOSAppOnMac() } ||
+    GCKeyboard.coalescedKeyboard != null
 @Composable actual fun appVersion(): String = remember {
     val bundle = NSBundle.mainBundle
     val name = bundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: return@remember ""

@@ -1,4 +1,5 @@
 import UIKit
+import ZaplaudShared
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {

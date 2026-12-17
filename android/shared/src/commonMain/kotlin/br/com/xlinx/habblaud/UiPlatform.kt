@@ -31,6 +31,8 @@ val LocalNotificationPlatform = staticCompositionLocalOf<NotificationPlatform> {
 enum class KeyShortcut { Search, Aside, DocumentClose, Dismiss, NewSession }
 @Composable expect fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit)
 expect fun platformSendsOnEnter(): Boolean
+/** iOS com teclado físico (e Mac): o Return chega como ação do teclado, não como evento de tecla; a ação Enviar manda a mensagem. */
+expect fun platformImeSends(): Boolean
 @Composable expect fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit
 @Composable expect fun animationsEnabled(): Boolean
 @Composable expect fun appVersion(): String
