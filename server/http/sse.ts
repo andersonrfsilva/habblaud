@@ -99,6 +99,9 @@ export class Hub {
   private readonly canAnswer: (req: IncomingMessage) => boolean;
   /** Sessões fixadas e favoritas do Zaplaud (marks/store.ts): evento `marks`, ao conectar e a cada mudança. */
   private readonly marks: (() => unknown) | undefined;
+  /** Revisão das anotações (evento `notes`, só o número: o texto sai por GET /api/notes, que exige login). Começa no
+   *  relógio para que um reinício do servidor não repita a revisão que o cliente já viu. */
+  private notesRevision = Date.now();
 
   constructor(
     private readonly office: Office,
@@ -174,6 +177,7 @@ export class Hub {
       write(view === 'reader' || view === 'desktop' ? readerSnapshot(snapshot) : frame('snapshot', snapshot));
       if (view === 'full') write(frame('feed', this.office.recentFeed(50)));
       if (this.marks) write(frame('marks', this.marks()));
+      if (view !== 'full') write(frame('notes', this.notesRevision));
     }
     this.writers.set(res, write);
     this.clients.add(res);
@@ -191,6 +195,11 @@ export class Hub {
       this.writeAll(marks, 'full');
       this.writeAll(marks, 'reader');
     }
+  }
+
+  /** Anotações mudaram: transmite a nova revisão aos clientes Zaplaud (visões reader e desktop). */
+  sendNotes(): void {
+    this.writeAll(frame('notes', ++this.notesRevision), 'reader');
   }
 
   /** Fecha a revisão agora e transmite o que houver. Devolve o snapshot atual. */

@@ -3,7 +3,7 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../accounts/service';
 import { createApiHandler, sendJson } from '../http/app';
 import { createRequestGuard } from '../http/guard';
@@ -33,7 +33,8 @@ async function serve(file: string, allow = true, remote = true) {
   const sessions = new RemoteSessions(Buffer.alloc(32, 7), config);
   const gate = createRemoteGate({ config, sessions, secure: false });
   const guard = createRequestGuard();
-  const api = createApiHandler({ office, hub: new Hub(office), accounts, sources: () => [], version: 't', inDocker: false,
+  const hub = new Hub(office);
+  const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false,
     notesFile: file, messages: (_req, res) => sendJson(res, 404, {}),
     remote: { is: isRemoteRequest, allows: feature => allow && feature === 'messages' }, remoteSessions: sessions });
   const server = createServer((req, res) => {
@@ -47,14 +48,27 @@ async function serve(file: string, allow = true, remote = true) {
     await once(server, 'close');
   });
   const cookie = `${COOKIE}=${sessions.issue().token}`;
-  return (method = 'GET', id?: string, body?: unknown, authed = true) => fetch(
+  return Object.assign((method = 'GET', id?: string, body?: unknown, authed = true) => fetch(
     `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/notes${id ? `/${id}` : ''}`,
     { method, headers: { Connection: 'close', 'Content-Type': 'application/json', ...(authed ? { Cookie: cookie } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body) },
-  );
+  ), { hub });
 }
 
 describe('anotações', () => {
+  it('avisa o stream só quando uma gravação muda as anotações', async () => {
+    const request = await serve(notesFile());
+    const sent = vi.spyOn(request.hub, 'sendNotes');
+    await request();
+    expect((await request('POST', undefined, { text: '', source: 'typed' })).status).toBe(400);
+    expect((await request('DELETE', 'ausente')).status).toBe(404);
+    expect(sent).not.toHaveBeenCalled();
+    const note = await (await request('POST', undefined, { text: 'a', source: 'typed' })).json();
+    await request('PUT', note.id, { text: 'b' });
+    await request('DELETE', note.id);
+    expect(sent).toHaveBeenCalledTimes(3);
+  });
+
   it('usa a permissão remota de mensagens, nunca a porta local', async () => {
     const file = notesFile();
     const blocked = await serve(file, false);

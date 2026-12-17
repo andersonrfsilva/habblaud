@@ -78,6 +78,8 @@ internal class ConversationCacheSchedule(private val scope: CoroutineScope, priv
     val snapshotReady: Boolean = false,
     val recentWindow: RecentWindow? = null,
     val recentRefreshFailed: Boolean = false,
+    /** Revisão das anotações no servidor (evento `notes`); mudou = outro cliente gravou, a tela recarrega. */
+    val notesRevision: Long? = null,
 )
 
 internal fun ReadingState.readingSession(visibleKey: SessionKey?): SessionKey? =
@@ -325,6 +327,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                                 }
                             }
                             "marks" -> if (liveItem == null) serverMarksChanged(event.data)
+                            "notes" -> event.data.trim().toLongOrNull()?.let { rev -> mutable.update { it.copy(notesRevision = rev) } }
                         }
                     }
                 }

@@ -195,7 +195,7 @@ internal fun NotesFab(api: HabblaudApi, liveActive: Boolean, onOpen: () -> Unit,
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun NotesScreen(api: HabblaudApi, liveActive: Boolean, onUnauthorized: () -> Unit, onClose: () -> Unit) {
+internal fun NotesScreen(api: HabblaudApi, revision: Long?, liveActive: Boolean, onUnauthorized: () -> Unit, onClose: () -> Unit) {
     PlatformBackHandler(onBack = onClose)
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -225,6 +225,20 @@ internal fun NotesScreen(api: HabblaudApi, liveActive: Boolean, onUnauthorized: 
         catch (e: Exception) {
             report(e, if (e is ApiException && e.status == 404) Res.string.notes_unsupported else Res.string.notes_load_error)
         } finally { loading = false }
+    }
+    // Outro cliente gravou: recarrega sem tirar a lista da tela; a primeira revisão só registra a atual.
+    var seenRevision by remember(api) { mutableStateOf(revision) }
+    LaunchedEffect(api, revision) {
+        if (revision == null || revision == seenRevision) return@LaunchedEffect
+        val first = seenRevision == null
+        seenRevision = revision
+        if (first) return@LaunchedEffect
+        if (loading) { loadAttempt++; return@LaunchedEffect } // a carga em curso pode ter saído antes da gravação
+        try { notes = api.notes() }
+        catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (e is ApiException && e.status == 401) onUnauthorized()
+        }
     }
     LaunchedEffect(liveActive) { if (liveActive) audioJob?.cancel() }
     LifecycleStartEffect(api) { onStopOrDispose { audioJob?.cancel() } }

@@ -105,7 +105,10 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                         return@LaunchedEffect
                     }
                     try {
-                        askNotifications = store.notificationPreference() == null
+                        val preference = store.notificationPreference()
+                        askNotifications = preference == null
+                        // Desktop e iPad/Mac vigiam só com o app aberto: religa a cada abertura (o Android sobe o serviço no MainActivity e no boot).
+                        if (preference == true && notificationsPlatform.whileOpenOnly) notificationsPlatform.setEnabled(true)
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         message = strings(Res.string.storage_error)

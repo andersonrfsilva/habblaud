@@ -33,7 +33,8 @@ function isNote(value: unknown): value is Note {
     Number.isSafeInteger(n.createdAt) && Number.isSafeInteger(n.updatedAt);
 }
 
-export function createNotesRoute(file: string) {
+/** `onChange` avisa a cada gravação (o stream manda a nova revisão e os clientes Zaplaud recarregam). */
+export function createNotesRoute(file: string, onChange?: () => void) {
   let cached: Note[] | undefined;
   function load(): Note[] {
     if (cached) return cached;
@@ -59,6 +60,7 @@ export function createNotesRoute(file: string) {
       rmSync(temp, { force: true });
     }
     cached = notes;
+    onChange?.();
   }
 
   return async (req: IncomingMessage, res: ServerResponse, method: string, id?: string): Promise<void> => {

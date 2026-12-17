@@ -1570,7 +1570,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     }
     if (notesOpen) {
         val notesApi = apis.getValue(listOrigin)
-        NotesScreen(notesApi, liveActive = liveCall != null, onUnauthorized = { onUnauthorized(listOrigin) }) { notesOpen = false }
+        NotesScreen(notesApi, states[listOrigin]?.notesRevision, liveActive = liveCall != null, onUnauthorized = { onUnauthorized(listOrigin) }) { notesOpen = false }
         return
     }
     val showListFab = cast.fabVisible && (selected != null || filter != null || apis.size == 1)

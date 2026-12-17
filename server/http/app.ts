@@ -372,7 +372,7 @@ export function modSummary(
 export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: ServerResponse, url: URL) => boolean {
   const { office, hub, accounts } = deps;
   const terminals = deps.terminal ? deps.terminals : undefined;
-  const notes = deps.notesFile ? createNotesRoute(deps.notesFile) : undefined;
+  const notes = deps.notesFile ? createNotesRoute(deps.notesFile, () => hub.sendNotes()) : undefined;
 
   const isRemote = (req: IncomingMessage): boolean => !!deps.remote?.is(req);
   const authenticateCodexHook = createHookAuthenticator(deps.codexHookKey);
