@@ -18,6 +18,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -42,8 +43,8 @@ import br.com.xlinx.habblaud.NotificationPlatform
 import br.com.xlinx.habblaud.ZaplaudApp
 import br.com.xlinx.habblaud.data.desktopInstanceLockPath
 import br.com.xlinx.habblaud.dispatchDesktopBack
-import br.com.xlinx.habblaud.dispatchDesktopSearch
-import br.com.xlinx.habblaud.dispatchDesktopAside
+import br.com.xlinx.habblaud.KeyShortcut
+import br.com.xlinx.habblaud.dispatchDesktopShortcut
 import br.com.xlinx.habblaud.resources.Res
 import br.com.xlinx.habblaud.resources.ic_zaplaud
 import br.com.xlinx.habblaud.resources.tray_open
@@ -161,12 +162,16 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
             } else false
         },
         onKeyEvent = { e ->
-            when {
-                e.type == KeyEventType.KeyUp && e.key == Key.Escape -> dispatchDesktopBack()
-                e.type == KeyEventType.KeyDown && e.key == Key.F && (e.isCtrlPressed || e.isMetaPressed) -> dispatchDesktopSearch()
-                e.type == KeyEventType.KeyDown && e.key == Key.J && (e.isCtrlPressed || e.isMetaPressed) -> dispatchDesktopAside()
-                else -> false
-            }
+            if (e.type == KeyEventType.KeyUp && e.key == Key.Escape) dispatchDesktopBack()
+            else if (e.type != KeyEventType.KeyDown || !(e.isCtrlPressed || e.isMetaPressed)) false
+            else when (e.key) {
+                Key.F -> KeyShortcut.Search
+                Key.J -> KeyShortcut.Aside
+                Key.E -> KeyShortcut.DocumentClose.takeIf { e.isShiftPressed }
+                Key.D -> KeyShortcut.Dismiss.takeIf { e.isShiftPressed }
+                Key.N -> KeyShortcut.NewSession.takeIf { e.isShiftPressed }
+                else -> null
+            }?.let(::dispatchDesktopShortcut) ?: false
         }) {
         DisposableEffect(window) { frame = window; onDispose { frame = null } }
         CompositionLocalProvider(

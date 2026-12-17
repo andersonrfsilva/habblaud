@@ -34,8 +34,7 @@ fun MainViewController(): UIViewController {
 
 // Navigation always has an explicit accessible back control on iPad.
 @Composable actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) { }
-@Composable actual fun PlatformSearchShortcut(enabled: Boolean, onSearch: () -> Unit) { }
-@Composable actual fun PlatformAsideShortcut(enabled: Boolean, onToggle: () -> Unit) { }
+@Composable actual fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit) { }
 actual fun platformSendsOnEnter(): Boolean = false
 @Composable actual fun appVersion(): String = remember {
     val bundle = NSBundle.mainBundle

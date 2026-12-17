@@ -721,26 +721,20 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 ompTools(selected.key.provider) && sessionControlsAvailable(selected, state),
                 selected.model, selected.thinking, availableModels, composer.controlPending || awaitingCatalog)
             if (agentId != null) {
-                // Atalhos de sessão: as mesmas regras dos itens do menu ⋮ (documentar só no omp, nova sessão com confirmação).
+                // Teclas de atalho do desktop: as mesmas regras dos itens do menu ⋮ (nova sessão e dispensar confirmam).
                 val main = !selected.sub
                 val canControl = main && callKey != selected.key && sessionControlsAvailable(selected, state) && !composer.loading && !composer.sending
-                val documentClose = main && selected.key.provider == "omp"
-                val newSession = main && supportsSessionControl(selected.key.provider) && supportsNewSession(selected.key.provider)
+                PlatformShortcut(KeyShortcut.DocumentClose, canControl && selected.key.provider == "omp" && composer.key == selected.key) {
+                    controller.messages.documentAndClose(agentId)
+                }
+                PlatformShortcut(KeyShortcut.NewSession, canControl && !composer.controlPending && supportsSessionControl(selected.key.provider) &&
+                    supportsNewSession(selected.key.provider)) { confirmNew = true }
                 val dismiss = cast.dismissSelected
-                if (choices.isNotEmpty() || documentClose || newSession || dismiss != null) Row(
+                PlatformShortcut(KeyShortcut.Dismiss, dismiss != null) { dismiss?.invoke() }
+                if (choices.isNotEmpty()) Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (documentClose) AssistChip(modifier = Modifier.testTag("shortcut-document-close"),
-                        enabled = canControl && composer.key == selected.key,
-                        onClick = { controller.messages.documentAndClose(agentId) },
-                        label = { Text(stringResource(Res.string.session_document_close)) })
-                    if (dismiss != null) AssistChip(modifier = Modifier.testTag("shortcut-dismiss"), onClick = dismiss,
-                        label = { Text(stringResource(Res.string.cast_dismiss)) })
-                    if (newSession) AssistChip(modifier = Modifier.testTag("shortcut-new-session"),
-                        enabled = canControl && !composer.controlPending,
-                        onClick = { confirmNew = true },
-                        label = { Text(stringResource(Res.string.session_new)) })
                     choices.forEach { choice ->
                         val model = shortModel(choice.model)
                         val label = if (choice.thinking == null) model else "$model · ${thinkingLabel(choice.thinking)}"
@@ -1579,7 +1573,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     SideEffect { wide = maxWidth >= 1000.dp }
     // Largura fixa de 380 dp; entre 1000 e 1100 dp de janela encolhe para a conversa manter 360.
     val asideWidth = (maxWidth - 720.dp).coerceIn(280.dp, 380.dp)
-    PlatformAsideShortcut(enabled = asideAgent != null) {
+    PlatformShortcut(KeyShortcut.Aside, enabled = asideAgent != null) {
         when {
             maxWidth >= 1000.dp -> asidePinned = !asidePinned
             asideOpen -> { asideOpen = false; controller.asides.close() }
@@ -1587,7 +1581,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
         }
     }
     if (maxWidth >= 840.dp) {
-        PlatformSearchShortcut(enabled = true) { searchOpen = true }
+        PlatformShortcut(KeyShortcut.Search, enabled = true) { searchOpen = true }
         Row(Modifier.fillMaxSize()) {
             Scaffold(Modifier.width(360.dp).fillMaxHeight(), topBar = { listTopBar(sessionsStateWide) },
                 bottomBar = { WeeklyQuotaFooter(weeklyQuotas) },

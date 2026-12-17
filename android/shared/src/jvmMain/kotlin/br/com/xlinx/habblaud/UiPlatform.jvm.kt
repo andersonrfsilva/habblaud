@@ -25,20 +25,15 @@ private val backStack = mutableListOf<BackEntry>()
 fun dispatchDesktopBack(): Boolean = backStack.lastOrNull { it.enabled }?.let { it.onBack(); true } ?: false
 /** Atalho de teclado do desktop: o handler habilitado mais recente de cada pilha recebe a tecla. */
 private class ShortcutEntry(var enabled: Boolean, var action: () -> Unit)
-@Composable private fun RegisterShortcut(stack: MutableList<ShortcutEntry>, enabled: Boolean, action: () -> Unit) {
+private val shortcutStacks = KeyShortcut.entries.associateWith { mutableListOf<ShortcutEntry>() }
+@Composable actual fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit) {
     val entry = remember { ShortcutEntry(enabled, action) }
     SideEffect { entry.enabled = enabled; entry.action = action }
-    DisposableEffect(entry) { stack += entry; onDispose { stack -= entry } }
+    DisposableEffect(entry, shortcut) { val stack = shortcutStacks.getValue(shortcut); stack += entry; onDispose { stack -= entry } }
 }
-private fun dispatch(stack: List<ShortcutEntry>): Boolean = stack.lastOrNull { it.enabled }?.let { it.action(); true } ?: false
-private val searchStack = mutableListOf<ShortcutEntry>()
-private val asideStack = mutableListOf<ShortcutEntry>()
-@Composable actual fun PlatformSearchShortcut(enabled: Boolean, onSearch: () -> Unit) = RegisterShortcut(searchStack, enabled, onSearch)
-@Composable actual fun PlatformAsideShortcut(enabled: Boolean, onToggle: () -> Unit) = RegisterShortcut(asideStack, enabled, onToggle)
-/** Chamada pelo host em Ctrl+F/Cmd+F; true se algum handler consumiu. */
-fun dispatchDesktopSearch(): Boolean = dispatch(searchStack)
-/** Chamada pelo host em Ctrl+J/Cmd+J; true se algum handler consumiu. */
-fun dispatchDesktopAside(): Boolean = dispatch(asideStack)
+/** Chamada pelo host na tecla do atalho; true se algum handler consumiu. */
+fun dispatchDesktopShortcut(shortcut: KeyShortcut): Boolean =
+    shortcutStacks.getValue(shortcut).lastOrNull { it.enabled }?.let { it.action(); true } ?: false
 actual fun platformSendsOnEnter(): Boolean = true
 @Composable actual fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit {
     val callback by rememberUpdatedState(onResult)

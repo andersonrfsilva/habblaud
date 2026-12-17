@@ -19,8 +19,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 @Composable actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
-@Composable actual fun PlatformSearchShortcut(enabled: Boolean, onSearch: () -> Unit) { }
-@Composable actual fun PlatformAsideShortcut(enabled: Boolean, onToggle: () -> Unit) { }
+@Composable actual fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit) { }
 actual fun platformSendsOnEnter(): Boolean = false
 @Composable actual fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit {
     val callback by rememberUpdatedState(onResult)
