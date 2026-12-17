@@ -37,6 +37,13 @@ private fun Context.notificationsAllowed(): Boolean {
         (manager.getNotificationChannel(CHANNEL)?.importance ?: NotificationManager.IMPORTANCE_NONE) > NotificationManager.IMPORTANCE_NONE
 }
 
+// Idempotent; startForeground with a missing channel crashes the app ("Bad notification for startForeground").
+private fun Context.createLiveChannel() = checkNotNull(getSystemService(NotificationManager::class.java))
+    .createNotificationChannel(NotificationChannel(CHANNEL, "Live", NotificationManager.IMPORTANCE_LOW).apply {
+        setShowBadge(false)
+        setSound(null, null)
+    })
+
 private fun LiveCall.canSkip() = phase == Res.string.live_preparing || phase == Res.string.live_speaking
 
 class LiveCallService : Service() {
@@ -45,12 +52,8 @@ class LiveCallService : Service() {
         private var pending: Pair<String, (String) -> Unit>? = null
 
         internal fun start(context: Context, onReady: () -> LiveCall?, onError: (String) -> Unit) {
-            val manager = checkNotNull(context.getSystemService(NotificationManager::class.java))
             try {
-                manager.createNotificationChannel(NotificationChannel(CHANNEL, "Live", NotificationManager.IMPORTANCE_LOW).apply {
-                    setShowBadge(false)
-                    setSound(null, null)
-                })
+                context.createLiveChannel()
                 if (!context.notificationsAllowed()) return onError(BLOCKED)
             } catch (_: RuntimeException) {
                 return onError(BLOCKED)
@@ -109,6 +112,7 @@ class LiveCallService : Service() {
 
     // Android requires startForeground before any stop after startForegroundService; microphone type needs RECORD_AUDIO on 34+.
     private fun enterForeground(notification: Notification): Boolean = try {
+        createLiveChannel()
         if (Build.VERSION.SDK_INT >= 29) {
             val mic = if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
             startForeground(NOTE, notification, mic or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
