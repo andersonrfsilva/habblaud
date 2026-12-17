@@ -9,11 +9,11 @@ import platform.Foundation.*
 @OptIn(ExperimentalForeignApi::class)
 internal actual class NativeAvatarCache actual constructor() {
     private companion object { val memory = linkedMapOf<String, ImageBitmap>() }
-    private val directory: String get() {
-        val root = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, true).first() as String
+    // Falha ao criar o diretório vira ausência de cache, nunca exceção no carregador compartilhado.
+    private val directory: String? get() {
+        val root = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, true).firstOrNull() as? String ?: return null
         val path = "$root/avatars"
-        check(NSFileManager.defaultManager.createDirectoryAtPath(path, true, mapOf(NSFileProtectionKey to NSFileProtectionComplete), null))
-        return path
+        return path.takeIf { NSFileManager.defaultManager.createDirectoryAtPath(path, true, mapOf(NSFileProtectionKey to NSFileProtectionComplete), null) }
     }
     private fun decode(bytes: ByteArray): ImageBitmap? = runCatching {
         val image = Image.makeFromEncoded(bytes)
@@ -26,7 +26,7 @@ internal actual class NativeAvatarCache actual constructor() {
     }
     actual fun read(key: String): ImageBitmap? {
         memory[key]?.let { return remember(key, it) }
-        val path = "$directory/${storageHash(key)}"
+        val path = "${directory ?: return null}/${storageHash(key)}"
         val attributes = NSFileManager.defaultManager.attributesOfItemAtPath(path, null) ?: return null
         val modified = attributes[NSFileModificationDate] as? NSDate ?: return null
         if (NSDate().timeIntervalSinceDate(modified) >= 86400 || (attributes[NSFileSize] as? NSNumber)?.longLongValue?.let { it > 1024 * 1024 } == true) return null
@@ -39,6 +39,7 @@ internal actual class NativeAvatarCache actual constructor() {
         val bitmap = decode(bytes) ?: return null
         remember(key, bitmap)
         runCatching {
+            val directory = directory ?: return bitmap
             bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()).writeToFile("$directory/${storageHash(key)}", NSDataWritingAtomic or NSDataWritingFileProtectionComplete, null) }
             val files = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, null).orEmpty().filterIsInstance<String>().map { name -> name to NSFileManager.defaultManager.attributesOfItemAtPath("$directory/$name", null).orEmpty() }.sortedByDescending { (it.second[NSFileModificationDate] as? NSDate)?.timeIntervalSince1970 ?: 0.0 }
             var total = 0L

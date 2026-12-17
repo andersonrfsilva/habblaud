@@ -9,7 +9,8 @@ import platform.Foundation.*
 import platform.UniformTypeIdentifiers.*
 
 private class PickedDocument(val url: NSURL, private val scoped: Boolean) {
-    fun close() { if (scoped) url.stopAccessingSecurityScopedResource() }
+    private var closed = false
+    fun close() { if (!closed && scoped) url.stopAccessingSecurityScopedResource(); closed = true }
 }
 private object PickedDocuments {
     val lock = NSRecursiveLock()
@@ -48,17 +49,25 @@ actual class Attachments actual constructor() {
         UTType.typeWithFilenameExtension(name.substringAfterLast('.', ""))?.preferredMIMEType
             ?: "application/octet-stream"
     private fun ownPath(attachment: Attachment): String? = NSURL.URLWithString(attachment.uri)?.path?.takeIf { it.startsWith("$privateDirectory/attachment-") && !it.removePrefix("$privateDirectory/").contains('/') }
+    // A cópia privada carrega o hash da origem no nome, para reconhecer o mesmo arquivo escolhido de novo.
+    private fun sourceHash(url: NSURL): String = storageHash(url.standardizedURL?.absoluteString ?: url.absoluteString.orEmpty()).take(32)
+    private fun sourceHash(attachment: Attachment): String? = ownPath(attachment)?.substringAfterLast('/')?.removePrefix("attachment-")?.substringBefore('-', "")?.takeIf { it.length == 32 }
     actual suspend fun select(uris: List<String>, existing: List<Attachment>): List<Attachment> = try { withContext(Dispatchers.Default) {
-        val selected = uris.distinct().filter { uri -> existing.none { it.uri == uri } }
-        checkAttachmentCount(existing.size, selected.size)
+        val known = existing.mapNotNullTo(mutableSetOf(), ::sourceHash)
+        val selected = mutableListOf<Triple<PickedDocument?, NSURL, String>>()
         val acquired = mutableListOf<Attachment>()
         try {
-            for (value in selected) {
-                currentCoroutineContext().ensureActive()
-                val path = "$privateDirectory/attachment-${NSUUID().UUIDString}"
+            for (value in uris.distinct().filter { uri -> existing.none { it.uri == uri } }) {
                 val picked = PickedDocuments.take(value)
                 val url = picked?.url ?: if (value.startsWith("zaplaud-picked:")) error("attachment selection expired")
                     else NSURL.URLWithString(value) ?: error("attachment unavailable")
+                val hash = sourceHash(url)
+                if (known.add(hash)) selected += Triple(picked, url, hash) else picked?.close()
+            }
+            checkAttachmentCount(existing.size, selected.size)
+            for ((picked, url, hash) in selected) {
+                currentCoroutineContext().ensureActive()
+                val path = "$privateDirectory/attachment-$hash-${NSUUID().UUIDString}"
                 val scoped = picked == null && url.startAccessingSecurityScopedResource()
                 try {
                     val name = url.lastPathComponent?.takeIf { it.isNotBlank() } ?: error("invalid attachment")
@@ -96,7 +105,12 @@ actual class Attachments actual constructor() {
                 finally { if (picked != null) picked.close() else if (scoped) url.stopAccessingSecurityScopedResource() }
             }
             existing + acquired
-        } catch (error: Throwable) { acquired.forEach(::release); throw error }
+        } catch (error: Throwable) {
+            acquired.forEach(::release)
+            // Seleções ainda não copiadas liberam a capacidade de acesso.
+            selected.forEach { it.first?.close() }
+            throw error
+        }
     } } finally { discardPickedDocuments(uris) }
     actual fun available(attachment: Attachment): Boolean = ownPath(attachment)?.let { NSFileManager.defaultManager.isReadableFileAtPath(it) } == true
     actual fun persisted(attachment: Attachment): Boolean = attachment.persistent && available(attachment)
