@@ -193,6 +193,18 @@ internal fun NotesFab(api: HabblaudApi, liveActive: Boolean, onOpen: () -> Unit,
     }
 }
 
+/** Recarrega até conseguir (falha de rede tenta de novo); 401 desiste e avisa. Cancelada quando a revisão muda ou a tela fecha. */
+internal suspend fun reloadNotes(load: suspend () -> List<Note>, unauthorized: () -> Unit, retryMs: Long = 5_000): List<Note>? {
+    while (true) {
+        try { return load() }
+        catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (e is ApiException && e.status == 401) { unauthorized(); return null }
+            delay(retryMs)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NotesScreen(api: HabblaudApi, revision: Long?, liveActive: Boolean, onUnauthorized: () -> Unit, onClose: () -> Unit) {
@@ -230,15 +242,10 @@ internal fun NotesScreen(api: HabblaudApi, revision: Long?, liveActive: Boolean,
     var seenRevision by remember(api) { mutableStateOf(revision) }
     LaunchedEffect(api, revision) {
         if (revision == null || revision == seenRevision) return@LaunchedEffect
-        val first = seenRevision == null
-        seenRevision = revision
-        if (first) return@LaunchedEffect
-        if (loading) { loadAttempt++; return@LaunchedEffect } // a carga em curso pode ter saído antes da gravação
-        try { notes = api.notes() }
-        catch (e: Exception) {
-            if (e is CancellationException) throw e
-            if (e is ApiException && e.status == 401) onUnauthorized()
-        }
+        if (seenRevision == null) { seenRevision = revision; return@LaunchedEffect }
+        if (loading) { seenRevision = revision; loadAttempt++; return@LaunchedEffect } // a carga em curso pode ter saído antes da gravação
+        // A revisão só conta como vista depois do GET: o stream repete a mesma ao reconectar e não dispararia de novo.
+        reloadNotes({ api.notes() }, onUnauthorized)?.let { notes = it; seenRevision = revision }
     }
     LaunchedEffect(liveActive) { if (liveActive) audioJob?.cancel() }
     LifecycleStartEffect(api) { onStopOrDispose { audioJob?.cancel() } }
