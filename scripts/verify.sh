@@ -24,6 +24,7 @@ if $dry; then
   else
     echo 'Worker Live: ambiente não instalado, teste ignorado.'
   fi
+  echo 'Instrumentados Android: fora deste gate (rode python3 scripts/android-instrumented-ci.py com autorização do dono).'
   exit 0
 fi
 
@@ -47,3 +48,6 @@ if [[ -x $model_dir/.venv/bin/python ]]; then
 else
   echo 'Worker Live: ambiente não instalado, teste ignorado.'
 fi
+# grep sem resultado sai 1; com pipefail e set -e isso derrubaria o gate.
+quarantined=$({ grep -rho '@Ignore("Quarentena' "$source/android/app/src/androidTest" "$source/android/shared/src/androidDeviceTest" || true; } | wc -l)
+echo "Instrumentados Android: NÃO executados por este gate; em quarentena: $quarantined teste(s) (@Ignore \"Quarentena\")."

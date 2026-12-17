@@ -43,7 +43,7 @@ pular a verificação local. Se a release mudar as dependências Live, rode `dep
 snapshot antes da publicação. O instalador preserva o ambiente anterior em `.venv.previous` no diretório dos
 modelos; se precisar revertê-lo, reinstale pelo snapshot anterior antes de publicar a tag anterior.
 
-Se a mudança tocar `android/`, rode `android/gradlew -p android :shared:testAndroidHostTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` com JDK 17 e o Android SDK com `platforms;android-37.0`. Rode os testes instrumentados em um emulador isolado com `python3 scripts/android-instrumented-ci.py`, com `ANDROID_SERIAL=emulator-NNNN` e `ZAPLAUD_TESTE_AUTORIZADO=1` (sem isso o roteiro recusa). A compilação do iPadOS requer um Mac (`scripts/ios-build.sh simulator`).
+Se a mudança tocar `android/`, rode `android/gradlew -p android :shared:testAndroidHostTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` com JDK 17 e o Android SDK com `platforms;android-37.0`. Rode os testes instrumentados em um emulador isolado com `python3 scripts/android-instrumented-ci.py`, com `ANDROID_SERIAL=emulator-NNNN` e `ZAPLAUD_TESTE_AUTORIZADO=1` (sem isso o roteiro recusa). Teste que falha por motivo conhecido e não consertado agora vai para quarentena com `@Ignore("Quarentena <id>: <motivo>")`; o `verify.sh` informa quantos há. Não aceite falha conhecida sem quarentena. A compilação do iPadOS requer um Mac (`scripts/ios-build.sh simulator`).
 
 Se a mudança alterar um plugin do Claude Code, valide também o plugin afetado:
 
