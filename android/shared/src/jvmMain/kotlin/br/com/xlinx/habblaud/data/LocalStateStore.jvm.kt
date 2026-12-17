@@ -43,6 +43,7 @@ private object StateDisk {
     val written = mutableMapOf<SessionKey, Long>()
     val settings get() = settingsNode
     val theme = MutableStateFlow(settings.get("theme", null) ?: "system")
+    val fontScale = MutableStateFlow(settings.getFloat("font_scale", 1f).takeIf { it in FONT_SCALES } ?: 1f)
     val summarize = MutableStateFlow(settings.getBoolean("summarize_replies", false))
     val modelOrderByPrice = MutableStateFlow(settings.getBoolean("model_order_price", false))
     val modelShortcuts = MutableStateFlow(MODEL_SHORTCUT_SLOTS.map { settings.get("model_shortcut_$it", null) })
@@ -188,6 +189,11 @@ actual class LocalStateStore actual constructor() : MessageStore {
     actual suspend fun setDefaultView(view: String): Unit = withDiskLock { if (view in VIEWS) { StateDisk.settings.put("view", view); StateDisk.settings.flush() } }
     actual val theme: Flow<String> = StateDisk.theme
     actual suspend fun setTheme(theme: String): Unit = withDiskLock { if (theme in THEMES) { StateDisk.settings.put("theme", theme); StateDisk.settings.flush(); StateDisk.theme.value = theme } }
+    actual val fontScale: Flow<Float> = StateDisk.fontScale
+    actual suspend fun stepFontScale(step: Int): Unit = withDiskLock {
+        val scale = nextFontScale(StateDisk.fontScale.value, step)
+        StateDisk.settings.putFloat("font_scale", scale); StateDisk.settings.flush(); StateDisk.fontScale.value = scale
+    }
     actual val summarize: Flow<Boolean> = StateDisk.summarize
     actual suspend fun setSummarize(on: Boolean) = withDiskLock { StateDisk.settings.putBoolean("summarize_replies", on); StateDisk.settings.flush(); StateDisk.summarize.value = on }
     internal actual val modelShortcuts: Flow<List<String?>> = StateDisk.modelShortcuts

@@ -12,8 +12,18 @@ import platform.UniformTypeIdentifiers.UTTypeItem
 import platform.darwin.NSObject
 import br.com.xlinx.habblaud.data.retainPickedDocuments
 import br.com.xlinx.habblaud.data.discardPickedDocuments
+import br.com.xlinx.habblaud.data.LocalStateStore
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 
 private val LocalPresenter = staticCompositionLocalOf<UIViewController> { error("Compose host controller is missing") }
+private val fontScope = MainScope()
+private val fontStore by lazy { LocalStateStore() }
+
+/** Comandos ⌘+, ⌘- e ⌘0 do menu (AppDelegate): 1 aumenta, -1 diminui, 0 volta ao normal. */
+fun stepFontScale(step: Int) {
+    fontScope.launch { fontStore.stepFontScale(step) }
+}
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun MainViewController(): UIViewController {

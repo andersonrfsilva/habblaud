@@ -41,7 +41,12 @@ import br.com.xlinx.habblaud.LocalDesktopWindow
 import br.com.xlinx.habblaud.LocalNotificationPlatform
 import br.com.xlinx.habblaud.NotificationPlatform
 import br.com.xlinx.habblaud.ZaplaudApp
+import br.com.xlinx.habblaud.data.LocalStateStore
 import br.com.xlinx.habblaud.data.desktopInstanceLockPath
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import br.com.xlinx.habblaud.dispatchDesktopBack
 import br.com.xlinx.habblaud.KeyShortcut
 import br.com.xlinx.habblaud.dispatchDesktopShortcut
@@ -122,6 +127,16 @@ fun main() {
     }
 }
 
+/** Ctrl/Cmd com "+", "-" ou "0": passo da fonte da interface (1, -1 ou 0 = normal); null para outras teclas. */
+private fun fontScaleStep(e: KeyEvent): Int? =
+    if (e.type != KeyEventType.KeyDown || !(e.isCtrlPressed || e.isMetaPressed) || e.isAltPressed) null
+    else when (e.key) {
+        Key.Equals, Key.Plus, Key.NumPadAdd -> 1
+        Key.Minus, Key.NumPadSubtract -> -1
+        Key.Zero, Key.NumPad0 -> 0
+        else -> null
+    }
+
 @Composable
 private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
     val state = rememberWindowState(size = DpSize(1100.dp, 760.dp))
@@ -134,6 +149,8 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
         windowOpen = true
         frame?.let { it.toFront(); it.requestFocus() }
     }
+    val fontStore = remember { LocalStateStore() }
+    val scope = rememberCoroutineScope()
     val alerts = remember { DesktopAlerts({ windowOpen && frame?.isFocused == true }, ::show) }
     DisposableEffect(alerts) { onDispose { alerts.close() } }
     if (mac) DisposableEffect(Unit) {
@@ -162,7 +179,12 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
             } else false
         },
         onKeyEvent = { e ->
-            if (e.type == KeyEventType.KeyUp && e.key == Key.Escape) dispatchDesktopBack()
+            val fontStep = fontScaleStep(e)
+            if (fontStep != null) {
+                scope.launch { fontStore.stepFontScale(fontStep) }
+                true
+            }
+            else if (e.type == KeyEventType.KeyUp && e.key == Key.Escape) dispatchDesktopBack()
             else if (e.type != KeyEventType.KeyDown || !(e.isCtrlPressed || e.isMetaPressed)) false
             else when (e.key) {
                 Key.F -> KeyShortcut.Search

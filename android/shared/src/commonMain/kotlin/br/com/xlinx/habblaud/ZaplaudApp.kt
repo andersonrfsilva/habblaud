@@ -8,7 +8,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -42,6 +44,9 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
     }
     val theme by store.theme.collectAsState(initial = "system")
     val dark = when (theme) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+    val fontScale by store.fontScale.collectAsState(initial = 1f)
+    val density = LocalDensity.current
+    val scaledDensity = remember(density, fontScale) { Density(density.density, density.fontScale * fontScale) }
     val uriHandler = LocalUriHandler.current
     val safeUriHandler = remember(uriHandler) {
         object : UriHandler {
@@ -71,7 +76,7 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                 surfaceContainer = Color(0xFFEBF3EE), surfaceContainerHigh = Color(0xFFE3EFE7),
                 surfaceContainerHighest = Color(0xFFDBEAE1)
             )) {
-                CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
+                CompositionLocalProvider(LocalUriHandler provides safeUriHandler, LocalDensity provides scaledDensity) {
                 var servers by remember { mutableStateOf<List<String>>(emptyList()) }
                 val apis = remember { mutableStateMapOf<String, HabblaudApi>() }
                 var needsLogin by remember { mutableStateOf<Set<String>>(emptySet()) }

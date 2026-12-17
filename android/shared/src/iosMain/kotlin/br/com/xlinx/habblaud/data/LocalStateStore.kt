@@ -57,6 +57,7 @@ private object StateDisk {
     val written = mutableMapOf<SessionKey, Long>()
     val settings = NSUserDefaults.standardUserDefaults
     val theme = MutableStateFlow(settings.stringForKey("theme") ?: "system")
+    val fontScale = MutableStateFlow(settings.floatForKey("font_scale").takeIf { it in FONT_SCALES } ?: 1f)
     val summarize = MutableStateFlow(settings.boolForKey("summarize_replies"))
     val modelOrderByPrice = MutableStateFlow(settings.boolForKey("model_order_price"))
     val modelShortcuts = MutableStateFlow(MODEL_SHORTCUT_SLOTS.map { settings.stringForKey("model_shortcut_$it") })
@@ -215,6 +216,11 @@ actual class LocalStateStore actual constructor() : MessageStore {
     }
     actual val theme: Flow<String> = StateDisk.theme
     actual suspend fun setTheme(theme: String) { if (theme in THEMES) { StateDisk.settings.setObject(theme, "theme"); StateDisk.theme.value = theme } }
+    actual val fontScale: Flow<Float> = StateDisk.fontScale
+    actual suspend fun stepFontScale(step: Int) {
+        val scale = nextFontScale(StateDisk.fontScale.value, step)
+        StateDisk.settings.setFloat(scale, "font_scale"); StateDisk.fontScale.value = scale
+    }
     actual val summarize: Flow<Boolean> = StateDisk.summarize
     actual suspend fun setSummarize(on: Boolean) { StateDisk.settings.setBool(on, "summarize_replies"); StateDisk.summarize.value = on }
     actual val modelOrderByPrice: Flow<Boolean> = StateDisk.modelOrderByPrice

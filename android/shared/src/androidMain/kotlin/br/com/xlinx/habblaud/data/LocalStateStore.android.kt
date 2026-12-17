@@ -3,6 +3,7 @@ package br.com.xlinx.habblaud.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -323,6 +324,10 @@ actual class LocalStateStore(private val context: Context) : MessageStore {
     private val themeKey = stringPreferencesKey("theme")
     actual val theme: Flow<String> = context.appSettings.data.map { it[themeKey]?.takeIf { v -> v in THEMES } ?: "system" }
     actual suspend fun setTheme(theme: String) { if (theme in THEMES) context.appSettings.edit { it[themeKey] = theme } }
+
+    private val fontScaleKey = floatPreferencesKey("font_scale")
+    actual val fontScale: Flow<Float> = context.appSettings.data.map { it[fontScaleKey]?.takeIf { v -> v in FONT_SCALES } ?: 1f }
+    actual suspend fun stepFontScale(step: Int) { context.appSettings.edit { it[fontScaleKey] = nextFontScale(it[fontScaleKey]?.takeIf { v -> v in FONT_SCALES } ?: 1f, step) } }
 
     private val summarizeKey = booleanPreferencesKey("summarize_replies")
     /** Respostas do agente aparecem resumidas (papel tiny do omp, no servidor); desligado por padrão. */

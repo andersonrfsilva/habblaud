@@ -31,6 +31,13 @@ interface MessageStore {
 val DELIVER_MODES = listOf("aside", "followUp", "steer")
 val VIEWS = listOf("all", "prompts", "no_tools")
 val THEMES = listOf("system", "light", "dark")
+val FONT_SCALES = listOf(0.8f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f)
+/** Próximo tamanho da fonte da interface: passo 0 volta ao normal; nos extremos fica onde está. */
+fun nextFontScale(current: Float, step: Int): Float {
+    if (step == 0) return 1f
+    val at = FONT_SCALES.indexOfFirst { it >= current - 0.001f }.takeIf { it >= 0 } ?: FONT_SCALES.lastIndex
+    return FONT_SCALES[(at + step).coerceIn(FONT_SCALES.indices)]
+}
 internal val MODEL_SHORTCUT_SLOTS = 0 until 5
 
 
@@ -119,6 +126,10 @@ expect class LocalStateStore() : MessageStore {
     suspend fun setDefaultView(view: String)
     val theme: Flow<String>
     suspend fun setTheme(theme: String)
+    /** Multiplica o tamanho de todo texto da interface (Ctrl/Cmd + e −). */
+    val fontScale: Flow<Float>
+    /** Aplica [nextFontScale] sobre o valor salvo, na mesma escrita. */
+    suspend fun stepFontScale(step: Int)
     val summarize: Flow<Boolean>
     suspend fun setSummarize(on: Boolean)
     /** Seletor de modelos em ordem de preço (senão, por provedor). */
