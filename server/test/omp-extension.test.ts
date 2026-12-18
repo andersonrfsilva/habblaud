@@ -755,6 +755,31 @@ describe('omp extension: mensagens', () => {
     });
   });
 
+  it('as partes do contexto seguem o ramo do modelo, que o /shake reescreve sem mudar o leaf', async () => {
+    vi.useFakeTimers();
+    const t = setup({ home: tmp.dir });
+    const ctx = makeCtx({ context: { tokens: 10, contextWindow: 200_000 } });
+    ctx.sessionManager.getLeafId = () => 'leaf';
+    const getBranch = vi.fn(() => [{ type: 'message', message: { role: 'toolResult', content: 'c'.repeat(400) } }]);
+    ctx.sessionManager.getBranch = getBranch;
+    let view = [{ type: 'message', message: { role: 'toolResult', content: 'c'.repeat(400) } }];
+    const manager = ctx.sessionManager as typeof ctx.sessionManager & { bodyRevision: number; getModelBranchView: () => typeof view };
+    manager.bodyRevision = 1;
+    manager.getModelBranchView = () => view;
+    t.fire('session_start', ctx);
+    await vi.advanceTimersByTimeAsync(10_500);
+    const last = () => t.habblaud.of('/api/omp/events').filter((c) => c.body?.event === 'heartbeat').at(-1)?.body?.context as { parts?: Record<string, number> } | undefined;
+    expect(last()?.parts?.tools).toBe(10);
+
+    // /shake: o resultado vira uma referência curta e o texto do usuário passa a pesar mais.
+    view = [{ type: 'message', message: { role: 'user', content: 'u'.repeat(400) } }, { type: 'message', message: { role: 'toolResult', content: '[shaken]' } }];
+    manager.bodyRevision = 2;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(last()?.parts).toEqual({ system: 0, user: 10, assistant: 0, thinking: 0, tools: 0 });
+    expect(getBranch).not.toHaveBeenCalled();
+    await t.fire('session_shutdown', ctx);
+  });
+
   it('sugere argumentos sem executar, preserva espaços e descarta linhas que trocam o comando', async () => {
     const ctx = makeCtx({ tui: true });
     ctx.ui.getBuiltinSlashCommands = () => [{ name: 'mcp' }];

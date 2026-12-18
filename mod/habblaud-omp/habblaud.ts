@@ -171,6 +171,10 @@ export interface OmpContext {
     getProjectBinding?(): OmpEvent['projectBinding'];
     getLeafId?(): string | null;
     getBranch?(fromId?: string): readonly Rec[];
+    /** O ramo como o modelo lê (com /shake aplicado); omp anterior a 19.6 não tem. */
+    getModelBranchView?(): readonly Rec[];
+    /** Muda quando o histórico é reescrito no lugar (/shake). */
+    readonly bodyRevision?: number;
   };
 }
 
@@ -1650,7 +1654,7 @@ export function create(pi: OmpApi, deps: Deps): void {
     }
   }
 
-  let contextCache: { sessionId: string; leafId: string | null; chars: MessageChars } | undefined;
+  let contextCache: { sessionId: string; leafId: string | null; revision: number | undefined; chars: MessageChars } | undefined;
 
   /** Contexto da sessão para o evento (`{}` sem leitura: omp antigo ou contexto descartado). */
   function contextNow(ctx = mainCtx): Pick<OmpEvent, 'context'> {
@@ -1670,8 +1674,11 @@ export function create(pi: OmpApi, deps: Deps): void {
       if (manager.getLeafId && manager.getBranch) {
         const sessionId = manager.getSessionId();
         const leafId = manager.getLeafId();
-        if (contextCache?.sessionId !== sessionId || contextCache.leafId !== leafId) {
-          contextCache = { sessionId, leafId, chars: contextMessageChars(manager.getBranch(leafId ?? undefined)) };
+        const revision = manager.bodyRevision;
+        if (contextCache?.sessionId !== sessionId || contextCache.leafId !== leafId || contextCache.revision !== revision) {
+          // O ramo do modelo já troca o que o /shake tirou; o transcrito (getBranch) guarda o original.
+          const branch = manager.getModelBranchView?.() ?? manager.getBranch(leafId ?? undefined);
+          contextCache = { sessionId, leafId, revision, chars: contextMessageChars(branch) };
         }
         context.parts = estimateContextParts(contextCache.chars, context.tokens);
       }
