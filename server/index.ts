@@ -53,6 +53,7 @@ import { OmpHistory } from './sources/omp/history';
 import { CommandCodeHistory } from './sources/commandcode/history';
 import { CodexSource } from './sources/codex/source';
 import { OmpSource } from './sources/omp/source';
+import { UsageHistory } from './sources/omp/usage-history';
 import { CommandCodeSource } from './sources/commandcode/source';
 import { CommandCodeSettings } from './sources/commandcode/settings';
 import type { OmpLive } from './sources/omp/live';
@@ -234,8 +235,10 @@ if (codex && !codexHookKey) {
 }
 // A do omp (quando há agent dir com sessions/; HABBLAUD_OMP=0 desliga) entra do mesmo jeito; `omp` também recebe os eventos
 // da extensão do Habblaud no omp (POST /api/omp/events, OmpLive); sem ela a rota responde {ok: false}.
+const usageHistory = new UsageHistory(join(config.dataDir, 'usage-history.json'));
+usageHistory.load();
 const omp = config.ompDirs.length
-  ? new OmpSource({ accounts, office, dirs: config.ompDirs, env: process.env, home: config.home, usage: config.ompUsage, roomByProject: () => ompSettings.roomByProject })
+  ? new OmpSource({ accounts, office, dirs: config.ompDirs, env: process.env, home: config.home, usage: config.ompUsage, roomByProject: () => ompSettings.roomByProject, usageHistory })
   : undefined;
 if (omp) agents.add(omp);
 const ompLive: OmpLive | undefined = omp;

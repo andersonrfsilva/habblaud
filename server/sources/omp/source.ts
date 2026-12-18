@@ -28,6 +28,7 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Activity, AgentStatus, SourceInfo } from '../../../shared/types';
 import { tr } from '../../../shared/i18n';
+import type { UsageHistory } from './usage-history';
 import { OMP_HEARTBEAT_LOST_MS, type OmpEvent, type OmpSkill } from '../../../shared/omp-events';
 import type { ActivityDescription } from '../../../shared/activity';
 import type { DetectedAccount } from '../../accounts/detect';
@@ -80,6 +81,8 @@ export interface OmpSourceOptions {
   usage?: boolean;
   /** Sala segue o projeto quando o cwd não é repositório git (OmpSettings, Configurações); lida a cada ciclo. Ausente = sala do cwd. */
   roomByProject?: () => boolean;
+  /** Histórico do uso dos limites (ritmo das últimas 24 h para a projeção do Zaplaud). */
+  usageHistory?: UsageHistory;
   /** Injeção para testes: substitui runOmpUsage. */
   runUsage?: RunOmpUsage;
   /** Injeção para testes: caminho do omp (padrão ompBinFrom). */
@@ -367,7 +370,10 @@ export class OmpSource implements AgentSource, OmpLive {
           }
           acc.usageFailed = false;
           const all = parseOmpProviders(raw, this.now());
-          if (all?.length) u.ompProviders = all;
+          if (all?.length) {
+            this.opts.usageHistory?.annotate(acc.id, all);
+            u.ompProviders = all;
+          }
           this.opts.accounts.setUsage(acc.id, u);
         })
         .catch((err) => {

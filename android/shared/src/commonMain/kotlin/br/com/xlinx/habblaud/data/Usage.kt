@@ -4,7 +4,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
 /** Um limite de uso: rótulo (do servidor ou fixo), percentual usado e quando reinicia. */
-data class UsageLimit(val label: String, val utilization: Double?, val resetsAt: Long?, val exhausted: Boolean = false, val windowMs: Long? = null)
+data class UsageLimit(val label: String, val utilization: Double?, val resetsAt: Long?, val exhausted: Boolean = false, val windowMs: Long? = null,
+    val baselineAt: Long? = null, val baselineUtilization: Double? = null)
 
 /** Um grupo de limites: um provedor do omp ou as janelas de uma conta Claude/Codex. */
 data class UsageGroup(val provider: String?, val plan: String?, val limits: List<UsageLimit>, val note: String? = null)
@@ -20,6 +21,7 @@ const val WINDOW_SEVEN_DAY_SONNET = "sevenDaySonnet"
 
 private const val SEVEN_DAYS_MS = 604_800_000L
 private const val FIVE_HOURS_MS = 18_000_000L
+private const val DAY_MS = 86_400_000L
 
 fun parseAccounts(snapshot: String): List<AccountQuota> = parseAccounts(wireJson.parseToJsonElement(snapshot).jsonObject)
 
@@ -30,7 +32,8 @@ internal fun parseAccounts(snapshot: JsonObject): List<AccountQuota> =
         val providers = usage?.objects("ompProviders").orEmpty()
         val groups = if (providers.isNotEmpty()) providers.map { p ->
             UsageGroup(p.string("provider"), p.string("plan"), p.objects("limits").mapNotNull { l ->
-                UsageLimit(l.string("label") ?: return@mapNotNull null, l.string("utilization")?.toDoubleOrNull(), l.string("resetsAt")?.toLongOrNull(), l.flag("exhausted"), l.string("windowMs")?.toLongOrNull())
+                UsageLimit(l.string("label") ?: return@mapNotNull null, l.string("utilization")?.toDoubleOrNull(), l.string("resetsAt")?.toLongOrNull(), l.flag("exhausted"), l.string("windowMs")?.toLongOrNull(),
+                    l.string("baselineAt")?.toLongOrNull(), l.string("baselineUtilization")?.toDoubleOrNull())
             }, p.string("note"))
         } else listOfNotNull(usage?.let { u ->
             val windows = listOf(WINDOW_FIVE_HOUR, WINDOW_SEVEN_DAY, WINDOW_SEVEN_DAY_OPUS, WINDOW_SEVEN_DAY_SONNET).mapNotNull { name ->
@@ -44,13 +47,19 @@ internal fun parseAccounts(snapshot: JsonObject): List<AccountQuota> =
             usage?.flag("noQuota") == true, groups, usage?.string("fetchedAt")?.toLongOrNull())
     }
 
-internal data class WeeklyQuota(val label: String, val utilization: Double, val resetsAt: Long?, val exhausted: Boolean) {
+internal data class WeeklyQuota(val label: String, val utilization: Double, val resetsAt: Long?, val exhausted: Boolean,
+    val baselineAt: Long? = null, val baselineUtilization: Double? = null) {
+    /** Uso na renovação mantendo o ritmo das últimas 24 h (uso do servidor); sem histórico, o ritmo desde o início da janela. */
     fun projectedPercent(now: Long): Double? {
         val reset = resetsAt ?: return null
-        val elapsed = now - (reset - SEVEN_DAYS_MS)
-        if (elapsed !in 1 until SEVEN_DAYS_MS || utilization < 0) return null
-        // Não extrapolar as primeiras horas de atividade como se durassem o dia inteiro.
-        return utilization * SEVEN_DAYS_MS / elapsed.coerceAtLeast(SEVEN_DAYS_MS / 7)
+        val start = reset - SEVEN_DAYS_MS
+        if (now - start !in 1 until SEVEN_DAYS_MS || utilization < 0) return null
+        val at = baselineAt
+        val used = baselineUtilization
+        val (from, base) = if (at != null && used != null && at in start until now) at to used else start to 0.0
+        // Pelo menos um dia: poucas horas de trabalho não valem como se durassem o dia inteiro.
+        val rate = (utilization - base).coerceAtLeast(0.0) / (now - from).coerceAtLeast(DAY_MS)
+        return utilization + rate * (reset - now)
     }
 }
 
@@ -69,7 +78,7 @@ internal fun weeklyQuotas(accounts: Iterable<AccountQuota>): List<WeeklyQuota> {
             }
         }
         if (worst != null && (rows[label]?.utilization ?: Double.NEGATIVE_INFINITY) < maximum) {
-            rows[label] = WeeklyQuota(label, maximum, worst.resetsAt, worst.exhausted)
+            rows[label] = WeeklyQuota(label, maximum, worst.resetsAt, worst.exhausted, worst.baselineAt, worst.baselineUtilization)
         }
     }
     return rows.values.toList()

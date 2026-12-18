@@ -13,24 +13,36 @@ class NotificationRulesTest {
         val accounts = parseAccounts("""{"accounts":[{"id":"a","usage":{"fetchedAt":20160000,
             "sevenDay":{"utilization":3,"resetsAt":604800000}}}]}""")
         val quota = weeklyQuotas(accounts).single()
-        assertEquals(21.0, quota.projectedPercent(20_160_000L))
-        assertEquals(21.0, quota.projectedPercent(86_400_000L))
-        assertEquals(10.5, quota.projectedPercent(172_800_000L))
+        assertEquals(3 + 3.0 * (604_800_000L - 20_160_000L) / 86_400_000L, quota.projectedPercent(20_160_000L)!!, 1e-9)
+        assertEquals(21.0, quota.projectedPercent(86_400_000L)!!, 1e-9)
+        assertEquals(10.5, quota.projectedPercent(172_800_000L)!!, 1e-9)
     }
 
     @Test fun weeklyProjectionUsesAtLeastOneDayForEarlyActivity() {
         val day = 86_400_000L
         val quota = WeeklyQuota("Codex", 4.0, 7 * day, false)
-        assertEquals(28.0, quota.projectedPercent((6 * 60 + 14) * 60_000L))
-        assertEquals(28.0, quota.projectedPercent(day - 1))
-        assertEquals(28.0, quota.projectedPercent(day))
-        assertEquals(28.0 * day / (day + 1), quota.projectedPercent(day + 1))
+        val early = (6 * 60 + 14) * 60_000L
+        assertEquals(4 + 4.0 * (7 * day - early) / day, quota.projectedPercent(early)!!, 1e-9)
+        assertEquals(28.0, quota.projectedPercent(day)!!, 1e-9)
+        assertEquals(28.0 * day / (day + 1), quota.projectedPercent(day + 1)!!, 1e-9)
+    }
+
+    @Test fun weeklyProjectionFollowsTheLastDayPace() {
+        val day = 86_400_000L
+        val accounts = parseAccounts("""{"accounts":[{"id":"a","usage":{"ompProviders":[{"provider":"openai-codex","limits":[
+            {"label":"7 days","windowMs":604800000,"utilization":55,"resetsAt":${7 * day},"baselineAt":${2 * day},"baselineUtilization":50}]}]}}]}""")
+        val quota = weeklyQuotas(accounts).single()
+        // Gastou 50% nos dois primeiros dias e 5% no último: o ritmo recente (5%/dia) vale para os 4 dias restantes.
+        assertEquals(75.0, quota.projectedPercent(3 * day)!!, 1e-9)
+        // Sem histórico (ou fora da janela), a média desde o início: 55% em 3 dias.
+        assertEquals(55.0 * 7 / 3, quota.copy(baselineAt = null).projectedPercent(3 * day)!!, 1e-9)
+        assertEquals(55.0 * 7 / 3, quota.copy(baselineAt = -1).projectedPercent(3 * day)!!, 1e-9)
     }
 
     @Test fun weeklyProjectionSkipsInvalidWindowsAndAllowsOverruns() {
         val week = 604_800_000L
         val quota = WeeklyQuota("Plano", 70.0, week, false)
-        assertEquals(140.0, quota.projectedPercent(week / 2))
+        assertEquals(140.0, quota.projectedPercent(week / 2)!!, 1e-9)
         assertNull(quota.copy(resetsAt = null).projectedPercent(week / 2))
         assertNull(quota.projectedPercent(0))
         assertNull(quota.projectedPercent(week))

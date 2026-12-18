@@ -409,6 +409,9 @@ export interface OmpUsageLimit {
   resetsAt?: number;
   /** O omp marcou o limite como esgotado (status diferente de ok com 100%). */
   exhausted?: boolean;
+  /** 24 h antes da leitura (epoch ms), quando o servidor já acompanhava a janela; com o uso naquele instante. */
+  baselineAt?: number;
+  baselineUtilization?: number;
 }
 
 /** Uso de um provedor (uma credencial) do omp: todos os limites, para a lista de provedores no cartão de uso. */
