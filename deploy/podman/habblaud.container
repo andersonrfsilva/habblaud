@@ -4,6 +4,9 @@
 #   install -Dm644 deploy/podman/habblaud.container ~/.config/containers/systemd/habblaud.container
 #   systemctl --user daemon-reload && systemctl --user start habblaud
 # (precisa de `loginctl enable-linger` para subir no boot sem login.)
+# Drop-ins opcionais (habblaud.container.d/): live.conf (install-live.sh), pasta-elenco.conf (HABBLAUD_CAST_FOLDER) e
+# artificial-analysis.conf (EnvironmentFile com ARTIFICIAL_ANALYSIS_API_KEY, fora do repositório):
+#   install -Dm644 -t ~/.config/containers/systemd/habblaud.container.d deploy/podman/<nome>.conf
 #
 # Rede do host: a extensão do omp fala com 127.0.0.1:4747 e o acesso pelo celular escuta no IP da Tailscale
 # (HABBLAUD_REMOTE_HOST no remote.env), como numa instalação direta; por isso HABBLAUD_IN_DOCKER=0. O resto do host
