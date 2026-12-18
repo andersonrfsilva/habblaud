@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open, readdir, type FileHandle } from 'node:fs/promises';
+import { lstat, open, readdir, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SessionSummary, SubagentSummary } from '../../shared/types';
 import { createCodexState, parseRolloutLine } from './codex/rollout';
@@ -12,7 +12,7 @@ import { createTranscriptState, parseLine, titleOf } from './transcript';
 
 // Cabe a sessão aberta e os subagentes dela, que entram no cache um a um.
 const CACHE_SIZE = 128;
-/** Teto de subagentes lidos por sessão do omp (os primeiros por nome). */
+/** Teto de subagentes lidos por sessão do omp (os mais recentes). */
 const MAX_SUBAGENTS = 64;
 const cache = new Map<string, { size: number; mtimeMs: number; provider: HistorySession['provider']; result: Promise<SessionSummary> }>();
 const ctx = { idPrefix: '', now: 0, activities: false };
@@ -34,11 +34,9 @@ async function ompSubagents(path: string): Promise<SubagentSummary[] | undefined
   const dir = path.slice(0, -'.jsonl'.length);
   let names: string[];
   try {
-    names = (await readdir(dir, { withFileTypes: true }))
-      .filter((e) => e.isFile() && e.name.endsWith('.jsonl'))
-      .map((e) => e.name)
-      .sort()
-      .slice(0, MAX_SUBAGENTS);
+    const files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && e.name.endsWith('.jsonl'));
+    const dated = await Promise.all(files.map(async (e) => ({ name: e.name, mtimeMs: (await lstat(join(dir, e.name)).catch(() => undefined))?.mtimeMs ?? 0 })));
+    names = dated.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, MAX_SUBAGENTS).map((e) => e.name);
   } catch {
     return undefined; // sem pasta: a sessão não chamou subagentes
   }
