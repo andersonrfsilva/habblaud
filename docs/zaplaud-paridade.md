@@ -196,7 +196,7 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
-- 2026-12-18: servidor `v2026.12.18.7` no homex; APK 1.18.16 (`v2026.12.18.6`, contexto dos subagentes ativos e dos que já terminaram no omp, linha do subagente que cresce com a fonte, cores da divisão do contexto) instalado no M35 por ADB sobre a 1.18.15, SHA-256 conferido no aparelho; cores não conferidas na tela.
+- 2026-12-18: servidor `v2026.12.18.8` no homex; APK 1.18.16 (`v2026.12.18.6`, contexto dos subagentes ativos e dos que já terminaram no omp, linha do subagente que cresce com a fonte, cores da divisão do contexto) instalado no M35 por ADB sobre a 1.18.15, SHA-256 conferido no aparelho; cores não conferidas na tela.
 - 2026-12-17: servidor e APK 1.18.11 em `v2026.12.17` (APK enviado ao M35 por Taildrop, instalação não confirmada). Zaplaud iPad no macmira com o código da tag, sem conferir Return, Shift+Return, colar e senha lembrada após ⌘Q. Pendentes: `bash android/desktop/install-andersonix.sh v2026.12.17 --release` (andersonix offline) e Zaplaud Nativo do Mac (ainda 2026.12.16.6).
 - Abertura e retomada automáticas: conferir em Android e iPad com e sem contato livre. No desktop, `cast-smoke.py` passou nos dois cenários com `xvfb-run -a -s '-screen 0 1920x1080x24'` e `WINIT_X11_SCALE_FACTOR=1`; a tela padrão falhou em `X_GetImage` (`BadMatch`). O teste isolado do seletor ZeroClaw passou, mas o roteiro completo parou no login por Tab.
 - 2026-12-16: Zaplaud 1.18.10 (`v2026.12.16.12`, teclas Ctrl/Cmd+Shift+E, D e N) **não instalado** no andersonix: build nativo OK, mas o host estava offline (LAN e Tailscale). Pendente: `bash android/desktop/install-andersonix.sh v2026.12.16.12`; depois conferir as três teclas no app real. APK não gerado.
