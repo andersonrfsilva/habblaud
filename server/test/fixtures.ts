@@ -152,10 +152,19 @@ export function symlinkOrSkip(skip: (note: string) => never, target: string, pat
   }
 }
 
-/** Pasta temporária para um teste (apagada com `cleanup`). */
+const tempDirs = new Set<string>();
+
+/** Pasta temporária para um teste (apagada com `cleanup` ou, no mais tardar, ao fim do arquivo: temp-cleanup.ts). */
 export function tempDir(prefix = 'habblaud-'): { dir: string; cleanup: () => void } {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  tempDirs.add(dir);
+  return { dir, cleanup: () => { tempDirs.delete(dir); rmSync(dir, { recursive: true, force: true }); } };
+}
+
+/** Apaga as pastas de tempDir() que o teste não apagou. */
+export function cleanupTempDirs(): void {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  tempDirs.clear();
 }
 
 export function writeLines(path: string, lines: string[]): void {
