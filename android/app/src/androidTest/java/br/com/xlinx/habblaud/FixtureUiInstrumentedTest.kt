@@ -818,6 +818,8 @@ class FixtureUiInstrumentedTest {
     }
 
     @Test fun uncertainSendAsksBeforeResending() {
+        // Fixture reaproveitada: mensagens abertas de rodadas anteriores (limite 5 por agente) dariam 429 aqui.
+        fixtureCommand("deliver fixture:claude")
         scenario = ActivityScenario.launch(MainActivity::class.java)
         await(R.string.message_text)
         compose.onNodeWithTag("message-input").performTextInput("Pedido fictício com resposta perdida")
@@ -826,7 +828,7 @@ class FixtureUiInstrumentedTest {
         compose.waitUntil(15_000) { compose.onAllNodes(enabledSend).fetchSemanticsNodes().isNotEmpty() }
         fun messagePosts() = fixture("/api/fixture/stats").getJSONObject("posts").getInt("/api/messages")
         val before = messagePosts()
-        fixtureCommand("drop-next-response")
+        fixtureCommand("drop-next-response /api/messages")
         send.performClick()
 
         val unknown = hasTestTag("message-status-unknown")

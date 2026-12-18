@@ -159,3 +159,44 @@ describe('fixture Android: resumos e respostas longas', () => {
     });
   }, 60_000);
 });
+
+const send = (base: string, agentId = 'fixture:claude') => fetch(`${base}/api/messages`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ agentId, text: 'Mensagem fictícia' }), signal: AbortSignal.timeout(20_000),
+});
+
+describe('fixture Android: drop-next-response', () => {
+  it('com rota, outra rota passa e só o POST da rota perde a resposta', async () => {
+    await laboratory(async ({ base, command }) => {
+      await command('http-summaries on');
+      await command('drop-next-response /api/messages');
+      expect((await summarize(base)).status).toBe(200);
+      await expect(send(base)).rejects.toThrow();
+      expect((await send(base)).status).toBe(201);
+    });
+  }, 60_000);
+
+  it('com rota, resposta não-2xx consome o comando', async () => {
+    await laboratory(async ({ base, command }) => {
+      await command('drop-next-response /api/messages');
+      expect((await send(base, 'fixture:inexistente')).status).toBeGreaterThanOrEqual(400);
+      expect((await send(base)).status).toBe(201);
+    });
+  }, 60_000);
+
+  it('off desarma', async () => {
+    await laboratory(async ({ base, command }) => {
+      await command('drop-next-response /api/messages');
+      await command('drop-next-response off');
+      expect((await send(base)).status).toBe(201);
+    });
+  }, 60_000);
+
+  it('sem rota mantém o contrato antigo: não-2xx não consome', async () => {
+    await laboratory(async ({ base, command }) => {
+      await command('drop-next-response');
+      expect((await send(base, 'fixture:inexistente')).status).toBeGreaterThanOrEqual(400);
+      await expect(send(base)).rejects.toThrow();
+    });
+  }, 60_000);
+});

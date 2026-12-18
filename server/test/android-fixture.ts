@@ -333,7 +333,8 @@ printf 'um exemplo fictício de linha longa para testar a rolagem horizontal no 
   const gets: Record<string, number> = {};
   const stats = () => ({ sse: hub.size, terminal: terminals.size, posts, gets, messageRequests, controlRequests, castRequests, lastHeaders, permissionResults, localAcks, castJobs: late.launcher?.jobs(), runtime, zeroclaw: { account: zeroclaw.accountId, agentId: 'fixture:zeroclaw', sessionId: office.get('fixture:zeroclaw')?.sessionId, closedSessionId: ZC_CLOSED, models: ZC_MODELS, gatewayRequests: gateway.requests } });
   let lastHeaders: Record<string, string | null> = {};
-  let drop = false;
+  // true: próximo POST 2xx de qualquer rota (contrato antigo); string: só a próxima requisição POST dessa rota.
+  let drop: boolean | string = false;
   const localRequests = new WeakSet<http.IncomingMessage>();
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -355,11 +356,14 @@ printf 'um exemplo fictício de linha longa para testar a rolagem horizontal no 
         }
       });
     }
-    if (req.method === 'POST') {
+    if (req.method === 'POST' && (drop === true || drop === url.pathname)) {
+      // Com rota, o comando vale para esta requisição só, mesmo que ela não termine em 2xx.
+      const scoped = drop !== true;
+      if (scoped) drop = false;
       const end = res.end.bind(res);
       res.end = ((...args: Parameters<typeof res.end>) => {
-        if (drop && res.statusCode >= 200 && res.statusCode < 300) {
-          drop = false;
+        if ((scoped || drop === true) && res.statusCode >= 200 && res.statusCode < 300) {
+          if (!scoped) drop = false;
           res.destroy();
           return res;
         }
@@ -619,7 +623,11 @@ printf 'um exemplo fictício de linha longa para testar a rolagem horizontal no 
         launcher.tick();
         result = { ok: true, consumed: jobs, jobs: launcher.jobs() };
       }
-      else if (command === 'drop-next-response') { drop = true; result = { ok: true }; }
+      else if (command === 'drop-next-response') {
+        if (kind || (agentId && agentId !== 'off' && !agentId.startsWith('/api/'))) throw new Error('Expected drop-next-response [/api/<rota>|off]');
+        drop = agentId === 'off' ? false : agentId ?? true;
+        result = { ok: true };
+      }
       else if (command === 'expire-attachments') { attachmentTimeOffset += ATTACHMENT_TTL_MS + 1; result = { ok: true }; }
       else if (command === 'stop-streams') { terminals.stop(); hub.stop(); hub.start(); result = { ok: true }; }
       else if (command === 'bind-omp') {
