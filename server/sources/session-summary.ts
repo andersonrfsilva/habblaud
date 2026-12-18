@@ -14,12 +14,14 @@ import { createTranscriptState, parseLine, titleOf } from './transcript';
 const CACHE_SIZE = 128;
 /** Teto de subagentes lidos por sessão do omp (os mais recentes). */
 const MAX_SUBAGENTS = 64;
-const cache = new Map<string, { size: number; mtimeMs: number; provider: HistorySession['provider']; result: Promise<SessionSummary> }>();
+/** omp guarda no cache o `parentSession` do cabeçalho, que confere o vínculo do subagente e não sai na API. */
+type CachedSummary = SessionSummary & { parentSession?: string };
+const cache = new Map<string, { size: number; mtimeMs: number; provider: HistorySession['provider']; result: Promise<CachedSummary> }>();
 const ctx = { idPrefix: '', now: 0, activities: false };
 
 /** Recebe apenas um caminho já validado pelo HistoryProvider. */
 export async function readSessionSummary(session: HistorySession): Promise<SessionSummary> {
-  const summary = await cachedSummary(session.path, session.provider);
+  const { parentSession: _, ...summary } = await cachedSummary(session.path, session.provider);
   if (session.provider !== 'omp') return summary;
   const subagents = await ompSubagents(session.path);
   return subagents ? { ...summary, subagents } : summary;
@@ -27,13 +29,17 @@ export async function readSessionSummary(session: HistorySession): Promise<Sessi
 
 /**
  * Subagentes do omp, inclusive os que já terminaram: cada um grava `<arquivo sem .jsonl>/<Nome>.jsonl` (ver
- * omp/parser.ts). A pasta sai do caminho já validado; os nomes vêm do readdir e o open recusa links.
+ * omp/parser.ts). A pasta sai do caminho já validado e não pode ser link (o O_NOFOLLOW do open só vale para o
+ * último componente); cada transcript precisa apontar esta sessão em `parentSession`, senão é de outra sessão.
  */
 async function ompSubagents(path: string): Promise<SubagentSummary[] | undefined> {
   if (!path.endsWith('.jsonl')) return undefined;
   const dir = path.slice(0, -'.jsonl'.length);
+  // `parentSession` vem no formato de caminho do sistema do omp (POSIX ou Windows): compara só o nome do arquivo.
+  const own = path.split(/[\\/]/).pop();
   let names: string[];
   try {
+    if (!(await lstat(dir)).isDirectory()) return undefined; // lstat: link para pasta não é pasta
     const files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && e.name.endsWith('.jsonl'));
     const dated = await Promise.all(files.map(async (e) => ({ name: e.name, mtimeMs: (await lstat(join(dir, e.name)).catch(() => undefined))?.mtimeMs ?? 0 })));
     names = dated.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, MAX_SUBAGENTS).map((e) => e.name);
@@ -43,6 +49,7 @@ async function ompSubagents(path: string): Promise<SubagentSummary[] | undefined
   const read = await Promise.all(names.map(async (name): Promise<SubagentSummary | undefined> => {
     try {
       const s = await cachedSummary(join(dir, name), 'omp');
+      if (!s.parentSession || s.parentSession.split(/[\\/]/).pop() !== own) return undefined;
       return { name: name.slice(0, -'.jsonl'.length), sessionId: s.sessionId, model: s.model, lastAt: s.lastAt, context: s.context };
     } catch {
       return undefined;
@@ -51,7 +58,7 @@ async function ompSubagents(path: string): Promise<SubagentSummary[] | undefined
   return read.filter((s): s is SubagentSummary => s !== undefined);
 }
 
-async function cachedSummary(path: string, provider: HistorySession['provider']): Promise<SessionSummary> {
+async function cachedSummary(path: string, provider: HistorySession['provider']): Promise<CachedSummary> {
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const file = await open(path, flags);
   try {
@@ -81,7 +88,7 @@ async function cachedSummary(path: string, provider: HistorySession['provider'])
   }
 }
 
-async function summarize(file: FileHandle, path: string, size: number, provider: HistorySession['provider']): Promise<SessionSummary> {
+async function summarize(file: FileHandle, path: string, size: number, provider: HistorySession['provider']): Promise<CachedSummary> {
   if (provider === 'codex') {
     const s = createCodexState();
     await scan(file, path, size, (line) => parseRolloutLine(s, line, ctx));
@@ -106,7 +113,7 @@ async function summarize(file: FileHandle, path: string, size: number, provider:
     });
     const started = head?.header?.startedAt;
     return {
-      size, sessionId: head?.header?.id, title: s.title, project: head?.header?.cwd, firstAt: started ?? s.firstAt, lastAt: s.lastAt ?? started,
+      size, sessionId: head?.header?.id, parentSession: head?.header?.parentSession, title: s.title, project: head?.header?.cwd, firstAt: started ?? s.firstAt, lastAt: s.lastAt ?? started,
       model: shortModel(s.model), thinking: s.thinking, stats: s.stats, tasks: s.tasks,
       context: s.contextTokens === undefined ? undefined : { tokens: s.contextTokens },
     };
