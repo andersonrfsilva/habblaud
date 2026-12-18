@@ -742,7 +742,7 @@ describe('omp extension: mensagens', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(getBranch).toHaveBeenCalledTimes(1);
     expect(t.habblaud.of('/api/omp/events').filter((c) => c.body?.event === 'heartbeat').at(-1)?.body?.context).toEqual({
-      tokens: 5, window: 200_000, parts: { system: 0, user: 4, assistant: 0, thinking: 0, tools: 1 },
+      tokens: 5, window: 200_000, parts: { system: 2, user: 3, assistant: 0, thinking: 0, tools: 0 },
     });
 
     leaf = 'broken';
@@ -776,6 +776,26 @@ describe('omp extension: mensagens', () => {
     const last = () => t.habblaud.of('/api/omp/events').filter((c) => c.body?.event === 'heartbeat').at(-1)?.body?.context as { parts?: Record<string, number> } | undefined;
     expect(last()?.parts).toEqual({ system: 200, user: 200, assistant: 0, thinking: 0, tools: 600 });
     expect(getContextBreakdown).toHaveBeenCalledTimes(1);
+    await t.fire('session_shutdown', ctx);
+  });
+
+  it('os quadros do snapcompact contam como sistema, não como as mensagens que vieram depois', async () => {
+    vi.useFakeTimers();
+    const t = setup({ home: tmp.dir });
+    const ctx = makeCtx({ context: { tokens: 1_000, contextWindow: 200_000 } });
+    ctx.sessionManager.getLeafId = () => 'leaf';
+    ctx.sessionManager.getBranch = () => [
+      { id: 'old', type: 'message', message: { role: 'toolResult', content: 'o'.repeat(5_000) } },
+      { id: 'kept', type: 'message', message: { role: 'user', content: 'u'.repeat(100) } },
+      { id: 'c', type: 'compaction', firstKeptEntryId: 'kept', summary: 's'.repeat(100), preserveData: { snapcompact: { totalChars: 500 } } },
+      { type: 'message', message: { role: 'toolResult', content: 'c'.repeat(300) } },
+    ];
+    ctx.getContextBreakdown = async () => ({ categories: [{ id: 'systemPrompt', tokens: 200 }, { id: 'messages', tokens: 800 }] });
+    t.fire('session_start', ctx);
+    await vi.advanceTimersByTimeAsync(10_500);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const last = () => t.habblaud.of('/api/omp/events').filter((c) => c.body?.event === 'heartbeat').at(-1)?.body?.context as { parts?: Record<string, number> } | undefined;
+    expect(last()?.parts).toEqual({ system: 680, user: 80, assistant: 0, thinking: 0, tools: 240 });
     await t.fire('session_shutdown', ctx);
   });
 

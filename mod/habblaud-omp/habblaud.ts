@@ -245,7 +245,8 @@ const SHARED: Deps['shared'] = {};
 // ---------------------------------------------------------------------------------------------
 
 type ContextParts = NonNullable<ContextUsage['parts']>;
-type MessageChars = Omit<ContextParts, 'system'>;
+/** Caracteres por categoria; `summary` é o texto da última compactação (resumo e quadros do snapcompact), que conta como sistema. */
+type MessageChars = Omit<ContextParts, 'system'> & { summary: number };
 const MESSAGE_PARTS = ['user', 'assistant', 'thinking', 'tools'] as const;
 
 /** Só mede texto: imagens e detalhes ocultos não compõem a estimativa por categoria. */
@@ -262,6 +263,7 @@ function textLength(content: unknown): number {
 
 function contextMessageChars(branch: readonly Rec[]): MessageChars {
   let start = 0;
+  let summary = 0;
   // O ramo começa na raiz; a última compactação mantém as mensagens a partir de firstKeptEntryId.
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
@@ -271,6 +273,9 @@ function contextMessageChars(branch: readonly Rec[]): MessageChars {
     }
     if (entry.type !== 'compaction') continue;
     start = i + 1;
+    // O snapcompact manda o histórico antigo como imagens desse texto; só o resumo, nos outros métodos.
+    const frames = ((entry.preserveData as Rec | undefined)?.snapcompact as Rec | undefined)?.totalChars;
+    summary = textLength(entry.summary) + (typeof frames === 'number' && Number.isFinite(frames) && frames > 0 ? frames : 0);
     for (let j = i - 1; j >= 0 && branch[j].type !== 'reset_boundary'; j--) {
       if (branch[j].id !== entry.firstKeptEntryId) continue;
       start = j;
@@ -278,7 +283,7 @@ function contextMessageChars(branch: readonly Rec[]): MessageChars {
     }
     break;
   }
-  const chars: MessageChars = { user: 0, assistant: 0, thinking: 0, tools: 0 };
+  const chars: MessageChars = { user: 0, assistant: 0, thinking: 0, tools: 0, summary };
   for (let i = start; i < branch.length; i++) {
     const entry = branch[i];
     if (entry.type === 'custom_message') chars.user += textLength(entry.content);
@@ -328,35 +333,31 @@ function nonMessageTokens(breakdown: { categories?: readonly { id?: string; toke
 
 /**
  * Reparte `tokens` (o total real) entre as categorias. Com `systemTokens` (medido pelo omp), o sistema fica com ele e as
- * mensagens dividem o resto na proporção dos caracteres; sem ele, cada caractere vale 1/4 de token e o resto é sistema.
+ * mensagens e a compactação dividem o resto na proporção dos caracteres (a compactação volta ao sistema); sem ele, cada
+ * caractere vale 1/4 de token e o resto é sistema.
  */
 function estimateContextParts(chars: MessageChars, tokens: number, systemTokens?: number): ContextParts {
   const parts: ContextParts = { system: 0, user: 0, assistant: 0, thinking: 0, tools: 0 };
-  const total = chars.user + chars.assistant + chars.thinking + chars.tools;
-  if (systemTokens !== undefined && total > 0) {
-    parts.system = Math.min(systemTokens, tokens);
-    let left = tokens - parts.system;
-    const scale = left / total;
-    let largest: (typeof MESSAGE_PARTS)[number] = 'user';
-    for (const key of MESSAGE_PARTS) {
-      parts[key] = Math.floor(chars[key] * scale);
-      left -= parts[key];
-      if (chars[key] > chars[largest]) largest = key;
-    }
-    parts[largest] += left;
-    return parts;
-  }
-  const scale = total > 4 * tokens ? tokens / total : 0.25;
-  // O resíduo de uma estimativa escalada vai para a maior categoria, sem partes negativas.
-  let left = tokens;
+  const messages = chars.user + chars.assistant + chars.thinking + chars.tools;
+  const total = messages + chars.summary;
+  const measured = systemTokens !== undefined && total > 0;
+  const base = measured ? Math.min(systemTokens, tokens) : 0;
+  const scale = measured ? (tokens - base) / total : total > 4 * tokens ? tokens / total : 0.25;
+  let left = tokens - base;
   let largest: (typeof MESSAGE_PARTS)[number] = 'user';
   for (const key of MESSAGE_PARTS) {
     parts[key] = Math.floor(chars[key] * scale);
     left -= parts[key];
     if (chars[key] > chars[largest]) largest = key;
   }
-  if (scale < 0.25) parts[largest] += left;
-  else parts.system = left; // prompt do sistema, esquemas, instruções e resumo da compactação
+  if (measured || scale < 0.25) {
+    // Escalada: a compactação vai para o sistema e o resíduo do arredondamento para a maior categoria.
+    const summary = Math.min(left, Math.floor(chars.summary * scale));
+    parts.system = base + summary;
+    parts[largest] += left - summary;
+  } else {
+    parts.system = left; // prompt do sistema, esquemas, instruções e resumo da compactação
+  }
   return parts;
 }
 

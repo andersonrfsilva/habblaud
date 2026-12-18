@@ -103,6 +103,7 @@ do meio (0.**3**.0).
 ### Corrigido
 
 - **Zaplaud com OMP:** a divisão do contexto usa a medida do sistema feita pelo omp (prompt, ferramentas, instruções e skills) e reparte o restante do total real entre as mensagens. O que a estimativa por caracteres não alcançava deixa de aparecer como «sistema».
+- **Zaplaud com OMP:** a divisão do contexto usa a medida do sistema feita pelo omp (prompt, ferramentas, instruções e skills) e reparte o restante do total real entre as mensagens. O que a estimativa por caracteres não alcançava deixa de aparecer como «sistema», e o resumo e os quadros do snapcompact contam como «sistema», não como ferramentas.
 - Deploy no homex não deixa mais o Habblaud fora do ar quando é chamado de um shell com umask 077: o snapshot sai legível pelo contêiner.
 - Mudança de configuração do omp pedida pelo agente não trava mais o turno quando o cartão de aprovação expira no Zaplaud: a mudança é recusada e o agente pode pedir de novo.
 - Zaplaud Android: iniciar o Live com notificações ou microfone bloqueados no meio do caminho não fecha mais o app.
