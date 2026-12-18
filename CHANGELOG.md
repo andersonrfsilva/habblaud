@@ -12,6 +12,7 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud 1.18.15 — contexto dos subagentes:** as informações da sessão principal mostram o contexto usado por cada subagente e advisor em atividade, com a barra de ocupação quando a janela do modelo é conhecida.
 - **Zaplaud 1.18.11 — Live em lugar barulhento:** enquanto o Live ouve, o botão **Enviar agora** encerra a fala e envia o que foi captado, sem esperar o silêncio.
 - **Zaplaud 1.18.11 — Anotações sincronizadas:** criar, editar ou apagar uma anotação atualiza a tela de Anotações aberta nos outros aparelhos, sem reabrir.
 - **Zaplaud 1.18.11 no desktop e no iPad/Mac:** os avisos de permissão e de resposta pronta voltam a funcionar ao reabrir o app, sem precisar religar a opção.
@@ -102,6 +103,7 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud 1.18.15:** com a fonte aumentada, o nome e a atividade dos subagentes sob o agente principal não ficam mais cortados.
 - **Zaplaud 1.18.14 — divisão do contexto:** cada parte tem uma cor própria e bem diferente das outras (sistema cinza, prompts azul, respostas verde, raciocínio roxo, ferramentas laranja); ferramentas e raciocínio não usam mais as cores de erro e de alerta.
 - **Zaplaud iPad no Mac (sem assinatura de time):** o login volta a ficar salvo ao fechar e reabrir o app.
 - **Zaplaud com OMP:** a divisão do contexto usa a medida do sistema feita pelo omp (prompt, ferramentas, instruções e skills) e reparte o restante do total real entre as mensagens. O que a estimativa por caracteres não alcançava deixa de aparecer como «sistema», e o resumo e os quadros do snapcompact contam como «sistema», não como ferramentas.

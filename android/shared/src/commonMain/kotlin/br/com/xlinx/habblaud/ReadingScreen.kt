@@ -1715,7 +1715,8 @@ private fun statusLabel(value: String?): String? = when (value?.lowercase()) {
 @Composable
 private fun SubagentBranch(api: HabblaudApi, sub: SubAgent, last: Boolean, onOpen: () -> Unit) {
     val line = MaterialTheme.colorScheme.outlineVariant
-    Row(Modifier.fillMaxWidth().height(36.dp).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
+    // Altura mínima de 36 dp que cresce com a fonte: fixa, cortava nome e atividade com a fonte aumentada.
+    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).height(IntrinsicSize.Min).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.width(40.dp).fillMaxHeight()) {
             val x = 24.dp.toPx(); val mid = size.height / 2; val stroke = 1.5.dp.toPx()
             drawLine(line, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, if (last) mid else size.height), stroke)
@@ -2296,6 +2297,24 @@ private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: Li
                     }
                 } else {
                     InfoLine(Res.string.info_context, used)
+                }
+            }
+            // Só os subagentes e advisors trabalhando agora: o snapshot tira cada um ao terminar.
+            val subContexts = if (session.sub) emptyList() else session.subagents.filter { it.contextTokens != null }
+            if (subContexts.isNotEmpty()) InfoSection(Res.string.info_subagents_context_section) {
+                for (sub in subContexts) {
+                    val tokens = sub.contextTokens ?: continue
+                    val window = sub.contextWindow?.takeIf { reliableContext(session.key.provider, tokens, it) }
+                    val name = if (sub.advisor) stringResource(Res.string.advisor_name, sub.name) else sub.name
+                    val fraction = window?.let { (tokens.toFloat() / it).coerceIn(0f, 1f) }
+                    val value = if (window == null || fraction == null) compactTokens(tokens)
+                        else "${compactTokens(tokens)} / ${compactTokens(window)} · ${(fraction * 100).toInt()}%"
+                    // Nome e contagem empilhados: lado a lado, nome longo ou fonte grande escondia a contagem.
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(value, style = MaterialTheme.typography.bodyMedium)
+                        if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
+                    }
                 }
             }
             val stats = details?.stats ?: session.stats

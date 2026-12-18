@@ -406,6 +406,7 @@
     <string name="info_status_section">Estado</string>
     <string name="info_model_section">Modelo</string>
     <string name="info_context_section">Contexto</string>
+    <string name="info_subagents_context_section">Contexto dos subagentes</string>
     <string name="context_part_system">Sistema</string>
     <string name="context_part_user">Prompts</string>
     <string name="context_part_assistant">Respostas</string>
