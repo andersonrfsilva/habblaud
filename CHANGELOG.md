@@ -44,8 +44,8 @@ do meio (0.**3**.0).
 - **Zaplaud no Linux:** a caixa de mensagem volta a aceitar letras digitadas com acento, como «á» e «ã», na versão nativa.
 - **Zaplaud no desktop:** o botão direito abre o menu da sessão sem entrar na conversa. No Linux, abrir um download ou sua pasta não fecha mais o aplicativo.
 - **Zaplaud no desktop:** links da conversa, arquivos e entregas abrem imagens, texto, PDFs e vídeos sem salvar em Downloads. Use **Baixar** para guardar uma cópia. PDFs usam Poppler e vídeos usam FFmpeg, FFprobe e FFplay instalados no sistema.
-- **Zaplaud:** depois do shake, a divisão do contexto (ferramentas, raciocínio, mensagens) mostra o que o modelo de fato lê, sem os resultados já tirados pelo `/shake`.
-- **Zaplaud:** a marca da cota semanal soma ao uso atual o ritmo das últimas 24 horas até a renovação, em vez da média desde o início da semana; um pico no começo da semana não empurra mais a marca para o fim. Enquanto o servidor ainda não tem 24 horas de leituras da janela, vale a média desde o início, contando no mínimo um dia. No desktop, arquivos `.md` e `.markdown` abrem com títulos, listas, tabelas e código formatados.
+- **Zaplaud 1.18.12:** depois do shake, a divisão do contexto (ferramentas, raciocínio, mensagens) mostra o que o modelo de fato lê, sem os resultados já tirados pelo `/shake`.
+- **Zaplaud 1.18.12:** a marca da cota semanal soma ao uso atual o ritmo das últimas 24 horas até a renovação, em vez da média desde o início da semana; um pico no começo da semana não empurra mais a marca para o fim. Enquanto o servidor ainda não tem 24 horas de leituras da janela, vale a média desde o início, contando no mínimo um dia. No desktop, arquivos `.md` e `.markdown` abrem com títulos, listas, tabelas e código formatados.
 - **Zaplaud no Android:** links, arquivos e entregas abrem imagens, texto, Markdown formatado, PDFs e vídeos compatíveis no próprio aplicativo. Toque em **Baixar** se quiser guardar uma cópia.
 
 - **Zaplaud com OMP:** digite `/` no início da mensagem para escolher um comando. O app sugere argumentos
