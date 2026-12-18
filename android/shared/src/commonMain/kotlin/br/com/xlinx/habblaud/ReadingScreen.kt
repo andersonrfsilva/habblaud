@@ -2333,14 +2333,17 @@ private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: Li
 @Composable
 private fun ContextBreakdown(parts: ContextParts, window: Long, fraction: Float) {
     val scheme = MaterialTheme.colorScheme
-    val warning = warningColor()
-    val segments = remember(parts, scheme, warning) {
+    // Cores fixas de matizes separados: as do tema (primária, terciária, erro, alerta) ficavam parecidas entre si e
+    // faziam ferramentas e raciocínio parecerem erro. Variante clara no tema escuro.
+    val dark = scheme.background.luminance() < 0.5f
+    fun tone(light: Long, onDark: Long) = Color(if (dark) onDark else light)
+    val segments = remember(parts, dark) {
         listOf(
-            Triple(parts.system, scheme.primary, Res.string.context_part_system),
-            Triple(parts.user, scheme.tertiary, Res.string.context_part_user),
-            Triple(parts.assistant, scheme.inverseSurface, Res.string.context_part_assistant),
-            Triple(parts.thinking, warning, Res.string.context_part_thinking),
-            Triple(parts.tools, scheme.error, Res.string.context_part_tools),
+            Triple(parts.system, tone(0xFF757575, 0xFFA8A8A8), Res.string.context_part_system),
+            Triple(parts.user, tone(0xFF1565C0, 0xFF64B5F6), Res.string.context_part_user),
+            Triple(parts.assistant, tone(0xFF2E7D32, 0xFF81C784), Res.string.context_part_assistant),
+            Triple(parts.thinking, tone(0xFF7B1FA2, 0xFFCE93D8), Res.string.context_part_thinking),
+            Triple(parts.tools, tone(0xFFE65100, 0xFFFFB74D), Res.string.context_part_tools),
         ).filter { (tokens) -> tokens > 0 }
     }
     Canvas(
@@ -2348,9 +2351,12 @@ private fun ContextBreakdown(parts: ContextParts, window: Long, fraction: Float)
             .clip(CircleShape).background(scheme.surfaceVariant)
     ) {
         var start = 0f
+        val gap = 1.dp.toPx()
         for ((tokens, color) in segments) {
             val end = (start + (tokens.toDouble() / window * size.width).toFloat()).coerceAtMost(size.width)
-            drawRect(color, topLeft = Offset(start, 0f), size = Size(end - start, size.height))
+            // Um vão de 1 dp entre as partes separa cores vizinhas.
+            val width = if (end < size.width) (end - start - gap).coerceAtLeast(0f) else end - start
+            drawRect(color, topLeft = Offset(start, 0f), size = Size(width, size.height))
             if (end >= size.width) break
             start = end
         }

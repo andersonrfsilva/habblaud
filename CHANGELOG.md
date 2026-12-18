@@ -102,6 +102,8 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud 1.18.13 — divisão do contexto:** cada parte tem uma cor própria e bem diferente das outras (sistema cinza, prompts azul, respostas verde, raciocínio roxo, ferramentas laranja), com um vão entre elas; ferramentas e raciocínio não usam mais as cores de erro e de alerta.
+- **Zaplaud iPad no Mac (sem assinatura de time):** o login volta a ficar salvo ao fechar e reabrir o app.
 - **Zaplaud com OMP:** a divisão do contexto usa a medida do sistema feita pelo omp (prompt, ferramentas, instruções e skills) e reparte o restante do total real entre as mensagens. O que a estimativa por caracteres não alcançava deixa de aparecer como «sistema», e o resumo e os quadros do snapcompact contam como «sistema», não como ferramentas.
 - Deploy no homex não deixa mais o Habblaud fora do ar quando é chamado de um shell com umask 077: o snapshot sai legível pelo contêiner.
 - Mudança de configuração do omp pedida pelo agente não trava mais o turno quando o cartão de aprovação expira no Zaplaud: a mudança é recusada e o agente pode pedir de novo.

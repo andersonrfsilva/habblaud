@@ -48,7 +48,12 @@ internal actual class SecureSessionStorage actual constructor() {
     }
     private fun missing(status: Int) = (status == errSecMissingEntitlement).also { if (it) noKeychain = true }
     actual fun read(): String? = memScoped {
-        if (noKeychain) return@memScoped fileRead()
+        // Sem time, a gravação devolve -34018, mas a leitura responde "item não encontrado": o arquivo, que só nasce
+        // quando o Chaveiro recusou gravar, vale antes do Chaveiro. Sem isso, cada abertura perdia o login.
+        if (noKeychain || NSFileManager.defaultManager.fileExistsAtPath(fallbackFile)) {
+            noKeychain = true
+            return@memScoped fileRead()
+        }
         val result = alloc<CFTypeRefVar>()
         val status = query {
             CFDictionarySetValue(it, kSecReturnData, kCFBooleanTrue)
@@ -80,9 +85,10 @@ internal actual class SecureSessionStorage actual constructor() {
         } finally { CFRelease(attributes); CFRelease(retained) }
     }
     actual fun clear() {
-        if (noKeychain) { NSFileManager.defaultManager.removeItemAtPath(fallbackFile, null); return }
+        NSFileManager.defaultManager.removeItemAtPath(fallbackFile, null)
+        if (noKeychain) return
         val status = query { SecItemDelete(it) }
-        if (missing(status)) { NSFileManager.defaultManager.removeItemAtPath(fallbackFile, null); return }
+        if (missing(status)) return
         check(status == errSecSuccess || status == errSecItemNotFound) { "Keychain delete failed: $status" }
     }
 }
