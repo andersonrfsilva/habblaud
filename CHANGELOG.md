@@ -104,9 +104,9 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
-- **Zaplaud iPad no Mac:** ao voltar do sleep antes de desbloquear a tela, o app não perde mais o acesso aos dados nem fica sem atualizar com «Não foi possível acessar o armazenamento seguro».
-- **Zaplaud iPad no Mac:** ⌘C, ⌘V, o menu Editar, o clique direito e o Return funcionam no campo de mensagem; ⌘C e Editar › Copiar copiam o texto selecionado nas mensagens e nos demais textos da janela.
-- **Zaplaud:** menus suspensos têm altura máxima e rolam; no Mac, um menu sem limite chegou a fechar o app.
+- **Zaplaud iPad no Mac:** ⌘C e ⌘V funcionam no campo de mensagem, que passa a usar o campo de texto do sistema.
+- **Zaplaud iPad no Mac (em conferência):** os dados do app ficam legíveis enquanto a tela está bloqueada, para tentar evitar o «Não foi possível acessar o armazenamento seguro» e o app parado ao voltar do sleep; ⌘C e Editar › Copiar passam a copiar o texto selecionado nas mensagens. Return no campo de mensagem e clique direito ainda não foram conferidos.
+- **Zaplaud:** menus suspensos têm altura máxima e rolam, como proteção contra um fechamento do app no Mac cuja origem não foi confirmada.
 - **Zaplaud 1.18.15:** com a fonte aumentada, o nome e a atividade dos subagentes sob o agente principal não ficam mais cortados.
 - **Zaplaud 1.18.14 — divisão do contexto:** cada parte tem uma cor própria e bem diferente das outras (sistema cinza, prompts azul, respostas verde, raciocínio roxo, ferramentas laranja); ferramentas e raciocínio não usam mais as cores de erro e de alerta.
 - **Zaplaud iPad no Mac (sem assinatura de time):** o login volta a ficar salvo ao fechar e reabrir o app.
