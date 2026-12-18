@@ -755,6 +755,30 @@ describe('omp extension: mensagens', () => {
     });
   });
 
+  it('com o /context do omp, o sistema fica com o que ele mede e as mensagens dividem o resto do total real', async () => {
+    vi.useFakeTimers();
+    const t = setup({ home: tmp.dir });
+    // Total real bem acima de caracteres/4: antes, a diferença toda ia para o sistema.
+    const ctx = makeCtx({ context: { tokens: 1_000, contextWindow: 200_000 } });
+    ctx.sessionManager.getLeafId = () => 'leaf';
+    ctx.sessionManager.getBranch = () => [
+      { type: 'message', message: { role: 'user', content: 'u'.repeat(100) } },
+      { type: 'message', message: { role: 'toolResult', content: 'c'.repeat(300) } },
+    ];
+    const getContextBreakdown = vi.fn(async () => ({ categories: [
+      { id: 'systemPrompt', tokens: 150 }, { id: 'systemTools', tokens: 50 }, { id: 'messages', tokens: 999 },
+    ] }));
+    ctx.getContextBreakdown = getContextBreakdown;
+    ctx.getSystemPrompt = () => ['prompt'];
+    t.fire('session_start', ctx);
+    await vi.advanceTimersByTimeAsync(10_500);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const last = () => t.habblaud.of('/api/omp/events').filter((c) => c.body?.event === 'heartbeat').at(-1)?.body?.context as { parts?: Record<string, number> } | undefined;
+    expect(last()?.parts).toEqual({ system: 200, user: 200, assistant: 0, thinking: 0, tools: 600 });
+    expect(getContextBreakdown).toHaveBeenCalledTimes(1);
+    await t.fire('session_shutdown', ctx);
+  });
+
   it('as partes do contexto seguem o ramo do modelo, que o /shake reescreve sem mudar o leaf', async () => {
     vi.useFakeTimers();
     const t = setup({ home: tmp.dir });

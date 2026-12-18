@@ -86,6 +86,8 @@ export const MIN_DECISION_MS = 1_000;
 const POLL_SECONDS = 25;
 /** Fila de eventos: passando disso o Habblaud está travado e os eventos novos de ferramenta são largados. */
 const MAX_QUEUE = 32;
+/** Releitura dos tokens do sistema pelo `/context` do omp (ferramentas mudam sem mudar o prompt). */
+const SYSTEM_TOKENS_TTL_MS = 5 * 60_000;
 const MAX_DIALOG_DETAIL = 800;
 /** Ferramenta do cartão de pergunta no escritório (o nome do Claude Code). */
 export const ASK_TOOL = 'AskUserQuestion';
@@ -141,6 +143,10 @@ export interface OmpContext {
   abort?(): void;
   /** Tokens em uso e janela do modelo (o mesmo número do rodapé do omp). */
   getContextUsage?(): { tokens?: number; contextWindow?: number } | undefined;
+  /** O `/context` do omp: tokens por categoria (prompt, ferramentas, instruções, skills, mensagens). */
+  getContextBreakdown?(): Promise<{ categories?: readonly { id?: string; tokens?: number }[] } | undefined>;
+  /** O prompt do sistema em vigor; muda quando instruções, skills ou ferramentas mudam. */
+  getSystemPrompt?(): readonly string[];
   ui: {
     confirm(title: string, message: string, options?: { signal?: AbortSignal }): Promise<boolean>;
     notify(message: string, type?: 'info' | 'warning' | 'error'): void;
@@ -307,9 +313,39 @@ function contextMessageChars(branch: readonly Rec[]): MessageChars {
   return chars;
 }
 
-function estimateContextParts(chars: MessageChars, tokens: number): ContextParts {
+/** Tokens fora das mensagens no `/context` do omp (prompt, esquemas de ferramentas, instruções, skills). */
+function nonMessageTokens(breakdown: { categories?: readonly { id?: string; tokens?: number }[] } | undefined): number | undefined {
+  const categories = breakdown?.categories;
+  if (!Array.isArray(categories) || !categories.some((c) => c?.id === 'messages')) return undefined;
+  let sum = 0;
+  for (const c of categories) {
+    if (c?.id === 'messages') continue;
+    if (typeof c?.tokens !== 'number' || !Number.isFinite(c.tokens) || c.tokens < 0) return undefined;
+    sum += c.tokens;
+  }
+  return Math.round(sum);
+}
+
+/**
+ * Reparte `tokens` (o total real) entre as categorias. Com `systemTokens` (medido pelo omp), o sistema fica com ele e as
+ * mensagens dividem o resto na proporção dos caracteres; sem ele, cada caractere vale 1/4 de token e o resto é sistema.
+ */
+function estimateContextParts(chars: MessageChars, tokens: number, systemTokens?: number): ContextParts {
   const parts: ContextParts = { system: 0, user: 0, assistant: 0, thinking: 0, tools: 0 };
   const total = chars.user + chars.assistant + chars.thinking + chars.tools;
+  if (systemTokens !== undefined && total > 0) {
+    parts.system = Math.min(systemTokens, tokens);
+    let left = tokens - parts.system;
+    const scale = left / total;
+    let largest: (typeof MESSAGE_PARTS)[number] = 'user';
+    for (const key of MESSAGE_PARTS) {
+      parts[key] = Math.floor(chars[key] * scale);
+      left -= parts[key];
+      if (chars[key] > chars[largest]) largest = key;
+    }
+    parts[largest] += left;
+    return parts;
+  }
   const scale = total > 4 * tokens ? tokens / total : 0.25;
   // O resíduo de uma estimativa escalada vai para a maior categoria, sem partes negativas.
   let left = tokens;
@@ -1655,6 +1691,35 @@ export function create(pi: OmpApi, deps: Deps): void {
   }
 
   let contextCache: { sessionId: string; leafId: string | null; revision: number | undefined; chars: MessageChars } | undefined;
+  let systemCache: { key: string; at: number; tokens?: number; pending: boolean } | undefined;
+
+  /**
+   * Tokens do sistema pelo `/context` do omp. A medição é assíncrona e cara (tokeniza tudo): roda quando a sessão ou o
+   * prompt muda, ou a cada SYSTEM_TOKENS_TTL_MS; enquanto isso vale a última leitura.
+   */
+  function systemTokensNow(ctx: OmpContext, sessionId: string): number | undefined {
+    if (!ctx.getContextBreakdown) return undefined;
+    let promptLength = 0;
+    try {
+      for (const block of ctx.getSystemPrompt?.() ?? []) promptLength += block.length;
+    } catch {
+      // sem prompt legível: a chave fica só com a sessão
+    }
+    const key = `${sessionId}:${promptLength}`;
+    const now = Date.now();
+    const fresh = systemCache?.key === key && now - systemCache.at < SYSTEM_TOKENS_TTL_MS;
+    if (!fresh && !systemCache?.pending) {
+      const entry = { key, at: now, tokens: systemCache?.key === key ? systemCache.tokens : undefined, pending: true };
+      systemCache = entry;
+      const breakdown = ctx.getContextBreakdown.bind(ctx);
+      Promise.resolve()
+        .then(breakdown)
+        .then((b) => { entry.tokens = nonMessageTokens(b) ?? entry.tokens; })
+        .catch(() => undefined)
+        .finally(() => { entry.pending = false; });
+    }
+    return systemCache?.key === key ? systemCache.tokens : undefined;
+  }
 
   /** Contexto da sessão para o evento (`{}` sem leitura: omp antigo ou contexto descartado). */
   function contextNow(ctx = mainCtx): Pick<OmpEvent, 'context'> {
@@ -1680,7 +1745,7 @@ export function create(pi: OmpApi, deps: Deps): void {
           const branch = manager.getModelBranchView?.() ?? manager.getBranch(leafId ?? undefined);
           contextCache = { sessionId, leafId, revision, chars: contextMessageChars(branch) };
         }
-        context.parts = estimateContextParts(contextCache.chars, context.tokens);
+        context.parts = estimateContextParts(contextCache.chars, context.tokens, systemTokensNow(ctx, sessionId));
       }
     } catch {
       // Falha ao ler o ramo: os totais continuam válidos.
