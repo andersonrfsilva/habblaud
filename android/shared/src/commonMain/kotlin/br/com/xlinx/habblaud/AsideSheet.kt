@@ -156,7 +156,7 @@ private fun TopicPicker(state: AsideState, asides: AsideController, onNew: () ->
             Text(stringResource(Res.string.aside_topics_count, state.topics.size))
             Icon(Icons.Default.ArrowDropDown, contentDescription = null)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = MENU_MAX_HEIGHT)) {
             DropdownMenuItem(text = { Text(stringResource(Res.string.aside_new)) }, leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) }, onClick = { asides.startNew(); open = false; onNew() })
             state.topics.forEach { topic ->
                 val first = topic.turns.firstOrNull()?.question.orEmpty().replace(Regex("\\s+"), " ").trim()
@@ -175,9 +175,9 @@ private fun AsideTurnView(turn: AsideTurn, api: HabblaudApi) {
     val clipboard = LocalClipboardManager.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(Modifier.align(Alignment.End).fillMaxWidth(0.85f), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-            SelectionContainer { Text(turn.question, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onPrimaryContainer) }
+            SelectionContainer { SelectionCopyHook(); Text(turn.question, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onPrimaryContainer) }
         }
-        if (turn.answer.isNotEmpty()) SelectionContainer {
+        if (turn.answer.isNotEmpty()) SelectionContainer { SelectionCopyHook();
             Markdown(remember(turn.answer) { chatMarkdown(turn.answer) }, modifier = Modifier.fillMaxWidth(), colors = markdownColor(text = MaterialTheme.colorScheme.onSurface), typography = chatMarkdownTypography(), components = markdownComponents(codeFence = { MermaidCodeFence(it, api) }, codeBlock = { CopyableCodeBlock(it) }, table = wrappingTable))
         }
         if (turn.answer.isNotEmpty()) MarkdownImages(turn.answer, api)

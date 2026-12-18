@@ -347,7 +347,7 @@ internal fun castActions(
             val keyboard = LocalSoftwareKeyboardController.current
             val scroll = remember(selected.key, open) { ScrollState(0) }
             IconButton(onClick = { keyboard?.hide(); open = true; refresh.trySend(Unit) }) { Icon(Icons.Default.MoreVert, contentDescription = menuLabel) }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }, scrollState = scroll) {
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }, scrollState = scroll, modifier = Modifier.heightIn(max = MENU_MAX_HEIGHT)) {
                 var memberChecked by remember(api, open, selected.cast) { mutableStateOf(false) }
                 LaunchedEffect(api, open, selected.cast, showDismiss) {
                     if (!open || !showDismiss || newAgent) return@LaunchedEffect

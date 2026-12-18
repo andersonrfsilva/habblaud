@@ -77,7 +77,13 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             guard let input = FirstResponder.current as? UITextInput, input.markedTextRange == nil else { return false }
             return MainViewControllerKt.shortcutReady(name: "Send")
         }
+        if action == #selector(copy(_:)), SelectionCopy_iosKt.canCopySelection() { return true }
         return super.canPerformAction(action, withSender: sender)
+    }
+
+    // Editar › Copiar (⌘C) no Mac chega aqui quando nenhum responder do UIKit copia: copia a seleção do Compose.
+    override func copy(_ sender: Any?) {
+        if !SelectionCopy_iosKt.performCopySelection() { super.copy(sender) }
     }
 
     @objc private func escapeBack() { MainViewControllerKt.performEscapeBack() }

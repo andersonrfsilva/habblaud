@@ -55,7 +55,7 @@ if [[ "$mode" == device ]]; then
   rm -f "$out/Zaplaud.ipa"
   (cd "$payload" && /usr/bin/zip -qry "$out/Zaplaud.ipa" Payload)
   unzip -t "$out/Zaplaud.ipa"
-  unzip -Z1 "$out/Zaplaud.ipa" | grep -qx 'Payload/Zaplaud.app/Zaplaud' || fail 'IPA executable missing.'
+  unzip -Z1 "$out/Zaplaud.ipa" | grep -x 'Payload/Zaplaud.app/Zaplaud' >/dev/null || fail 'IPA executable missing.'
   shasum -a 256 "$out/Zaplaud.ipa" | tee "$out/Zaplaud.ipa.sha256"
   printf 'Unsigned device IPA for SideStore re-signing: %s\n' "$out/Zaplaud.ipa"
 else

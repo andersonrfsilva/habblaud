@@ -20,15 +20,37 @@ internal fun storageHash(value: String): String {
     bytes.usePinned { input -> digest.usePinned { output -> CC_SHA256(if (bytes.isEmpty()) null else input.addressOf(0), bytes.size.toUInt(), output.addressOf(0)) } }
     return digest.joinToString("") { it.toString(16).padStart(2, '0') }
 }
+private val runsOnMac: Boolean = NSProcessInfo.processInfo.let { it.macCatalystApp || it.iOSAppOnMac }
+// No Mac o app segue em primeiro plano com a tela bloqueada (e volta do sleep antes do desbloqueio); com a classe
+// Complete o disco do app fica ilegível nesse intervalo e tudo falha com "armazenamento seguro". Lá vale a classe
+// até o primeiro desbloqueio (o FileVault cobre o disco); no iPad, que não roda bloqueado em primeiro plano, Complete.
+internal val fileProtection: String? = if (runsOnMac) NSFileProtectionCompleteUntilFirstUserAuthentication else NSFileProtectionComplete
+internal val writeProtection: NSDataWritingOptions =
+    if (runsOnMac) NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication else NSDataWritingFileProtectionComplete
+private var macProtectionMigrated = !runsOnMac
+/**
+ * Arquivos gravados no Mac antes da troca de classe passam à classe nova; com o disco ainda bloqueado, tenta na próxima.
+ * Sem sandbox, a pasta pode ter arquivos de outros clientes (o Rust deixou settings.json e window.json): só os nomes
+ * que este app grava. Avatares e downloads ficam de fora: o cache de avatares tolera falha e a pasta pode ser do usuário.
+ */
+private fun migrateMacProtection(directory: String) {
+    if (macProtectionMigrated) return
+    val files = NSFileManager.defaultManager
+    val attributes = mapOf<Any?, Any?>(NSFileProtectionKey to fileProtection)
+    val names = files.contentsOfDirectoryAtPath(directory, null).orEmpty().filterIsInstance<String>()
+        .filter { it == "local_state.json" || it.startsWith("conversation-") || it.startsWith("attachment-") }
+    macProtectionMigrated = names.fold(true) { ok, name -> files.setAttributes(attributes, "$directory/$name", null) && ok }
+}
 internal val privateDirectory: String get() {
     val root = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true).first() as String
     val path = "$root/Zaplaud"
-    check(NSFileManager.defaultManager.createDirectoryAtPath(path, true, mapOf(NSFileProtectionKey to NSFileProtectionComplete), null)) { "Could not create private storage" }
+    check(NSFileManager.defaultManager.createDirectoryAtPath(path, true, mapOf(NSFileProtectionKey to fileProtection), null)) { "Could not create private storage" }
+    migrateMacProtection(path)
     return path
 }
 internal fun protectedWrite(path: String, text: String) {
     val data = (text as NSString).dataUsingEncoding(NSUTF8StringEncoding)!!
-    check(data.writeToFile(path, NSDataWritingAtomic or NSDataWritingFileProtectionComplete, null)) { "Could not save private storage" }
+    check(data.writeToFile(path, NSDataWritingAtomic or writeProtection, null)) { "Could not save private storage" }
 }
 internal fun privateRead(path: String): String? {
     if (!NSFileManager.defaultManager.fileExistsAtPath(path)) return null

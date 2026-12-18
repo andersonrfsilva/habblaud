@@ -53,7 +53,7 @@ internal fun LiveVoiceSettingsContent(
             OutlinedButton(onClick = { targetsOpen = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Configurar: ${castId?.let { members?.get(it) } ?: "Padrão global"}")
             }
-            DropdownMenu(expanded = targetsOpen, onDismissRequest = { targetsOpen = false }) {
+            DropdownMenu(expanded = targetsOpen, onDismissRequest = { targetsOpen = false }, modifier = Modifier.heightIn(max = MENU_MAX_HEIGHT)) {
                 DropdownMenuItem(text = { Text("Padrão global") }, onClick = { castId = null; targetsOpen = false })
                 members?.forEach { (id, name) ->
                     DropdownMenuItem(text = { Text(name) }, onClick = { castId = id; targetsOpen = false })
@@ -106,7 +106,7 @@ internal fun LiveVoiceSettingsContent(
                 OutlinedButton(onClick = { voicesOpen = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Voz: ${voice?.let { liveVoices[it] } ?: inherited}")
                 }
-                DropdownMenu(expanded = voicesOpen, onDismissRequest = { voicesOpen = false }) {
+                DropdownMenu(expanded = voicesOpen, onDismissRequest = { voicesOpen = false }, modifier = Modifier.heightIn(max = MENU_MAX_HEIGHT)) {
                     fun select(id: String?) {
                         preview = false
                         status = ""

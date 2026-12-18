@@ -9,6 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import br.com.xlinx.habblaud.data.fileProtection
 import platform.Foundation.*
 import platform.UIKit.*
 
@@ -21,7 +22,7 @@ actual val openDownloadIsShare: Boolean get() = !runsOnMac
 
 private fun appDownloadDirectory(): String {
     val directory = "${NSHomeDirectory()}/Documents/Downloads"
-    check(NSFileManager.defaultManager.createDirectoryAtPath(directory, true, mapOf(NSFileProtectionKey to NSFileProtectionComplete), null)) { "Não foi possível criar a pasta Downloads." }
+    check(NSFileManager.defaultManager.createDirectoryAtPath(directory, true, mapOf(NSFileProtectionKey to fileProtection), null)) { "Não foi possível criar a pasta Downloads." }
     return directory
 }
 
@@ -51,7 +52,7 @@ private class IosDownloadTarget(private val directory: String, private val name:
     private val output: NSOutputStream
     private var finished = false
     init {
-        check(NSFileManager.defaultManager.createFileAtPath(temporary, null, mapOf(NSFileProtectionKey to NSFileProtectionComplete))) { "Não foi possível criar o download." }
+        check(NSFileManager.defaultManager.createFileAtPath(temporary, null, mapOf(NSFileProtectionKey to fileProtection))) { "Não foi possível criar o download." }
         try {
             output = NSOutputStream.outputStreamToFileAtPath(temporary, false) ?: error("Não foi possível abrir o download.")
             output.open()

@@ -13,7 +13,7 @@ internal actual class NativeAvatarCache actual constructor() {
     private val directory: String? get() {
         val root = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, true).firstOrNull() as? String ?: return null
         val path = "$root/avatars"
-        return path.takeIf { NSFileManager.defaultManager.createDirectoryAtPath(path, true, mapOf(NSFileProtectionKey to NSFileProtectionComplete), null) }
+        return path.takeIf { NSFileManager.defaultManager.createDirectoryAtPath(path, true, mapOf(NSFileProtectionKey to fileProtection), null) }
     }
     private fun decode(bytes: ByteArray): ImageBitmap? = runCatching {
         val image = Image.makeFromEncoded(bytes)
@@ -40,7 +40,7 @@ internal actual class NativeAvatarCache actual constructor() {
         remember(key, bitmap)
         runCatching {
             val directory = directory ?: return bitmap
-            bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()).writeToFile("$directory/${storageHash(key)}", NSDataWritingAtomic or NSDataWritingFileProtectionComplete, null) }
+            bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()).writeToFile("$directory/${storageHash(key)}", NSDataWritingAtomic or writeProtection, null) }
             val files = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, null).orEmpty().filterIsInstance<String>().map { name -> name to NSFileManager.defaultManager.attributesOfItemAtPath("$directory/$name", null).orEmpty() }.sortedByDescending { (it.second[NSFileModificationDate] as? NSDate)?.timeIntervalSince1970 ?: 0.0 }
             var total = 0L
             files.forEach { (name, attributes) -> total += (attributes[NSFileSize] as? NSNumber)?.longLongValue ?: 0; if (total > 16 * 1024 * 1024) NSFileManager.defaultManager.removeItemAtPath("$directory/$name", null) }

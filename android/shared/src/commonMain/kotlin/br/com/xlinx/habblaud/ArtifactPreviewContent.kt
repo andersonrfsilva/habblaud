@@ -125,7 +125,7 @@ internal fun <F : Any> ArtifactPreviewContent(
             lines != null -> {
                 val scroll = rememberLazyListState()
                 Box(Modifier.fillMaxSize()) {
-                    SelectionContainer {
+                    SelectionContainer { SelectionCopyHook();
                         LazyColumn(Modifier.fillMaxSize().padding(end = if (scrollbar == null) 0.dp else 14.dp), state = scroll) {
                             if (kind == ArtifactKind.MARKDOWN) item {
                                 Markdown(

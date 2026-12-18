@@ -125,7 +125,7 @@ internal fun FilesSheet(api: HabblaudApi, center: DownloadCenter, onUnauthorized
                     TextButton(onClick = { rootMenu = true }, enabled = roots.isNotEmpty()) {
                         Text(roots.firstOrNull { it.path == listing?.root || it.path == path }?.label ?: stringResource(Res.string.files_root))
                     }
-                    DropdownMenu(expanded = rootMenu, onDismissRequest = { rootMenu = false }) {
+                    DropdownMenu(expanded = rootMenu, onDismissRequest = { rootMenu = false }, modifier = Modifier.heightIn(max = MENU_MAX_HEIGHT)) {
                         roots.forEach { root -> DropdownMenuItem(text = { Column { Text(root.label); Text(root.path, style = MaterialTheme.typography.bodySmall) } }, onClick = { path = root.path; rootMenu = false }) }
                     }
                 }

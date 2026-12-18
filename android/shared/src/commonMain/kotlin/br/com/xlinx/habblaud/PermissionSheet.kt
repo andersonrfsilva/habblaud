@@ -148,7 +148,7 @@ internal fun PermissionSheet(api: HabblaudApi, session: SessionItem, allowed: Bo
                 }
                 if (questions.isEmpty()) {
                     Text(stringResource(if (request.string("tool")?.equals("bash", true) == true) Res.string.permission_command else Res.string.permission_input), style = MaterialTheme.typography.labelMedium)
-                    SelectionContainer {
+                    SelectionContainer { SelectionCopyHook();
                         Text(permissionInput(request), Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(8.dp)).horizontalScroll(rememberScrollState()).padding(12.dp), fontFamily = FontFamily.Monospace)
                     }
                 }

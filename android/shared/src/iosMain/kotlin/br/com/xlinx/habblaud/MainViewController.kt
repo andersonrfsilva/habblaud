@@ -110,6 +110,9 @@ private fun MacDesktop(content: @Composable () -> Unit) {
 actual fun platformSendsOnEnter(): Boolean = true
 // shortcut: lido ao compor o campo; conectar o teclado com o campo já aberto só vale ao reabrir a conversa.
 actual fun platformImeSends(): Boolean = macDesktop || GCKeyboard.coalescedKeyboard != null
+@OptIn(ExperimentalComposeUiApi::class)
+private val macTextImeOptions by lazy { androidx.compose.ui.text.input.PlatformImeOptions { usingNativeTextInput(true) } }
+actual fun platformTextImeOptions(): androidx.compose.ui.text.input.PlatformImeOptions? = if (macDesktop) macTextImeOptions else null
 @Composable actual fun appVersion(): String = remember {
     val bundle = NSBundle.mainBundle
     val name = bundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: return@remember ""

@@ -23,6 +23,7 @@ import platform.AVKit.AVPlayerViewController
 import platform.Foundation.*
 import platform.PDFKit.*
 import platform.darwin.NSObjectProtocol
+import br.com.xlinx.habblaud.data.fileProtection
 import platform.posix.memcpy
 
 /** Prévia de artefatos (texto, Markdown, imagem, PDF, vídeo) do iPad e do Mac, como no Linux. */
@@ -41,7 +42,7 @@ private suspend fun withIosPreviewFile(limit: Int, fetch: suspend (PreviewWrite)
     val manager = NSFileManager.defaultManager
     val file = "${NSTemporaryDirectory().trimEnd('/')}/zaplaud-preview-${NSUUID().UUIDString}.tmp"
     try {
-        check(manager.createFileAtPath(file, null, mapOf(NSFileProtectionKey to NSFileProtectionComplete))) { "Não foi possível criar a prévia." }
+        check(manager.createFileAtPath(file, null, mapOf(NSFileProtectionKey to fileProtection))) { "Não foi possível criar a prévia." }
         val output = NSOutputStream.outputStreamToFileAtPath(file, false) ?: error("Não foi possível abrir a prévia.")
         output.open()
         try {

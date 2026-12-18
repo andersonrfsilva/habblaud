@@ -74,7 +74,7 @@ actual class Attachments actual constructor() {
                     val attributes = url.path?.let { NSFileManager.defaultManager.attributesOfItemAtPath(it, null) }
                     val size = (attributes?.get(NSFileSize) as? NSNumber)?.longLongValue
                     require(size == null || size in 1..MAX_ATTACHMENT_SIZE) { "invalid attachment" }
-                    check(NSFileManager.defaultManager.createFileAtPath(path, null, mapOf(NSFileProtectionKey to NSFileProtectionComplete))) { "Could not create protected attachment" }
+                    check(NSFileManager.defaultManager.createFileAtPath(path, null, mapOf(NSFileProtectionKey to fileProtection))) { "Could not create protected attachment" }
                     val input = NSInputStream.inputStreamWithURL(url) ?: error("attachment unavailable")
                     val output = NSOutputStream.outputStreamToFileAtPath(path, false) ?: error("attachment unavailable")
                     input.open(); output.open()
@@ -98,7 +98,7 @@ actual class Attachments actual constructor() {
                         }
                         check(count > 0 && (size == null || count == size)) { "invalid attachment size" }
                     } finally { input.close(); output.close() }
-                    check(NSFileManager.defaultManager.setAttributes(mapOf(NSFileProtectionKey to NSFileProtectionComplete), path, null)) { "Could not protect attachment" }
+                    check(NSFileManager.defaultManager.setAttributes(mapOf(NSFileProtectionKey to fileProtection), path, null)) { "Could not protect attachment" }
                     val mime = mimeType(name)
                     acquired += Attachment(NSURL.fileURLWithPath(path).absoluteString!!, name, mime, count, true)
                 } catch (error: Throwable) { NSFileManager.defaultManager.removeItemAtPath(path, null); throw error }

@@ -194,8 +194,19 @@ do parágrafo que a cita.
 - Avisos: desktop e iPad/Mac (`whileOpenOnly`) só vigiam com o app aberto e eram ligados apenas ao mudar a opção, logar ou sair; agora o `ZaplaudApp` religa na abertura. O Android sobe o serviço no `MainActivity` e no boot.
 - O homex não tem mais cliente Zaplaud (só o servidor); o desktop Linux de uso é o andersonix.
 
+### Zaplaud iPad no Mac: sessão, sleep e copiar/colar (2026-12-18)
+
+- Sessão sem time: a leitura do Chaveiro não devolve `-34018` (o `SecItemDelete` seguia ao abrir e o login sumia); por isso o arquivo `remote-session`, quando existe, vale antes do Chaveiro.
+- Sleep: o Mac volta do sleep com o keybag bloqueado (loginwindow "Keybag is locked") e o app já em primeiro plano. Arquivos com `NSFileProtectionComplete` ficavam ilegíveis até o desbloqueio: "Não foi possível acessar o armazenamento seguro" e o stream do leitor morria sem voltar. No Mac o app grava com `CompleteUntilFirstUserAuthentication` e converte só `local_state.json`, `conversation-*` e `attachment-*` de `Application Support/Zaplaud` (sem sandbox; `settings.json` e `window.json` da mesma pasta são de outro cliente). iPad segue com `Complete`.
+- Compose 1.12.2 no iOS: `KeyMapping.ios` devolve null para ⌘C/⌘V/⌘X/⌘A e o menu Editar do Mac toma essas teclas antes do Compose. O campo de mensagem usa `PlatformImeOptions { usingNativeTextInput(true) }` no Mac (copy:/paste: e Return pela view nativa). O texto dos `SelectionContainer` copia pelo `SelectionCopy.ios.kt`, que lê `LocalSelectionRegistrar`/`SelectionRegistrarImpl` internos (`@Suppress INVISIBLE_*`): conferir a cada atualização do Compose. Todo `SelectionContainer` novo precisa de `SelectionCopyHook()` dentro.
+- `LocalTextToolbar` não é chamado com o menu de contexto novo do Compose; prover `LocalTextContextMenuDropdownProvider` na raiz (mesmo nulo) desliga o menu do clique direito, porque o padrão entra por `providesDefault`.
+- Fechamentos de 16:37 e 16:49: `checkScrollableContainerConstraints` num menu (padding → `width(IntrinsicSize.Max)` → `verticalScroll`) medido com altura infinita; o menu não foi identificado. Todos os `DropdownMenu` levam `heightIn(max = MENU_MAX_HEIGHT)`. O diagnóstico do `IosErrors.kt` guarda só 12 quadros por causa, que não chegam ao código do app.
+- `scripts/ios-build.sh`: `unzip | grep -q` com `pipefail` acusava "IPA executable missing" num build bom (SIGPIPE do unzip).
+- Diagnóstico de sleep e de teclas (`NSLog "Zaplaud sono:"`, janela que registra ⌘ e alvos de copy:/paste:) saiu do código; está em `dados/diagnostico-mac-2026-12-18.patch` para reaplicar.
+
 ### Conferência manual pendente
 
+- 2026-12-18: Zaplaud iPad no macmira com o código de `v2026.12.18.9`: ⌘C/⌘V no campo de mensagem confirmados pelo dono; faltam Return e Shift+Return, ⌘C no texto das mensagens (ordem com vários blocos), clique direito e sleep com a tampa fechada sem travar nem o erro de armazenamento seguro.
 - 2026-12-18: servidor `v2026.12.18.8` no homex; APK 1.18.16 (`v2026.12.18.6`, contexto dos subagentes ativos e dos que já terminaram no omp, linha do subagente que cresce com a fonte, cores da divisão do contexto) instalado no M35 por ADB sobre a 1.18.15, SHA-256 conferido no aparelho; cores não conferidas na tela.
 - 2026-12-17: servidor e APK 1.18.11 em `v2026.12.17` (APK enviado ao M35 por Taildrop, instalação não confirmada). Zaplaud iPad no macmira com o código da tag, sem conferir Return, Shift+Return, colar e senha lembrada após ⌘Q. Pendentes: `bash android/desktop/install-andersonix.sh v2026.12.17 --release` (andersonix offline) e Zaplaud Nativo do Mac (ainda 2026.12.16.6).
 - Abertura e retomada automáticas: conferir em Android e iPad com e sem contato livre. No desktop, `cast-smoke.py` passou nos dois cenários com `xvfb-run -a -s '-screen 0 1920x1080x24'` e `WINIT_X11_SCALE_FACTOR=1`; a tela padrão falhou em `X_GetImage` (`BadMatch`). O teste isolado do seletor ZeroClaw passou, mas o roteiro completo parou no login por Tab.

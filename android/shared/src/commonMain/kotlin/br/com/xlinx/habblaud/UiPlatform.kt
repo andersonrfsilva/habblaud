@@ -3,6 +3,8 @@ package br.com.xlinx.habblaud
 import br.com.xlinx.habblaud.resources.allStringResources
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.input.PlatformImeOptions
+import androidx.compose.ui.unit.dp
 import br.com.xlinx.habblaud.data.SessionKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.compose.resources.StringResource
@@ -47,6 +49,16 @@ fun dispatchDesktopShortcut(shortcut: KeyShortcut): Boolean =
 expect fun platformSendsOnEnter(): Boolean
 /** iOS com teclado físico (e Mac): o Return chega como ação do teclado, não como evento de tecla; a ação Enviar manda a mensagem. */
 expect fun platformImeSends(): Boolean
+/**
+ * Mac (app do iPad): campo com a entrada nativa do UIKit. Na entrada do Compose, ⌘C/⌘V, o menu Editar e o Return
+ * só funcionavam quando a view interna do Compose era o first responder; a nativa atende copy:/paste: e o Return.
+ */
+expect fun platformTextImeOptions(): PlatformImeOptions?
+/**
+ * Vai dentro de cada SelectionContainer. No Mac (app do iPad) o Compose ignora ⌘C no texto selecionado e o menu
+ * Editar › Copiar não alcança a seleção; o gancho a deixa visível para o Copiar do AppDelegate. Nos demais, nada.
+ */
+@Composable expect fun SelectionCopyHook()
 @Composable expect fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit
 @Composable expect fun animationsEnabled(): Boolean
 @Composable expect fun appVersion(): String
@@ -81,3 +93,9 @@ internal fun rememberUiStrings(): UiStrings? {
     }
     return strings
 }
+
+/**
+ * Teto dos menus suspensos: no Mac (app do iPad) o popup chegou a medir o menu com altura infinita e o
+ * verticalScroll interno derrubou o app (checkScrollableContainerConstraints). Com teto, o menu rola.
+ */
+internal val MENU_MAX_HEIGHT = 480.dp

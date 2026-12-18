@@ -22,6 +22,8 @@ import java.util.Locale
 @Composable actual fun PlatformShortcut(shortcut: KeyShortcut, enabled: Boolean, action: () -> Unit) { }
 actual fun platformSendsOnEnter(): Boolean = false
 actual fun platformImeSends(): Boolean = false
+actual fun platformTextImeOptions(): androidx.compose.ui.text.input.PlatformImeOptions? = null
+@Composable actual fun SelectionCopyHook() {}
 @Composable actual fun rememberAttachmentPicker(onResult: (List<String>) -> Unit): () -> Unit {
     val callback by rememberUpdatedState(onResult)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { urls -> callback(urls.map { it.toString() }) }

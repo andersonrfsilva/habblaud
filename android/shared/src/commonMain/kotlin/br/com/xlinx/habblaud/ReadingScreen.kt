@@ -668,7 +668,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 Box {
                     val menuLabel = stringResource(Res.string.menu)
                     IconButton(onClick = { menuExpanded = true }, modifier = Modifier.testTag("list-menu").semantics { contentDescription = menuLabel }) { Icon(Icons.Default.MoreVert, contentDescription = null) }
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, modifier = Modifier.heightIn(max = MENU_MAX_HEIGHT)) {
                         liveCall?.takeIf { it.item.key.origin in controllers && it.item.key.origin !in needsLogin }?.let { call ->
                             DropdownMenuItem(text = { Text(stringResource(Res.string.live_return)) }, onClick = {
                                 menuExpanded = false
@@ -942,7 +942,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                             if (session.permission) TextButton(onClick = { permissionSession = session }) { Text(stringResource(Res.string.permission_pending), color = MaterialTheme.colorScheme.error) }
                         }
                     }
-                        DropdownMenu(expanded = marksMenu, onDismissRequest = { marksMenu = false }, offset = DpOffset(60.dp, 0.dp)) {
+                        DropdownMenu(expanded = marksMenu, onDismissRequest = { marksMenu = false }, offset = DpOffset(60.dp, 0.dp), modifier = Modifier.heightIn(max = MENU_MAX_HEIGHT)) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(if (marks.pinned) Res.string.unpin_session else Res.string.pin_session)) },
                                 leadingIcon = { Icon(if (marks.pinned) Icons.Default.PushPin else Icons.Outlined.PushPin, contentDescription = null) },
@@ -1495,8 +1495,9 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                 else -> false
                             }
                         },
-                        keyboardOptions = if (skillKey != null) KeyboardOptions(imeAction = ImeAction.Search)
-                            else if (platformImeSends()) KeyboardOptions(imeAction = ImeAction.Send) else KeyboardOptions.Default,
+                        keyboardOptions = if (skillKey != null) KeyboardOptions(imeAction = ImeAction.Search, platformImeOptions = platformTextImeOptions())
+                            else if (platformImeSends()) KeyboardOptions(imeAction = ImeAction.Send, platformImeOptions = platformTextImeOptions())
+                            else KeyboardOptions(platformImeOptions = platformTextImeOptions()),
                         keyboardActions = KeyboardActions(onSearch = { skillKey?.invoke(Key.Enter) }, onSend = {
                             if (!shiftHeld[0]) send()
                             else inputValue.selection.let { at ->
@@ -1969,7 +1970,7 @@ internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<Terminal
         val text = if (recovered) stringResource(Res.string.response_interrupted) else entry.text
         val content = listOfNotNull(text, entry.at?.let(::entryTime)).joinToString(" · ")
         val color = if (recovered) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-        SelectionContainer {
+        SelectionContainer { SelectionCopyHook();
             FindMarkedText(AnnotatedString(content), find, 0, Modifier.fillMaxWidth().padding(8.dp), text.length) { marked, modifier, layout ->
                 Text(marked, modifier, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = color, onTextLayout = layout)
             }
@@ -2003,7 +2004,7 @@ internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<Terminal
                         last?.let { Text(entryTime(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (expanded) SelectionContainer(Modifier.padding(top = 8.dp)) {
+                    if (expanded) SelectionContainer(Modifier.padding(top = 8.dp)) { SelectionCopyHook();
                         if (entry.kind != "tool") {
                             Text(entry.text, color = MaterialTheme.colorScheme.onSurfaceVariant, fontStyle = FontStyle.Italic)
                         } else {
@@ -2053,7 +2054,7 @@ internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<Terminal
                         }
                     } else {
                         if (summarized) Text(stringResource(Res.string.summary_collapse), Modifier.onGloballyPositioned { headerY = it.positionInWindow().y }.clickable { val before = headerY; keepPlace(before) { headerY }; onExpanded(false) }.padding(bottom = 4.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        SelectionContainer {
+                        SelectionContainer { SelectionCopyHook();
                             // retainState: reprocessar o texto mantém a resposta desenhada. Sem isso, cada recomposição
                             // voltava a resposta ao estado "carregando" (poucas linhas) por um quadro, e a lista invertida
                             // pulava milhares de pixels.
@@ -2492,7 +2493,7 @@ private fun InfoLine(label: StringResource, value: String, copyable: Boolean = f
     val clipboard = LocalClipboardManager.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
         Text(stringResource(label), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SelectionContainer(Modifier.weight(1f)) {
+        SelectionContainer(Modifier.weight(1f)) { SelectionCopyHook();
             Text(value, Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
                 style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End,
                 color = if (onClick == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
