@@ -84,6 +84,23 @@ class SessionIdentityTest {
         assertEquals("Code", summary.tasks.single().phase)
     }
 
+    @Test fun summaryDecodesFinishedSubagentsAndSkipsNameless() {
+        val summary = parseSessionSummary("""
+            {"size":1,"subagents":[
+              {"name":"ArchScout","sessionId":"s1","model":"opus-5-5","lastAt":5000,"context":{"tokens":2048,"window":200000}},
+              {"name":"","context":{"tokens":1}},
+              {"name":"Semcontexto"}
+            ]}
+        """.trimIndent())
+        assertEquals(
+            listOf(
+                br.com.xlinx.habblaud.data.SubagentSummary("ArchScout", "s1", "opus-5-5", 5_000L, 2_048L, 200_000L),
+                br.com.xlinx.habblaud.data.SubagentSummary("Semcontexto", null, null, null, null, null),
+            ),
+            summary.subagents,
+        )
+    }
+
     @Test fun recentSessionKeepsStartEndAndSizeWithoutSummary() {
         val recent = wireJson.parseToJsonElement("""{"provider":"omp","account":"ac","sessionId":"session","firstAt":1000,"lastAt":1796563200123.75,"size":0}""").jsonObject
         val item = assertNotNull(parseSessionItem(recent, "https://example.test", null, serverTime = 50000))

@@ -405,7 +405,7 @@ describe('histórico de sessões: resumo', () => {
       const r = await request(env.base, summaryRoute('.omp', sid));
       expect(r.status).toBe(200);
       expect(JSON.parse(r.body)).toEqual({
-        title: '…', project: 'D:\\proj', firstAt: Date.parse('2026-10-12T00:58:56.948Z'),
+        sessionId: sid, title: '…', project: 'D:\\proj', firstAt: Date.parse('2026-10-12T00:58:56.948Z'),
         lastAt: Date.parse('2026-10-12T01:07:43.898Z'), size: expect.any(Number),
         model: 'claude-sonnet-5-5', thinking: 'medium', context: { tokens: 21_138 },
         stats: { toolCalls: 2, tokensIn: 53_079, tokensOut: 1505, costUSD: 0.102804, subagents: 0 },

@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
-import { open, type FileHandle } from 'node:fs/promises';
-import type { SessionSummary } from '../../shared/types';
+import { open, readdir, type FileHandle } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { SessionSummary, SubagentSummary } from '../../shared/types';
 import { createCodexState, parseRolloutLine } from './codex/rollout';
 import { readCommandCodeTitle } from './commandcode/files';
 import { createCommandCodeState, parseCommandCodeHead, parseCommandCodeLine } from './commandcode/parser';
@@ -9,13 +10,50 @@ import type { HistorySession } from './source';
 import { LineBuffer, warnOversizedLine } from './tail';
 import { createTranscriptState, parseLine, titleOf } from './transcript';
 
-const CACHE_SIZE = 32;
+// Cabe a sessão aberta e os subagentes dela, que entram no cache um a um.
+const CACHE_SIZE = 128;
+/** Teto de subagentes lidos por sessão do omp (os primeiros por nome). */
+const MAX_SUBAGENTS = 64;
 const cache = new Map<string, { size: number; mtimeMs: number; provider: HistorySession['provider']; result: Promise<SessionSummary> }>();
 const ctx = { idPrefix: '', now: 0, activities: false };
 
 /** Recebe apenas um caminho já validado pelo HistoryProvider. */
 export async function readSessionSummary(session: HistorySession): Promise<SessionSummary> {
-  const { path, provider } = session;
+  const summary = await cachedSummary(session.path, session.provider);
+  if (session.provider !== 'omp') return summary;
+  const subagents = await ompSubagents(session.path);
+  return subagents ? { ...summary, subagents } : summary;
+}
+
+/**
+ * Subagentes do omp, inclusive os que já terminaram: cada um grava `<arquivo sem .jsonl>/<Nome>.jsonl` (ver
+ * omp/parser.ts). A pasta sai do caminho já validado; os nomes vêm do readdir e o open recusa links.
+ */
+async function ompSubagents(path: string): Promise<SubagentSummary[] | undefined> {
+  if (!path.endsWith('.jsonl')) return undefined;
+  const dir = path.slice(0, -'.jsonl'.length);
+  let names: string[];
+  try {
+    names = (await readdir(dir, { withFileTypes: true }))
+      .filter((e) => e.isFile() && e.name.endsWith('.jsonl'))
+      .map((e) => e.name)
+      .sort()
+      .slice(0, MAX_SUBAGENTS);
+  } catch {
+    return undefined; // sem pasta: a sessão não chamou subagentes
+  }
+  const read = await Promise.all(names.map(async (name): Promise<SubagentSummary | undefined> => {
+    try {
+      const s = await cachedSummary(join(dir, name), 'omp');
+      return { name: name.slice(0, -'.jsonl'.length), sessionId: s.sessionId, model: s.model, lastAt: s.lastAt, context: s.context };
+    } catch {
+      return undefined;
+    }
+  }));
+  return read.filter((s): s is SubagentSummary => s !== undefined);
+}
+
+async function cachedSummary(path: string, provider: HistorySession['provider']): Promise<SessionSummary> {
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const file = await open(path, flags);
   try {
@@ -70,7 +108,7 @@ async function summarize(file: FileHandle, path: string, size: number, provider:
     });
     const started = head?.header?.startedAt;
     return {
-      size, title: s.title, project: head?.header?.cwd, firstAt: started ?? s.firstAt, lastAt: s.lastAt ?? started,
+      size, sessionId: head?.header?.id, title: s.title, project: head?.header?.cwd, firstAt: started ?? s.firstAt, lastAt: s.lastAt ?? started,
       model: shortModel(s.model), thinking: s.thinking, stats: s.stats, tasks: s.tasks,
       context: s.contextTokens === undefined ? undefined : { tokens: s.contextTokens },
     };

@@ -184,7 +184,12 @@ internal data class SessionSummary(
     val contextTokens: Long?,
     val contextWindow: Long?,
     val tasks: List<AgentTask>,
+    /** omp: todos os subagentes que a sessão chamou, inclusive os que já terminaram. */
+    val subagents: List<SubagentSummary> = emptyList(),
 )
+
+/** Subagente lido do transcript dele no servidor; o contexto é o do último turno. */
+internal data class SubagentSummary(val name: String, val sessionId: String?, val model: String?, val lastAt: Long?, val contextTokens: Long?, val contextWindow: Long?)
 
 internal suspend fun HabblaudApi.sessionSummary(key: SessionKey): SessionSummary =
     parseSessionSummary(request("/api/sessions/${key.account.encodeURLPathPart()}/${key.sessionId.encodeURLPathPart()}/summary"))
@@ -208,6 +213,17 @@ internal fun parseSessionSummary(body: String): SessionSummary {
         contextTokens = context.contextTokens(),
         contextWindow = context.contextWindow(),
         tasks = parseAgentTasks(o["tasks"]),
+        subagents = o.objects("subagents").mapNotNull { sub ->
+            val subContext = sub["context"] as? JsonObject
+            SubagentSummary(
+                name = sub.string("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null,
+                sessionId = sub.string("sessionId")?.takeIf { it.isNotBlank() },
+                model = sub.string("model")?.takeIf { it.isNotBlank() },
+                lastAt = sub.timestamp("lastAt"),
+                contextTokens = subContext.contextTokens(),
+                contextWindow = subContext.contextWindow(),
+            )
+        },
     )
 }
 

@@ -2223,14 +2223,17 @@ internal fun usageCostDecimal(usd: Double): String {
 private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: List<TerminalEntry>, truncated: Boolean, onParent: (SessionKey) -> Unit, onClose: () -> Unit) {
     val closed = session.agentId == null
     var summary by remember(api, session.key, closed) { mutableStateOf<SessionSummary?>(null) }
-    if (closed) LaunchedEffect(api, session.key) {
+    // Aberta no omp, o resumo só traz os subagentes que já saíram do snapshot; relido quando o grupo ativo muda.
+    val wantsSubagents = !closed && !session.sub && session.key.provider == "omp"
+    val activeSubagents = session.subagents.map { it.id }
+    if (closed || wantsSubagents) LaunchedEffect(api, session.key, if (wantsSubagents) activeSubagents else null) {
         try {
             summary = api.sessionSummary(session.key)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
         }
     }
-    val details = summary
+    val details = summary?.takeIf { closed }
     val title = details?.title ?: session.title
     val project = if (session.hasProjectBinding) session.project ?: details?.project else details?.project ?: session.project
     val startedAt = details?.firstAt ?: session.startedAt
@@ -2299,23 +2302,21 @@ private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: Li
                     InfoLine(Res.string.info_context, used)
                 }
             }
-            // Só os subagentes e advisors trabalhando agora: o snapshot tira cada um ao terminar.
-            val subContexts = if (session.sub) emptyList() else session.subagents.filter { it.contextTokens != null }
-            if (subContexts.isNotEmpty()) InfoSection(Res.string.info_subagents_context_section) {
-                for (sub in subContexts) {
-                    val tokens = sub.contextTokens ?: continue
-                    val window = sub.contextWindow?.takeIf { reliableContext(session.key.provider, tokens, it) }
-                    val name = if (sub.advisor) stringResource(Res.string.advisor_name, sub.name) else sub.name
-                    val fraction = window?.let { (tokens.toFloat() / it).coerceIn(0f, 1f) }
-                    val value = if (window == null || fraction == null) compactTokens(tokens)
-                        else "${compactTokens(tokens)} / ${compactTokens(window)} · ${(fraction * 100).toInt()}%"
-                    // Nome e contagem empilhados: lado a lado, nome longo ou fonte grande escondia a contagem.
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(value, style = MaterialTheme.typography.bodyMedium)
-                        if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
-                    }
-                }
+            // Ativos vêm do snapshot (valor ao vivo); os que já terminaram, do resumo do transcript de cada um (omp).
+            val active = if (session.sub) emptyList() else session.subagents.filter { it.contextTokens != null }
+            val activeIds = session.subagents.mapNotNull { it.sessionId }.toSet()
+            val activeNames = session.subagents.map { it.name }.toSet()
+            val finished = if (session.sub) emptyList() else summary?.subagents.orEmpty()
+                .filter { it.contextTokens != null && (it.sessionId?.let { id -> id !in activeIds } ?: (it.name !in activeNames)) }
+                .sortedByDescending { it.lastAt ?: 0L }
+            if (active.isNotEmpty() || finished.isNotEmpty()) InfoSection(Res.string.info_subagents_context_section) {
+                for (sub in active) SubagentContext(
+                    if (sub.advisor) stringResource(Res.string.advisor_name, sub.name) else sub.name,
+                    sub.contextTokens ?: continue, sub.contextWindow?.takeIf { reliableContext(session.key.provider, sub.contextTokens, it) }, null,
+                )
+                for (sub in finished) SubagentContext(
+                    stringResource(Res.string.subagent_finished, sub.name), sub.contextTokens ?: continue, sub.contextWindow, sub.model,
+                )
             }
             val stats = details?.stats ?: session.stats
             if (stats != null && stats.hasUsage(includeSubagents = !session.sub)) InfoSection(Res.string.info_usage_section) {
@@ -2387,6 +2388,19 @@ private fun ContextBreakdown(parts: ContextParts, window: Long, fraction: Float)
                 Text("${stringResource(label)} · ${compactTokens(tokens)}", style = MaterialTheme.typography.labelSmall)
             }
         }
+    }
+}
+
+/** Nome e contagem empilhados: lado a lado, nome longo ou fonte grande escondia a contagem. */
+@Composable
+private fun SubagentContext(name: String, tokens: Long, window: Long?, model: String?) {
+    val fraction = window?.let { (tokens.toFloat() / it).coerceIn(0f, 1f) }
+    val count = if (window == null || fraction == null) compactTokens(tokens)
+        else "${compactTokens(tokens)} / ${compactTokens(window)} · ${(fraction * 100).toInt()}%"
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(listOfNotNull(count, model?.let(::shortModel)).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+        if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
     }
 }
 

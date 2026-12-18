@@ -797,6 +797,8 @@ export interface RecentSession {
 
 /** Resumo de um transcript em GET /api/sessions/:conta/:sessionId/summary. */
 export interface SessionSummary {
+  /** omp: id do cabeçalho do transcript. */
+  sessionId?: string;
   title?: string;
   project?: string;
   firstAt?: number;
@@ -808,6 +810,18 @@ export interface SessionSummary {
   stats?: AgentStats;
   context?: { tokens: number; window?: number };
   tasks?: TaskItem[];
+  /** omp: subagentes que a sessão chamou, inclusive os que já terminaram (o snapshot só tem os ativos). */
+  subagents?: SubagentSummary[];
+}
+
+/** Subagente lido do próprio transcript: o contexto é o do último turno dele. */
+export interface SubagentSummary {
+  name: string;
+  /** Id do cabeçalho, igual ao `sessionId` do subagente no snapshot enquanto ele trabalha. */
+  sessionId?: string;
+  model?: string;
+  lastAt?: number;
+  context?: { tokens: number; window?: number };
 }
 
 // ------------------------------------------------------------------ entregas
