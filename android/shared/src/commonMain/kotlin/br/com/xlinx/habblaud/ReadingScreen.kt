@@ -2351,12 +2351,9 @@ private fun ContextBreakdown(parts: ContextParts, window: Long, fraction: Float)
             .clip(CircleShape).background(scheme.surfaceVariant)
     ) {
         var start = 0f
-        val gap = 1.dp.toPx()
         for ((tokens, color) in segments) {
             val end = (start + (tokens.toDouble() / window * size.width).toFloat()).coerceAtMost(size.width)
-            // Um vão de 1 dp entre as partes separa cores vizinhas.
-            val width = if (end < size.width) (end - start - gap).coerceAtLeast(0f) else end - start
-            drawRect(color, topLeft = Offset(start, 0f), size = Size(width, size.height))
+            drawRect(color, topLeft = Offset(start, 0f), size = Size(end - start, size.height))
             if (end >= size.width) break
             start = end
         }
