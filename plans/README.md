@@ -74,6 +74,11 @@ worktree ou stash; commit só das próprias linhas (namespace `commit`); publica
 "STOP: peça autorização". Se houver mudanças não commitadas de outro agente (ex.: notas, SSE), não as toque.
 HB-03 e HB-04 já estavam corrigidos (ver "Findings considered and rejected").
 
+199–202: 2026-12-17, restante da mesma auditoria (HB-08 a HB-16, GAP-2 a GAP-4, OMP-01) e a falha nova do 198
+(`:395`), no commit `361b4330`, mesmas regras de 190–195. Trechos relidos nesse commit; nenhum teste, build, emulador
+ou deploy rodou no planejamento. Viraram plano HB-12 (+ OMP-01 do lado do Habblaud), HB-15, HB-10 e o `:395`; os
+demais estão em "Findings considered and rejected".
+
 ## Execution order & status
 
 | Plan | Title | Priority | Effort | Depends on | Status |
@@ -278,6 +283,10 @@ HB-03 e HB-04 já estavam corrigidos (ver "Findings considered and rejected").
 | 196 | [Suíte instrumentada com prazo de 40 min, `force-stop` no aparelho e `--continue`](196-instrumentados-com-prazo-e-continue.md) | P2 | S | — (Passo 4 no emulador exige autorização) | FEITO — 61d6d179; emulador 361/0 (2026-12-17) |
 | 197 | [Travamento intermitente no `@Before` do `FixtureUiInstrumentedTest`: pilha e correção](197-instrumentado-que-trava-no-before.md) | P2 | M | 196 só para o Passo 5; emulador autorizado | NÃO REPRODUZIDO — 0 travas em 63 rodadas (50 do par, 10 da classe, 3 da suíte); trava original 1/3; prazo do 196 segue como rede; saídas em dados/hb-trava. Achado novo: comando de fixture `drop-next-response` fica armado quando `uncertainSendAsksBeforeResending` estoura o tempo e derruba o login do teste seguinte (só em laço, não na suíte) (2026-12-17) |
 | 198 | [`drop-next-response` por rota e fila do agente vazia no envio incerto](198-fixture-drop-com-escopo-e-fila-limpa.md) | P3 | S | — (passos 1 e 6 no emulador exigem autorização) | FEITO — 4fc2c243; Passo 1: 429 confirmado (fila cheia, código antigo); Passo 6: 0/50 em :833 ou login derrubado. Pendente sem plano: `:395` (Activity não chega a DESTROYED) em 36/50 (2026-12-17) |
+| 199 | [Slash remoto sem comandos nativos de conta, publicação, host ou encerramento](199-slash-remoto-sem-comandos-de-conta-e-host.md) (HB-12, OMP-01) | P3 | S | — (Passo 4, publicar, exige autorização) | TODO |
+| 200 | [Suíte Node apaga as próprias pastas temporárias; resíduos em `/tmp` e no macmira com autorização](200-testes-sem-residuo-em-tmp.md) (HB-15) | P3 | S | — (passos 4-5 exigem autorização; `/tmp/zapgraal.VSaL` é do 195) | TODO |
+| 201 | [Drop-ins do quadlet do homex versionados; montagem `~/projetos/zaplaud-imagens` aposentada](201-homex-sem-drop-in-fora-do-repo.md) (HB-10) | P3 | S | — (Passo 3, no host de produção, exige autorização) | TODO |
+| 202 | [Causa e correção de `systemBackReturnsToSessionsThenExits` em `:395` no laço do par](202-voltar-do-sistema-nao-chega-a-destroyed.md) (falha nova do 198) | P3 | M | 198; emulador autorizado | TODO |
 
 **Command Code, 170–177, mesclados e em produção (2026-12-02):** `~/apps/habblaud` (`producao`) avançou sem merge
 commit de `deed2c87` para `d7273efa`. Esse commit acrescenta ao 177 a montagem só leitura de `~/.commandcode/projects`
@@ -667,6 +676,33 @@ releia a evidência: é de `c8fd8c83`.
     gera de `git archive "$tag"`.
   - HB-04 (versão do APK congelada): `android/app/build.gradle.kts:15-16` está em `versionCode = 31`,
     `versionName = "1.18.11"` e sobe a cada release.
+- Auditoria Codex 2026-12-10 a 16, restante (conferido em `361b4330`, 2026-12-17), sem plano:
+  - HB-08 (ditado de notas sem serviço em primeiro plano): já tratado desde `99da00b5`. As duas gravações de
+    `NotesScreen.kt` cancelam no `ON_STOP` (`:125` e `:251`, `LifecycleStartEffect … onStopOrDispose { cancel() }`),
+    e o cancelamento não salva nada; `AndroidLiveAudio.record` checa `ensureActive()` e solta o microfone no `finally`.
+    Fora do primeiro plano não há gravação, logo não há nota cortada.
+  - HB-09 (regra de entregas no system prompt de todo omp, inclusive subagentes): pedido do dono; subagentes também
+    geram entregas, e a extensão é o único ponto comum a todas as sessões que o Zaplaud mostra. Sem mudança.
+  - HB-11 (notas e Live exigem "mensagens" e login remoto): por desenho. Os únicos clientes são os apps do Zaplaud,
+    sempre pela porta remota com login; a página local não tem notas nem Live. Rever se surgir cliente local.
+  - HB-13 (IP Tailscale e usuário em plano commitado; o `origin` é público): endereços 100.x só alcançáveis dentro
+    da tailnet; aparecem em dezenas de arquivos e testes e em todo o histórico, então limpar a HEAD não remove nada.
+    Reescrever o histórico de um fork público não compensa. Fork de repositório público não pode virar privado no
+    GitHub; se o dono quiser sigilo, precisa de repositório novo (decisão dele).
+  - HB-14 ("reativar Teuz" virou só leitura): pergunta de processo do `omp-tenant`, sem código neste repositório.
+  - HB-16 (tags com identidade copiada do commit): ambiente da sessão Codex (HOME e identidade git diferentes). As
+    tags conferidas (`v2026.12.16.3` a `v2026.12.17.2`) têm o tagger do dono; tag nova sai por `_geral/release.sh tag`.
+  - GAP-2 (sem teste de regressão da corrida de aprovação no omp): o teste que falta é do fork
+    `~/Desenvolvimento/oss/oh-my-pi` (`#promptCfgChange`), outro repositório. O lado do Habblaud ganhou testes no 191.
+  - GAP-3 (rollout de 12-10 de árvore suja): corrigido depois. `~/apps/habblaud` não existe; a extensão carrega do
+    snapshot `~/.local/share/habblaud/current` gerado por `deploy.sh` a partir de tag.
+  - GAP-4 (`origin/producao` diferente da produção): corrigido pela migração para um checkout. Resta a tag local
+    `deploy/pre-checkout-unico` fora do padrão `arquivo/`; não está no `origin` e renomear não muda nada.
+  - OMP-01 (`submitSlashCommand` aceita qualquer slash): a API é do fork do omp, outro repositório; a camada do
+    consumidor é o plano 199.
+  - Observado de passagem: nas 10 rodadas da classe do 197 (`dados/hb-trava/class-*.txt`),
+    `tabletListUsesFilteredServerWithoutChangingConversation` falhou em `:254` todas as vezes. Sem plano; conferir na
+    próxima suíte autorizada.
 - Auditoria para lançamento comercial (`c8fd8c83`, 2026-11-26), considerados e descartados:
   - "Tenants consultam o World e o GitHub do upstream": já desligado, `omp-tenant/bin/omp-tenant:338`
     (`HABBLAUD_WORLD=0 HABBLAUD_UPDATE_CHECK=0`). Vale só para a instalação própria, onde o World vem ligado.
