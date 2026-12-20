@@ -194,6 +194,11 @@ do parágrafo que a cita.
 - Avisos: desktop e iPad/Mac (`whileOpenOnly`) só vigiam com o app aberto e eram ligados apenas ao mudar a opção, logar ou sair; agora o `ZaplaudApp` religa na abertura. O Android sobe o serviço no `MainActivity` e no boot.
 - O homex não tem mais cliente Zaplaud (só o servidor); o desktop Linux de uso é o andersonix.
 
+### Projeto mostrado das sessões omp (2026-12-20)
+
+- O projeto vem do `projectBinding` do omp (`bound` → raiz; senão o cwd, em `cwdOf` de `server/sources/omp/source.ts`). Sessões abertas em `~/Desenvolvimento` mostram "Desenvolvimento" até o vínculo. Desde o omp `v19.6.0-xlinx.4` o vínculo conta `read`, `write` e `edit` e ignora `skill://`, `omp://` e `local://`; comandos de `bash` e nomes soltos no pedido não contam (plano 011 do fork). Sessão só com terminal fica `pending` e segue mostrando "Desenvolvimento".
+- Recusado por ora pelo dono: inferir o projeto, só para exibição, dos caminhos nos comandos de `bash` (repositório git mais citado). A heurística `projectDir` existente não serve para isso: pega a primeira pasta abaixo do cwd ("clientes"), não o projeto.
+
 ### Zaplaud iPad no Mac: notificações (2026-12-20)
 
 - Sem avisos no macmira: «Permitir notificações» estava desligado nos Ajustes (bit `0x2000000` das `flags` do app em `com.apple.ncprefs.plist`). O pedido de permissão devolvia `didGrant: 0 hasError: 1` em 1 ms, sem perguntar, e o app desligava a vigilância calado. Depois de ligado nos Ajustes, `didGrant: 1` com a assinatura ad hoc: a assinatura não era a causa.
