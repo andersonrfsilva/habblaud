@@ -36,6 +36,23 @@ class MarkdownLinksTest {
         )
         unchanged.forEach { assertEquals(it, markdownTableBreaks(it), it) }
     }
+    @Test fun delimiterWithWrongColumnCountIsRebuiltFromTheHeader() {
+        fun hasTable(md: String): Boolean {
+            fun walk(n: org.intellij.markdown.ast.ASTNode): Boolean = n.type == org.intellij.markdown.flavours.gfm.GFMElementTypes.TABLE || n.children.any(::walk)
+            return walk(org.intellij.markdown.parser.MarkdownParser(org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor()).buildMarkdownTreeFromString(md))
+        }
+        // Caso real (sessão Mira, Command Code): 3 títulos, 4 "---"; o parser recusava e mostrava texto corrido.
+        val extra = "Pronto:\n\n| Dia | Agente | Custo |\n|---|---|---|---|\n| 15 | opencode | \$0.0000 |"
+        assertFalse(hasTable(extra))
+        assertEquals("Pronto:\n\n| Dia | Agente | Custo |\n| --- | --- | --- |\n| 15 | opencode | \$0.0000 |", markdownTableBreaks(extra))
+        assertTrue(hasTable(markdownTableBreaks(extra)))
+        val missing = "| a | b \\| c | d |\n|:-:|--:|"
+        assertEquals("| a | b \\| c | d |\n| :-: | --: | --- |", markdownTableBreaks(missing))
+        assertTrue(hasTable(markdownTableBreaks(missing)))
+        assertTrue(hasTable(markdownTableBreaks("**Título**\n| a | b |\n|---|\n| 1 | 2 |")))
+        val fenced = "```\n| a | b |\n|---|\n```"
+        assertEquals(fenced, markdownTableBreaks(fenced))
+    }
     @Test fun rolePresetsParseAndActiveMatchesExactRoles() {
         val presets = br.com.xlinx.habblaud.data.parseRolePresets(br.com.xlinx.habblaud.data.wireJson.parseToJsonElement(
             """{"zeta":{"modelRoles":{"default":"a/b"}},"Alfa":{"modelRoles":{"default":"a/b","task":"c/d"},"defaultThinkingLevel":"low"},"ruim":{"x":1}}"""))!!

@@ -25,8 +25,11 @@ private val TABLE_DELIMITER = Regex("""^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|
 private val FENCE = Regex("""^ {0,3}(`{3,}|~{3,})""")
 
 /**
- * No GFM (GitHub), a tabela interrompe o parágrafo: "**Título**" e logo abaixo "| a | b |" já é tabela. O parser do
- * renderizador exige linha em branco antes e mostra tudo como texto corrido; aqui ela é inserida, fora de blocos de código.
+ * Conserta, fora de blocos de código, as tabelas que o parser do renderizador recusa e mostra como texto corrido:
+ * - tabela colada no parágrafo ("**Título**" e logo abaixo "| a | b |"): no GFM ela interrompe o parágrafo, aqui
+ *   ganha a linha em branco que o parser exige;
+ * - separador com número de colunas diferente do cabeçalho (modelos erram com frequência: 9 títulos e 10 "---"):
+ *   o separador é refeito com as colunas do cabeçalho, mantendo o alinhamento das que existiam.
  */
 internal fun markdownTableBreaks(source: String): String {
     if ("|" !in source || "-" !in source) return source
@@ -36,17 +39,47 @@ internal fun markdownTableBreaks(source: String): String {
     val out = StringBuilder(source.length + 8)
     lines.forEachIndexed { i, line ->
         val marker = FENCE.find(line)?.groupValues?.get(1)
+        var text = line
         if (fence == null && marker != null) fence = marker
         else if (fence != null && marker != null && marker[0] == fence!![0] && marker.length >= fence!!.length && line.trim() == marker) fence = null
-        else if (fence == null && i > 0 && '|' in line && lines[i - 1].isNotBlank() && '|' !in lines[i - 1] &&
-            lines.getOrNull(i + 1)?.let { '|' in it && TABLE_DELIMITER.matches(it) } == true) {
-            out.append('\n')
-            changed = true
+        else if (fence == null) {
+            if (i > 0 && '|' in line && lines[i - 1].isNotBlank() && '|' !in lines[i - 1] &&
+                lines.getOrNull(i + 1)?.let { '|' in it && TABLE_DELIMITER.matches(it) } == true) {
+                out.append('\n')
+                changed = true
+            }
+            val header = lines.getOrNull(i - 1)
+            if (header != null && '|' in header && '|' in line && TABLE_DELIMITER.matches(line) && !TABLE_DELIMITER.matches(header)) {
+                val columns = tableCells(header).size
+                val delimiter = tableCells(line)
+                if (delimiter.size != columns) {
+                    text = List(columns) { delimiter.getOrNull(it) ?: "---" }.joinToString(" | ", "| ", " |")
+                    changed = true
+                }
+            }
         }
         if (i > 0) out.append('\n')
-        out.append(line)
+        out.append(text)
     }
     return if (changed) out.toString() else source
+}
+
+/** Células de uma linha de tabela GFM: sem as barras das pontas; só `\|` não divide (no GFM, nem `código` protege). */
+private fun tableCells(line: String): List<String> {
+    val cells = mutableListOf<String>()
+    val cell = StringBuilder()
+    val s = line.trim()
+    var i = 0
+    while (i < s.length) {
+        val c = s[i]
+        if (c == '\\' && i + 1 < s.length) { cell.append(c).append(s[i + 1]); i += 2; continue }
+        if (c == '|') { cells.add(cell.toString().trim()); cell.clear() } else cell.append(c)
+        i++
+    }
+    cells.add(cell.toString().trim())
+    if (s.startsWith('|')) cells.removeAt(0)
+    if (cells.size > 1 && s.endsWith('|') && !s.endsWith("\\|") && cells.last().isEmpty()) cells.removeAt(cells.size - 1)
+    return cells
 }
 
 /** Como no desktop, imagens viram links; o AST preserva código, escapes e referências sem buscar conteúdo remoto. */
