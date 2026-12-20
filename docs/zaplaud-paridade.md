@@ -198,6 +198,7 @@ do parágrafo que a cita.
 
 - Sem avisos no macmira: «Permitir notificações» estava desligado nos Ajustes (bit `0x2000000` das `flags` do app em `com.apple.ncprefs.plist`). O pedido de permissão devolvia `didGrant: 0 hasError: 1` em 1 ms, sem perguntar, e o app desligava a vigilância calado. Depois de ligado nos Ajustes, `didGrant: 1` com a assinatura ad hoc: a assinatura não era a causa.
 - O app agora registra o erro (`NSLog "Zaplaud avisos: permissão recusada"`, ver com `/usr/bin/log show`; no zsh `log` é comando interno) e Configurações mostra a opção desligada com o aviso `settings_notifications_refused`, também logo após a recusa ao ligar (a recusa grava a preferência como desligada; no `whileOpenOnly` o aviso segue `IosAlerts.granted`, não a preferência).
+- Contagem e Dock: `IosAlerts` conta os avisos mostrados com o app fora do primeiro plano (`applicationIconBadgeNumber`; pede `UNAuthorizationOptionBadge`), tira os retirados pelo servidor e zera em `UIApplicationDidBecomeActiveNotification`. O pulo no Dock vem do `AppDelegate`, que alcança `NSApplication.requestUserAttention:` pelo runtime (o Kotlin do Catalyst não enxerga o AppKit) e o entrega em `IosAlertsKt.macAttention`; `perform(_:with: nil)` passa 0 = `NSCriticalRequest`, que pula até ativar.
 - `scripts/ipad-mac-install.sh` assina com a identidade "Apple Development" do Chaveiro quando houver (o macmira ainda não tem: falta entrar com a Apple ID no Xcode e criar o certificado em Manage Certificates); sem ela, ad hoc.
 
 ### Zaplaud iPad no Mac: sessão, sleep e copiar/colar (2026-12-18)
@@ -212,6 +213,7 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
+- 2026-12-20: Zaplaud iPad no macmira com contagem no ícone e pulo no Dock (permissão com badge concedida, `options 7`, `didGrant: 1`); número e pulo não vistos na tela.
 - 2026-12-20: Zaplaud iPad no macmira com o código de `4d144db3` (sem tag; ad hoc): permissão concedida (`didGrant: 1`). Falta ver o caminho recusado: desligar «Permitir notificações» nos Ajustes, ligar a opção em Configurações e conferir o aviso `settings_notifications_refused` e a linha `Zaplaud avisos` no log; depois religar. Aviso real na tela (app em segundo plano, agente pedindo aprovação ou terminando turno) também não conferido.
 - 2026-12-20: APK 1.18.17 (`v2026.12.20`, tabela cujo separador `|---|` tem outra contagem de colunas que o cabeçalho) instalado no M35 por ADB sobre a 1.18.16, SHA-256 conferido no aparelho; tabela não conferida na tela.
 - 2026-12-18: Zaplaud iPad no macmira com o código de `v2026.12.18.9`: ⌘C/⌘V no campo de mensagem confirmados pelo dono; faltam Return e Shift+Return, ⌘C no texto das mensagens (ordem com vários blocos), clique direito e sleep com a tampa fechada sem travar nem o erro de armazenamento seguro.

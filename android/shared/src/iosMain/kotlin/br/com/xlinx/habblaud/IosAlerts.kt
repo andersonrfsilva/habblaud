@@ -14,6 +14,9 @@ import br.com.xlinx.habblaud.resources.Res
 import br.com.xlinx.habblaud.resources.settings_notifications_refused
 import kotlinx.coroutines.launch
 import platform.Foundation.NSLog
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationState
 import platform.UserNotifications.*
@@ -34,14 +37,25 @@ private class IosAlertsCenter : NSObject(), UNUserNotificationCenterDelegateProt
     private var next = 0L
     private val center get() = UNUserNotificationCenter.currentNotificationCenter()
 
-    init { center.delegate = this }
+    // Avisos chegados com o app fora do primeiro plano: viram o número no ícone e zeram quando o app é ativado.
+    private val unseen = mutableSetOf<String>()
+
+    init {
+        center.delegate = this
+        NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationDidBecomeActiveNotification, null, NSOperationQueue.mainQueue) { _ ->
+            unseen.clear(); updateBadge()
+        }
+    }
+
+    @Suppress("DEPRECATION") // setBadgeCount exige iOS 16; o alvo mínimo é 14.
+    private fun updateBadge() { UIApplication.sharedApplication.applicationIconBadgeNumber = unseen.size.toLong() }
 
     /** Última resposta do sistema ao pedido de permissão; null antes do primeiro pedido. */
     var granted: Boolean? = null
         private set
 
     fun authorize(result: (Boolean) -> Unit) {
-        center.requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { granted, error ->
+        center.requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound or UNAuthorizationOptionBadge) { granted, error ->
             // Com as notificações desligadas nos Ajustes, o sistema devolve erro sem perguntar; sem o log a recusa some.
             error?.let { NSLog("Zaplaud avisos: permissão recusada: %@", "${it.domain} ${it.code} ${it.localizedDescription}") }
             dispatch_async(dispatch_get_main_queue()) { this.granted = granted; result(granted) }
@@ -68,11 +82,16 @@ private class IosAlertsCenter : NSObject(), UNUserNotificationCenterDelegateProt
         val id = sessions.entries.firstOrNull { it.value == key }?.key ?: "zaplaud-${next++}"
         sessions[id] = key
         center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, null), null)
+        unseen += id
+        updateBadge()
+        macAttention?.invoke()
     }
 
     private fun withdraw(key: SessionKey) {
         val ids = sessions.filterValues { it == key }.keys.toList()
-        if (ids.isNotEmpty()) center.removeDeliveredNotificationsWithIdentifiers(ids)
+        if (ids.isEmpty()) return
+        center.removeDeliveredNotificationsWithIdentifiers(ids)
+        if (unseen.removeAll(ids)) updateBadge()
     }
 
     override fun userNotificationCenter(center: UNUserNotificationCenter, willPresentNotification: UNNotification,
@@ -89,6 +108,9 @@ private class IosAlertsCenter : NSObject(), UNUserNotificationCenterDelegateProt
 }
 
 private val IosAlerts = IosAlertsCenter()
+
+/** Pula o ícone no Dock (só no Mac): o AppDelegate liga ao NSApplication, que o Kotlin do Catalyst não enxerga. */
+var macAttention: (() -> Unit)? = null
 
 @Composable
 internal fun iosNotificationPlatform(): NotificationPlatform = remember {

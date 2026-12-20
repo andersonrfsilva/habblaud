@@ -12,6 +12,7 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud no iPad/Mac — contagem no ícone:** avisos chegados com o app em segundo plano aparecem como número no ícone e zeram ao voltar ao app; no Mac, o ícone também pula no Dock até o app ser ativado.
 - **Zaplaud 1.18.16 — subagentes que já terminaram (omp):** a seção «Contexto dos subagentes» também lista, como «terminou», os subagentes que a sessão já chamou, com o contexto final e o modelo de cada um; vale também para sessões encerradas. O resumo da sessão (`GET /api/sessions/:conta/:id/summary`) passa a trazer `sessionId` e `subagents`.
 - **Zaplaud 1.18.15 — contexto dos subagentes:** as informações da sessão principal mostram o contexto usado por cada subagente e advisor em atividade, com a barra de ocupação quando a janela do modelo é conhecida.
 - **Zaplaud 1.18.11 — Live em lugar barulhento:** enquanto o Live ouve, o botão **Enviar agora** encerra a fala e envia o que foi captado, sem esperar o silêncio.
