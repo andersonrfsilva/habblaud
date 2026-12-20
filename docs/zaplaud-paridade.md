@@ -196,8 +196,8 @@ do parágrafo que a cita.
 
 ### Projeto mostrado das sessões omp (2026-12-20)
 
-- O projeto vem do `projectBinding` do omp (`bound` → raiz; senão o cwd, em `cwdOf` de `server/sources/omp/source.ts`). Sessões abertas em `~/Desenvolvimento` mostram "Desenvolvimento" até o vínculo. Desde o omp `v19.6.0-xlinx.4` o vínculo conta `read`, `write` e `edit` e ignora `skill://`, `omp://` e `local://`; comandos de `bash` e nomes soltos no pedido não contam (plano 011 do fork). Sessão só com terminal fica `pending` e segue mostrando "Desenvolvimento".
-- Recusado por ora pelo dono: inferir o projeto, só para exibição, dos caminhos nos comandos de `bash` (repositório git mais citado). A heurística `projectDir` existente não serve para isso: pega a primeira pasta abaixo do cwd ("clientes"), não o projeto.
+- Sala e projeto mostrado vêm de `cwdOf` (`server/sources/omp/source.ts`): raiz do `projectBinding` quando `bound`; senão o `workProject` do omp (`v19.6.0-xlinx.5`, cabeçalho e eventos da extensão); senão o cwd. O `cwd` do agente (retomada) continua o do cabeçalho. Sessões fechadas em Recentes ainda mostram o cwd: o `project` delas é usado na retomada pelo Kotlin, então não recebeu o `workProject`.
+- `workProject` conta `bash` (pasta do `cd` e arquivos citados) e nunca libera memória; a memória do omp vincula só por `read`/`write`/`edit`. Simulação nas 60 sessões mais recentes (2026-12-20): 53 com `workProject`, 18 com vínculo de memória.
 
 ### Zaplaud iPad no Mac: notificações (2026-12-20)
 
