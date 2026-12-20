@@ -42,7 +42,8 @@ internal fun markdownTableBreaks(source: String): String {
         var text = line
         if (fence == null && marker != null) fence = marker
         else if (fence != null && marker != null && marker[0] == fence!![0] && marker.length >= fence!!.length && line.trim() == marker) fence = null
-        else if (fence == null) {
+        // 4 espaços ou tab no início: pode ser bloco de código indentado, que fica intocado.
+        else if (fence == null && !line.indentedCode() && lines.getOrNull(i - 1)?.indentedCode() != true) {
             if (i > 0 && '|' in line && lines[i - 1].isNotBlank() && '|' !in lines[i - 1] &&
                 lines.getOrNull(i + 1)?.let { '|' in it && TABLE_DELIMITER.matches(it) } == true) {
                 out.append('\n')
@@ -63,6 +64,8 @@ internal fun markdownTableBreaks(source: String): String {
     }
     return if (changed) out.toString() else source
 }
+
+private fun String.indentedCode(): Boolean = startsWith('\t') || startsWith("    ") || (startsWith(' ') && trimStart(' ').startsWith('\t'))
 
 /** Células de uma linha de tabela GFM: sem as barras das pontas; só `\|` não divide (no GFM, nem `código` protege). */
 private fun tableCells(line: String): List<String> {

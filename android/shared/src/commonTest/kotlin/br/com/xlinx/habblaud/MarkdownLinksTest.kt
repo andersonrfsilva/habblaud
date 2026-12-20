@@ -50,8 +50,8 @@ class MarkdownLinksTest {
         assertEquals("| a | b \\| c | d |\n| :-: | --: | --- |", markdownTableBreaks(missing))
         assertTrue(hasTable(markdownTableBreaks(missing)))
         assertTrue(hasTable(markdownTableBreaks("**Título**\n| a | b |\n|---|\n| 1 | 2 |")))
-        val fenced = "```\n| a | b |\n|---|\n```"
-        assertEquals(fenced, markdownTableBreaks(fenced))
+        val code = listOf("```\n| a | b |\n|---|\n```", "    | a | b |\n    |---|", "Antes:\n\n    a | b | c\n    ---|---", "Antes:\n\n\ta | b | c\n\t---|---", "Antes:\n\n    texto\n    a | b\n    ---|---")
+        code.forEach { assertEquals(it, markdownTableBreaks(it), it) }
     }
     @Test fun rolePresetsParseAndActiveMatchesExactRoles() {
         val presets = br.com.xlinx.habblaud.data.parseRolePresets(br.com.xlinx.habblaud.data.wireJson.parseToJsonElement(
