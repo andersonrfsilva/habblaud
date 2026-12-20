@@ -206,6 +206,7 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
+- 2026-12-20: APK 1.18.17 (`v2026.12.20`, tabela cujo separador `|---|` tem outra contagem de colunas que o cabeçalho) instalado no M35 por ADB sobre a 1.18.16, SHA-256 conferido no aparelho; tabela não conferida na tela.
 - 2026-12-18: Zaplaud iPad no macmira com o código de `v2026.12.18.9`: ⌘C/⌘V no campo de mensagem confirmados pelo dono; faltam Return e Shift+Return, ⌘C no texto das mensagens (ordem com vários blocos), clique direito e sleep com a tampa fechada sem travar nem o erro de armazenamento seguro.
 - 2026-12-18: servidor `v2026.12.18.8` no homex; APK 1.18.16 (`v2026.12.18.6`, contexto dos subagentes ativos e dos que já terminaram no omp, linha do subagente que cresce com a fonte, cores da divisão do contexto) instalado no M35 por ADB sobre a 1.18.15, SHA-256 conferido no aparelho; cores não conferidas na tela.
 - 2026-12-17: servidor e APK 1.18.11 em `v2026.12.17` (APK enviado ao M35 por Taildrop, instalação não confirmada). Zaplaud iPad no macmira com o código da tag, sem conferir Return, Shift+Return, colar e senha lembrada após ⌘Q. Pendentes: `bash android/desktop/install-andersonix.sh v2026.12.17 --release` (andersonix offline) e Zaplaud Nativo do Mac (ainda 2026.12.16.6).
