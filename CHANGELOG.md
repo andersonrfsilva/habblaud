@@ -104,6 +104,7 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud no iPad/Mac — notificações recusadas:** quando o sistema recusa as notificações (ex.: desligadas nos Ajustes), Configurações avisa e mostra a opção desligada, em vez de parecer ligada sem nunca avisar.
 - **Zaplaud 1.18.18 no Android:** na lista de sessões, «Trabalhando» mostra um indicador fixo e só atualiza o tempo a cada minuto, como no desktop. Dentro da conversa, o cronômetro continua em segundos.
 - **Zaplaud 1.18.17 — tabela com separador errado:** quando o modelo escreve a linha `|---|` com mais ou menos colunas que o cabeçalho (ex.: 9 títulos e 10 `---`), a tabela é desenhada em vez de aparecer como texto corrido. Vale na conversa, na busca e no bate-papo paralelo.
 - **Zaplaud iPad no Mac:** ⌘C e ⌘V funcionam no campo de mensagem, que passa a usar o campo de texto do sistema.

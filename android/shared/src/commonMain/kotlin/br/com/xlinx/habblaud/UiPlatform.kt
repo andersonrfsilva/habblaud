@@ -1,6 +1,8 @@
 @file:OptIn(org.jetbrains.compose.resources.ExperimentalResourceApi::class)
 package br.com.xlinx.habblaud
+import br.com.xlinx.habblaud.resources.Res
 import br.com.xlinx.habblaud.resources.allStringResources
+import br.com.xlinx.habblaud.resources.settings_notifications_blocked
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.text.input.PlatformImeOptions
@@ -21,6 +23,7 @@ class NotificationPlatform(
     val whileOpenOnly: Boolean = false,
     val restart: () -> Unit = { setEnabled(true) },
     val deliverable: () -> Boolean = { true },
+    val blockedHint: StringResource = Res.string.settings_notifications_blocked,
 )
 val LocalNotificationPlatform = staticCompositionLocalOf<NotificationPlatform> {
     error("Android notification integration must be installed by the host")

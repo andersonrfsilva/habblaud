@@ -102,7 +102,7 @@ O Live usa `parec` e `pacat` no Linux (PulseAudio ou PipeWire com compatibilidad
 | Economia de dados do leitor | sim | sim | O desktop usa `view=desktop`: a projeção de `reader` com os avisos do stream completo. Servidores antigos ignoram a opção e mantêm os avisos. Ambos carregam os catálogos de modelos sob demanda e reconectam a conversa com cursor e validação de identidade. |
 | Acompanhamento dos pedidos do elenco | sim | sim | A faixa indica quando o pedido aguarda o servidor, sem estimar porcentagem. Confira o resultado antes de repetir um pedido sem confirmação. Pedidos pendentes são acompanhados a cada 5 s. Em repouso, o cliente atualiza o estado ao reconectar, voltar à janela ou usar o elenco. |
 | Notificação prioriza a conversa do aviso sobre a última conversa de outro servidor | sim (Android) | sim | «Abrir» cancela a restauração dos outros servidores e abre a sessão do aviso assim que estiver na lista, também quando ela só aparece ao reler Recentes. |
-| Avisos de aprovação, pergunta, espera no terminal e fim de turno | Android: sim; iPad: sem avisos | sim | Android mantém o serviço de avisos em segundo plano com `view=alerts` (ping a cada 30 s) e retoma após atualização ou primeiro desbloqueio, sujeito às restrições do aparelho. O desktop avisa com o app aberto e usa o stream do leitor, sem uma conexão exclusiva para avisos. |
+| Avisos de aprovação, pergunta, espera no terminal e fim de turno | Android: sim; iPad/Mac: só com o app aberto e fora do primeiro plano | sim | Android mantém o serviço de avisos em segundo plano com `view=alerts` (ping a cada 30 s) e retoma após atualização ou primeiro desbloqueio, sujeito às restrições do aparelho. O desktop avisa com o app aberto e usa o stream do leitor, sem uma conexão exclusiva para avisos. |
 | Cota semanal no fim da lista | sim | sim | Compacta: uma linha por provedor com nome, «Renova» e a data (ou a hora, se for hoje), barra curta e percentual da janela de 7 dias mais usada entre as contas dos servidores. Cota de tenant aparece como «XLinx» (`ompProvider`), não com o nome da conta. |
 | Ícone na bandeja | não se aplica | sim | |
 | Chaveiro destrancado quando o padrão está trancado (Linux) | não se aplica | sim | |
@@ -193,6 +193,12 @@ do parágrafo que a cita.
 - Anotações: o servidor manda `event: notes` (só a revisão, nunca o texto) às visões `reader` e `desktop` ao conectar e a cada gravação; a tela recarrega por `GET /api/notes` e só marca a revisão como vista depois do GET.
 - Avisos: desktop e iPad/Mac (`whileOpenOnly`) só vigiam com o app aberto e eram ligados apenas ao mudar a opção, logar ou sair; agora o `ZaplaudApp` religa na abertura. O Android sobe o serviço no `MainActivity` e no boot.
 - O homex não tem mais cliente Zaplaud (só o servidor); o desktop Linux de uso é o andersonix.
+
+### Zaplaud iPad no Mac: notificações (2026-12-20)
+
+- Sem avisos no macmira: «Permitir notificações» estava desligado nos Ajustes (bit `0x2000000` das `flags` do app em `com.apple.ncprefs.plist`). O pedido de permissão devolvia `didGrant: 0 hasError: 1` em 1 ms, sem perguntar, e o app desligava a vigilância calado. Depois de ligado nos Ajustes, `didGrant: 1` com a assinatura ad hoc: a assinatura não era a causa.
+- O app agora registra o erro (`NSLog "Zaplaud avisos: permissão recusada"`, ver com `/usr/bin/log show`; no zsh `log` é comando interno) e Configurações mostra a opção desligada com o aviso `settings_notifications_refused`.
+- `scripts/ipad-mac-install.sh` assina com a identidade "Apple Development" do Chaveiro quando houver (o macmira ainda não tem: falta entrar com a Apple ID no Xcode e criar o certificado em Manage Certificates); sem ela, ad hoc.
 
 ### Zaplaud iPad no Mac: sessão, sleep e copiar/colar (2026-12-18)
 

@@ -310,6 +310,7 @@
     <string name="settings_notifications_on">Avisar com o app fechado</string>
     <string name="settings_notifications_open">Avisar com a janela em segundo plano</string>
     <string name="settings_notifications_blocked">As notificações do Zaplaud estão bloqueadas nas configurações do Android.</string>
+    <string name="settings_notifications_refused">O sistema recusou as notificações do Zaplaud. Libere em Ajustes › Notificações e reabra o app.</string>
     <string name="tray_open">Abrir o Zaplaud</string>
     <string name="tray_quit">Fechar o Zaplaud</string>
     <string name="settings_notify_permission">Pedidos de aprovação e perguntas</string>

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Compila o app do iPad e o instala no Mac como "Zaplaud iPad" (Catalyst sem assinatura, só para teste local).
+# Compila o app do iPad e o instala no Mac como "Zaplaud iPad" (Catalyst, só para uso local).
+# Assina com a primeira identidade "Apple Development" do Chaveiro (ou ZAPLAUD_MAC_IDENTITY); sem ela, ad hoc.
+# Com time, a sessão volta ao Chaveiro; as notificações funcionam nos dois casos.
 # Uso no Mac, dentro de uma cópia do repositório: bash scripts/ipad-mac-install.sh
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,7 +25,8 @@ p="$tmp/Contents/Info.plist"; cp "$src/Info.plist" "$p"
 plutil -replace CFBundleSupportedPlatforms -json '["MacOSX"]' "$p"; plutil -replace LSMinimumSystemVersion -string 11.0 "$p"; plutil -remove LSRequiresIPhoneOS "$p" 2>/dev/null
 plutil -replace CFBundleName -string "Zaplaud iPad" "$p"; plutil -replace CFBundleDisplayName -string "Zaplaud iPad" "$p"; plutil -replace CFBundleIdentifier -string br.com.xlinx.zaplaud.ipad "$p"
 plutil -replace CFBundleIconFile -string Zaplaud "$p"
-codesign --force --deep --sign - "$tmp" >/dev/null 2>&1 && echo assinado
+id=${ZAPLAUD_MAC_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ {print $2; exit}')}
+codesign --force --deep --sign "${id:--}" "$tmp" || exit 1; echo "assinado: ${id:-ad hoc}"
 osascript -e 'quit app id "br.com.xlinx.zaplaud.ipad"' 2>/dev/null; sleep 2; pkill -f "Zaplaud iPad.app/Contents/MacOS" 2>/dev/null; sleep 1
 rm -rf "$dst"; mv "$tmp" "$dst"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$dst"

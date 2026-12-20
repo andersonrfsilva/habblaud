@@ -10,7 +10,10 @@ import br.com.xlinx.habblaud.data.alertSubtitle
 import br.com.xlinx.habblaud.data.watchAlerts
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import br.com.xlinx.habblaud.resources.Res
+import br.com.xlinx.habblaud.resources.settings_notifications_refused
 import kotlinx.coroutines.launch
+import platform.Foundation.NSLog
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationState
 import platform.UserNotifications.*
@@ -33,9 +36,15 @@ private class IosAlertsCenter : NSObject(), UNUserNotificationCenterDelegateProt
 
     init { center.delegate = this }
 
+    /** Última resposta do sistema ao pedido de permissão; null antes do primeiro pedido. */
+    var granted: Boolean? = null
+        private set
+
     fun authorize(result: (Boolean) -> Unit) {
-        center.requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { granted, _ ->
-            dispatch_async(dispatch_get_main_queue()) { result(granted) }
+        center.requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { granted, error ->
+            // Com as notificações desligadas nos Ajustes, o sistema devolve erro sem perguntar; sem o log a recusa some.
+            error?.let { NSLog("Zaplaud avisos: permissão recusada: %@", "${it.domain} ${it.code} ${it.localizedDescription}") }
+            dispatch_async(dispatch_get_main_queue()) { this.granted = granted; result(granted) }
         }
     }
 
@@ -92,5 +101,7 @@ internal fun iosNotificationPlatform(): NotificationPlatform = remember {
             else { IosAlerts.setEnabled(false); result(false) }
         },
         whileOpenOnly = true,
+        deliverable = { IosAlerts.granted != false },
+        blockedHint = Res.string.settings_notifications_refused,
     )
 }

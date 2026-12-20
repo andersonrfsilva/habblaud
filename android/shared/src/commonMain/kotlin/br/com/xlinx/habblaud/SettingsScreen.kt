@@ -517,7 +517,7 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                         }
                     }
                 }
-                if (saved && !notificationsDeliverable) Hint(Res.string.settings_notifications_blocked)
+                if (saved && !notificationsDeliverable) Hint(notificationsPlatform.blockedHint)
                 notificationRules?.let { (permission, done, minTurn) ->
                     SwitchRow(stringResource(Res.string.settings_notify_permission), permission, enabled = on) { scope.launch { store.setNotifyEvents(!permission, done) } }
                     SwitchRow(stringResource(Res.string.settings_notify_done), done, enabled = on) { scope.launch { store.setNotifyEvents(permission, !done) } }
