@@ -6,10 +6,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // No Catalyst o NSApplication existe, mas não é exposto ao UIKit: chega-se a ele pelo runtime.
+        let attention = NSSelectorFromString("requestUserAttention:")
         if ProcessInfo.processInfo.isMacCatalystApp,
-           let app = (NSClassFromString("NSApplication") as? NSObject.Type)?.value(forKey: "sharedApplication") as? NSObject {
-            // Argumento nil = NSCriticalRequest (0): o ícone pula até o app ser ativado.
-            IosAlertsKt.macAttention = { _ = app.perform(NSSelectorFromString("requestUserAttention:"), with: nil) }
+           let app = (NSClassFromString("NSApplication") as? NSObject.Type)?.value(forKey: "sharedApplication") as? NSObject,
+           app.responds(to: attention) {
+            // Recebe e devolve NSInteger: perform(_:with:) trataria os dois como objeto. 0 = NSCriticalRequest, pula até ativar.
+            typealias Request = @convention(c) (AnyObject, Selector, Int) -> Int
+            let request = unsafeBitCast(app.method(for: attention), to: Request.self)
+            IosAlertsKt.macAttention = { _ = request(app, attention, 0) }
         }
         return true
     }
