@@ -930,7 +930,9 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                     }
                                 }
                             }
-                            if (session.agentId != null && session.status == "working") StatusLine(session, compact = LocalDesktopWindow.current != null)
+                            if (session.agentId != null && session.status == "working") {
+                                StatusLine(session, compact = LocalCompactSessionStatus.current || LocalDesktopWindow.current != null)
+                            }
                             visibleHits[session.key]?.let { hit ->
                                 Text(
                                     stringResource(if (hit.role == "user") Res.string.search_hit_prompt else Res.string.search_hit_reply, hit.snippet),

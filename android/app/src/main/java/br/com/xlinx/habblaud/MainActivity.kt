@@ -76,7 +76,11 @@ class MainActivity : ComponentActivity() {
                 restart = { NotificationService.start(applicationContext, restart = true) },
                 deliverable = { NotificationService.allowed(applicationContext) },
             )
-            CompositionLocalProvider(LocalNotificationPlatform provides notifications, LocalArtifactPreview provides androidArtifactPreview) {
+            CompositionLocalProvider(
+                LocalNotificationPlatform provides notifications,
+                LocalArtifactPreview provides androidArtifactPreview,
+                LocalCompactSessionStatus provides true,
+            ) {
                 AndroidDownloadPermissions { AndroidMarkdownImages { ZaplaudApp(store) } }
             }
         }

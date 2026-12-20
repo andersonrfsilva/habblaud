@@ -104,6 +104,7 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud 1.18.18 no Android:** na lista de sessões, «Trabalhando» mostra um indicador fixo e só atualiza o tempo a cada minuto, como no desktop. Dentro da conversa, o cronômetro continua em segundos.
 - **Zaplaud 1.18.17 — tabela com separador errado:** quando o modelo escreve a linha `|---|` com mais ou menos colunas que o cabeçalho (ex.: 9 títulos e 10 `---`), a tabela é desenhada em vez de aparecer como texto corrido. Vale na conversa, na busca e no bate-papo paralelo.
 - **Zaplaud iPad no Mac:** ⌘C e ⌘V funcionam no campo de mensagem, que passa a usar o campo de texto do sistema.
 - **Zaplaud iPad no Mac (em conferência):** os dados do app ficam legíveis enquanto a tela está bloqueada, para tentar evitar o «Não foi possível acessar o armazenamento seguro» e o app parado ao voltar do sleep; ⌘C e Editar › Copiar passam a copiar o texto selecionado nas mensagens. Return no campo de mensagem e clique direito ainda não foram conferidos.
