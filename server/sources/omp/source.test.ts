@@ -377,6 +377,16 @@ describe('fonte do omp: eventos da extensão', () => {
     c.event({ event: 'session_shutdown' });
     expect(c.agent()).toMatchObject({ cwd: CWD, projectBinding: { state: 'ambiguous' }, status: 'offline' });
   });
+  it('workProject do omp muda só a sala da sessão sem vínculo; a raiz vinculada prevalece', () => {
+    const c = setup({ source: { roomByProject: () => true } });
+    c.event({ event: 'session_start', projectBinding: { state: 'pending' } });
+    c.advance(10);
+    c.event({ event: 'heartbeat', projectBinding: { state: 'pending' }, workProject: '/obra/xbi2' });
+    expect(c.agent()).toMatchObject({ cwd: CWD, roomId: normalizeCwd('/obra/xbi2'), projectBinding: { state: 'pending' } });
+    c.advance(10);
+    c.event({ event: 'heartbeat', projectBinding: { state: 'bound', root: '/obra/outro' }, workProject: '/obra/xbi2' });
+    expect(c.agent()).toMatchObject({ cwd: CWD, roomId: normalizeCwd('/obra/outro') });
+  });
   it('cabeçalho ambíguo prevalece sobre heartbeat bound atrasado', () => {
     const c = setup({ source: { roomByProject: () => true } });
     const path = c.path();

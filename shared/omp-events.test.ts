@@ -93,6 +93,11 @@ describe('projectBinding', () => {
     }
     expect(parseOmpEvent(event)?.projectBinding).toBeUndefined();
   });
+  it('workProject só com caminho absoluto', () => {
+    const event = { ...base, event: 'heartbeat' };
+    expect(parseOmpEvent({ ...event, workProject: '/p/x' })?.workProject).toBe('/p/x');
+    expect(parseOmpEvent({ ...event, workProject: 'x' })?.workProject).toBeUndefined();
+  });
 });
 
 describe('parseOmpEvent: skills', () => {
