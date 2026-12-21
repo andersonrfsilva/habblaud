@@ -904,26 +904,24 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                             // Não lida: título, personagem e linha de status em negrito, como num chat.
                             val unread = state.unread[session.key]
                             val weight = if (unread != null) FontWeight.Bold else null
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(session.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = weight, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                val closed = recent && session.agentId == null
-                                val lastReply = session.replies.lastOrNull()
-                                val lastInteraction = if (closed) maxOf(session.lastAt ?: 0L, lastReply ?: 0L).takeIf { it > 0 }
-                                    else lastReply ?: session.lastAt
-                                // Trabalhando: o tempo fica só na linha de estado abaixo, sem um segundo relógio no canto.
-                                lastInteraction?.takeUnless { session.agentId != null && session.status == "working" }?.let {
-                                    Text(
-                                        if (closed) remember(it) { platformRecentTime(it, uiNowMillis()) } else relativeTime(it, short = true),
-                                        modifier = Modifier.padding(top = 4.dp),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (unread != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
+                            Text(session.title, style = MaterialTheme.typography.titleMedium, fontWeight = weight, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (marks.pinned) Icon(Icons.Default.PushPin, contentDescription = stringResource(Res.string.pinned_sessions), modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                                 if (marks.favorite) Icon(Icons.Default.Star, contentDescription = stringResource(Res.string.favorite_sessions), modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                                 Text(listOfNotNull(session.characterName?.takeIf { it != session.title }, session.project?.substringAfterLast('/'), session.model?.takeIf { it.isNotBlank() }?.let(::shortModel), session.thinking?.takeIf { it.isNotBlank() }?.let { thinkingLabel(it) }, serverLabel(session.key.origin).takeIf { apis.size > 1 && filter == null }).joinToString(" · "), modifier = Modifier.weight(1f).then(if (apis.size > 1 && filter == null) Modifier.testTag("session-server:${serverLabel(session.key.origin)}") else Modifier), style = MaterialTheme.typography.bodyMedium, fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                // Última interação no fim da linha do avatar: a primeira linha fica toda para o título.
+                                // Trabalhando: o tempo fica só na linha de estado abaixo, sem um segundo relógio.
+                                val closed = recent && session.agentId == null
+                                val lastReply = session.replies.lastOrNull()
+                                val lastInteraction = if (closed) maxOf(session.lastAt ?: 0L, lastReply ?: 0L).takeIf { it > 0 }
+                                    else lastReply ?: session.lastAt
+                                lastInteraction?.takeUnless { session.agentId != null && session.status == "working" }?.let {
+                                    Text(
+                                        if (closed) remember(it) { platformRecentTime(it, uiNowMillis()) } else relativeTime(it, short = true),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (unread != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 unread?.let { count ->
                                     val label = pluralStringResource(Res.plurals.unread_replies, count, count)
                                     Badge(Modifier.semantics { contentDescription = label }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {

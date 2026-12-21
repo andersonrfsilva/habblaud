@@ -77,6 +77,7 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud 1.18.20 — lista de sessões:** o horário da última interação passou para o fim da linha do avatar; a primeira linha fica toda para o título.
 - **Zaplaud 1.18.19 — lista de sessões:** enquanto o agente trabalha, o tempo aparece só na linha de estado; o horário da última interação no canto volta quando ele para.
 - **Zaplaud no macOS:** ⌘W e o botão vermelho escondem a janela sem encerrar o app; clique no ícone do Dock ou em "Abrir" na barra de menus para voltar à conversa como estava. ⌘Q encerra.
 - **Zaplaud:** ao abrir ou retomar uma conversa, o aviso de progresso flutua sobre a tela sem deslocar
