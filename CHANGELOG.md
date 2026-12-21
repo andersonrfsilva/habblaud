@@ -77,7 +77,6 @@ do meio (0.**3**.0).
 
 ### Alterado
 
-- **Sessões do omp sem vínculo de projeto:** a sala (e o projeto mostrado no Zaplaud) segue o projeto em que a sessão trabalha, informado pelo omp `v19.6.0-xlinx.5` (`workProject`), em vez da pasta onde ela foi aberta. Só exibição: retomar a sessão continua usando a pasta original.
 - **Zaplaud no macOS:** ⌘W e o botão vermelho escondem a janela sem encerrar o app; clique no ícone do Dock ou em "Abrir" na barra de menus para voltar à conversa como estava. ⌘Q encerra.
 - **Zaplaud:** ao abrir ou retomar uma conversa, o aviso de progresso flutua sobre a tela sem deslocar
   as mensagens. Depois da confirmação de sucesso, desaparece em 1,5 segundo.

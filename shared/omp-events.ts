@@ -50,8 +50,6 @@ export interface OmpEvent {
   sessionFile?: string;
   cwd?: string;
   projectBinding?: ProjectBinding;
-  /** Projeto em que a sessão trabalha, só para exibir (omp `workProject`); nunca autoriza memória. */
-  workProject?: string;
   /** Membro do elenco pedido pela sessão omp. */
   cast?: string;
   /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
@@ -181,8 +179,6 @@ export function parseOmpEvent(raw: unknown): OmpEvent | undefined {
   const toolCallId = str(r.toolCallId, ID_MAX);
   if (sessionFile) out.sessionFile = sessionFile;
   if (cwd) out.cwd = cwd;
-  const workProject = str(r.workProject, PATH_MAX);
-  if (workProject?.startsWith('/')) out.workProject = workProject;
   if (r.projectBinding !== undefined) {
     const binding = parseProjectBinding(r.projectBinding);
     if (!binding) return undefined;

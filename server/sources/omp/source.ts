@@ -127,8 +127,6 @@ interface Tracker {
   eventCwd?: string;
   projectBinding?: OmpEvent['projectBinding'];
   bindingAt?: number;
-  /** Projeto em que a sessão trabalha (omp `workProject`): só a sala, nunca o cwd de retomada. */
-  workProject?: string;
   cast?: string;
   status: AgentStatus;
   /** Quando o status foi decidido (linha do arquivo ou evento): informação mais velha não o muda. */
@@ -504,12 +502,11 @@ export class OmpSource implements AgentSource, OmpLive {
 
   /**
    * Sala do agente: o cwd da sessão; com `roomByProject` ligado e o cwd fora de um repositório git (pasta que junta
-   * vários projetos), a pasta do projeto em que as últimas ferramentas trabalharam (projectDir). Sessão com vínculo do
-   * omp: a raiz vinculada; sem vínculo, o `workProject` do omp (só exibição: o cwd de retomada segue o do cabeçalho).
+   * vários projetos), a pasta do projeto em que as últimas ferramentas trabalharam (projectDir).
    */
   private cwdOf(t: Tracker): string | undefined {
     const cwd = t.head?.header?.cwd ?? t.eventCwd;
-    if (t.kind === 'main' && t.projectBinding) return t.projectBinding.state === 'bound' ? t.projectBinding.root : t.workProject ?? cwd;
+    if (t.kind === 'main' && t.projectBinding) return t.projectBinding.state === 'bound' ? t.projectBinding.root : cwd;
     if (!cwd || t.kind !== 'main' || !this.opts.roomByProject?.() || existsSync(join(cwd, '.git'))) return cwd;
     return projectDir(cwd, t.state.paths);
   }
@@ -644,7 +641,6 @@ export class OmpSource implements AgentSource, OmpLive {
     t.head = head;
     t.path = path;
     this.updateBinding(t, head.header.projectBinding);
-    if (head.header.workProject) t.workProject = head.header.workProject;
     t.state = createOmpState(head);
     t.backlog = [];
     const tail = new FileTail(path);
@@ -837,7 +833,6 @@ export class OmpSource implements AgentSource, OmpLive {
     if (metadataAccount === t.acc) {
       if (ev.cwd) t.eventCwd = ev.cwd;
       this.updateBinding(t, ev.projectBinding, ev.at);
-      if (ev.workProject) t.workProject = ev.workProject;
     }
     if (ev.sessionFile && !t.tail && fileAccount === t.acc) t.path = ev.sessionFile;
     if (t.path && !t.tail) this.pump(t, now, true);

@@ -97,8 +97,6 @@ export interface OmpHeader {
   id: string;
   cwd: string;
   projectBinding?: ProjectBinding;
-  /** Projeto em que a sessão trabalha, só para exibir (omp `workProject`). */
-  workProject?: string;
   /** Subagente: caminho do arquivo da sessão que o criou. */
   parentSession?: string;
   startedAt?: number;
@@ -125,8 +123,6 @@ export function headerFromLine(raw: string): OmpHeader | undefined {
     const header: OmpHeader = { id, cwd };
     const binding = parseProjectBinding(j.projectBinding);
     if (j.projectBinding !== undefined) header.projectBinding = binding ?? { state: 'pending' };
-    const workProject = str(j.workProject);
-    if (workProject?.startsWith('/')) header.workProject = workProject;
     const parent = str(j.parentSession);
     const at = toMs(j.timestamp);
     if (parent) header.parentSession = parent;

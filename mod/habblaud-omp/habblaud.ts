@@ -175,8 +175,6 @@ export interface OmpContext {
     getSessionFile?(): string | undefined;
     getCwd?(): string;
     getProjectBinding?(): OmpEvent['projectBinding'];
-    /** omp 19.6.0-xlinx.5 ou mais novo. */
-    getWorkProject?(): string | undefined;
     getLeafId?(): string | null;
     getBranch?(fromId?: string): readonly Rec[];
     /** O ramo como o modelo lê (com /shake aplicado); omp anterior a 19.6 não tem. */
@@ -1213,8 +1211,6 @@ export function create(pi: OmpApi, deps: Deps): void {
       if (cwd) out.cwd = cwd;
       const projectBinding = ctx?.sessionManager.getProjectBinding?.();
       if (projectBinding) out.projectBinding = projectBinding;
-      const workProject = ctx?.sessionManager.getWorkProject?.();
-      if (workProject) out.workProject = workProject;
     } catch {
       // contexto já descartado: só o id
     }

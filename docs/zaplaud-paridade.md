@@ -196,8 +196,8 @@ do parágrafo que a cita.
 
 ### Projeto mostrado das sessões omp (2026-12-20)
 
-- Sala e projeto mostrado vêm de `cwdOf` (`server/sources/omp/source.ts`): raiz do `projectBinding` quando `bound`; senão o `workProject` do omp (`v19.6.0-xlinx.5`, cabeçalho e eventos da extensão); senão o cwd. O `cwd` do agente (retomada) continua o do cabeçalho. Sessões fechadas em Recentes ainda mostram o cwd: o `project` delas é usado na retomada pelo Kotlin, então não recebeu o `workProject`.
-- `workProject` conta `bash` (pasta do `cd` e arquivos citados) e nunca libera memória; a memória do omp vincula só por `read`/`write`/`edit`. Simulação nas 60 sessões mais recentes (2026-12-20): 53 com `workProject`, 18 com vínculo de memória.
+- Sala e projeto mostrado vêm do `projectBinding` do omp (`bound` → raiz; senão o cwd, em `cwdOf` de `server/sources/omp/source.ts`). Desde o omp `v19.6.0-xlinx.6` há uma regra só para vínculo, memória e exibição: contam `read`, `write`, `edit` e `bash` (pasta do `cd` inicial e arquivos citados); vincula o primeiro projeto com dois arquivos que lidera os outros e só vira `ambiguous` quando outro o ultrapassa. Arquivos em `~/.agents`, `~/.claude` e `~/.omp` não contam; `dados/` conta para o projeto acima. Duas regras (exibição × memória) foram recusadas pelo dono.
+- Risco aceito pelo dono: um comando que só cita caminhos de um projeto, sem abri-los, também vincula a memória desse projeto.
 
 ### Zaplaud iPad no Mac: notificações (2026-12-20)
 
