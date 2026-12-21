@@ -910,7 +910,8 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                                 val lastReply = session.replies.lastOrNull()
                                 val lastInteraction = if (closed) maxOf(session.lastAt ?: 0L, lastReply ?: 0L).takeIf { it > 0 }
                                     else lastReply ?: session.lastAt
-                                lastInteraction?.let {
+                                // Trabalhando: o tempo fica só na linha de estado abaixo, sem um segundo relógio no canto.
+                                lastInteraction?.takeUnless { session.agentId != null && session.status == "working" }?.let {
                                     Text(
                                         if (closed) remember(it) { platformRecentTime(it, uiNowMillis()) } else relativeTime(it, short = true),
                                         modifier = Modifier.padding(top = 4.dp),
