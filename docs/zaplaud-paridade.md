@@ -218,6 +218,7 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
+- 2026-12-21: APK 1.18.20 (`v2026.12.21`, horário da sessão na linha do avatar, título com a primeira linha inteira) instalado no M35 por ADB sobre a 1.18.19, SHA-256 conferido no aparelho; lista não conferida na tela.
 - 2026-12-20: APK 1.18.19 (`v2026.12.20.4`, um só tempo na linha da sessão em trabalho) instalado no M35 por ADB sobre a 1.18.18, SHA-256 conferido no aparelho; lista não conferida na tela.
 - 2026-12-20: omp `v19.6.0-xlinx.6` (regra única com `bash`) e Habblaud `v2026.12.20.3`: conferir numa sessão nova aberta em `~/Desenvolvimento` que a sala e o Zaplaud mostram o projeto depois de dois arquivos do mesmo projeto, e que skills não contam.
 - 2026-12-20: Zaplaud iPad no macmira com contagem no ícone e pulo no Dock (permissão com badge concedida, `options 7`, `didGrant: 1`); número e pulo não vistos na tela.
