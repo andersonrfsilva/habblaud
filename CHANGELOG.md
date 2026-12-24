@@ -21,6 +21,8 @@ do meio (0.**3**.0).
   aceita skills (`/` no Zaplaud); entrar no modo plano e aprovar o plano são perguntas no app, com o plano inteiro na
   conversa; o contexto aparece desde o primeiro turno; a compactação aparece na conversa; turno que falhou ou foi
   interrompido não entra em Entregas.
+- **Command Code — alertas de segurança:** o pedido que só aparecia no terminal agora chega como pergunta ao escritório e ao
+  Zaplaud, com o comando na conversa. Dá para recusar e dizer o que fazer; aprovar continua só no terminal.
 - **Command Code com a mesma caixa de texto do omp:** «Acrescentar agora» entra na próxima etapa sem parar o turno, «Mudar direção»
   interrompe e envia, e `/` oferece comandos (`/model`, `/effort`, `/compact`, `/rename`…) além das skills.
 - **Command Code na web:** retenção zero (ZDR) nas Configurações e escolha de personagem ao abrir um agente.

@@ -157,6 +157,8 @@ ambiente do `cmd`, de `~/.habblaud/commandcode-mod.json` ou de 4747.
   personagem (`HABBLAUD_INSTRUCTIONS_FILE`).
 - **Modo plano:** `enter_plan_mode`, `exit_plan_mode` e `plan_review` viram perguntas no escritório. É por instrução: o `cmd`
   não bloqueia a escrita como no modo plano real, que continua sendo respondido no terminal.
+- **Alertas de segurança** (comando destrutivo, arquivo sensível): viram pergunta no escritório, com o comando na conversa.
+  Dá para recusar, com ou sem instrução; aprovar só no terminal, porque o `cmd` ignora o `allow` de um mod.
 - **Fila:** as mensagens entregues com o agente ocupado saem da lista quando o `cmd` as lê (`onDrained`).
 - **Variáveis** (no ambiente do `command-code`): `HABBLAUD_PORT`; `HABBLAUD_CAST` (membro do elenco, posto pelo
   `npm run codex:bridge`); `HABBLAUD_COMMANDCODE_PERMISSOES=1` liga as permissões pelo escritório;

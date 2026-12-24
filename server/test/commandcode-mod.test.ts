@@ -257,16 +257,56 @@ describe('mod do Command Code', () => {
       expect(calls.find(([p]) => p === 'POST /api/permissions/p-1/decision')?.[1]).toEqual({ behavior: 'terminal' });
     });
 
-    it('pedido de segurança e modo desligado: o terminal decide, sem registrar', async () => {
-      const on = fake({ HABBLAUD_COMMANDCODE_PERMISSOES: '1' });
-      on.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    it('alerta de segurança: pergunta mesmo com o modo desligado; recusa, comenta ou devolve ao terminal, nunca aprova', async () => {
+      const f = fake();
+      f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+      const answer = (a: Rec) => decided({ status: 'decided', behavior: 'answer', answers: [{ question: 0, ...a }] });
+
+      answer({ options: [0] });
+      expect(await ask(f, true)).toBe('deny');
+      expect(calls.find(([p]) => p === 'POST /api/permissions')?.[1]).toMatchObject({
+        tool_name: 'AskUserQuestion',
+        tool_input: { questions: [{ options: [{ label: 'Recusar' }, { label: 'Decidir no terminal' }] }] },
+      });
+      expect(f.sent).toEqual([]);
+
+      answer({ other: 'use --dry-run' });
+      expect(await ask(f, true)).toBe('deny');
+      expect(f.sent).toEqual([['use --dry-run', { deliverAs: 'steer' }]]);
+
+      answer({ options: [1] });
+      expect(await ask(f, true)).toBeUndefined();
       decided({ status: 'decided', behavior: 'allow' });
-      expect(await ask(on, true)).toBeUndefined();
+      expect(await ask(f, true)).toBeUndefined();
+      decided({ status: 'released', reason: 'terminal' });
+      expect(await ask(f, true)).toBeUndefined();
+      await vi.waitFor(() => expect(events().filter((e) => e.event === 'permission_requested').at(-1)).toMatchObject({ tool: { name: 'shell_command' } }));
+
+      route = (p) => (p === 'POST /api/permissions' ? [200, { skip: 'no-viewers' }] : undefined);
+      expect(await ask(f, true)).toBeUndefined();
+    });
+
+    it('alerta de segurança: Esc no terminal retira a pergunta sem deixar o agente esperando', async () => {
+      const f = fake();
+      f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+      decided({ status: 'pending' });
+      const pending = ask(f, true);
+      await vi.waitFor(() => expect(paths().some((p) => p.includes('/wait'))).toBe(true));
+      f.fire('interrupted');
+      f.fire('run_end', { result: { stopReason: 'interrupted' } });
+      expect(await pending).toBeUndefined();
+      expect(calls.find(([p]) => p === 'POST /api/permissions/p-1/decision')?.[1]).toEqual({ behavior: 'terminal' });
+      await vi.waitFor(() => expect(events().some((e) => e.event === 'run_end')).toBe(true));
+      expect(events().filter((e) => e.event === 'permission_requested')).toHaveLength(1);
+    });
+
+    it('modo desligado: o terminal decide, sem registrar', async () => {
+      decided({ status: 'decided', behavior: 'allow' });
       const off = fake();
       off.hook('onSessionStart', { source: 'startup', sessionId: SID });
       expect(await ask(off)).toBeUndefined();
       expect(paths()).not.toContain('POST /api/permissions');
-      await vi.waitFor(() => expect(events().filter((e) => e.event === 'permission_requested')).toHaveLength(2));
+      await vi.waitFor(() => expect(events().filter((e) => e.event === 'permission_requested')).toHaveLength(1));
     });
   });
 });
