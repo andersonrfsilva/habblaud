@@ -46,14 +46,20 @@ export function unionCatalog(snapshot: OfficeSnapshot): { version: string; model
   return catalog;
 }
 
-function readerSnapshot(snapshot: OfficeSnapshot): string {
-  return frame('snapshot', {
+function projectReader(snapshot: OfficeSnapshot) {
+  return {
     ...snapshot,
     agents: snapshot.agents.map((agent) => {
       const { models, modelPrices, nonZdrModels, modelIntelligence, ...rest } = agent;
       return models?.length ? { ...rest, modelCatalog: agentCatalog(agent).version } : rest;
     }),
-  });
+  };
+}
+
+function readerSnapshot(snapshot: OfficeSnapshot): { chunk: string; key: string } {
+  const projected = projectReader(snapshot);
+  const { rev: _rev, serverTime: _serverTime, ...stable } = projected;
+  return { chunk: frame('snapshot', projected), key: JSON.stringify(stable) };
 }
 
 function alertSnapshot(snapshot: OfficeSnapshot): string {
@@ -87,6 +93,7 @@ export class Hub {
   private readers = new Set<ServerResponse>();
   private desktops = new Set<ServerResponse>();
   private lastAlertSnapshot: string | null = null;
+  private lastReaderSnapshot = '';
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pinger: ReturnType<typeof setInterval> | null = null;
   private lastFlush = 0;
@@ -162,8 +169,9 @@ export class Hub {
 
   /** Conecta um cliente, com estado inicial e eventos compatíveis com a visão pedida. */
   attach(req: IncomingMessage, res: ServerResponse, view: 'alerts' | 'reader' | 'desktop' | 'full' = 'full'): void {
-    req.socket.setTimeout(0);
-    req.socket.setNoDelay(true);
+    req.socket?.setTimeout?.(0);
+    req.socket?.setNoDelay?.(true);
+    req.socket?.setKeepAlive?.(true, 15_000);
     const write = openSse(req, res);
     const snapshot = this.current();
     write('retry: 2000\n\n');
@@ -174,7 +182,13 @@ export class Hub {
     } else {
       if (view === 'reader' || view === 'desktop') this.readers.add(res);
       if (view === 'desktop') this.desktops.add(res);
-      write(view === 'reader' || view === 'desktop' ? readerSnapshot(snapshot) : frame('snapshot', snapshot));
+      if (view === 'reader' || view === 'desktop') {
+        const reader = readerSnapshot(snapshot);
+        this.lastReaderSnapshot = reader.key;
+        write(reader.chunk);
+      } else {
+        write(frame('snapshot', snapshot));
+      }
       if (view === 'full') write(frame('feed', this.office.recentFeed(50)));
       if (this.marks) write(frame('marks', this.marks()));
       if (view !== 'full') write(frame('notes', this.notesRevision));
@@ -217,7 +231,13 @@ export class Hub {
     }
     if (r.changed) {
       if (this.clients.size > this.alerts.size + this.readers.size) this.writeAll(frame('snapshot', r.snapshot), 'full');
-      if (this.readers.size) this.writeAll(readerSnapshot(r.snapshot), 'reader');
+      if (this.readers.size) {
+        const reader = readerSnapshot(r.snapshot);
+        if (reader.key !== this.lastReaderSnapshot) {
+          this.lastReaderSnapshot = reader.key;
+          this.writeAll(reader.chunk, 'reader');
+        }
+      }
       if (this.alerts.size) {
         const alerts = alertSnapshot(r.snapshot);
         if (alerts !== this.lastAlertSnapshot) {
@@ -278,6 +298,7 @@ export class Hub {
         continue;
       }
       if (c.writableLength > MAX_BUFFERED) {
+        log.warnOnce('sse-max-buffered', tr('SSE: cliente lento desconectado por excesso de buffer.'));
         this.drop(c);
         c.destroy();
         continue;
@@ -293,11 +314,59 @@ export function frame(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
+function coalescingWriter(
+  sink: {
+    write(chunk: string): boolean;
+    once(event: 'drain', listener: () => void): unknown;
+  },
+  opts: {
+    alive: () => boolean;
+    overflow?: () => boolean;
+    onDrain?: () => void;
+  },
+): (chunk: string) => boolean {
+  let draining = false;
+  let pendingSnapshot: string | null = null;
+  const onDrain = () => {
+    draining = false;
+    if (!opts.alive() || opts.overflow?.()) {
+      pendingSnapshot = null;
+      return;
+    }
+    if (pendingSnapshot !== null) {
+      const chunk = pendingSnapshot;
+      pendingSnapshot = null;
+      if (!sink.write(chunk)) {
+        draining = true;
+        sink.once('drain', onDrain);
+        return;
+      }
+    }
+    opts.onDrain?.();
+  };
+  return (chunk) => {
+    if (!opts.alive() || opts.overflow?.()) return false;
+    if (draining) {
+      if (chunk.startsWith('event: snapshot\n')) {
+        pendingSnapshot = chunk;
+        return false;
+      }
+      if (chunk === ': ping\n\n') return false;
+    }
+    const ok = sink.write(chunk);
+    if (!ok && !draining) {
+      draining = true;
+      sink.once('drain', onDrain);
+    }
+    return ok;
+  };
+}
+
 /**
  * Cabeçalhos do stream SSE e a função que escreve nele. Com `Accept-Encoding: gzip` (navegador e OkHttp mandam), o
  * corpo vai comprimido com flush a cada frame: o JSON dos snapshots e da conversa encolhe ~6x, sem atrasar a entrega.
  */
-export function openSse(req: IncomingMessage, res: ServerResponse): (chunk: string) => void {
+export function openSse(req: IncomingMessage, res: ServerResponse, onDrain?: () => void): (chunk: string) => boolean {
   const gzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''));
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.writeHead(200, {
@@ -306,15 +375,28 @@ export function openSse(req: IncomingMessage, res: ServerResponse): (chunk: stri
     'X-Accel-Buffering': 'no',
     ...(gzip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}),
   });
-  if (!gzip) return (chunk) => void res.write(chunk);
+  if (!gzip) {
+    return coalescingWriter(res, {
+      alive: () => !res.destroyed && !res.writableEnded,
+      onDrain,
+    });
+  }
   const z = createGzip({ flush: constants.Z_SYNC_FLUSH });
   z.pipe(res);
-  z.on('error', () => res.destroy());
+  z.on('error', (err) => {
+    log.warnOnce('sse-gzip-err', tr('SSE gzip: erro ao comprimir stream ({0}).', [errMsg(err)]));
+    res.destroy();
+  });
   res.on('close', () => z.destroy());
-  return (chunk) => {
-    if (z.destroyed || res.destroyed) return;
+  return coalescingWriter(z, {
+    alive: () => !z.destroyed && !res.destroyed && !res.writableEnded,
     // Cliente lento com gzip: os bytes se acumulam no compressor, não em `res`; mesmo limite do stream sem gzip.
-    if (z.writableLength > MAX_BUFFERED) { res.destroy(); return; }
-    z.write(chunk);
-  };
+    overflow: () => {
+      if (z.writableLength <= MAX_BUFFERED) return false;
+      log.warnOnce('sse-gzip-drop', tr('SSE gzip: cliente lento desconectado por excesso de buffer.'));
+      res.destroy();
+      return true;
+    },
+    onDrain,
+  });
 }

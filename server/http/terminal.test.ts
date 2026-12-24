@@ -1,6 +1,7 @@
 // Terminal: a trava da config (só bind local), os status da rota, o transporte SSE
 // (init/append/reset/limite) com um JSONL temporário e parser injetado, o demo e o caminho do transcript
 // que o watcher informa.
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { appendFileSync, mkdirSync, renameSync, truncateSync, writeFileSync } from 'node:fs';
@@ -748,6 +749,139 @@ describe('ClaudeWatcher.transcriptPathOf', () => {
       expect(watcher.transcriptPathOf('.claude:999')).toBeUndefined();
     } finally {
       watcher.stop();
+      tmp.cleanup();
+    }
+  });
+});
+
+describe('TerminalStreams: resiliência SSE', () => {
+  function mockOffice() {
+    const office = new Office({
+      names: new NameStore(null),
+      version: 't',
+      startedAt: 0,
+      accounts: () => [],
+      sources: () => [],
+      accountName: () => undefined,
+      terminal: true,
+    });
+    office.addMain({ id: 'omp:01a20000-0000-7000-8000-000000000001', provider: 'omp', account: 'omp', sessionId: '01a20000-0000-7000-8000-000000000001', cwd: '/p', role: 'OMP', startedAt: 0, status: 'working' });
+    return office;
+  }
+
+  function mockReqRes(opts: { url?: string } = {}) {
+    const written: string[] = [];
+    const req = Object.assign(new EventEmitter(), {
+      url: opts.url ?? '/api/agents/omp%3A01a20000-0000-7000-8000-000000000001/terminal?live=1',
+      headers: {},
+      socket: { setTimeout: vi.fn(), setNoDelay: vi.fn(), setKeepAlive: vi.fn() },
+    }) as unknown as http.IncomingMessage;
+    const resEmitter = new EventEmitter();
+    const res = Object.assign(resEmitter, {
+      destroyed: false,
+      writableEnded: false,
+      writableLength: 0,
+      statusCode: 0,
+      headers: {} as Record<string, unknown>,
+      setHeader(k: string, v: unknown) { this.headers[k] = v; },
+      writeHead(code: number, h?: Record<string, unknown>) {
+        this.statusCode = code;
+        if (h) Object.assign(this.headers, h);
+      },
+      write(chunk: string) {
+        written.push(chunk);
+        return true;
+      },
+      end(chunk?: string) {
+        if (chunk) written.push(chunk);
+        this.writableEnded = true;
+      },
+      destroy() {
+        this.destroyed = true;
+        resEmitter.emit('close');
+      },
+    }) as unknown as http.ServerResponse & { writableLength: number; statusCode: number };
+    return { req, res, written };
+  }
+
+  it('ativa TCP keepalive, rejeita 429 ao atingir MAX_STREAMS e evicta por MAX_BUFFERED', () => {
+    const tmp = tempDir();
+    try {
+      const file = join(tmp.dir, 's.jsonl');
+      writeLines(file, [line('a')]);
+      const sid = '01a20000-0000-7000-8000-000000000001';
+      const id = `omp:${sid}`;
+      const office = mockOffice();
+      const streams = new TerminalStreams({ office, transcriptPathOf: () => file, createParser: fakeParser, maxStreams: 1, pollMs: 60_000, pingMs: 15_000 });
+      try {
+        const first = mockReqRes();
+        streams.attach(first.req, first.res, id);
+        expect(first.req.socket.setKeepAlive).toHaveBeenCalledWith(true, 15_000);
+        expect(streams.size).toBe(1);
+
+        const second = mockReqRes();
+        streams.attach(second.req, second.res, id);
+        expect(second.res.statusCode).toBe(429);
+        expect(streams.size).toBe(1);
+
+        first.res.writableLength = 8 * 1024 * 1024 + 1;
+        expect(streams.publishLiveText({ sessionId: sid, streamId: '1:0', text: 'parcial ' })).toBe(true);
+        expect(first.res.destroyed).toBe(true);
+        expect(streams.size).toBe(0);
+      } finally {
+        streams.stop();
+      }
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it('coalesce live_text durante backpressure e desconecta stream travado em drenagem após 45 s', () => {
+    vi.useFakeTimers();
+    const tmp = tempDir();
+    try {
+      const file = join(tmp.dir, 's.jsonl');
+      writeLines(file, [line('a')]);
+      const sid = '01a20000-0000-7000-8000-000000000001';
+      const id = `omp:${sid}`;
+      const office = mockOffice();
+      const streams = new TerminalStreams({ office, transcriptPathOf: () => file, createParser: fakeParser, pollMs: 60_000, pingMs: 15_000 });
+      try {
+        const a = mockReqRes();
+        let backpressure = false;
+        a.res.write = (chunk: string) => {
+          a.written.push(chunk);
+          return !backpressure;
+        };
+        streams.attach(a.req, a.res, id);
+        a.written.length = 0;
+
+        backpressure = true;
+        streams.publishLiveText({ sessionId: sid, streamId: '1:0', text: 'uno ' });
+        streams.publishLiveText({ sessionId: sid, streamId: '1:0', text: 'dos ' });
+        streams.publishLiveText({ sessionId: sid, streamId: '1:0', text: 'tres ' });
+        expect(a.written).toHaveLength(1);
+        expect(a.written[0]).toContain('uno');
+
+        backpressure = false;
+        a.res.emit('drain');
+        expect(a.written).toHaveLength(2);
+        expect(a.written[1]).toContain('tres');
+        expect(a.written.join('')).not.toContain('dos');
+
+        backpressure = true;
+        streams.publishLiveText({ sessionId: sid, streamId: '1:1', text: 'travou ' });
+        vi.advanceTimersByTime(30_000);
+        expect(a.res.destroyed).toBe(false);
+        expect(streams.size).toBe(1);
+        vi.advanceTimersByTime(15_000);
+        expect(a.res.destroyed).toBe(true);
+        expect(streams.size).toBe(0);
+      } finally {
+        streams.stop();
+      }
+    } finally {
+      vi.useRealTimers();
       tmp.cleanup();
     }
   });

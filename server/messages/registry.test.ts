@@ -101,6 +101,33 @@ describe('MessageRegistry: presença', () => {
     expect(c2.snapshot.agents.find((a) => a.id === MAIN)?.canMessage).toBeUndefined();
   });
 
+  it('PRESENCE_MS é 30 s e ack() renova a presença de agente presente sem ressuscitar quem saiu', () => {
+    expect(PRESENCE_MS).toBe(30_000);
+    const { office, registry, clock } = setup();
+    registry.inbox({ session: SESSION });
+    const id = sent(registry.send({ agentId: MAIN, text: 'oi' }));
+    registry.inbox({ session: SESSION });
+
+    clock.advance(20_000);
+    registry.ack({ session: SESSION, results: [{ id, ok: true }] });
+    clock.advance(15_000);
+    expect(registry.canMessage(MAIN)).toBe(true);
+    registry.tick();
+    expect(registry.canMessage(MAIN)).toBe(true);
+
+    // Após PRESENCE_MS sem inbox/ack, expira.
+    clock.advance(PRESENCE_MS);
+    expect(registry.canMessage(MAIN)).toBe(false);
+
+    // Agente que saiu não ressuscita via ack().
+    registry.inbox({ session: 'sess-2' });
+    const otherId = sent(registry.send({ agentId: OTHER, text: 'tchau' }));
+    registry.inbox({ session: 'sess-2' });
+    office.closeMain(OTHER);
+    registry.ack({ session: 'sess-2', results: [{ id: otherId, ok: true }] });
+    expect(registry.canMessage(OTHER)).toBe(false);
+  });
+
   it('sessão desconhecida, de outra conta, de quem saiu ou corpo inválido: nenhuma presença', () => {
     const { office, registry } = setup();
     expect(registry.inbox({ session: 'nao-existe' })).toEqual([]);

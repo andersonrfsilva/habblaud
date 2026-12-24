@@ -576,9 +576,16 @@ export class PermissionRegistry {
         if (now - (p.resolvedAt ?? now) >= this.resolvedKeepMs) this.pending.delete(id);
         continue;
       }
-      if (now >= p.info.expiresAt + EXPIRY_GRACE_MS) this.release(p, 'expired');
-      else if (!p.waiters.size && now - p.idleSince >= this.orphanMs) this.release(p, 'orphan');
-      else if (!present(this.opts.office.get(p.agentId))) this.release(p, 'gone');
+      if (now >= p.info.expiresAt + EXPIRY_GRACE_MS) {
+        this.release(p, 'expired');
+        continue;
+      }
+      if (!p.waiters.size && now - p.idleSince >= this.orphanMs) {
+        this.release(p, 'orphan');
+        continue;
+      }
+      const agent = this.opts.office.get(p.agentId);
+      if (!agent || agent.status === 'done') this.release(p, 'gone');
       else if (unwatched && p.info.expiresAt - p.info.createdAt > DEFAULT_TIMEOUT_MS) this.release(p, 'unwatched');
       // Codex e omp: o terminal só pede a aprovação depois que o hook termina (o omp: a extensão retira o pedido): não há resposta dada lá para procurar.
       else if (p.hookOnly) continue;

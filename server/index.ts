@@ -575,6 +575,8 @@ const api = createApiHandler({
 });
 
 const server = http.createServer();
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 70_000;
 let closeVite: (() => Promise<void>) | undefined;
 
 function parseUrl(req: http.IncomingMessage): URL {

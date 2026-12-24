@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { PassThrough } from 'node:stream';
+import { createGunzip } from 'node:zlib';
 import type { OfficeSnapshot } from '../../shared/types';
 import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
 import { Office, type CommitResult } from '../model/office';
-import { Hub } from './sse';
+import { frame, Hub, openSse } from './sse';
 
 setQuiet(true);
 
@@ -254,4 +256,194 @@ it('reader recebe marcas e versões de catálogo sem alterar full nem alertas', 
   expect(chunks.alerts.join('')).not.toContain('"kind":"arrive"');
   for (const req of connections) req.emit('close');
   vi.restoreAllMocks();
+});
+
+describe('resiliência SSE', () => {
+  it('openSse com gzip entrega frames descompactados e ativa keepalive no socket do Hub', async () => {
+    const req = Object.assign(new EventEmitter(), {
+      headers: { 'accept-encoding': 'gzip' },
+      socket: { setTimeout: vi.fn(), setNoDelay: vi.fn(), setKeepAlive: vi.fn() },
+    }) as unknown as IncomingMessage;
+    const res = Object.assign(new PassThrough(), {
+      setHeader() {},
+      writeHead: vi.fn(),
+    }) as unknown as ServerResponse;
+    const gunzip = createGunzip();
+    const out: string[] = [];
+    gunzip.on('data', (chunk: Buffer) => out.push(chunk.toString('utf8')));
+    (res as unknown as PassThrough).pipe(gunzip);
+
+    const write = openSse(req, res);
+    expect(write('retry: 2000\n\n')).toBe(true);
+    expect(write(frame('snapshot', { rev: 1 }))).toBe(true);
+    expect((res.writeHead as ReturnType<typeof vi.fn>).mock.calls[0][1]).toMatchObject({ 'Content-Encoding': 'gzip' });
+
+    await vi.waitFor(() => expect(out.join('')).toContain('event: snapshot\ndata: {"rev":1}\n\n'));
+    res.emit('close');
+    gunzip.destroy();
+
+    const { hub, flag } = setup();
+    flag.broken = false;
+    const plainReq = Object.assign(new EventEmitter(), {
+      headers: {},
+      socket: { setTimeout: vi.fn(), setNoDelay: vi.fn(), setKeepAlive: vi.fn() },
+    }) as unknown as IncomingMessage;
+    const plainRes = Object.assign(new EventEmitter(), {
+      destroyed: false, writableEnded: false, writableLength: 0,
+      setHeader() {}, writeHead() {}, write() { return true; }, end() {},
+    }) as unknown as ServerResponse;
+    hub.attach(plainReq, plainRes, 'reader');
+    expect(plainReq.socket.setKeepAlive).toHaveBeenCalledWith(true, 15_000);
+    plainReq.emit('close');
+  });
+
+  it('evicta cliente simples e gzip acima de MAX_BUFFERED', async () => {
+    const { office, hub, flag } = setup();
+    flag.broken = false;
+    const destroy = vi.fn();
+    const req = Object.assign(new EventEmitter(), {
+      headers: {},
+      socket: { setTimeout() {}, setNoDelay() {}, setKeepAlive() {} },
+    }) as unknown as IncomingMessage;
+    const res = Object.assign(new EventEmitter(), {
+      destroyed: false, writableEnded: false, writableLength: 0,
+      setHeader() {}, writeHead() {}, write() { return true; }, end() {}, destroy,
+    }) as unknown as ServerResponse;
+    hub.attach(req, res, 'reader');
+    expect(hub.size).toBe(1);
+    (res as unknown as { writableLength: number }).writableLength = 8 * 1024 * 1024 + 1;
+    office.addMain({ id: 'acc:slow', account: 'acc', sessionId: 's-slow', cwd: '/p', role: 'principal', startedAt: Date.now(), status: 'working' });
+    hub.flush();
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(hub.size).toBe(0);
+
+    const gReq = Object.assign(new EventEmitter(), {
+      headers: { 'accept-encoding': 'gzip' },
+      socket: { setTimeout() {}, setNoDelay() {}, setKeepAlive() {} },
+    }) as unknown as IncomingMessage;
+    const gDestroy = vi.fn(function (this: { destroyed: boolean }) {
+      this.destroyed = true;
+      (this as unknown as EventEmitter).emit('close');
+    });
+    const gRes = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      writableEnded: false,
+      writableLength: 0,
+      writable: true,
+      setHeader() {},
+      writeHead() {},
+      write() { return false; },
+      end() {},
+      destroy: gDestroy,
+    }) as unknown as ServerResponse;
+    const write = openSse(gReq, gRes);
+    const big = 'x'.repeat(1024 * 1024);
+    for (let i = 0; i < 12 && !gDestroy.mock.calls.length; i++) write(big);
+    await vi.waitFor(() => expect(gDestroy).toHaveBeenCalledTimes(1));
+  });
+
+  it('coalesce snapshots reader sob backpressure e não empilha atrás do ping', () => {
+    vi.useFakeTimers();
+    try {
+      const { office, hub, flag, now } = setup();
+      flag.broken = false;
+      office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p', role: 'principal', startedAt: now, status: 'working' });
+      const base = hub.current();
+      const written: string[] = [];
+      let backpressure = false;
+      const req = Object.assign(new EventEmitter(), {
+        headers: {},
+        socket: { setTimeout() {}, setNoDelay() {}, setKeepAlive() {} },
+      }) as unknown as IncomingMessage;
+      const res = Object.assign(new EventEmitter(), {
+        destroyed: false,
+        writableEnded: false,
+        writableLength: 0,
+        setHeader() {},
+        writeHead() {},
+        write(chunk: string) {
+          written.push(chunk);
+          return !backpressure;
+        },
+        end() {},
+      }) as unknown as ServerResponse;
+      hub.attach(req, res, 'reader');
+      written.length = 0;
+
+      const sendRev = (rev: number, status: 'working' | 'idle') => {
+        vi.spyOn(office, 'commit').mockReturnValueOnce({
+          changed: true,
+          snapshot: { ...base, rev, agents: [{ ...base.agents[0], status }] },
+          feed: [],
+          notices: [],
+        } as unknown as CommitResult);
+        hub.flush();
+      };
+
+      hub.start();
+      backpressure = true;
+      sendRev(10, 'idle');
+      sendRev(11, 'working');
+      vi.advanceTimersByTime(15_000);
+      sendRev(12, 'idle');
+
+      // Apenas o primeiro snapshot foi ao socket; ping e intermediário ficaram coalescidos.
+      expect(written).toHaveLength(1);
+      expect(written[0]).toContain('"rev":10');
+      expect(written.join('')).not.toContain(': ping');
+
+      backpressure = false;
+      res.emit('drain');
+      expect(written).toHaveLength(2);
+      expect(written[1]).toContain('"rev":12');
+      expect(written.join('')).not.toContain('"rev":11');
+      req.emit('close');
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it('deduplica readerSnapshot quando só campos descartados pela visão reader ou voláteis mudam', () => {
+    const { office, hub, flag, now } = setup();
+    flag.broken = false;
+    office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p', role: 'principal', startedAt: now, status: 'working' });
+    const base = hub.current();
+    const agent = base.agents[0];
+    let snapshot: OfficeSnapshot = { ...base, agents: [{ ...agent, models: undefined, modelPrices: { a: { input: 1, output: 1 } } }] };
+    vi.spyOn(office, 'commit').mockImplementation(() => ({ changed: true, snapshot, feed: [], notices: [] }));
+    const chunks: string[] = [];
+    const req = Object.assign(new EventEmitter(), {
+      headers: {},
+      socket: { setTimeout() {}, setNoDelay() {}, setKeepAlive() {} },
+    }) as unknown as IncomingMessage;
+    const res = Object.assign(new EventEmitter(), {
+      destroyed: false, writableEnded: false, writableLength: 0,
+      setHeader() {}, writeHead() {}, write(chunk: string) { chunks.push(chunk); return true; }, end() {},
+    }) as unknown as ServerResponse;
+    hub.attach(req, res, 'reader');
+    chunks.length = 0;
+
+    // Só rev/serverTime mudaram.
+    snapshot = { ...snapshot, rev: base.rev + 1, serverTime: base.serverTime + 500 };
+    hub.flush();
+    expect(chunks).toHaveLength(0);
+
+    // Só campos removidos da visão reader mudaram (sem `models`, não há `modelCatalog`).
+    snapshot = {
+      ...snapshot,
+      rev: base.rev + 2,
+      agents: [{ ...agent, models: undefined, modelPrices: { a: { input: 9, output: 9 } }, nonZdrModels: ['a'] }],
+    };
+    hub.flush();
+    expect(chunks).toHaveLength(0);
+
+    // Mudança real chega normalmente.
+    snapshot = { ...snapshot, rev: base.rev + 3, agents: [{ ...agent, models: undefined, status: 'idle' }] };
+    hub.flush();
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toContain('"status":"idle"');
+    req.emit('close');
+    vi.restoreAllMocks();
+  });
 });

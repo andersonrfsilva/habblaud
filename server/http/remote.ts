@@ -735,6 +735,8 @@ export function startRemoteListener(
 ): RemoteListener {
   if (!cfg.tls) {
     const plain = http.createServer(onRequest);
+    plain.keepAliveTimeout = 65_000;
+    plain.headersTimeout = 70_000;
     plain.on('error', (err) => log.error(tr('Acesso remoto: não deu para escutar na porta {0} ({1}).', [cfg.port, (err as Error).message])));
     plain.listen(cfg.port, cfg.host);
     return { server: plain, close: () => plain.close() };
@@ -742,6 +744,8 @@ export function startRemoteListener(
   const tls = cfg.tls;
   const read = () => ({ key: readFileSync(tls.keyFile), cert: readFileSync(tls.certFile) });
   const secure = https.createServer(read(), onRequest);
+  secure.keepAliveTimeout = 65_000;
+  secure.headersTimeout = 70_000;
   secure.on('tlsClientError', () => {
     // Celular que ainda não confia na CA fecha o aperto de mão: normal até instalar o certificado.
   });

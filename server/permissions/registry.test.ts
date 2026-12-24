@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
-import { Office } from '../model/office';
+import { Office, OFFLINE_GRACE_MS } from '../model/office';
 import { appendLines, L, tempDir, writeLines } from '../test/fixtures';
 import { applyPermission, EXPIRY_GRACE_MS, parseDecision, pickSuggestions, PermissionRegistry, UNWATCHED_MS, type WaitResult } from './registry';
 import { callSignature, scanToolCall } from './transcript';
@@ -360,6 +360,37 @@ describe('PermissionRegistry: pedidos órfãos', () => {
     w.cancel();
     const w2 = registry.wait(id, 25_000)!;
     office.closeMain(MAIN);
+    registry.tick();
+    // Ainda em OFFLINE_GRACE_MS: não libera imediatamente como gone.
+    expect(registry.size).toBe(1);
+    clock.advance(OFFLINE_GRACE_MS);
+    office.tick();
+    registry.tick();
+    await expect(w2.result).resolves.toEqual({ status: 'released', reason: 'gone' });
+  });
+
+  it('status offline transitório não libera como gone; status done ou remoção libera', async () => {
+    const { office, registry, clock } = setup();
+    const id = registered(registry.register(hookInput()));
+    const w = registry.wait(id, 25_000)!;
+    office.setStatus(MAIN, 'offline');
+    registry.tick();
+    expect(registry.size).toBe(1);
+    office.setStatus(MAIN, 'waiting');
+    registry.tick();
+    expect(registry.size).toBe(1);
+    office.setStatus(MAIN, 'done');
+    registry.tick();
+    await expect(w.result).resolves.toEqual({ status: 'released', reason: 'gone' });
+
+    office.setStatus(MAIN, 'working');
+    const id2 = registered(registry.register(hookInput()));
+    const w2 = registry.wait(id2, 25_000)!;
+    office.closeMain(MAIN);
+    registry.tick();
+    expect(registry.size).toBe(1);
+    clock.advance(OFFLINE_GRACE_MS);
+    office.tick();
     registry.tick();
     await expect(w2.result).resolves.toEqual({ status: 'released', reason: 'gone' });
   });

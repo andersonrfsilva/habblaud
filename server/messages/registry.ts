@@ -32,7 +32,7 @@ import { AttachmentStore, promptWithAttachments, type Attachment } from '../spaw
 import { ZeroClawDelivery, ERR_ZEROCLAW_UNAVAILABLE, ERR_ZEROCLAW_CONTINUITY, ERR_ZEROCLAW_CONTROL, ERR_ZEROCLAW_ASIDE, ERR_ZEROCLAW_DELIVERY, ERR_ZEROCLAW_QUEUED } from './zeroclaw';
 
 /** Sessão que perguntou pela caixa de entrada há até este tempo: recebe mensagens (canMessage). */
-export const PRESENCE_MS = 10_000;
+export const PRESENCE_MS = 30_000;
 /** Mensagem na fila que a sessão não buscou neste tempo: falha. */
 export const QUEUED_TIMEOUT_MS = 60_000;
 /** Mensagem buscada que a sessão não confirmou neste tempo: falha. */
@@ -586,6 +586,12 @@ export class MessageRegistry {
     for (const x of ackResults(r)) {
       const e = this.messages.get(x.id);
       if (!e || e.demo || e.codex || e.zeroclaw || e.session !== session) continue;
+      const agent = this.opts.office.get(e.msg.agentId);
+      if (present(agent) && agent.sessionId === session) {
+        const was = this.canMessage(e.msg.agentId);
+        this.seen.set(e.msg.agentId, now);
+        if (!was) this.opts.office.markDirty();
+      }
       if (e.msg.status !== 'sent' && !(e.msg.status === 'failed' && e.late)) continue;
       if (x.ok) this.finish(e, 'delivered', now);
       else this.fail(e, now, x.error ?? ERR_REFUSED);

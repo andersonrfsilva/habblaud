@@ -220,6 +220,14 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 200 | [Suíte Node apaga as próprias pastas temporárias; resíduos em `/tmp` e no macmira com autorização](200-testes-sem-residuo-em-tmp.md) (HB-15) | P3 | S | — (passos 4-5 exigem autorização; `/tmp/zapgraal.VSaL` é do 195) | PARCIAL (`b4992f06`): passos 4–5 (limpar `/tmp/habblaud-*` no homex e macmira) exigem autorização |
 | 201 | [Drop-ins do quadlet do homex versionados; montagem `~/projetos/zaplaud-imagens` aposentada](201-homex-sem-drop-in-fora-do-repo.md) (HB-10) | P3 | S | — (Passo 3, no host de produção, exige autorização) | PARCIAL (`8f5d8a28`): passo 3 (produção: aposentar `zaplaud-imagens.conf`, reiniciar `habblaud.service`) exige autorização |
 | 202 | [Causa e correção de `systemBackReturnsToSessionsThenExits` em `:395` no laço do par](202-voltar-do-sistema-nao-chega-a-destroyed.md) (falha nova do 198) | P3 | M | 198; emulador autorizado | TODO |
+| 203 | [Servidor SSE resiliente: `PRESENCE_MS`, graça de permissões, `keepAliveTimeout`, backpressure e logs](203-servidor-sse-presenca-permissoes-resiliencia.md) | P1 | M | — | DONE (2026-12-24) |
+| 204 | [Desacoplar throttle de `Hub.current()` e `TranscriptSource.load()` assíncrono sem reset em troca de título OMP](204-servidor-filetail-assincrono-e-throttle-hub.md) | P2 | M | 203 | TODO |
+| 205 | [Transporte HTTP/SSE resiliente no Zaplaud (pool dedicado, timeouts, watchdog, jitter, `AlertWatcher`, `AsideController`)](205-zaplaud-transporte-http-sse-resiliente.md) | P1 | M | 203 | TODO |
+| 206 | [Estabilidade de sessões, compositor (caixa de texto) e ask cards durante quedas e reconexões](206-zaplaud-estabilidade-sessoes-compositor-ask-cards.md) | P1 | M | 205 | TODO |
+| 207 | [Cache offline da lista de sessões, detector de rede do SO e estado visual "Reconectando"](207-zaplaud-cache-offline-detector-rede-e-reconectar.md) | P2 | M | 205, 206 | TODO |
+| 208 | [Chaves de idempotência (`clientRequestId`) em `/api/messages` e `/api/permissions/:id/decision`](208-idempotencia-mensagens-e-ask-cards.md) | P2 | M | 203, 206 | TODO |
+| 209 | [Diagnóstico sanitizado de rede (ring buffer no app) e crash report de 40 frames nas três plataformas](209-zaplaud-diagnostico-rede-e-crashes.md) | P2 | M | 205 | TODO |
+| 210 | [Decompor `ReadingScreen.kt` e remover estado global `recentLoad` / `mutableStateListOf`](210-zaplaud-decompor-reading-screen-e-limpar-estado-global.md) | P3 | L | 206, 207 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -228,4 +236,5 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - 006 → 086 (READMEs compartilhados; sem edições paralelas). Só Markdown; não autorizam release, deploy nem inferência real.
 - 156–169 não mesclados (registro de 2026-11-26). Ordem de merge: `advisor/164-…` (leva 161, 162, 157, 160, 164 e o 163 sem a emenda), `advisor/163-…` (emenda), `advisor/159-…` (leva 158), `advisor/165-…` (leva 166), depois 156, 167, 168, 169. Único conflito de código visto: `server/http/app.ts` (manter os dois `import`). O 160 só vale a partir do segundo reinício depois de publicado. Branches removidos; commits só pelos hashes da tabela, sem ref (risco de `git gc`): recriar as refs antes de mesclar.
 - 201 e 200: passos restantes exigem autorização. 202 depende de emulador autorizado.
+- Resiliência de rede (auditoria 2026-12-24, base `e5dc8fad`): ordem `203 → (204, 205) → 206 → (207, 208, 209) → 210`. Todos os 19 achados e 4 direções cobertos.
 - Backlog sem plano (Command Code; lançamento comercial: backup, licenças e atribuições, LGPD, marca, HTTP no Zaplaud, versão mínima de cliente): seção "Achados anotados para depois" nas notas.

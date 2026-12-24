@@ -35,6 +35,8 @@ export const SESSION_POLL_MS = 2_000;
 const PING_MS = 15_000;
 /** Cliente lento demais (buffer acumulado acima disto) é desconectado; o EventSource reconecta. */
 const MAX_BUFFERED = 8 * 1024 * 1024;
+/** Stream sem drenagem por este tempo é encerrado para não segurar vaga de MAX_STREAMS. */
+const DRAIN_STALL_MS = 45_000;
 /** Leituras (de até 8 MB cada) por ciclo de polling: o resto fica para o próximo. */
 const READS_PER_POLL = 4;
 const MAX_INIT_READS = 64;
@@ -208,8 +210,10 @@ class DemoSource implements ConversationSource {
 
 interface Stream {
   res: ServerResponse;
-  write: (chunk: string) => void;
+  write: (chunk: string) => boolean;
   timer: ReturnType<typeof setInterval> | null;
+  drainingSince?: number;
+  pendingLive?: Map<string, string>;
   live?: NonNullable<TerminalInit['session']> & { agentId: string; sent: Map<string, string> };
 }
 
@@ -276,7 +280,10 @@ export class TerminalStreams {
   }
 
   clearLiveText(sessionId: string): void {
-    for (const { sent } of this.liveReaders(sessionId.toLowerCase())) sent.clear();
+    for (const { stream, sent } of this.liveReaders(sessionId.toLowerCase())) {
+      sent.clear();
+      stream.pendingLive?.clear();
+    }
   }
 
   publishLiveText(event: TerminalLiveText): boolean {
@@ -289,7 +296,7 @@ export class TerminalStreams {
       if (text === sent.get(event.streamId)) continue;
       sent.set(event.streamId, text);
       chunk ??= frame('live_text', { sessionId, streamId: event.streamId, text });
-      this.write(stream, chunk);
+      this.write(stream, chunk, event.streamId);
     }
     return chunk !== undefined;
   }
@@ -307,6 +314,7 @@ export class TerminalStreams {
   /** Limite de terminais, `init` e o stream SSE de uma fonte já escolhida. */
   private serve(req: IncomingMessage, res: ServerResponse, id: string, source: ConversationSource, live = false): void {
     if (this.streams.size >= this.maxStreams) {
+      log.warnOnce('terminal-max-streams', tr('Terminal SSE: limite de {0} streams atingido (429).', [this.maxStreams]));
       return sendJson(res, 429, { error: tr('terminais abertos demais (máximo de {0}); feche algum e tente de novo', [this.maxStreams]) });
     }
     let init: TerminalInit;
@@ -316,11 +324,13 @@ export class TerminalStreams {
       log.warnOnce(`terminal-load:${id}:${errMsg(err)}`, tr('Terminal de {0}: não foi possível ler o transcript ({1}).', [id, errMsg(err)]));
       return sendJson(res, 500, { error: tr('não foi possível ler o transcript') });
     }
-    req.socket.setTimeout(0);
-    req.socket.setNoDelay(true);
-    const s: Stream = { res, write: openSse(req, res), timer: null };
+    req.socket?.setTimeout?.(0);
+    req.socket?.setNoDelay?.(true);
+    req.socket?.setKeepAlive?.(true, 15_000);
+    const s: Stream = { res, write: () => false, timer: null };
+    s.write = openSse(req, res, () => this.onDrain(s));
     if (live && init.session?.provider === 'omp') s.live = { ...init.session, agentId: id, sent: new Map() };
-    s.write('retry: 2000\n\n');
+    if (!s.write('retry: 2000\n\n')) s.drainingSince = Date.now();
     this.streams.add(s);
     this.write(s, frame('init', sinceCached(init, req)));
     s.timer = setInterval(() => this.pump(s, source, id), source.intervalMs);
@@ -331,7 +341,16 @@ export class TerminalStreams {
     res.on('error', drop);
     if (!this.pinger) {
       this.pinger = setInterval(() => {
-        for (const c of [...this.streams]) this.write(c, ': ping\n\n');
+        const now = Date.now();
+        for (const c of [...this.streams]) {
+          if (c.drainingSince !== undefined && now - c.drainingSince >= DRAIN_STALL_MS) {
+            log.warnOnce('terminal-drain-stall', tr('Terminal SSE: cliente sem drenagem há mais de {0} s desconectado.', [DRAIN_STALL_MS / 1000]));
+            this.drop(c);
+            c.res.destroy();
+            continue;
+          }
+          this.write(c, ': ping\n\n');
+        }
       }, this.pingMs);
       this.pinger.unref?.();
     }
@@ -379,19 +398,46 @@ export class TerminalStreams {
     }
   }
 
-  private write(s: Stream, chunk: string): void {
-    const res = s.res;
-    if (res.destroyed || res.writableEnded) return this.drop(s);
-    if (res.writableLength > MAX_BUFFERED) {
-      this.drop(s);
-      res.destroy();
+  private onDrain(s: Stream): void {
+    s.drainingSince = undefined;
+    if (!s.pendingLive?.size || s.res.destroyed || s.res.writableEnded) {
+      s.pendingLive?.clear();
       return;
     }
-    s.write(chunk);
+    for (const [streamId, chunk] of [...s.pendingLive]) {
+      s.pendingLive.delete(streamId);
+      if (!this.write(s, chunk, streamId)) break;
+    }
+  }
+
+  private write(s: Stream, chunk: string, liveStreamId?: string): boolean {
+    const res = s.res;
+    if (res.destroyed || res.writableEnded) {
+      this.drop(s);
+      return false;
+    }
+    if (res.writableLength > MAX_BUFFERED) {
+      log.warnOnce('terminal-max-buffered', tr('Terminal SSE: cliente lento desconectado por excesso de buffer.'));
+      this.drop(s);
+      res.destroy();
+      return false;
+    }
+    if (s.drainingSince !== undefined && liveStreamId !== undefined) {
+      s.pendingLive ??= new Map();
+      s.pendingLive.set(liveStreamId, chunk);
+      return false;
+    }
+    if (!s.write(chunk)) {
+      s.drainingSince ??= Date.now();
+      return false;
+    }
+    return true;
   }
 
   private drop(s: Stream): void {
     if (!this.streams.delete(s)) return;
+    s.drainingSince = undefined;
+    s.pendingLive?.clear();
     if (s.timer) clearInterval(s.timer);
     s.timer = null;
     if (!this.streams.size && this.pinger) {
