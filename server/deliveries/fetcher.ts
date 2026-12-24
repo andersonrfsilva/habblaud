@@ -172,7 +172,8 @@ export class FileFetcher {
             new Set(x.paths).size !== x.paths.length) continue;
           this.pending.delete(p.id);
           clearTimeout(p.timer);
-          void p.transfers.close().then(() => p.done({ paths: x.paths as string[] }));
+          // O auxiliar já tem os arquivos: abortar o fim do envio derrubaria a conexão que ele reutiliza.
+          p.done({ paths: x.paths as string[] });
         } else if (x.ok === false && typeof x.error === 'string' && x.error) {
           this.pending.delete(p.id);
           clearTimeout(p.timer);
