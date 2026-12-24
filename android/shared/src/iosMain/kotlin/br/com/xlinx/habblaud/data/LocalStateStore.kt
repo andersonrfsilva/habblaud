@@ -38,7 +38,7 @@ private fun migrateMacProtection(directory: String) {
     val files = NSFileManager.defaultManager
     val attributes = mapOf<Any?, Any?>(NSFileProtectionKey to fileProtection)
     val names = files.contentsOfDirectoryAtPath(directory, null).orEmpty().filterIsInstance<String>()
-        .filter { it == "local_state.json" || it.startsWith("conversation-") || it.startsWith("attachment-") }
+        .filter { it == "local_state.json" || it.startsWith("conversation-") || it.startsWith("sessions-") || it.startsWith("attachment-") }
     macProtectionMigrated = names.fold(true) { ok, name -> files.setAttributes(attributes, "$directory/$name", null) && ok }
 }
 internal val privateDirectory: String get() {
@@ -155,6 +155,20 @@ actual class LocalStateStore actual constructor() : MessageStore {
     internal actual fun conversationEpoch(origin: String): Long = StateDisk.synchronizedEpoch { StateDisk.epochs.getOrPut(origin) { 0L } }
     internal actual fun conversationWrite(origin: String, epoch: Long): ConversationWrite = StateDisk.synchronizedEpoch { ConversationWrite(origin, epoch, ++StateDisk.sequence) }
     private fun conversationPath(key: SessionKey, data: Map<String, JsonElement>) = "$privateDirectory/conversation-${data.string("conversation_generation")}-${tag(key.origin)}-${storageHash(key.serialize())}.json"
+    private fun sessionsPath(origin: String, data: Map<String, JsonElement>) = "$privateDirectory/sessions-${data.string("conversation_generation")}-${tag(origin)}.json"
+    actual suspend fun cachedSessions(origin: String): List<SessionItem> = read { data ->
+        if (origin !in origins(data)) emptyList()
+        else runCatching { privateRead(sessionsPath(origin, data))?.let { decodeCachedSessions(origin, it) } }
+            .getOrNull().orEmpty()
+    }
+    actual suspend fun setCachedSessions(origin: String, sessions: List<SessionItem>) = withDiskLock {
+        val data = readState()
+        if (origin !in origins(data)) return@withDiskLock
+        val prefix = "marks_${tag(origin)}_"
+        val marks = data.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }.mapValues { decodeSessionMarks(it.value) }
+        runCatching { protectedWrite(sessionsPath(origin, data), encodeCachedSessions(origin, sessions, marks, ::seenId)) }
+        Unit
+    }
     actual suspend fun conversation(key: SessionKey): CachedConversation? = read { if (key.origin !in origins(it)) null else privateRead(conversationPath(key, it))?.let { text -> runCatching { decodeConversation(text) }.getOrNull() } }
     internal actual var beforeConversationWrite: suspend () -> Unit = {}
     internal actual var afterConversationWrite: () -> Unit = {}
@@ -202,7 +216,10 @@ actual class LocalStateStore actual constructor() : MessageStore {
             StateDisk.synchronizedEpoch { StateDisk.epochs[origin] = (StateDisk.epochs[origin] ?: 0L) + 1 }
             StateDisk.written.keys.filter { it.origin == origin }.forEach { StateDisk.written.remove(it) }
             val files = NSFileManager.defaultManager.contentsOfDirectoryAtPath(privateDirectory, null) ?: error("Could not list private storage")
-            files.filterIsInstance<String>().filter { it.startsWith("conversation-") && it.endsWith(".json") && it.substringBeforeLast('-').endsWith("-$tag") }.forEach {
+            files.filterIsInstance<String>().filter {
+                (it.startsWith("conversation-") && it.endsWith(".json") && it.substringBeforeLast('-').endsWith("-$tag")) ||
+                    (it.startsWith("sessions-") && it.endsWith("-$tag.json"))
+            }.forEach {
                 check(NSFileManager.defaultManager.removeItemAtPath("$privateDirectory/$it", null)) { "Could not remove old account files" }
             }
             removeOrphanAttachments(data.filterKeys { it.startsWith("message_") }.values.flatMap { messageDecode(it).draft.attachments }.mapTo(mutableSetOf()) { it.uri })
@@ -219,7 +236,7 @@ actual class LocalStateStore actual constructor() : MessageStore {
             }
             StateDisk.written.clear()
             val files = NSFileManager.defaultManager.contentsOfDirectoryAtPath(privateDirectory, null) ?: error("Could not list private storage")
-            files.filterIsInstance<String>().filter { it.startsWith("conversation-") || it.startsWith("attachment-") }.forEach { check(NSFileManager.defaultManager.removeItemAtPath("$privateDirectory/$it", null)) { "Could not remove old account files" } }
+            files.filterIsInstance<String>().filter { it.startsWith("conversation-") || it.startsWith("sessions-") || it.startsWith("attachment-") }.forEach { check(NSFileManager.defaultManager.removeItemAtPath("$privateDirectory/$it", null)) { "Could not remove old account files" } }
         }
     }
     actual suspend fun notificationsEnabled(): Boolean = notificationPreference() == true

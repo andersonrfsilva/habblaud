@@ -10,8 +10,9 @@ import io.ktor.util.date.*
 import io.ktor.util.AttributeKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
@@ -29,9 +30,17 @@ internal fun retryAfterMillis(value: String?): Long = value?.let {
     }.getOrNull()
 } ?: 0L
 
+internal suspend fun awaitRetryOrWakeup(waitMs: Long, wakeup: Flow<Unit>): Boolean {
+    if (waitMs <= 0L) return false
+    return withTimeoutOrNull(waitMs) {
+        if (wakeup.firstOrNull() != null) true else awaitCancellation()
+    } ?: false
+}
+
 sealed interface StreamEvent {
     data class Data(val type: String, val data: String, val firstConnection: Boolean) : StreamEvent
     data class Failure(val status: Int?, val retryAfter: String? = null) : StreamEvent
+    data class Reconnecting(val attempt: Int, val nextRetryMs: Long) : StreamEvent
     data object Connected : StreamEvent
 }
 
@@ -98,6 +107,7 @@ class ConversationRepository(private val origin: String, private val client: () 
         terminalStatuses: Set<Int> = DEFAULT_TERMINAL_STATUSES,
         terminalOnNotFound: Boolean? = null,
         jitter: (Long) -> Long = ::defaultStreamJitter,
+        wakeup: Flow<Unit> = emptyFlow(),
     ): Flow<StreamEvent> = flow {
         var delayMs = 2000L
         var connection = 0
@@ -120,6 +130,7 @@ class ConversationRepository(private val origin: String, private val client: () 
                             emit(event.copy(firstConnection = connection == 1))
                         }
                         is StreamEvent.Failure -> failure = event
+                        is StreamEvent.Reconnecting -> Unit
                     }
                 }
             } catch (_: IOException) { failure = StreamEvent.Failure(null) }
@@ -130,11 +141,16 @@ class ConversationRepository(private val origin: String, private val client: () 
             }
             val effectiveTerminal = if (terminalOnNotFound ?: currentPath.contains("/terminal")) terminalStatuses + 404 else terminalStatuses
             val terminal = failure?.status in effectiveTerminal
-            // Falha de rede passageira (troca de rede, limite de streams): só avisa depois de 3 seguidas.
-            failure?.let { failures++; if (terminal || failures >= FAILURES_BEFORE_NOTICE) emit(it) }
+            val waitMs = maxOf(jitter(delayMs), retryAfterMillis(failure?.retryAfter))
+            // Falha de rede passageira (troca de rede, limite de streams): só vira erro depois de 3 seguidas.
+            failure?.let {
+                failures++
+                if (terminal || failures >= FAILURES_BEFORE_NOTICE) emit(it)
+                else emit(StreamEvent.Reconnecting(failures, waitMs))
+            }
             if (terminal) return@flow
-            delay(maxOf(jitter(delayMs), retryAfterMillis(failure?.retryAfter)))
-            delayMs = (delayMs * 2).coerceAtMost(30000)
+            val woken = awaitRetryOrWakeup(waitMs, wakeup)
+            delayMs = if (woken) 2000L else (delayMs * 2).coerceAtMost(30000)
         }
     }
 }

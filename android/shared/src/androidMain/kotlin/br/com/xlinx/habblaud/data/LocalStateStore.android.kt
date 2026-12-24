@@ -147,11 +147,13 @@ actual class LocalStateStore(private val context: Context) : MessageStore {
     }
     private fun conversationFile(key: SessionKey, generation: String?): java.io.File =
         java.io.File(java.io.File(if (generation == null) conversations else java.io.File(conversations, generation), tag(key.origin)), hashed("", key).name + ".json")
+    private fun sessionsFile(origin: String, generation: String?): java.io.File =
+        java.io.File(java.io.File(if (generation == null) conversations else java.io.File(conversations, generation), tag(origin)), "sessions.json")
 
     /** Apaga as conversas menos recentes até a soma caber no teto; nunca a que acabou de ser gravada. */
     private fun trimConversationCache(keep: java.io.File, generation: String?) {
         // O mesmo caminho base de conversationFile; temporários vizinhos terminam em .json.tmp.
-        val files = conversations.walkTopDown().filter { it.isFile && it.extension == "json" }.toList()
+        val files = conversations.walkTopDown().filter { it.isFile && it.extension == "json" && it.name != "sessions.json" }.toList()
         var total = files.sumOf { it.length() }
         if (total <= conversationCacheMaxBytes) return
         var removed = false
@@ -165,6 +167,35 @@ actual class LocalStateStore(private val context: Context) : MessageStore {
             }
         }
         if (removed) coordinator.written.keys.removeAll { !conversationFile(it, generation).exists() }
+    }
+    actual suspend fun cachedSessions(origin: String): List<SessionItem> = coordinator.lock.withLock {
+        migrateServersLocked()
+        val data = context.localState.data.first()
+        if (origin !in serverList(data)) return@withLock emptyList()
+        withContext(Dispatchers.IO) {
+            runCatching { decodeCachedSessions(origin, sessionsFile(origin, data[cacheGenerationKey]).readText()) }
+                .getOrDefault(emptyList())
+        }
+    }
+    actual suspend fun setCachedSessions(origin: String, sessions: List<SessionItem>) = coordinator.lock.withLock {
+        migrateServersLocked()
+        val data = context.localState.data.first()
+        if (origin !in serverList(data)) return@withLock
+        val prefix = "marks_${tag(origin)}_"
+        val marks = data.asMap().entries.mapNotNull { (key, value) ->
+            if (!key.name.startsWith(prefix) || value !is String) null
+            else runCatching { key.name.removePrefix(prefix) to decodeSessionMarks(wireJson.parseToJsonElement(value)) }.getOrNull()
+        }.toMap()
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val file = sessionsFile(origin, data[cacheGenerationKey])
+                file.parentFile!!.mkdirs()
+                val tmp = java.io.File(file.parentFile, "${file.name}.tmp")
+                tmp.writeText(encodeCachedSessions(origin, sessions, marks, ::seenId))
+                check(tmp.renameTo(file))
+            }
+        }
+        Unit
     }
     actual suspend fun conversation(key: SessionKey): CachedConversation? = coordinator.lock.withLock {
         migrateServersLocked()

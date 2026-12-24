@@ -52,6 +52,86 @@ internal fun readingIndex(ids: List<String>, position: ReadingPosition): Int? =
     if (position.following) 0.takeIf { ids.isNotEmpty() }
     else ids.indexOf(position.entryId).takeIf { it >= 0 }
 
+internal const val CACHED_SESSIONS_LIMIT = 200
+
+data class CachedSessionSummary(
+    val key: SessionKey,
+    val title: String,
+    val project: String? = null,
+    val provider: String = key.provider,
+    val account: String = key.account,
+    val characterName: String? = null,
+    val status: String? = null,
+    val lastAt: Long? = null,
+    val pinned: Boolean = false,
+    val favorite: Boolean = false,
+) {
+    /** Hidrata sempre em modo somente leitura até o primeiro snapshot live. */
+    fun toSessionItem(): SessionItem = SessionItem(
+        key = key,
+        agentId = null,
+        title = title,
+        project = project,
+        status = status,
+        activity = null,
+        permission = false,
+        canMessage = false,
+        permissionId = null,
+        lastAt = lastAt,
+        characterName = characterName,
+    )
+}
+
+internal fun encodeCachedSessions(
+    origin: String,
+    sessions: List<SessionItem>,
+    marks: Map<String, SessionMarks> = emptyMap(),
+    idOf: (SessionKey) -> String = { it.serialize() },
+): String = buildJsonArray {
+    sessions.asSequence()
+        .filter { it.key.origin == origin && !it.sub }
+        .take(CACHED_SESSIONS_LIMIT)
+        .forEach { session ->
+            val mark = marks[idOf(session.key)] ?: SessionMarks()
+            add(buildJsonObject {
+                put("key", session.key.serialize())
+                put("title", session.title)
+                session.project?.let { put("project", it) }
+                put("provider", session.key.provider)
+                put("account", session.key.account)
+                session.characterName?.let { put("characterName", it) }
+                session.status?.let { put("status", it) }
+                session.lastAt?.let { put("lastAt", it) }
+                if (mark.pinned) put("pinned", true)
+                if (mark.favorite) put("favorite", true)
+            })
+        }
+}.toString()
+
+internal fun decodeCachedSessions(origin: String, text: String): List<SessionItem> {
+    val array = wireJson.parseToJsonElement(text) as? JsonArray ?: return emptyList()
+    return array.asSequence()
+        .mapNotNull { it as? JsonObject }
+        .mapNotNull { o ->
+            val key = o.string("key")?.let { runCatching { SessionKey.deserialize(it) }.getOrNull() }
+                ?.takeIf { it.origin == origin } ?: return@mapNotNull null
+            CachedSessionSummary(
+                key = key,
+                title = o.string("title") ?: return@mapNotNull null,
+                project = o.string("project"),
+                provider = o.string("provider") ?: key.provider,
+                account = o.string("account") ?: key.account,
+                characterName = o.string("characterName"),
+                status = o.string("status"),
+                lastAt = (o["lastAt"] as? JsonPrimitive)?.longOrNull,
+                pinned = o.flag("pinned"),
+                favorite = o.flag("favorite"),
+            ).toSessionItem()
+        }
+        .take(CACHED_SESSIONS_LIMIT)
+        .toList()
+}
+
 data class CachedConversation(val entries: List<TerminalEntry>, val truncated: Boolean, val summaries: Map<String, String> = emptyMap(), val reading: ConversationReading = ConversationReading())
 
 /** Chave do resumo de uma entrada: o id e o texto (uma entrada reescrita pede outro resumo). */
@@ -106,6 +186,8 @@ expect class LocalStateStore() : MessageStore {
     internal suspend fun setLastSession(key: SessionKey?, write: ConversationWrite)
     internal fun conversationEpoch(origin: String): Long
     internal fun conversationWrite(origin: String, epoch: Long): ConversationWrite
+    suspend fun cachedSessions(origin: String): List<SessionItem>
+    suspend fun setCachedSessions(origin: String, sessions: List<SessionItem>)
     suspend fun conversation(key: SessionKey): CachedConversation?
     internal var beforeConversationWrite: suspend () -> Unit
     internal var afterConversationWrite: () -> Unit

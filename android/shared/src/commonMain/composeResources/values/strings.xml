@@ -108,6 +108,7 @@
     <string name="find_previous">Resultado anterior</string>
     <string name="find_next">Próximo resultado</string>
     <string name="reading_connecting">Conectando…</string>
+    <string name="reading_reconnecting">Reconectando…</string>
     <string name="reading_connected">Conectado</string>
     <string name="reading_offline">Desconectado; conteúdo pode estar desatualizado.</string>
     <string name="terminal_blocked">Leitura de conversas e recentes bloqueada pelo servidor.</string>

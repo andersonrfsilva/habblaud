@@ -115,6 +115,20 @@ actual class LocalStateStore actual constructor() : MessageStore {
     internal actual fun conversationEpoch(origin: String): Long = StateDisk.synchronizedEpoch { StateDisk.epochs.getOrPut(origin) { 0L } }
     internal actual fun conversationWrite(origin: String, epoch: Long): ConversationWrite = StateDisk.synchronizedEpoch { ConversationWrite(origin, epoch, ++StateDisk.sequence) }
     private fun conversationPath(key: SessionKey, data: Map<String, JsonElement>) = "$privateDirectory/conversation-${data.string("conversation_generation")}-${tag(key.origin)}-${storageHash(key.serialize())}.json"
+    private fun sessionsPath(origin: String, data: Map<String, JsonElement>) = "$privateDirectory/sessions-${data.string("conversation_generation")}-${tag(origin)}.json"
+    actual suspend fun cachedSessions(origin: String): List<SessionItem> = read { data ->
+        if (origin !in origins(data)) emptyList()
+        else runCatching { privateRead(sessionsPath(origin, data))?.let { decodeCachedSessions(origin, it) } }
+            .getOrNull().orEmpty()
+    }
+    actual suspend fun setCachedSessions(origin: String, sessions: List<SessionItem>) = withDiskLock {
+        val data = readState()
+        if (origin !in origins(data)) return@withDiskLock
+        val prefix = "marks_${tag(origin)}_"
+        val marks = data.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }.mapValues { decodeSessionMarks(it.value) }
+        runCatching { protectedWrite(sessionsPath(origin, data), encodeCachedSessions(origin, sessions, marks, ::seenId)) }
+        Unit
+    }
     actual suspend fun conversation(key: SessionKey): CachedConversation? = read { if (key.origin !in origins(it)) null else privateRead(conversationPath(key, it))?.let { text -> runCatching { decodeConversation(text) }.getOrNull() } }
     internal actual var beforeConversationWrite: suspend () -> Unit = {}
     internal actual var afterConversationWrite: () -> Unit = {}
@@ -163,7 +177,8 @@ actual class LocalStateStore actual constructor() : MessageStore {
             StateDisk.written.keys.filter { it.origin == origin }.forEach { StateDisk.written.remove(it) }
             Files.list(dataDir).use { files -> files.filter {
                 val name = it.fileName.toString()
-                name.startsWith("conversation-") && name.endsWith(".json") && name.substringBeforeLast('-').endsWith("-$tag")
+                (name.startsWith("conversation-") && name.endsWith(".json") && name.substringBeforeLast('-').endsWith("-$tag")) ||
+                    (name.startsWith("sessions-") && name.endsWith("-$tag.json"))
             }.forEach { Files.delete(it) } }
         }
     }
@@ -177,7 +192,7 @@ actual class LocalStateStore actual constructor() : MessageStore {
                 (StateDisk.epochs.keys.toSet() + servers).forEach { origin -> StateDisk.epochs[origin] = (StateDisk.epochs[origin] ?: 0L) + 1 }
             }
             StateDisk.written.clear()
-            Files.list(dataDir).use { files -> files.filter { it.fileName.toString().startsWith("conversation-") || it.fileName.toString().startsWith("attachment-") }.forEach { Files.delete(it) } }
+            Files.list(dataDir).use { files -> files.filter { it.fileName.toString().startsWith("conversation-") || it.fileName.toString().startsWith("sessions-") || it.fileName.toString().startsWith("attachment-") }.forEach { Files.delete(it) } }
         }
     }
     actual suspend fun notificationsEnabled(): Boolean = notificationPreference() == true

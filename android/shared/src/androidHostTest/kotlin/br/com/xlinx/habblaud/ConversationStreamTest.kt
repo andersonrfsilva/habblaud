@@ -21,7 +21,9 @@ import io.ktor.http.headersOf
 import io.ktor.sse.ServerSentEvent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -114,8 +116,12 @@ class ConversationStreamTest {
         ).collect { event -> events += currentTime to event }
         assertEquals(
             listOf(
+                0L to StreamEvent.Reconnecting(1, 2_000L),
+                2_000L to StreamEvent.Reconnecting(2, 4_000L),
                 6_000L to StreamEvent.Connected,
                 6_500L to StreamEvent.Data("snapshot", "snapshot-3", firstConnection = true),
+                7_000L to StreamEvent.Reconnecting(1, 2_000L),
+                9_000L to StreamEvent.Reconnecting(2, 4_000L),
                 13_000L to StreamEvent.Failure(500),
                 21_000L to StreamEvent.Failure(500),
                 37_000L to StreamEvent.Failure(404),
@@ -162,9 +168,13 @@ class ConversationStreamTest {
         ).collect { event -> events += currentTime to event }
         assertEquals(
             listOf(
+                0L to StreamEvent.Reconnecting(1, 2_000L),
+                2_000L to StreamEvent.Reconnecting(2, 4_000L),
                 6_000L to StreamEvent.Connected,
                 20_999L to StreamEvent.Failure(null),
                 28_999L to StreamEvent.Connected,
+                43_999L to StreamEvent.Reconnecting(1, 2_000L),
+                45_999L to StreamEvent.Reconnecting(2, 4_000L),
                 49_999L to StreamEvent.Failure(404),
             ),
             events,
@@ -203,6 +213,8 @@ class ConversationStreamTest {
         assertEquals(listOf(0L, 10_000L, 30_000L, 38_000L), disconnects)
         assertEquals(
             listOf(
+                0L to StreamEvent.Reconnecting(1, 10_000L),
+                10_000L to StreamEvent.Reconnecting(2, 20_000L),
                 30_000L to StreamEvent.Failure(500),
                 38_000L to StreamEvent.Failure(403),
             ),
@@ -248,7 +260,8 @@ class ConversationStreamTest {
             }
         }
         job.join()
-        assertEquals(StreamEvent.Failure(302), events.first())
+        assertEquals(StreamEvent.Reconnecting(1, 2_000L), events.first())
+        assertEquals(StreamEvent.Failure(302), events.first { it is StreamEvent.Failure })
         assertTrue(events.any { it is StreamEvent.Data && it.data == "ok" })
         assertEquals(List(4) { "/api/stream?view=reader" }, paths)
     }
@@ -325,7 +338,8 @@ class ConversationStreamTest {
             seen += it
             it is StreamEvent.Data
         }
-        assertEquals(StreamEvent.Failure(null), seen.first())
+        assertEquals(StreamEvent.Reconnecting(1, 2_000L), seen.first())
+        assertEquals(StreamEvent.Failure(null), seen.first { it is StreamEvent.Failure })
         assertEquals(4, calls)
     }
 
@@ -368,10 +382,79 @@ class ConversationStreamTest {
         }
         val client = HttpClient(engine) { install(SSE) { maxReconnectionAttempts = 0 } }.also { clients += it }
         val repo = ConversationRepository("https://example.test", { client }, {})
-        val first = repo.stream({ "/api/stream" }, testScheduler.timeSource, jitter = { it }).first { it is StreamEvent.Failure } as StreamEvent.Failure
+        val seen = mutableListOf<StreamEvent>()
+        val first = repo.stream({ "/api/stream" }, testScheduler.timeSource, jitter = { it }).first {
+            seen += it
+            it is StreamEvent.Failure
+        } as StreamEvent.Failure
         assertEquals(500, first.status)
+        assertEquals(
+            listOf(
+                StreamEvent.Reconnecting(1, 2_000L),
+                StreamEvent.Reconnecting(2, 4_000L),
+                StreamEvent.Failure(500),
+            ),
+            seen,
+        )
         assertEquals(FAILURES_BEFORE_NOTICE, requests)
         assertEquals(6_000L, currentTime)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun wakeupInterruptsMaxBackoffAndResetsDelay() = runTest {
+        var requests = 0
+        val wakeup = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        val engine = object : MockEngine(MockEngineConfig().apply {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler {
+                requests++
+                when (requests) {
+                    in 1..6 -> respond("", HttpStatusCode.InternalServerError)
+                    7 -> respond("", HttpStatusCode.Forbidden)
+                    else -> error("Unexpected stream request $requests")
+                }
+            }
+        }) {
+            override val supportedCapabilities = super.supportedCapabilities + SSECapability
+        }
+        val client = HttpClient(engine) { install(SSE) { maxReconnectionAttempts = 0 } }.also { clients += it }
+        val repo = ConversationRepository("https://example.test", { client }, {})
+        val events = mutableListOf<Pair<Long, StreamEvent>>()
+        val job = launch {
+            repo.stream(
+                path = { "/api/stream" },
+                timeSource = testScheduler.timeSource,
+                jitter = { it },
+                wakeup = wakeup,
+            ).collect { events += currentTime to it }
+        }
+        // 1: 0ms (wait 2s), 2: 2s (wait 4s), 3: 6s (wait 8s), 4: 14s (wait 16s), 5: 30s (wait 30s).
+        testScheduler.advanceTimeBy(30_000L)
+        testScheduler.runCurrent()
+        assertEquals(5, requests)
+        // Emite wakeup 500ms depois da 5a falha: interrompe o backoff de 30s e zera delayMs para 2s.
+        testScheduler.advanceTimeBy(500L)
+        testScheduler.runCurrent()
+        wakeup.tryEmit(Unit)
+        testScheduler.runCurrent()
+        assertEquals(6, requests)
+        // A 7a falha ocorre após 2s (não 30s) e encerra com 403.
+        testScheduler.advanceTimeBy(2_000L)
+        testScheduler.runCurrent()
+        job.join()
+        assertEquals(7, requests)
+        assertEquals(
+            listOf(
+                0L to StreamEvent.Reconnecting(1, 2_000L),
+                2_000L to StreamEvent.Reconnecting(2, 4_000L),
+                6_000L to StreamEvent.Failure(500),
+                14_000L to StreamEvent.Failure(500),
+                30_000L to StreamEvent.Failure(500),
+                30_500L to StreamEvent.Failure(500),
+                32_500L to StreamEvent.Failure(403),
+            ),
+            events,
+        )
     }
 
     @Test fun parsesMultilineDataAndComments() = runBlocking {
@@ -427,13 +510,15 @@ class ConversationStreamTest {
                 terminalOnNotFound = terminalOnNotFound,
                 jitter = { 0L },
             ).onEach { event ->
-                assertEquals(StreamEvent.Failure(status), event)
-                assertEquals(status == 401, unauthorized)
-                assertEquals(if (terminal) 1 else FAILURES_BEFORE_NOTICE, server.requestCount)
+                if (event is StreamEvent.Failure) {
+                    assertEquals(StreamEvent.Failure(status), event)
+                    assertEquals(status == 401, unauthorized)
+                    assertEquals(if (terminal) 1 else FAILURES_BEFORE_NOTICE, server.requestCount)
+                }
             }
             withTimeout(15000) {
                 if (terminal) assertEquals(listOf(StreamEvent.Failure(status)), stream.toList())
-                else assertEquals(StreamEvent.Failure(status), stream.first())
+                else assertEquals(StreamEvent.Failure(status), stream.first { it is StreamEvent.Failure })
             }
         }
     }
@@ -450,7 +535,7 @@ class ConversationStreamTest {
             val client = client()
             val repo = ConversationRepository(server.url("/").toString().removeSuffix("/"), { client }, {})
             val first = withTimeout(15000) {
-                repo.stream(path = { "/api/stream" }, jitter = { 0L }).first()
+                repo.stream(path = { "/api/stream" }, jitter = { 0L }).first { it is StreamEvent.Failure }
             }
             assertEquals(StreamEvent.Failure(null), first)
             assertTrue("Expected at least $FAILURES_BEFORE_NOTICE requests, got ${server.requestCount}", server.requestCount >= FAILURES_BEFORE_NOTICE)

@@ -51,6 +51,7 @@ suspend fun watchAlerts(
                             streams.stream("/api/stream?view=alerts").collect { event -> lock.withLock {
                                 when (event) {
                                     is StreamEvent.Failure -> if (event.status in setOf(-1, 401, 403)) permanentFailure = true else Unit
+                                    is StreamEvent.Reconnecting -> Unit
                                     is StreamEvent.Connected -> {
                                         firstSnapshot = true
                                         typedNoticeSeen = false

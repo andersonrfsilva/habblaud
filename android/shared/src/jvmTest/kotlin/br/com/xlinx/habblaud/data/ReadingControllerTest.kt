@@ -522,4 +522,141 @@ class ReadingControllerTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun startHydratesCachedSessionsReadOnlyBeforeFirstServerResponse() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        val releaseAccess = CountDownLatch(1)
+        server.executor = executor
+        server.createContext("/") { exchange ->
+            exchange.use {
+                when (exchange.requestURI.path) {
+                    "/api/access" -> {
+                        releaseAccess.await()
+                        val bytes = """{"terminal":true}""".encodeToByteArray()
+                        exchange.responseHeaders.set("Content-Type", "application/json")
+                        exchange.sendResponseHeaders(200, bytes.size.toLong())
+                        exchange.responseBody.write(bytes)
+                    }
+                    else -> exchange.sendResponseHeaders(404, -1)
+                }
+            }
+        }
+        server.start()
+        val origin = "http://127.0.0.1:${server.address.port}"
+        val store = LocalStateStore()
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val api = HabblaudApi(origin)
+        try {
+            withTimeout(5_000) {
+                store.addServer(origin)
+                val key = SessionKey(origin, "claude", "account", "cached-1")
+                store.setCachedSessions(
+                    origin,
+                    listOf(
+                        SessionItem(
+                            key = key,
+                            agentId = "agent-live",
+                            title = "Sessão em cache",
+                            project = "/tmp/proj",
+                            status = "working",
+                            activity = null,
+                            permission = true,
+                            canMessage = true,
+                            permissionId = "perm-1",
+                            lastAt = 123L,
+                            characterName = "Ana",
+                        )
+                    ),
+                )
+                val controller = ReadingController(api, store, scope) {}
+                controller.start()
+                val hydrated = controller.state.first { it.sessions.isNotEmpty() }
+                assertFalse(hydrated.snapshotReady)
+                val item = hydrated.sessions.single()
+                assertEquals(key, item.key)
+                assertNull(item.agentId)
+                assertFalse(item.canMessage)
+                assertFalse(item.permission)
+                assertNull(item.permissionId)
+                assertEquals("Sessão em cache", item.title)
+                assertEquals("/tmp/proj", item.project)
+                assertEquals("Ana", item.characterName)
+                assertEquals(123L, item.lastAt)
+            }
+        } finally {
+            releaseAccess.countDown()
+            scope.cancel()
+            api.close()
+            store.removeServer(origin)
+            server.stop(0)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun reconnectingEventSetsConnectionWithoutNetworkError() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        val disconnectStream = CountDownLatch(1)
+        val streamNum = AtomicInteger(0)
+        server.executor = executor
+        server.createContext("/") { exchange ->
+            exchange.use {
+                when (exchange.requestURI.path) {
+                    "/api/access" -> {
+                        val bytes = """{"terminal":true}""".encodeToByteArray()
+                        exchange.responseHeaders.set("Content-Type", "application/json")
+                        exchange.sendResponseHeaders(200, bytes.size.toLong())
+                        exchange.responseBody.write(bytes)
+                    }
+                    "/api/sessions/recent" -> {
+                        val bytes = """{"sessions":[]}""".encodeToByteArray()
+                        exchange.responseHeaders.set("Content-Type", "application/json")
+                        exchange.sendResponseHeaders(200, bytes.size.toLong())
+                        exchange.responseBody.write(bytes)
+                    }
+                    "/api/cast" -> {
+                        val bytes = """{"members":[]}""".encodeToByteArray()
+                        exchange.responseHeaders.set("Content-Type", "application/json")
+                        exchange.sendResponseHeaders(200, bytes.size.toLong())
+                        exchange.responseBody.write(bytes)
+                    }
+                    "/api/stream" -> {
+                        if (streamNum.incrementAndGet() == 1) {
+                            exchange.responseHeaders.set("Content-Type", "text/event-stream")
+                            exchange.sendResponseHeaders(200, 0)
+                            exchange.responseBody.write("event: snapshot\ndata: {\"agents\":[]}\n\n".encodeToByteArray())
+                            exchange.responseBody.flush()
+                            disconnectStream.await()
+                        } else {
+                            exchange.sendResponseHeaders(500, -1)
+                        }
+                    }
+                    else -> exchange.sendResponseHeaders(404, -1)
+                }
+            }
+        }
+        server.start()
+        val origin = "http://127.0.0.1:${server.address.port}"
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val api = HabblaudApi(origin)
+        val controller = ReadingController(api, LocalStateStore(), scope) {}
+        try {
+            withTimeout(8_000) {
+                controller.start()
+                controller.state.first { it.connection == "connected" && it.snapshotReady }
+                disconnectStream.countDown()
+                val reconnecting = controller.state.first { it.connection == "reconnecting" }
+                assertNull(reconnecting.error)
+            }
+        } finally {
+            disconnectStream.countDown()
+            scope.cancel()
+            api.close()
+            server.stop(0)
+            executor.shutdownNow()
+        }
+    }
 }

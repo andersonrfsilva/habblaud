@@ -141,6 +141,19 @@ val notificationSession = MutableStateFlow<SessionKey?>(null)
 val pendingNotificationList = MutableStateFlow(false)
 val pendingNotificationPermission = MutableStateFlow<Pair<SessionKey, String>?>(null)
 
+@Composable
+private fun statusDotColor(connection: String?): Color = when (connection) {
+    "reconnecting" -> warningColor()
+    else -> connectionColor(connection)
+}
+
+private fun statusLabelResource(connection: String?): StringResource = when (connection) {
+    "connected" -> Res.string.reading_connected
+    "reconnecting" -> Res.string.reading_reconnecting
+    "connecting" -> Res.string.reading_connecting
+    else -> Res.string.reading_offline
+}
+
 internal fun readingErrorResource(error: String): StringResource = when (error) {
     "changed" -> Res.string.session_changed
     "storage" -> Res.string.storage_error
@@ -284,6 +297,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     val downloads = downloadCenter(actionOrigin)
     val combinedConnection = when {
         needsLogin.isNotEmpty() || states.values.any { it.connection == "offline" } -> "offline"
+        states.values.any { it.connection == "reconnecting" } -> "reconnecting"
         states.values.any { it.connection == "connecting" } -> "connecting"
         else -> "connected"
     }
@@ -664,8 +678,15 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(Res.string.app_name), Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val statusLabel = stringResource(when (state.connection) { "connected" -> Res.string.reading_connected; "connecting" -> Res.string.reading_connecting; else -> Res.string.reading_offline })
-                    Box(Modifier.size(10.dp).background(connectionColor(state.connection), CircleShape).semantics { contentDescription = statusLabel })
+                    val statusLabel = stringResource(statusLabelResource(state.connection))
+                    val canReconnect = state.connection == "offline" || state.connection == "reconnecting"
+                    Box(
+                        Modifier
+                            .size(10.dp)
+                            .background(statusDotColor(state.connection), CircleShape)
+                            .let { if (canReconnect) it.clickable(onClick = ::reloadSessions) else it }
+                            .semantics { contentDescription = statusLabel },
+                    )
                 }
             },
             actions = {
@@ -783,8 +804,8 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 apis.keys.forEach { origin ->
                     FilterChip(modifier = Modifier.testTag("server-filter:${serverLabel(origin)}"), selected = filter == origin, onClick = { savedFilter = origin }, label = { Text(serverLabel(origin)) }, leadingIcon = {
                         val connection = if (origin in needsLogin) "offline" else states[origin]?.connection
-                        val color = connectionColor(connection)
-                        val label = stringResource(when (connection) { "connected" -> Res.string.reading_connected; "connecting" -> Res.string.reading_connecting; else -> Res.string.reading_offline })
+                        val color = statusDotColor(connection)
+                        val label = stringResource(statusLabelResource(connection))
                         Box(Modifier.size(10.dp).background(color, CircleShape).semantics { contentDescription = label })
                     })
                 }
@@ -1288,7 +1309,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 val startLive = liveEntry?.start
                 composer.progress?.let { Text(stringResource(Res.string.attachment_progress, it), style = MaterialTheme.typography.bodySmall) }
                 if (!state.accessReady) {
-                    if (state.connection != "connected") ChatBanner(stringResource(Res.string.reading_offline))
+                    if (state.connection != "connected" && state.connection != "reconnecting") ChatBanner(stringResource(Res.string.reading_offline))
                 } else if (!state.messagesAllowed) ChatBanner(stringResource(Res.string.messages_blocked))
                 else if (!state.messageGuard) ChatBanner(stringResource(Res.string.message_guard_required))
                 else if (agentId != null && !selected.canMessage) ChatBanner(stringResource(Res.string.message_unavailable))

@@ -8,6 +8,8 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
@@ -101,6 +103,10 @@ internal fun ReadingState.streamFailure(status: Int?, conversation: Boolean): Re
     return if (conversation) copy(readingError = reason) else copy(connection = "offline", error = reason, snapshotReady = false)
 }
 
+internal fun ReadingState.streamReconnecting(conversation: Boolean): ReadingState =
+    if (conversation) this
+    else copy(connection = "reconnecting", error = error.takeUnless { it == "network" })
+
 internal fun ReadingState.conversationConnected(): ReadingState =
     copy(readingError = if (readingError == "network") null else readingError)
 
@@ -133,8 +139,12 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     private val mutable = MutableStateFlow(ReadingState())
     val state: StateFlow<ReadingState> = mutable
     private var stateJob: Job? = null
+    private var networkJob: Job? = null
     private var recentJob: Job? = null
     private var castJob: Job? = null
+    private val reconnectSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private var sessionsCacheJob: Job? = null
+    private var pendingCachedSessions: List<SessionItem>? = null
     private val recentLock = Mutex()
     private var snapshotRevision = 0L
     private var conversationJob: Job? = null
@@ -278,6 +288,12 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                 catch (e: Exception) { marksFailed(e) }
             }
         }
+        networkJob?.cancel()
+        networkJob = scope.launch {
+            debouncedNetworkChanges().collect {
+                if (active) reconnectSignal.tryEmit(Unit)
+            }
+        }
         startStateJob()
     }
 
@@ -285,6 +301,18 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         stateJob?.cancel()
         stateJob = scope.launch {
             try {
+                if (liveItem == null && mutable.value.sessions.isEmpty()) {
+                    val cached = try {
+                        store.cachedSessions(api.origin)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    if (cached.isNotEmpty() && active && mutable.value.sessions.isEmpty()) {
+                        mutable.update { if (it.sessions.isEmpty()) it.copy(sessions = cached, snapshotReady = false) else it }
+                    }
+                }
                 var retry = 2000L
                 while (true) {
                     try {
@@ -312,7 +340,8 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                             return@launch
                         }
                         mutable.update { it.copy(connection = "offline", error = "network") }
-                        delay(maxOf(retry, retryAfterMillis((e as? ApiException)?.retryAfter))); retry = (retry * 2).coerceAtMost(30000)
+                        val waitMs = maxOf(retry, retryAfterMillis((e as? ApiException)?.retryAfter))
+                        retry = if (awaitRetryOrWakeup(waitMs, reconnectSignal)) 2000L else (retry * 2).coerceAtMost(30000)
                     }
                 }
                 if (liveItem == null) {
@@ -346,7 +375,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                 if (liveItem == null && seen == null) seen = store.seenReplies(api.origin)
                 var connectionCount = 0
                 var needsRecentOnSnapshot = false
-                streams.stream("/api/stream?view=reader").collect { event ->
+                streams.stream(path = { "/api/stream?view=reader" }, wakeup = reconnectSignal).collect { event ->
                     when (event) {
                         is StreamEvent.Connected -> {
                             connectionCount++
@@ -355,6 +384,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                                 it.copy(connection = "connected", error = it.error.takeUnless { error -> error == "network" }, snapshotReady = false)
                             }
                         }
+                        is StreamEvent.Reconnecting -> mutable.update { it.streamReconnecting(conversation = false) }
                         is StreamEvent.Failure -> failure(event, conversation = false)
                         is StreamEvent.Data -> when (event.type) {
                             "snapshot" -> {
@@ -400,6 +430,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
 
     internal suspend fun reloadSessions() {
         if (!active) return
+        reconnectSignal.tryEmit(Unit)
         if (stateJob?.isActive != true) startStateJob()
         val job = stateJob
         refreshRecent(manual = true)
@@ -426,6 +457,28 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         val sessions = repository.snapshot(snapshot)
         snapshotRevision++
         reconcileSessions(sessions, if (liveItem == null) parseAccounts(snapshot) else emptyList())
+        scheduleSessionsCacheSave(sessions)
+    }
+
+    private fun scheduleSessionsCacheSave(sessions: List<SessionItem>) {
+        if (liveItem != null) return
+        pendingCachedSessions = sessions
+        if (sessionsCacheJob != null) return
+        sessionsCacheJob = launchPersist(persistScope) {
+            delay(5_000)
+            sessionsCacheJob = null
+            val snapshot = pendingCachedSessions ?: return@launchPersist
+            pendingCachedSessions = null
+            store.setCachedSessions(api.origin, snapshot)
+        }
+    }
+
+    private fun flushSessionsCacheSave() {
+        val snapshot = pendingCachedSessions ?: return
+        pendingCachedSessions = null
+        sessionsCacheJob?.cancel()
+        sessionsCacheJob = null
+        launchPersist(persistScope) { store.setCachedSessions(api.origin, snapshot) }
     }
 
     private fun reconcileSessions(sessions: List<SessionItem>, accounts: List<AccountQuota>? = null) {
@@ -475,10 +528,12 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
 
     fun stop() {
         cacheSave.flush(force = active)
+        flushSessionsCacheSave()
         if (!active) return
         terminalReady.value = false
         saveSeen(0); active = false; accessReady = false; firstSnapshotHandled = false; generation++
         readingVisibleKey = null
+        networkJob?.cancel(); networkJob = null
         stateJob?.cancel(); conversationJob?.cancel(); recentJob?.cancel(); castJob?.cancel()
         pendingSummaries.values.toList().forEach { it.cancel() }; pendingSummaries.clear()
         messages.stop(); asides.pause(); api.cancelCalls()
@@ -654,10 +709,14 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                 if (target == null) path else path + (if (last == null) "?" else "&") + "live=1"
             }, onDisconnect = {
                 if (target != null && token == generation) terminalReady.value = false
-            }).collect { event ->
+            }, wakeup = reconnectSignal).collect { event ->
                 if (token != generation) return@collect
                 when (event) {
                     is StreamEvent.Connected -> mutable.update { it.conversationConnected() }
+                    is StreamEvent.Reconnecting -> {
+                        terminalReady.value = false
+                        mutable.update { it.streamReconnecting(conversation = true) }
+                    }
                     is StreamEvent.Failure -> {
                         terminalReady.value = false
                         failure(event, conversation = true)
