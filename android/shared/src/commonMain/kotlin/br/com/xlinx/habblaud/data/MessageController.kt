@@ -1,5 +1,6 @@
 package br.com.xlinx.habblaud.data
 
+import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -39,6 +40,9 @@ internal fun newClientRequestId(): String {
 }
 
 internal fun supportsSessionControl(provider: String?) = provider == "omp" || provider == "zeroclaw" || provider == "commandcode"
+/** «Documentar para encerrar» é uma mensagem comum que pede a skill. */
+internal fun supportsDocumentClose(provider: String?) = provider == "omp" || provider == "commandcode"
+
 /** `/new` pela API: o Command Code não abre conversa nova pela API de mods. */
 internal fun supportsNewSession(provider: String?) = provider == "omp" || provider == "zeroclaw"
 /** Controles do menu da sessão (POST /api/messages/control) que cada provedor aceita. */
@@ -72,6 +76,16 @@ internal fun JsonObjectBuilder.modelControlFields(model: String, thinking: Strin
     put("model", model)
     thinking?.let { put("thinking", it) }
 }
+
+/** O aviso de parada vale só para o turno em que ela foi pedida. */
+internal fun ComposerState.stopPending(item: SessionItem) =
+    stopAcknowledged && item.status == "working" && item.statusSince.let { since -> since == null || (control?.revision ?: 0) >= since }
+
+/** Fila da sessão: a do servidor, quando ele a informa; senão a deduzida pelo app. */
+internal fun ComposerState.queueTexts(item: SessionItem): List<String> = item.queuedMessages?.map { it.text } ?: queued
+
+/** A mensagem já está na fila do servidor: a confirmação do envio não se repete ao lado dela. */
+internal fun MessageOperation.shownInQueue(item: SessionItem) = status != "failed" && item.queuedMessages?.any { it.id == id } == true
 
 internal val ComposerState.controlPending: Boolean
     get() = commandResult?.status == "pending" || control?.status == "queued" || control?.status == "sent"
@@ -173,7 +187,7 @@ class MessageController(
                 val draft = saved.draft.also { drafts[key] = it }
                 val unavailable = withContext(Dispatchers.IO) { draft.attachments.filter { attachments != null && ((!attachments.persisted(it) && it.uri !in transientUris) || !attachments.available(it)) }.map { it.uri }.toSet() }
                 if (token != generation) return@launch
-                mutable.value = mutable.value.copy(draft = draft, operation = saved.operation, control = saved.control, loading = false, unavailable = unavailable)
+                mutable.value = mutable.value.copy(draft = draft, operation = saved.operation, control = saved.control, stopAcknowledged = saved.control?.let { it.revision > 0 && stopConfirmed(key, it) } == true, loading = false, unavailable = unavailable)
                 if (visible) { poll(key, saved.operation); pollControl(key, saved.control) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -269,7 +283,7 @@ class MessageController(
         val key = current.key ?: return
         if (!visible || current.loading || key in sending || !eligible(key, agentId)) return
         if (documentAndClose) {
-            if (key.provider != "omp") return
+            if (!supportsDocumentClose(key.provider)) return
         } else if ((current.draft.text.isBlank() && current.draft.attachments.isEmpty()) || current.draft.text.length > MESSAGE_TEXT_LIMIT || current.unavailable.isNotEmpty()) return
         val revision = if (documentAndClose) DOCUMENT_CLOSE_REVISION else current.draft.revision
         val requestKey = key to revision
@@ -399,18 +413,20 @@ class MessageController(
         if (!supportsSessionControl(key.provider) || (newSession && !supportsNewSession(key.provider)) || !visible || current.loading || current.sending || key in controlling || !eligible(key, agentId) || current.control?.status in setOf("queued", "sent")) return
         if (current.control?.status == "unknown" && !confirmed) { mutable.value = current.copy(controlError = "confirm"); return }
         controlling.add(key)
+        // No controle, `revision` guarda a hora da parada (persistida): separa o turno parado dos seguintes.
+        val stopAt = if (newSession) 0L else getTimeMillis()
         scope.launch {
             var dispatched = false
             var marked = false
             val previous = current.control
             try {
-                store.updateMessage(key) { it.copy(control = MessageOperation()) }
+                store.updateMessage(key) { it.copy(control = MessageOperation(revision = stopAt)) }
                 marked = true
                 if (!visible || !eligible(key, agentId)) {
                     store.updateMessage(key) { it.copy(control = previous) }
                     return@launch
                 }
-                if (state.value.key == key) mutable.value = state.value.copy(control = MessageOperation(), controlError = null, stopAcknowledged = false)
+                if (state.value.key == key) mutable.value = state.value.copy(control = MessageOperation(revision = stopAt), controlError = null, stopAcknowledged = false)
                 val body = buildJsonObject {
                     put("agentId", agentId)
                     if (newSession) put("command", "new") else put("stop", true)
@@ -418,14 +434,14 @@ class MessageController(
                 }
                 dispatched = true
                 val response = wireJson.parseToJsonElement(request("/api/messages/control", body.toString())).jsonObject
-                val op = MessageOperation(requireNotNull(response.string("id")), requireNotNull(response.string("status")), error = response.string("error"))
+                val op = MessageOperation(requireNotNull(response.string("id")), requireNotNull(response.string("status")), stopAt, response.string("error"))
                 withContext(NonCancellable) { store.updateMessage(key) { it.copy(control = op) } }
                 if (state.value.key == key) mutable.value = state.value.copy(control = op, stopAcknowledged = stopConfirmed(key, op))
                 if (visible && state.value.key == key) pollControl(key, op)
             } catch (e: Exception) {
                 val definite = e is ApiException && e.status in 400..499
                 if (marked && (!dispatched || definite)) withContext(NonCancellable) { store.updateMessage(key) { it.copy(control = previous) } }
-                if (state.value.key == key) mutable.value = state.value.copy(control = if (dispatched && !definite) MessageOperation() else previous, controlError = if (dispatched && !definite) "unknown" else (e as? ApiException)?.refusal() ?: "failed")
+                if (state.value.key == key) mutable.value = state.value.copy(control = if (dispatched && !definite) MessageOperation(revision = stopAt) else previous, controlError = if (dispatched && !definite) "unknown" else (e as? ApiException)?.refusal() ?: "failed")
                 if (e is ApiException && e.code == "session_changed") {
                     if (state.value.key == key) changed()
                 } else if (e is ApiException && e.status == 401) unauthorized()

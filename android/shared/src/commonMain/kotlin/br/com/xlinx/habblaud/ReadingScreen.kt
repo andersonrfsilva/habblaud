@@ -180,6 +180,16 @@ internal fun stopLabel(provider: String?, stopNow: Boolean): StringResource =
 /** Bate-papo paralelo: agente principal do omp; no Command Code, só com mensagens disponíveis. */
 internal fun asideAvailable(item: SessionItem?): Boolean = item != null && item.agentId != null && !item.sub &&
     (item.key.provider == "omp" || (item.key.provider == "commandcode" && item.canMessage))
+/** «Nova sessão»: o Command Code troca de conversa pelo elenco, só quem o Habblaud abriu. */
+internal fun offersNewSession(item: SessionItem?): Boolean = supportsNewSession(item?.key?.provider) ||
+    (item?.key?.provider == "commandcode" && item.castOpened && item.cast != null)
+
+/** A mesma regra para o menu, o atalho e a confirmação. */
+internal fun canStartNewSession(item: SessionItem?, state: ReadingState, composer: ComposerState): Boolean =
+    item != null && offersNewSession(item) && sessionControlsAvailable(item, state) &&
+        !composer.loading && !composer.sending && !composer.controlPending &&
+        (item.key.provider != "commandcode" || item.status == "idle")
+
 internal fun newSessionTarget(sessions: List<SessionItem>, previous: SessionKey, agentId: String): SessionItem? =
     sessions.firstOrNull { it.agentId == agentId && it.key.origin == previous.origin &&
         it.key.provider == previous.provider && it.key.account == previous.account && it.key != previous }
@@ -552,11 +562,12 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
         text = { Text(stringResource(Res.string.session_new_confirm)) },
         confirmButton = { TextButton(onClick = {
             confirmNew = false
-            if (selected.key.provider == "commandcode") {
-                if (sessionControlsAvailable(selected, state) && selected.status == "idle") cast.replaceSession(selected)
-            } else if (sessionControlsAvailable(selected, state) && supportsNewSession(selected.key.provider) && !composer.loading && !composer.sending && !composer.controlPending) {
-                newTarget = selected.key to selected.agentId
-                controller.messages.newSession(selected.agentId, confirmed = true)
+            if (callKey != selected.key && canStartNewSession(selected, state, composer)) {
+                if (selected.key.provider == "commandcode") cast.replaceSession(selected)
+                else {
+                    newTarget = selected.key to selected.agentId
+                    controller.messages.newSession(selected.agentId, confirmed = true)
+                }
             }
         }) { Text(stringResource(Res.string.confirm)) } },
         dismissButton = { TextButton(onClick = { confirmNew = false }) { Text(stringResource(Res.string.cancel)) } }
@@ -1187,6 +1198,8 @@ private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: Li
     val lastAt = details?.lastAt ?: session.lastAt
     val model = details?.model ?: session.model
     val thinking = details?.thinking ?: session.thinking
+    val thinkingText = thinking?.takeIf { it.isNotBlank() }?.let { thinkingLabel(it) }
+        ?: if (session.key.provider == "commandcode") stringResource(Res.string.thinking_model_default) else null
     val contextTokens = details?.contextTokens ?: session.contextTokens
     val contextWindow = details?.contextWindow ?: session.contextWindow
     val gitBranch = details?.gitBranch ?: session.gitBranch
@@ -1229,9 +1242,9 @@ private fun SessionInfoSheet(api: HabblaudApi, session: SessionItem, entries: Li
                 if (!closed) lastAt?.let { InfoLine(Res.string.info_last_activity, relativeTime(it)) }
                 InfoLine(Res.string.info_loaded, stringResource(Res.string.info_loaded_value, entries.count { it.kind == "user" }, entries.count { it.kind == "assistant" }) + if (truncated) " · " + stringResource(Res.string.info_partial) else "")
             }
-            if (!model.isNullOrBlank() || !thinking.isNullOrBlank()) InfoSection(Res.string.info_model_section) {
+            if (!model.isNullOrBlank() || thinkingText != null) InfoSection(Res.string.info_model_section) {
                 model?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.model_menu, it) }
-                thinking?.takeIf { it.isNotBlank() }?.let { InfoLine(Res.string.thinking_menu, thinkingLabel(it)) }
+                thinkingText?.let { InfoLine(Res.string.thinking_menu, it) }
             }
             val showContextBar = if (closed) contextWindow != null else reliableContext(session.key.provider, contextTokens, contextWindow)
             if (contextTokens != null && (closed || showContextBar)) InfoSection(Res.string.info_context_section) {

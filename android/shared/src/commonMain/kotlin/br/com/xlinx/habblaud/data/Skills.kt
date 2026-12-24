@@ -12,9 +12,11 @@ internal data class SkillAccount(val origin: String, val account: String) {
     constructor(key: SessionKey) : this(key.origin, key.account)
 }
 
+internal fun supportsSkills(provider: String?) = provider == "omp" || provider == "commandcode"
+
 internal fun ReadingState.skillAgent(item: SessionItem): String? {
     if (connection != "connected" || !messagesAllowed || !messageGuard || item.sub ||
-        item.key.provider != "omp" || selected?.key != item.key) return null
+        !supportsSkills(item.key.provider) || selected?.key != item.key) return null
     return sessions.firstOrNull {
         it.key == item.key && it.agentId == item.agentId && it.canMessage && it.skillsAvailable && !it.sub
     }?.agentId

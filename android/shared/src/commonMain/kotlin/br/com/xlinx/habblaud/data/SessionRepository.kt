@@ -289,6 +289,13 @@ internal fun parseSessionSummary(body: String): SessionSummary {
     )
 }
 
+/** Fila do Command Code; `null` = servidor ou mod antigo, que não a informa. */
+private fun parseQueuedMessages(value: kotlinx.serialization.json.JsonElement?): List<ServerQueuedMessage>? =
+    (value as? kotlinx.serialization.json.JsonArray)?.mapNotNull { entry ->
+        val o = entry as? JsonObject ?: return@mapNotNull null
+        ServerQueuedMessage(o.string("id") ?: return@mapNotNull null, o.string("text").orEmpty())
+    }
+
 internal fun parseSessionItem(o: JsonObject, origin: String, project: String?, serverTime: Long): SessionItem? {
     val account = o.string("account") ?: return null
     val id = o.string("sessionId") ?: return null
@@ -316,7 +323,8 @@ internal fun parseSessionItem(o: JsonObject, origin: String, project: String?, s
         nonZdrModels = parseNonZdrModels(o["nonZdrModels"]),
         modelCatalog = o.string("modelCatalog"),
         stopNow = o.flag("stopNow"),
-        skillsAvailable = key.provider == "omp" && o.string("kind") == "main" && o.string("parentId") == null &&
+        queuedMessages = if (key.provider == "commandcode") parseQueuedMessages(o["queuedMessages"]) else null,
+        skillsAvailable = supportsSkills(key.provider) && o.string("kind") == "main" && o.string("parentId") == null &&
             o["skillsAvailable"] == kotlinx.serialization.json.JsonPrimitive(true),
         replies = (o["replies"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull }.orEmpty(),
         roomId = o.string("roomId"),

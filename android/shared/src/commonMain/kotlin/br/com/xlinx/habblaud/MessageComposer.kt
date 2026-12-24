@@ -94,7 +94,11 @@ import br.com.xlinx.habblaud.data.decodeSkillDraft
 import br.com.xlinx.habblaud.data.errorReason
 import br.com.xlinx.habblaud.data.hasCommand
 import br.com.xlinx.habblaud.data.insertCommand
+import br.com.xlinx.habblaud.data.queueTexts
+import br.com.xlinx.habblaud.data.shownInQueue
 import br.com.xlinx.habblaud.data.skillAgent
+import br.com.xlinx.habblaud.data.stopPending
+import br.com.xlinx.habblaud.data.supportsSkills
 import br.com.xlinx.habblaud.data.skillCommand
 import br.com.xlinx.habblaud.data.slashName
 import br.com.xlinx.habblaud.data.supportsSessionControl
@@ -129,7 +133,7 @@ internal fun MessageComposer(
         if (selected.key.provider == "commandcode") LaunchedEffect(selected.key, selected.status, state.entries, composer.stopAcknowledged) {
             controller.messages.observe(selected.key, selected.status, state.entries)
         }
-        val stopPending = composer.stopAcknowledged && selected.status == "working"
+        val stopPending = composer.stopPending(selected)
         val omp = ompTools(selected.key.provider)
         val tokens = selected.contextTokens
         val window = selected.contextWindow
@@ -207,7 +211,7 @@ internal fun MessageComposer(
                 else if (!attachment.persistent) Text(stringResource(Res.string.attachment_temporary), style = MaterialTheme.typography.bodySmall)
             }
         }
-        composer.operation?.takeUnless { it.status == "delivered" || (it.status == "unknown" && !composer.showUnknownOperation) }?.let { operation ->
+        composer.operation?.takeUnless { it.status == "delivered" || it.shownInQueue(selected) || (it.status == "unknown" && !composer.showUnknownOperation) }?.let { operation ->
             ChatBanner(errorReason(operation.error)?.takeIf { operation.status == "failed" } ?: stringResource(when (operation.status) {
                 "queued" -> Res.string.message_queued
                 "sent" -> Res.string.message_sent
@@ -215,7 +219,9 @@ internal fun MessageComposer(
                 else -> Res.string.message_unknown
             }), Modifier.testTag("message-status-${operation.status}"))
         }
-        composer.queued.forEach { ChatBanner(stringResource(Res.string.message_session_queue, it.take(200))) }
+        composer.queueTexts(selected).forEach {
+        ChatBanner(if (it.isBlank()) stringResource(Res.string.message_session_queue_attachment) else stringResource(Res.string.message_session_queue, it.take(200)))
+    }
         composer.commandResult?.let { result ->
             LaunchedEffect(result) { if (result.status == "sent") { delay(4000); controller.messages.dismissCommandResult() } }
             val what = stringResource(when (result.kind) { "model" -> Res.string.model_menu; "thinking" -> Res.string.thinking_menu; "compact" -> Res.string.compact; "slash" -> Res.string.slash_command; else -> Res.string.shake_short })
@@ -224,8 +230,9 @@ internal fun MessageComposer(
         val inputFocus = remember(selected.key) { FocusRequester() }
         var fieldValue by remember(selected.key) { mutableStateOf(TextFieldValue()) }
         val draftText = composer.draft.text
-        val draft = remember(omp, draftText) {
-            if (omp) decodeSkillDraft(draftText) else SkillDraft(emptyList(), draftText)
+        val skills = supportsSkills(selected.key.provider)
+    val draft = remember(skills, draftText) {
+            if (skills) decodeSkillDraft(draftText) else SkillDraft(emptyList(), draftText)
         }
         val inputValue = if (fieldValue.text == draft.body) fieldValue else TextFieldValue(draft.body, TextRange(draft.body.length))
         SideEffect { if (inputValue != fieldValue) fieldValue = inputValue }
@@ -235,7 +242,8 @@ internal fun MessageComposer(
         var editingSkill by remember(selected.key, skillAgent) { mutableStateOf(false) }
         val command = if (editingSkill && inputValue.selection.collapsed)
             skillCommand(inputValue.text, inputValue.selection.end) else null
-        val candidate = if (skillAgent != null) slashName(draft.body) else null
+        // Comandos de terminal e o completar argumento são só do omp; no Command Code `/` oferece skills.
+    val candidate = if (skillAgent != null && omp) slashName(draft.body) else null
         val loaded = if (skillAgent != null && (command != null || candidate != null)) {
             key(selected.key, skillAgent) {
                 rememberSkillCatalog(api, selected, skillAgent, store, onUnauthorized)

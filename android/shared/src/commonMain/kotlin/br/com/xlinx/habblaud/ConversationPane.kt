@@ -113,8 +113,7 @@ import br.com.xlinx.habblaud.data.initialFindIndex
 import br.com.xlinx.habblaud.data.normalizeFindQuery
 import br.com.xlinx.habblaud.data.readingIndex
 import br.com.xlinx.habblaud.data.stepFindIndex
-import br.com.xlinx.habblaud.data.supportsNewSession
-import br.com.xlinx.habblaud.data.supportsSessionControl
+import br.com.xlinx.habblaud.data.supportsDocumentClose
 import br.com.xlinx.habblaud.data.taskPhases
 import br.com.xlinx.habblaud.data.taskProgress
 import br.com.xlinx.habblaud.resources.*
@@ -160,6 +159,7 @@ internal fun ConversationTopBar(
                         }
                         val subtitle = listOfNotNull(
                             selected.characterName?.takeIf { it != selected.title },
+                            commandCodeTag(selected.key.provider),
                             selected.project?.substringAfterLast('/'),
                             selected.model?.takeIf { it.isNotBlank() }?.let(::shortModel),
                             selected.thinking?.takeIf { it.isNotBlank() }?.let { thinkingLabel(it) },
@@ -188,12 +188,12 @@ internal fun ConversationTopBar(
             // Teclas de atalho do desktop: as mesmas regras dos itens do menu ⋮ (nova sessão e dispensar confirmam).
             val main = !selected.sub
             val canControl = main && callKey != selected.key && sessionControlsAvailable(selected, state) && !composer.loading && !composer.sending
-            PlatformShortcut(KeyShortcut.DocumentClose, canControl && selected.key.provider == "omp" && composer.key == selected.key) {
+            PlatformShortcut(KeyShortcut.DocumentClose, canControl && supportsDocumentClose(selected.key.provider) && composer.key == selected.key) {
                 controller.messages.documentAndClose(agentId)
             }
             PlatformShortcut(
                 KeyShortcut.NewSession,
-                canControl && !composer.controlPending && supportsSessionControl(selected.key.provider) && supportsNewSession(selected.key.provider),
+                main && callKey != selected.key && canStartNewSession(selected, state, composer),
                 onConfirmNew,
             )
             PlatformShortcut(KeyShortcut.Dismiss, dismissSelected != null) { dismissSelected?.invoke() }

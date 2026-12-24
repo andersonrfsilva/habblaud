@@ -275,7 +275,9 @@
     <string name="compact">Compactar conversa (/compact)</string>
     <string name="shake_confirm">Fazer shake e liberar o contexto desta sessão?</string>
     <string name="session_new">Nova sessão</string>
+    <string name="thinking_model_default">Padrão do modelo</string>
     <string name="commandcode_default_model">Padrão do CLI</string>
+    <string name="message_session_queue_attachment">Na fila da sessão: anexo sem texto</string>
     <string name="message_session_queue">Na fila da sessão: %1$s</string>
     <string name="session_document_close">Documentar para encerrar</string>
     <string name="session_new_confirm">Começar uma nova sessão com este contato? A conversa e o rascunho anteriores ficam separados. Se um pedido anterior não foi confirmado, confira o estado antes de repetir.</string>

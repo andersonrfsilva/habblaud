@@ -49,7 +49,7 @@ import br.com.xlinx.habblaud.data.modelPickerLabel
 import br.com.xlinx.habblaud.data.modelPriceSuffix
 import br.com.xlinx.habblaud.data.modelsByPrice
 import br.com.xlinx.habblaud.data.providerLabel
-import br.com.xlinx.habblaud.data.supportsNewSession
+import br.com.xlinx.habblaud.data.supportsDocumentClose
 import br.com.xlinx.habblaud.data.supportsSessionControl
 import br.com.xlinx.habblaud.resources.*
 import kotlinx.coroutines.CoroutineScope
@@ -240,18 +240,17 @@ internal fun ConversationMenuContent(
             Group(Res.string.view_menu, viewLabels.firstOrNull { it.first == view }?.let { stringResource(it.second) }, "view", loaded)
             if (sessionControls) {
                 Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, deliverMode) }?.let { stringResource(it.second) }, "deliver", loaded)
-                // O Command Code troca de conversa pelo elenco: só quem o Habblaud abriu, e ocioso.
-                if (supportsNewSession(selected?.key?.provider) || (commandCode && selected?.castOpened == true && selected.cast != null)) DropdownMenuItem(
+                if (offersNewSession(selected)) DropdownMenuItem(
                     modifier = Modifier.testTag("session-new"),
                     text = { Text(stringResource(Res.string.session_new)) },
-                    enabled = canControl && !composer.loading && !composer.sending && !composer.controlPending && (!commandCode || liveSession?.status == "idle"),
+                    enabled = canControl && canStartNewSession(liveSession, state, composer),
                     onClick = { onConfirmNew(); close() },
                 )
             }
             if ("model" in controls) {
                 val hasModels = liveSession?.modelCatalog != null || availableModels.isNotEmpty()
                 Group(Res.string.model_menu, (currentModel ?: selected!!.model)?.let { if (commandCode) modelOptionLabel(it) else modelLabel(it) }, "model", canChangeModel && hasModels)
-                Group(Res.string.thinking_menu, selected?.thinking?.let { thinkingLabel(it) }, "thinking", canChangeModel)
+                Group(Res.string.thinking_menu, selected?.thinking?.let { thinkingLabel(it) } ?: if (commandCode) stringResource(Res.string.thinking_model_default) else null, "thinking", canChangeModel)
             }
             if ("compact" in controls) DropdownMenuItem(
                 modifier = Modifier.testTag("session-compact"),
@@ -259,13 +258,13 @@ internal fun ConversationMenuContent(
                 enabled = canChangeModel && liveSession?.status == "idle",
                 onClick = { controller.messages.compact(agentId!!); close() },
             )
+            if (agentId != null && selected?.sub == false && supportsDocumentClose(selected.key.provider)) DropdownMenuItem(
+                modifier = Modifier.testTag("session-document-close"),
+                text = { Text(stringResource(Res.string.session_document_close)) },
+                enabled = canControl && composer.key == selected?.key && !composer.loading && !composer.sending,
+                onClick = { controller.messages.documentAndClose(agentId!!); close() },
+            )
             if (omp) {
-                DropdownMenuItem(
-                    modifier = Modifier.testTag("session-document-close"),
-                    text = { Text(stringResource(Res.string.session_document_close)) },
-                    enabled = canControl && composer.key == selected?.key && !composer.loading && !composer.sending,
-                    onClick = { controller.messages.documentAndClose(agentId!!); close() },
-                )
                 DropdownMenuItem(text = { Text(stringResource(Res.string.shake)) }, enabled = canChangeModel, onClick = { controller.messages.shake(agentId!!); close() })
             }
             if (asideAvailable(liveSession)) DropdownMenuItem(

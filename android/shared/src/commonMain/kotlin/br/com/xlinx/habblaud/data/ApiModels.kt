@@ -33,6 +33,8 @@ data class Avatar(val seed: Long, val look: String, val kind: String = "main", v
 /** Id de quem foi chamado como "Novo" (fora do elenco), igual a NEW_CAST_PREFIX de shared/types.ts no servidor. */
 const val NEW_CAST_PREFIX = "novo-"
 
+data class ServerQueuedMessage(val id: String, val text: String)
+
 data class SessionItem(val key: SessionKey, val agentId: String?, val title: String, val project: String?, val status: String?, val activity: String?, val permission: Boolean = false, val agentName: String? = null, val canMessage: Boolean = false, val permissionId: String? = null, val lastAt: Long? = null, val avatar: Avatar? = null, val cast: String? = null, val castOpened: Boolean = false, val permissionQuestion: Boolean = false, val characterName: String? = null, val contextTokens: Long? = null, val contextWindow: Long? = null, val model: String? = null, val thinking: String? = null, val models: List<String> = emptyList(), val modelPrices: Map<String, ModelPrice> = emptyMap(), val modelIntelligence: Map<String, Int> = emptyMap(), val subagents: List<SubAgent> = emptyList(), val sub: Boolean = false, val replies: List<Long> = emptyList(), val statusSince: Long? = null, val roomId: String? = null, val role: String? = null, val task: String? = null, val parentKey: SessionKey? = null, val serverSessionId: String? = null, val tasks: List<AgentTask> = emptyList(),
     val stats: SessionStats? = null, val startedAt: Long? = null, val gitBranch: String? = null,
     val contextParts: ContextParts? = null,
@@ -45,6 +47,7 @@ data class SessionItem(val key: SessionKey, val agentId: String?, val title: Str
     val skillsAvailable: Boolean = false,
     /** Command Code: a parada interrompe na hora, sem esperar o fim da etapa. */
     val stopNow: Boolean = false,
+    val queuedMessages: List<ServerQueuedMessage>? = null,
 )
 
 data class ContextParts(

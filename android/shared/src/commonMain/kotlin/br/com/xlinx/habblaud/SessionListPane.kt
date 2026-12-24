@@ -398,6 +398,7 @@ internal fun ColumnScope.SessionListContent(
                                     Text(
                                         listOfNotNull(
                                             session.characterName?.takeIf { it != session.title },
+                        commandCodeTag(session.key.provider),
                                             session.project?.substringAfterLast('/'),
                                             session.model?.takeIf { it.isNotBlank() }?.let(::shortModel),
                                             session.thinking?.takeIf { it.isNotBlank() }?.let { thinkingLabel(it) },
@@ -571,3 +572,6 @@ private fun WeeklyQuotaPanel(quotas: List<WeeklyQuota>) {
         }
     }
 }
+
+/** Só o Command Code se identifica no subtítulo da lista e no cabeçalho. */
+internal fun commandCodeTag(provider: String?): String? = "Command Code".takeIf { provider == "commandcode" }
