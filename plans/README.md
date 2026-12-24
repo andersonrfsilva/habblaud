@@ -242,8 +242,8 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 222 | [Command Code: o personagem leva as instruções dele](222-commandcode-instrucoes-do-personagem.md) | P2 | S | contrato do 220 | DONE (2026-12-24, `5fca3dba`) |
 | 223 | [Web: raciocínio padrão e aviso com o nome certo no Command Code](223-web-commandcode-raciocinio-padrao-e-aviso.md) | P3 | S | — | DONE (2026-12-24, `8faa2530`) |
 | 224 | [Zaplaud: skills, documentar para encerrar, fila real e ajustes no Command Code](224-zaplaud-commandcode-skills-encerrar-fila-e-ajustes.md) | P1 | L | contrato do 220 | DONE (2026-12-24, `08d60625`) |
-| 225 | [Command Code: os mesmos modos de envio e comandos `/` do omp](225-commandcode-modos-de-envio-e-comandos-do-omp.md) | P1 | M | — | IN PROGRESS |
-| 226 | [Zaplaud: uma só caixa de texto para omp e Command Code](226-zaplaud-caixa-de-texto-unica-omp-e-commandcode.md) | P1 | M | contrato do 225 | IN PROGRESS |
+| 225 | [Command Code: os mesmos modos de envio e comandos `/` do omp](225-commandcode-modos-de-envio-e-comandos-do-omp.md) | P1 | M | — | DONE (2026-12-24, `5b9b9e7f`) |
+| 226 | [Zaplaud: uma só caixa de texto para omp e Command Code](226-zaplaud-caixa-de-texto-unica-omp-e-commandcode.md) | P1 | M | contrato do 225 | DONE (2026-12-24, `a60fe4ec`) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

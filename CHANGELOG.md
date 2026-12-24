@@ -21,6 +21,8 @@ do meio (0.**3**.0).
   aceita skills (`/` no Zaplaud); entrar no modo plano e aprovar o plano são perguntas no app, com o plano inteiro na
   conversa; o contexto aparece desde o primeiro turno; a compactação aparece na conversa; turno que falhou ou foi
   interrompido não entra em Entregas.
+- **Command Code com a mesma caixa de texto do omp:** «Acrescentar agora» entra na próxima etapa sem parar o turno, «Mudar direção»
+  interrompe e envia, e `/` oferece comandos (`/model`, `/effort`, `/compact`, `/rename`…) além das skills.
 - **Command Code na web:** retenção zero (ZDR) nas Configurações e escolha de personagem ao abrir um agente.
 - **Command Code:** `npm run commandcode:contract` confere se o `cmd` instalado ainda oferece o que o mod usa.
 - **Command Code — correções:** a sessão volta sozinha depois de queda ou reinício do servidor, sem perder a lista de
@@ -94,6 +96,7 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud 1.18.24 — Command Code:** a caixa de texto é a mesma do omp: contexto em volta do clipe (segure para compactar), segurar Enviar para o agente, comandos `/` e os três modos de envio.
 - **Zaplaud 1.18.23 — Command Code:** skills, «Documentar para encerrar», fila de mensagens informada pela sessão (sobrevive a reabrir o app), atalho de nova sessão, identificação na lista e raciocínio «Padrão do modelo».
 - **Zaplaud 1.18.22 — Command Code:** todos os modelos no seletor, retomada, «Nova sessão», bate-papo paralelo, «Parar agente» na hora e motivo das recusas.
 - **Zaplaud 1.18.21 — resiliência em internet lenta/instável:** pool SSE isolado do HTTP geral, watchdog de inatividade, `retryOnConnectionFailure` com HTTP/2 ping, jitter e reset de backoff ao receber dados, estado visual "Reconectando" com toque para reconectar, monitor nativo de rede (`ConnectivityManager`/`NWPathMonitor`), cache offline da lista de sessões, compositor e ask cards estáveis durante oscilações, idempotência opcional (`clientRequestId`) em mensagens e aprovações, diagnóstico local sanitizado em Configurações e crash report de 40 frames (com `ultimo-erro.txt` no Android). No servidor: `PRESENCE_MS` de 30 s renovado em `ack()`, graça `offline` em permissões, `keepAliveTimeout` de 65 s, TCP keepalive em SSE, coalescência de backpressure, deduplicação de `readerSnapshot`, throttle respeitado em `Hub.current()` e carregamento assíncrono do transcript sem reset na troca de título OMP.
