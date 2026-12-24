@@ -283,6 +283,7 @@
     <string name="aside_title">Bate-papo paralelo</string>
     <string name="aside_close">Fechar bate-papo paralelo</string>
     <string name="aside_hint">Pergunte sem interromper o agente; nada entra na conversa dele.</string>
+    <string name="aside_hint_commandcode">Responde com um resumo recente da conversa e sem ferramentas; nada entra nela.</string>
     <string name="aside_input">Pergunta paralela</string>
     <string name="aside_send">Perguntar</string>
     <string name="aside_stop">Parar a pergunta</string>
@@ -291,6 +292,7 @@
     <string name="aside_topics_count">Conversas (%1$d)</string>
     <string name="aside_empty">Nenhuma pergunta nesta conversa.</string>
     <string name="aside_queued">esperando o omp buscar…</string>
+    <string name="aside_queued_commandcode">esperando o Command Code buscar...</string>
     <string name="aside_thinking">pensando…</string>
     <string name="aside_cancelled">parada</string>
     <string name="aside_failed">falhou: %1$s</string>

@@ -315,6 +315,7 @@ internal fun parseSessionItem(o: JsonObject, origin: String, project: String?, s
         modelIntelligence = parseModelIntelligence(o["modelIntelligence"]),
         nonZdrModels = parseNonZdrModels(o["nonZdrModels"]),
         modelCatalog = o.string("modelCatalog"),
+        stopNow = o.flag("stopNow"),
         skillsAvailable = key.provider == "omp" && o.string("kind") == "main" && o.string("parentId") == null &&
             o["skillsAvailable"] == kotlinx.serialization.json.JsonPrimitive(true),
         replies = (o["replies"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull }.orEmpty(),

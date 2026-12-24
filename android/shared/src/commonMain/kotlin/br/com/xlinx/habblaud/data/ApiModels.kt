@@ -43,6 +43,8 @@ data class SessionItem(val key: SessionKey, val agentId: String?, val title: Str
     val hasProjectBinding: Boolean = false,
     val nonZdrModels: Set<String> = emptySet(),
     val skillsAvailable: Boolean = false,
+    /** Command Code: a parada interrompe na hora, sem esperar o fim da etapa. */
+    val stopNow: Boolean = false,
 )
 
 data class ContextParts(

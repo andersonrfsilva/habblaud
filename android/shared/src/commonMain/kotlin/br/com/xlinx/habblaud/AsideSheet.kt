@@ -45,17 +45,17 @@ import com.mikepenz.markdown.m3.markdownColor
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AsideSheet(asides: AsideController, api: HabblaudApi, onClose: () -> Unit) {
+internal fun AsideSheet(asides: AsideController, api: HabblaudApi, commandCode: Boolean, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        AsideContent(asides, api, Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().imePadding().padding(horizontal = 16.dp))
+        AsideContent(asides, api, commandCode, Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().imePadding().padding(horizontal = 16.dp))
     }
 }
 
 /** Desktop: o mesmo bate-papo num painel fixo ao lado da conversa; ao abrir, o cursor já está na pergunta. */
 @Composable
-internal fun AsidePane(asides: AsideController, api: HabblaudApi, modifier: Modifier, onClose: () -> Unit) {
+internal fun AsidePane(asides: AsideController, api: HabblaudApi, commandCode: Boolean, modifier: Modifier, onClose: () -> Unit) {
     Surface(modifier.testTag("aside-pane"), color = MaterialTheme.colorScheme.surface) {
-        AsideContent(asides, api, Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 8.dp), focusOnOpen = true) {
+        AsideContent(asides, api, commandCode, Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 8.dp), focusOnOpen = true) {
             // IconButton/TextButton do Material3 buscam o pai na semântica e derrubaram o app no desktop quando o nó já
             // estava desligado (IllegalStateException "visitAncestors called on an unattached node"); clickable não busca.
             Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose), contentAlignment = Alignment.Center) {
@@ -66,7 +66,7 @@ internal fun AsidePane(asides: AsideController, api: HabblaudApi, modifier: Modi
 }
 
 @Composable
-private fun AsideContent(asides: AsideController, api: HabblaudApi, modifier: Modifier, focusOnOpen: Boolean = false, actions: @Composable () -> Unit = {}) {
+private fun AsideContent(asides: AsideController, api: HabblaudApi, commandCode: Boolean, modifier: Modifier, focusOnOpen: Boolean = false, actions: @Composable () -> Unit = {}) {
     val state by asides.state.collectAsState()
     val topic = state.topic
     val turns = topic?.turns.orEmpty()
@@ -108,7 +108,7 @@ private fun AsideContent(asides: AsideController, api: HabblaudApi, modifier: Mo
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(Res.string.aside_title), style = MaterialTheme.typography.titleLarge)
-                    Text(stringResource(Res.string.aside_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(if (commandCode) Res.string.aside_hint_commandcode else Res.string.aside_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TopicPicker(state, asides) { focusNew++ }
                 actions()
@@ -136,7 +136,7 @@ private fun AsideContent(asides: AsideController, api: HabblaudApi, modifier: Mo
                     }
                     turns.isEmpty() -> Text(stringResource(Res.string.aside_empty), Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else -> LazyColumn(Modifier.fillMaxSize().testTag("aside-turns"), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(turns, key = { it.id }) { AsideTurnView(it, api) }
+                        items(turns, key = { it.id }) { AsideTurnView(it, api, commandCode) }
                     }
                 }
             }
@@ -189,7 +189,7 @@ private fun TopicPicker(state: AsideState, asides: AsideController, onNew: () ->
 }
 
 @Composable
-private fun AsideTurnView(turn: AsideTurn, api: HabblaudApi) {
+private fun AsideTurnView(turn: AsideTurn, api: HabblaudApi, commandCode: Boolean) {
     val clipboard = LocalClipboardManager.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(Modifier.align(Alignment.End).fillMaxWidth(0.85f), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
@@ -204,7 +204,7 @@ private fun AsideTurnView(turn: AsideTurn, api: HabblaudApi) {
             Modifier.align(Alignment.End).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { clipboard.setText(AnnotatedString(turn.answer)) }.padding(horizontal = 12.dp, vertical = 10.dp),
             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
         val status = when (turn.status) {
-            "queued" -> stringResource(Res.string.aside_queued)
+            "queued" -> stringResource(if (commandCode) Res.string.aside_queued_commandcode else Res.string.aside_queued)
             "running" -> if (turn.answer.isEmpty()) stringResource(Res.string.aside_thinking) else null
             "cancelled" -> stringResource(Res.string.aside_cancelled)
             "failed" -> stringResource(Res.string.aside_failed, turn.error.orEmpty())

@@ -187,7 +187,7 @@ internal fun MessageComposer(
             if (composer.controlError == "failed" && controlReason == null) Text(stringResource(Res.string.stop_failed), color = MaterialTheme.colorScheme.error)
             if (composer.controlError == "confirm") AlertDialog(
                 onDismissRequest = { controller.messages.dismissControlConfirmation() },
-                title = { Text(stringResource(stopLabel(selected.key.provider))) },
+                title = { Text(stringResource(stopLabel(selected.key.provider, selected.stopNow))) },
                 text = { Text(stringResource(Res.string.stop_unknown)) },
                 confirmButton = {
                     TextButton(onClick = {
@@ -353,7 +353,7 @@ internal fun MessageComposer(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             val attachLabel = stringResource(Res.string.attach_files)
             val sendLabel = stringResource(Res.string.send_message)
-            val stopLabel = stringResource(stopLabel(selected.key.provider))
+            val stopLabel = stringResource(stopLabel(selected.key.provider, selected.stopNow))
             val showStop = supportsSessionControl(selected.key.provider) &&
                 (selected.status in setOf("working", "busy", "shell") || selected.permission)
             val canStop = showStop && enabled && !composer.loading && !composer.sending &&

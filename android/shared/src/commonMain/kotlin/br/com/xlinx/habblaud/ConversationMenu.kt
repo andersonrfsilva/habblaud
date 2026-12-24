@@ -267,17 +267,17 @@ internal fun ConversationMenuContent(
                     onClick = { controller.messages.documentAndClose(agentId!!); close() },
                 )
                 DropdownMenuItem(text = { Text(stringResource(Res.string.shake)) }, enabled = canChangeModel, onClick = { controller.messages.shake(agentId!!); close() })
-                DropdownMenuItem(
-                    modifier = Modifier.testTag("aside-menu"),
-                    text = { Text(stringResource(Res.string.aside_menu)) },
-                    enabled = canControl,
-                    onClick = {
-                        if (!asideDockedAvailable) controller.asides.open(agentId!!)
-                        onAsideOpen(agentId!!)
-                        close()
-                    },
-                )
             }
+            if (asideAvailable(liveSession)) DropdownMenuItem(
+                modifier = Modifier.testTag("aside-menu"),
+                text = { Text(stringResource(Res.string.aside_menu)) },
+                enabled = canControl,
+                onClick = {
+                    if (!asideDockedAvailable) controller.asides.open(agentId!!)
+                    onAsideOpen(agentId!!)
+                    close()
+                },
+            )
             dismissItem()
         }
     }

@@ -79,7 +79,7 @@ internal val ComposerState.controlPending: Boolean
 /** Comando omp pelo menu (shake, modelo, raciocínio): `kind` diz qual, `status` vai de pending a sent/failed/unknown. */
 data class CommandResult(val kind: String, val status: String, val error: String? = null)
 data class ComposerState(val key: SessionKey? = null, val draft: MessageDraft = MessageDraft(), val operation: MessageOperation? = null, val control: MessageOperation? = null, val controlError: String? = null, val loading: Boolean = false, val sending: Boolean = false, val error: String? = null, val progress: String? = null, val unavailable: Set<String> = emptySet(), val commandResult: CommandResult? = null, val errorDetail: String? = null,
-    /** Parada do Command Code confirmada; a sessão só para ao fim da etapa atual. */
+    /** Parada do Command Code confirmada, com o agente ainda em "working". */
     val stopAcknowledged: Boolean = false,
     val queued: List<String> = emptyList(),
 ) {

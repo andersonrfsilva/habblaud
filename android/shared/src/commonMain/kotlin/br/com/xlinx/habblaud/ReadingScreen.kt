@@ -175,7 +175,11 @@ internal fun deliveryModes(provider: String?): List<String> = when (provider) {
     else -> emptyList()
 }
 internal fun thinkingLevels(provider: String?): List<String> = if (provider == "commandcode") COMMANDCODE_THINKING_LEVELS else THINKING_LEVELS
-internal fun stopLabel(provider: String?): StringResource = if (provider == "commandcode") Res.string.stop_after_step else Res.string.stop_agent
+internal fun stopLabel(provider: String?, stopNow: Boolean): StringResource =
+    if (provider == "commandcode" && !stopNow) Res.string.stop_after_step else Res.string.stop_agent
+/** Bate-papo paralelo: agente principal do omp; no Command Code, só com mensagens disponíveis. */
+internal fun asideAvailable(item: SessionItem?): Boolean = item != null && item.agentId != null && !item.sub &&
+    (item.key.provider == "omp" || (item.key.provider == "commandcode" && item.canMessage))
 internal fun newSessionTarget(sessions: List<SessionItem>, previous: SessionKey, agentId: String): SessionItem? =
     sessions.firstOrNull { it.agentId == agentId && it.key.origin == previous.origin &&
         it.key.provider == previous.provider && it.key.account == previous.account && it.key != previous }
@@ -475,7 +479,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     val desktop = LocalDesktopWindow.current != null
     var wide by remember { mutableStateOf(false) }
     var asidePinned by remember { mutableStateOf(false) }
-    val asideAgent = selected?.agentId?.takeIf { selected.key.provider == "omp" && !selected.sub }
+    val asideAgent = selected?.takeIf(::asideAvailable)?.agentId
     val asideDocked = desktop && wide && asidePinned && asideAgent != null
     LaunchedEffect(asideDocked, asideAgent) { if (asideDocked) controller.asides.open(asideAgent!!) else if (!asideOpen) controller.asides.close() }
     PlatformBackHandler(enabled = findOpen && !asideOpen && permissionSession == null) { closeFind() }
@@ -564,7 +568,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     }) { showInfo = false }
     if (asideOpen && selected?.agentId != null) {
         CompositionLocalProvider(LocalUriHandler provides conversationUriHandler, LocalMarkdownFileDownload provides fileDownloader) {
-            AsideSheet(controller.asides, api) { asideOpen = false; controller.asides.close() }
+            AsideSheet(controller.asides, api, selected.key.provider == "commandcode") { asideOpen = false; controller.asides.close() }
         }
     }
     if (filesOpen) FilesSheet(apis.getValue(listOrigin), downloadCenter(listOrigin), { onUnauthorized(listOrigin) }) { filesOpen = false }
@@ -729,7 +733,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 if (asideDocked) {
                     VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     CompositionLocalProvider(LocalUriHandler provides conversationUriHandler, LocalMarkdownFileDownload provides fileDownloader) {
-                        AsidePane(controller.asides, api, Modifier.width(asideWidth).fillMaxHeight()) { asidePinned = false }
+                        AsidePane(controller.asides, api, selected?.key?.provider == "commandcode", Modifier.width(asideWidth).fillMaxHeight()) { asidePinned = false }
                     }
                 }
             }
