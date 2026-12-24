@@ -110,6 +110,8 @@ export interface TranscriptSummary {
   thinking?: string;
   models?: string[];
   skillsAvailable?: true;
+  /** Command Code: fila de mensagens informada pelo mod. */
+  queuedMessages?: AgentInfo['queuedMessages'];
   modelPrices?: AgentInfo['modelPrices'];
   nonZdrModels?: string[];
   stopNow?: true;
@@ -672,6 +674,7 @@ export class Office {
     info.statusSince = now;
     delete info.waitingFor;
     delete info.skillsAvailable;
+    delete info.queuedMessages;
     // Os shells morrem com a sessão.
     delete info.shells;
     delete rec.shellWait;
@@ -860,6 +863,8 @@ export class Office {
       if (info.provider === 'commandcode') {
         set('nonZdrModels', t.nonZdrModels);
         set('stopNow', t.stopNow);
+        set('skillsAvailable', t.skillsAvailable);
+        set('queuedMessages', t.queuedMessages);
       }
       set('modelIntelligence', this.intelligence?.(t.models));
     }

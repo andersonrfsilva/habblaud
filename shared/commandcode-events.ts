@@ -2,6 +2,7 @@
 // Módulo compartilhado: o mod monta o corpo com estes tipos e o servidor (server/commandcode/http.ts) o valida com
 // parseCommandCodeEvent. Sem dependências: o mod roda no Node do `cmd`, fora do projeto.
 import type { ContextUsage } from './types';
+import { OMP_SKILL_DESCRIPTION_MAX, OMP_SKILLS_MAX, parseOmpSkillName, type OmpSkill } from './omp-events';
 import { modelPrice, parseModelPrices, type ModelPrices } from './model-prices';
 
 export const COMMANDCODE_EVENT_KINDS = [
@@ -18,6 +19,8 @@ export const COMMANDCODE_EVENT_KINDS = [
   'subagent',
   'live_probe',
   'live_text',
+  'skills_catalog',
+  'queue',
 ] as const;
 
 export type CommandCodeEventKind = (typeof COMMANDCODE_EVENT_KINDS)[number];
@@ -36,6 +39,16 @@ export type CommandCodeCommand = (typeof COMMANDCODE_COMMANDS)[number];
 
 /** Teto do texto ao vivo de uma mensagem. */
 export const COMMANDCODE_LIVE_TEXT_MAX = 32_000;
+
+/** Fila de mensagens que o evento leva. */
+export const COMMANDCODE_QUEUE_MAX = 20;
+export const COMMANDCODE_QUEUE_TEXT_MAX = 300;
+
+/** Mensagem do app à espera do agente; `id` é o devolvido por POST /api/messages. */
+export interface CommandCodeQueued {
+  id: string;
+  text: string;
+}
 
 /** Id de pane do tmux (`$TMUX_PANE`). */
 export const COMMANDCODE_PANE = /^%\d{1,9}$/;
@@ -84,6 +97,10 @@ export interface CommandCodeEvent {
   stopReason?: string;
   /** run_end com erro e compaction que falhou: texto em uma linha, já mascarado. */
   error?: string;
+  /** skills_catalog: as skills que a sessão enxerga (limites do omp). */
+  skills?: OmpSkill[];
+  /** queue, session_start e heartbeat: a fila inteira de mensagens. Ausente = mod antigo. */
+  queue?: CommandCodeQueued[];
   /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
   at: number;
 }
@@ -97,7 +114,7 @@ export const COMMANDCODE_TOOL_TEXT_MAX = 2_000;
 
 type Rec = Record<string, unknown>;
 
-const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, id: true, type: true, streamId: true, text: true, stopNow: true, at: true };
+const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, id: true, type: true, streamId: true, text: true, stopNow: true, skills: true, queue: true, at: true };
 
 function rec(v: unknown): Rec | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
@@ -161,6 +178,37 @@ export function matchCommandCodeCatalog(models: string[], catalog: unknown): Pic
     if (nonZdr.has(id)) nonZdrModels.push(m);
   }
   return { ...(Object.keys(prices).length ? { prices } : {}), ...(nonZdrModels.length ? { nonZdrModels } : {}) };
+}
+
+function parseSkills(raw: unknown): OmpSkill[] | undefined {
+  if (!Array.isArray(raw) || raw.length > OMP_SKILLS_MAX) return undefined;
+  const seen = new Set<string>();
+  const out: OmpSkill[] = [];
+  for (const item of raw) {
+    const r = rec(item);
+    const name = parseOmpSkillName(r?.name);
+    if (!r || !name || seen.has(name) || Object.keys(r).some((k) => k !== 'name' && k !== 'description')) return undefined;
+    seen.add(name);
+    if (r.description === undefined) out.push({ name });
+    else {
+      const d = r.description;
+      if (typeof d !== 'string' || !d.trim() || d.length > OMP_SKILL_DESCRIPTION_MAX || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(d)) return undefined;
+      out.push({ name, description: d });
+    }
+  }
+  return out;
+}
+
+function parseQueue(raw: unknown): CommandCodeQueued[] | undefined {
+  if (!Array.isArray(raw) || raw.length > COMMANDCODE_QUEUE_MAX) return undefined;
+  const out: CommandCodeQueued[] = [];
+  for (const item of raw) {
+    const r = rec(item);
+    const id = str(r?.id, ID_MAX);
+    if (!r || !id || typeof r.text !== 'string' || r.text.length > COMMANDCODE_QUEUE_TEXT_MAX) return undefined;
+    out.push({ id, text: r.text });
+  }
+  return out;
 }
 
 /** Valida o corpo de POST /api/commandcode/events: qualquer campo fora do formato = undefined (400). */
@@ -254,6 +302,19 @@ export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefine
     if (!r.nonZdrModels.every((id) => allowed.delete(id))) return undefined;
     out.nonZdrModels = r.nonZdrModels;
   }
+  if (r.skills !== undefined) {
+    if (r.event !== 'skills_catalog') return undefined;
+    const skills = parseSkills(r.skills);
+    if (!skills) return undefined;
+    out.skills = skills;
+  }
+  if (r.queue !== undefined) {
+    if (!presence && r.event !== 'queue') return undefined;
+    const queue = parseQueue(r.queue);
+    if (!queue) return undefined;
+    out.queue = queue;
+  }
   if ((out.event === 'tool_running' || out.event === 'tool_done') && !out.tool) return undefined;
+  if ((out.event === 'skills_catalog' && !out.skills) || (out.event === 'queue' && !out.queue)) return undefined;
   return out;
 }

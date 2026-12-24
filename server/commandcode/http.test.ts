@@ -61,3 +61,37 @@ it('aceita só POST local com um evento válido e o repassa à fonte', async () 
     tmp.cleanup();
   }
 });
+
+it('GET /api/skills atende o Command Code e responde 409 para sessão trocada', async () => {
+  const tmp = tempDir();
+  const office = new Office({ names: new NameStore(null), version: 't', startedAt: 0, accounts: () => [], sources: () => [], accountName: () => undefined });
+  const hub = new Hub(office, { throttleMs: 10 });
+  const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, onChange: () => {} });
+  const sid = '7e254e8f-d04e-2405-4252-ec5722147de3';
+  const other = '246c50f0-243f-7f9c-bf63-435f12a9f063';
+  const id = `commandcode:${sid}`;
+  office.addMain({ id, provider: 'commandcode', account: 'a', sessionId: sid, cwd: '/tmp/x', role: 'r', startedAt: 0, status: 'idle' });
+  const skills = vi.fn((): { name: string }[] | undefined => [{ name: 'revisar' }]);
+  const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false, terminal: true,
+    messages: () => {},
+    commandcodeLive: { applyModEvent: () => ({ ok: true }), skillsOf: skills } });
+  const server = http.createServer((req, res) => {
+    if (!api(req, res, new URL(req.url ?? '/', 'http://x'))) res.writeHead(404).end();
+  });
+  try {
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const get = (session: string) => request(base, `/api/skills?agent=${id}&expectedSessionId=${session}`);
+    const found = await get(sid);
+    expect(found).toMatchObject({ status: 200 });
+    expect(found.json).toEqual({ sessionId: sid, skills: [{ name: 'revisar' }] });
+    expect(await get(other)).toMatchObject({ status: 409, json: { code: 'session_changed' } });
+    skills.mockReturnValue(undefined);
+    expect(await get(sid)).toMatchObject({ status: 404, json: { code: 'skills_unavailable' } });
+  } finally {
+    hub.stop();
+    server.closeAllConnections();
+    await new Promise<void>((ok) => server.close(() => ok()));
+    tmp.cleanup();
+  }
+});

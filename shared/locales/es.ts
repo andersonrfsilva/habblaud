@@ -3756,6 +3756,7 @@ export const ES: Readonly<Record<string, string>> = {
   "🚨 {0}: perto do limite, {1}% da sessão de 5 h usados (reinicia {2})": "🚨 {0}: cerca del límite, {1}% de la sesión de 5 h usado (se reinicia {2})",
   "🚨 {0}: perto do limite, {1}% de {2} usados (reinicia {3})": "🚨 {0}: cerca del límite, {1}% de {2} usado (se reinicia {3})",
   "método {0}": "método {0}",
+  "ferramenta {0}": "herramienta {0}",
   "hook {0}": "hook {0}",
   "evento {0}": "evento {0}",
   "beforeToolCall não aceita mais `result`": "beforeToolCall ya no acepta `result`",

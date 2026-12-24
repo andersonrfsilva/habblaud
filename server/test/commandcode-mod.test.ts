@@ -1,11 +1,14 @@
 // Mod do Habblaud no Command Code (mod/habblaud-commandcode/habblaud.ts) com um `cmd` falso e um servidor HTTP de
 // teste: eventos, entrega parado/ocupado, conversa trocada, Habblaud fora do ar, STOP depois da etapa atual e o modo de
 // decisão das permissões.
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ASK_SKIPPED, create, SESSION_CHANGED, STOP_CONTEXT, toolInput, parseInbox, type CmdApi } from '../../mod/habblaud-commandcode/habblaud';
-import { COMMANDCODE_CATALOG_URL } from '../../shared/commandcode-events';
+import { ASK_SKIPPED, create, PLAN_APPROVED, PLAN_DECLINED, PLAN_ENTERED, PLAN_REFUSED, SESSION_CHANGED, SKILL_HINT, STOP_CONTEXT, toolInput, parseInbox, type CmdApi } from '../../mod/habblaud-commandcode/habblaud';
+import { COMMANDCODE_CATALOG_URL, parseCommandCodeEvent } from '../../shared/commandcode-events';
+import { tempDir } from './fixtures';
 
 const SID = '7e254e8f-d04e-2405-4252-ec5722147de3';
 const OTHER = '246c50f0-243f-7f9c-bf63-435f12a9f063';
@@ -50,7 +53,7 @@ afterEach(async () => {
   await new Promise<void>((ok) => server.close(() => ok()));
 });
 
-function fake(env: Rec = {}, execFile: (file: string, args: string[]) => Promise<{ stdout: string }> = async () => ({ stdout: '' })) {
+function fake(env: Rec = {}, execFile: (file: string, args: string[]) => Promise<{ stdout: string }> = async () => ({ stdout: '' }), home = '/nao-existe') {
   const hooks: Rec = {};
   const handlers = new Map<string, Array<(p: Rec) => void>>();
   const later: Array<() => void> = [];
@@ -74,9 +77,10 @@ function fake(env: Rec = {}, execFile: (file: string, args: string[]) => Promise
     getContextUsage: () => ({ tokens: 1_000, contextWindow: 256_000, percent: 0 }),
     exec: vi.fn(async (_opts: { command: string; args?: string[] }) => ({ stdout: 'Available models  ·  3 models\n\nOpen Source\n\nrecursive/flint-v1.0:free    FREE\nstealth/glyph-cluster:free   free\n\nAnthropic\n\nclaude-sonnet-5-5                       best combo\n\nDocs:  https://commandcode.ai/docs\n\nDecision models (headless only)\ntypesafe/jev  typed questions in\n', stderr: '', code: 0 })),
     sessions: { compact },
+    session: { appendCustomEntry: vi.fn() },
     clock: { every: (_ms, fn) => (ticks.push(fn), disposable), after: (ms, fn) => (later.push(fn), delays.push(ms), disposable) },
   };
-  create(cmd, { env: { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv, home: '/nao-existe', fetch: fakeFetch, now: () => clock.now, execFile });
+  create(cmd, { env: { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv, home, fetch: fakeFetch, now: () => clock.now, execFile });
   const fire = (event: string, p: Rec = {}) => handlers.get(event)?.forEach((fn) => fn(p));
   const hook = <T,>(name: string, ...args: unknown[]) => (hooks[name] as (...a: unknown[]) => T)(...args);
   /** Roda a próxima rodada agendada da caixa de entrada. */
@@ -120,7 +124,7 @@ describe('mod do Command Code', () => {
     await vi.waitFor(() => expect(events().at(-1)?.event).toBe('session_end'));
     const kinds = events().map((e) => e.event);
     expect(kinds.filter((k) => k === 'session_start')).toHaveLength(2);
-    expect(kinds.slice(2)).toEqual(['tool_running', 'tool_done', 'heartbeat', 'session_end']);
+    expect(kinds.slice(2).filter((k) => k !== 'skills_catalog')).toEqual(['tool_running', 'tool_done', 'heartbeat', 'session_end']);
     expect(events().find((e) => e.event === 'tool_running')?.tool).toEqual({ id: 'c1', name: 'shell_command', input: { command: 'ls' } });
     expect(events().find((e) => e.event === 'heartbeat')).toMatchObject({ idle: true });
   });
@@ -143,7 +147,7 @@ describe('mod do Command Code', () => {
     down = false;
     g.ticks.at(-1)!();
     await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(2));
-    expect(events().at(-1)).toMatchObject({ event: 'session_start', nonZdrModels: ['claude-sonnet-5-5'], prices: { 'claude-sonnet-5-5': { input: 3, output: 15 } } });
+    expect(events().filter((e) => e.event === 'session_start').at(-1)).toMatchObject({ event: 'session_start', nonZdrModels: ['claude-sonnet-5-5'], prices: { 'claude-sonnet-5-5': { input: 3, output: 15 } } });
   });
 
   it('entrega com o agente parado (inicia o turno) e ocupado (follow-up ou steer), e confirma', async () => {
@@ -152,13 +156,13 @@ describe('mod do Command Code', () => {
     route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
     f.hook('onSessionStart', { source: 'startup', sessionId: SID });
     await vi.waitFor(() => expect(paths()).toContain('POST /api/mod/inbox/ack'));
-    expect(f.sent).toEqual([['oi', undefined], ['dois', { deliverAs: 'steer' }]]);
+    expect(f.sent).toMatchObject([['oi', undefined], ['dois', { deliverAs: 'steer' }]]);
     expect(calls.find(([p]) => p === 'POST /api/mod/inbox/ack')?.[1]).toEqual({ session: SID, results: [{ id: 'm1', ok: true }, { id: 'm2', ok: true }] });
     await vi.waitFor(() => expect(f.later.length).toBe(1));
     f.state.idle = false;
     inbox = [{ id: 'm3', text: 'tres', deliverAs: 'followUp' }];
     await f.round();
-    expect(f.sent.at(-1)).toEqual(['tres', { deliverAs: 'follow-up' }]);
+    expect(f.sent.at(-1)).toMatchObject(['tres', { deliverAs: 'follow-up' }]);
   });
 
   it('item de uma conversa que já trocou: falha sem entregar', async () => {
@@ -519,5 +523,191 @@ describe('mod do Command Code: parada imediata', () => {
       { during: (f) => f.fire('run_start', { sessionId: SID }) },
     ];
     for (const c of cases) expect((await stop(c)).keys).toEqual([]);
+  });
+});
+
+describe('mod do Command Code: prompt, contexto, plano, skills, fila e interrupção', () => {
+  const start = (f: ReturnType<typeof fake>, sessionId = SID) => f.hook('onSessionStart', { source: 'startup', sessionId });
+  const of = (event: string) => events().filter((e) => e.event === event);
+  const asked = () => calls.filter(([p]) => p === 'POST /api/permissions').map(([, b]) => (b!.tool_input as { questions: { question: string; options: { label: string }[] }[] }).questions[0]!);
+  const tool = (f: ReturnType<typeof fake>, toolName: string, input: Rec = {}) => f.hook<Promise<Rec | undefined> | Rec | undefined>('beforeToolCall', { toolCallId: `c-${toolName}`, toolName, input }, {});
+  const result = (text: string) => ({ result: [{ type: 'text', text }] });
+  const decide = (decision: () => Rec) => (p: string): [number, unknown] | undefined =>
+    p === 'POST /api/permissions' ? [201, { id: 'p-1' }] : p.startsWith('GET /api/permissions/p-1/wait') ? [200, decision()] : undefined;
+  const pick = (option: number) => ({ status: 'decided', behavior: 'answer', answers: [{ question: 0, options: [option] }] });
+
+  it('prompt do sistema: entrega e skills sempre; instruções só de arquivo absoluto, regular e pequeno', () => {
+    const tmp = tempDir();
+    try {
+      const file = join(tmp.dir, 'personagem.md');
+      writeFileSync(file, 'Você é a Bia.\n');
+      const f = fake({ HABBLAUD_INSTRUCTIONS_FILE: file });
+      const prompt = f.hook<string>('appendSystemPrompt');
+      expect(prompt).toContain('Zaplaud: entregue arquivos com [Abrir arquivo]');
+      expect(prompt).toContain(SKILL_HINT);
+      expect(prompt.endsWith('\n\nVocê é a Bia.')).toBe(true);
+      writeFileSync(file, 'mudou');
+      expect(f.hook('appendSystemPrompt')).toBe(prompt);
+      writeFileSync(file, 'x'.repeat(33 * 1024));
+      for (const bad of [file, tmp.dir, 'personagem.md', join(tmp.dir, 'nada'), '']) {
+        expect(fake({ HABBLAUD_INSTRUCTIONS_FILE: bad }).hook<string>('appendSystemPrompt').endsWith(SKILL_HINT)).toBe(true);
+      }
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it('contexto com `tokens` nulo usa o último pedido ao modelo e zera ao compactar', async () => {
+    const f = fake();
+    f.cmd.getContextUsage = () => ({ tokens: null, contextWindow: 200_000, percent: null });
+    start(f);
+    f.fire('run_start', { sessionId: SID });
+    f.fire('model_request_end', { usage: { inputTokens: 1_234 } });
+    f.fire('model_request_end', { usage: { inputTokens: 2_000 } });
+    await vi.waitFor(() => expect(of('heartbeat')).toHaveLength(1));
+    expect(of('heartbeat')[0]!.context).toEqual({ tokens: 1_234, window: 200_000 });
+    expect(of('run_start')[0]).not.toHaveProperty('context');
+    f.ticks.at(-1)!();
+    await vi.waitFor(() => expect(of('heartbeat').at(-1)!.context).toEqual({ tokens: 2_000, window: 200_000 }));
+    f.fire('compaction_done');
+    f.fire('run_end', {});
+    await vi.waitFor(() => expect(of('run_end')).toHaveLength(1));
+    expect(of('run_end')[0]).not.toHaveProperty('context');
+  });
+
+  it('entrar no modo plano: sim, não e o plano aprovado ou devolvido com comentário', async () => {
+    const f = fake();
+    let decision: Rec = pick(1);
+    route = decide(() => decision);
+    start(f);
+    expect(await tool(f, 'enter_plan_mode')).toEqual(result(PLAN_DECLINED));
+    expect(asked()[0]).toMatchObject({ question: 'Entrar no modo plano?', options: [{ label: 'Sim' }, { label: 'Não' }] });
+    decision = pick(0);
+    expect(await tool(f, 'enter_plan_mode')).toEqual(result(PLAN_ENTERED));
+    decision = { status: 'decided', behavior: 'answer', answers: [{ question: 0, other: 'falta teste' }] };
+    expect(await tool(f, 'exit_plan_mode', { plan: 'x'.repeat(1_000) })).toEqual(result(`${PLAN_REFUSED}\nComentário do usuário: falta teste`));
+    expect(asked().at(-1)!.question).toContain('cortado');
+    expect(asked().at(-1)!.question).toHaveLength(300);
+    decision = pick(0);
+    expect(await tool(f, 'exit_plan_mode', { plan: 'curto' })).toEqual(result(PLAN_APPROVED));
+    expect(asked().at(-1)!.question).toBe('Aprovar o plano?\n\ncurto');
+    // Aprovado: fora do modo plano do Habblaud, o diálogo volta a ser do terminal.
+    const before = asked().length;
+    expect(tool(f, 'exit_plan_mode', { plan: 'outro' })).toBeUndefined();
+    expect(asked()).toHaveLength(before);
+    await vi.waitFor(() => expect(of('permission_requested').at(-1)!.tool).toMatchObject({ name: 'exit_plan_mode' }));
+  });
+
+  it('plan_review lê o último plano escrito; sem plano, deixa o `cmd` responder', async () => {
+    const tmp = tempDir();
+    try {
+      const plans = join(tmp.dir, '.commandcode', 'plans');
+      mkdirSync(plans, { recursive: true });
+      writeFileSync(join(plans, 'a.md'), 'passo 1');
+      const f = fake({}, undefined, tmp.dir);
+      route = decide(() => pick(0));
+      start(f);
+      expect(tool(f, 'plan_review')).toBeUndefined();
+      f.fire('tool_queued', { toolCallId: 'w', toolName: 'write_file', input: { file_path: join(plans, 'a.md') } });
+      f.fire('tool_completed', { toolCallId: 'w', toolName: 'write_file' });
+      expect(await tool(f, 'plan_review')).toEqual(result(PLAN_APPROVED));
+      expect(asked()[0]!.question).toBe('Aprovar o plano?\n\npasso 1');
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it('modo plano sem resposta, sem Habblaud ou com STOP', async () => {
+    const f = fake();
+    let inbox: unknown[] = [];
+    let decision: Rec = { status: 'released', reason: 'terminal' };
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : decide(() => decision)(p));
+    start(f);
+    expect(await tool(f, 'enter_plan_mode')).toBeUndefined();
+    route = (p) => (p === 'POST /api/permissions' ? [200, { skip: 'no-viewers' }] : p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+    expect(await tool(f, 'enter_plan_mode')).toBeUndefined();
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : decide(() => ({ status: 'pending' }))(p));
+    f.state.idle = false;
+    const pending = tool(f, 'enter_plan_mode');
+    await vi.waitFor(() => expect(paths().some((p) => p.includes('/wait'))).toBe(true));
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    inbox = [{ id: 's', text: '', control: { stop: true } }];
+    await f.round();
+    expect(await pending).toMatchObject({ block: true, additionalContext: STOP_CONTEXT });
+    f.fire('run_end', {});
+    await new Promise<void>((ok) => server.close(() => ok()));
+    server.closeAllConnections();
+    expect(await tool(f, 'enter_plan_mode')).toBeUndefined();
+  });
+
+  it('skills: projeto vence usuário, link quebrado fica de fora e a mudança sai no run_end', async () => {
+    const tmp = tempDir();
+    try {
+      const home = join(tmp.dir, 'home');
+      const cwd = join(tmp.dir, 'repo', 'sub');
+      const skill = (base: string, root: string, dir: string, head: string) => {
+        mkdirSync(join(base, root, 'skills', dir), { recursive: true });
+        writeFileSync(join(base, root, 'skills', dir, 'SKILL.md'), `---\n${head}\n---\ncorpo`);
+      };
+      skill(home, '.commandcode', 'a', 'name: a\ndescription: do usuário');
+      skill(home, '.agents', 'b', 'name: "b"\ndescription: >\n  duas\n  linhas');
+      skill(join(tmp.dir, 'repo'), '.agents', 'a', 'name: a\ndescription: do projeto');
+      skill(home, '.agents', 'ruim', 'description: sem nome');
+      symlinkSync(join(tmp.dir, 'nada'), join(home, '.agents', 'skills', 'quebrado'));
+      mkdirSync(join(tmp.dir, 'repo', '.git'), { recursive: true });
+      mkdirSync(cwd, { recursive: true });
+      const f = fake({}, undefined, home);
+      Object.assign(f.cmd, { cwd });
+      start(f);
+      await vi.waitFor(() => expect(of('skills_catalog').length).toBeGreaterThan(0));
+      expect(of('skills_catalog')[0]!.skills).toEqual([{ name: 'a', description: 'do projeto' }, { name: 'b', description: 'duas linhas' }]);
+      expect(parseCommandCodeEvent(of('skills_catalog')[0])).toBeDefined();
+      await vi.waitFor(() => expect(of('session_start')).toHaveLength(2));
+      f.fire('run_end', {});
+      await vi.waitFor(() => expect(of('run_end')).toHaveLength(1));
+      const count = of('skills_catalog').length;
+      skill(cwd, '.commandcode', 'c', 'name: c');
+      f.fire('run_end', {});
+      await vi.waitFor(() => expect(of('skills_catalog')).toHaveLength(count + 1));
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it('fila: entra ocupado, sai no onDrained e esvazia no run_end e na troca de sessão', async () => {
+    const f = fake();
+    let inbox: unknown[] = [];
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+    start(f);
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    f.state.idle = false;
+    const send = async (...ids: string[]) => {
+      inbox = ids.map((id) => ({ id, text: `${id} ${'x'.repeat(400)}` }));
+      await f.round();
+    };
+    const lists = () => of('queue').map((e) => (e.queue as { id: string }[]).map((m) => m.id));
+    await send('m1', 'm2');
+    (f.sent[0]![1] as { onDrained: () => void }).onDrained();
+    await vi.waitFor(() => expect(lists()).toEqual([['m1'], ['m1', 'm2'], ['m2']]));
+    expect((of('queue')[0]!.queue as { text: string }[])[0]!.text).toHaveLength(300);
+    f.ticks.at(-1)!();
+    await vi.waitFor(() => expect(of('heartbeat').at(-1)!.queue).toMatchObject([{ id: 'm2' }]));
+    f.fire('run_end', {});
+    await vi.waitFor(() => expect(lists().at(-1)).toEqual([]));
+    await send('m3');
+    f.hook('onSessionEnd', { reason: 'clear' });
+    await vi.waitFor(() => expect(of('session_end')).toHaveLength(1));
+    expect(lists().slice(-2)).toEqual([['m3'], []]);
+  });
+
+  it('interrupção grava uma linha por turno', () => {
+    const f = fake();
+    start(f);
+    f.fire('run_start', { sessionId: SID });
+    f.fire('run_end', { result: { stopReason: 'interrupted' } });
+    f.fire('run_end', { result: { stopReason: 'interrupted' } });
+    f.fire('run_start', { sessionId: SID });
+    f.fire('run_end', { result: { stopReason: 'end_turn' } });
+    expect(f.cmd.session!.appendCustomEntry).toHaveBeenCalledExactlyOnceWith({ customType: 'habblaud-notice', data: { kind: 'interrupted' } });
   });
 });

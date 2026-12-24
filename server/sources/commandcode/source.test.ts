@@ -407,3 +407,29 @@ it('publica `stopNow` só quando o mod conferiu o terminal', () => {
     tmp.cleanup();
   }
 });
+
+it('skills e fila do mod: catálogo por sessão; fila ausente, mascarada e vazia', () => {
+  const { tmp, office, source, ev } = setup();
+  try {
+    const id = `commandcode:${SID}`;
+    source.applyModEvent(ev('session_start', { cwd: '/tmp/cc-spike' }));
+    const agent = () => office.list().find((a) => a.id === id)!;
+    expect(source.skillsOf(id)).toBeUndefined();
+    expect(agent()).not.toHaveProperty('skillsAvailable');
+    expect(agent()).not.toHaveProperty('queuedMessages');
+    source.applyModEvent(ev('skills_catalog', { cwd: '/tmp/cc-spike', skills: [] }));
+    expect(source.skillsOf(id)).toEqual([]);
+    expect(agent().skillsAvailable).toBe(true);
+    source.applyModEvent(ev('queue', { queue: [{ id: 'm1', text: 'token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' }] }));
+    expect(agent().queuedMessages).toMatchObject([{ id: 'm1' }]);
+    expect(agent().queuedMessages![0]!.text).not.toContain('abcdefghijklmnopqrstuvwxyz');
+    source.applyModEvent(ev('queue', { queue: [] }));
+    expect(agent().queuedMessages).toEqual([]);
+    source.applyModEvent(ev('session_end'));
+    expect(source.skillsOf(id)).toBeUndefined();
+    expect(agent()).not.toHaveProperty('queuedMessages');
+  } finally {
+    source.stop();
+    tmp.cleanup();
+  }
+});

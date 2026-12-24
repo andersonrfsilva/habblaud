@@ -1,9 +1,10 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { describeTool, SPECIAL, type ActivityDescription } from '../../../shared/activity';
+import { describeTool, maskSecrets, SPECIAL, type ActivityDescription } from '../../../shared/activity';
 import { tr } from '../../../shared/i18n';
 import type { AgentInfo, AgentStats, ContextUsage, SourceInfo } from '../../../shared/types';
-import { COMMANDCODE_HEARTBEAT_LOST_MS, type CommandCodeEvent } from '../../../shared/commandcode-events';
+import type { OmpSkill } from '../../../shared/omp-events';
+import { COMMANDCODE_HEARTBEAT_LOST_MS, type CommandCodeEvent, type CommandCodeQueued } from '../../../shared/commandcode-events';
 import type { AccountEntry, AccountsService } from '../../accounts/service';
 import { errMsg, log } from '../../log';
 import type { Office } from '../../model/office';
@@ -53,6 +54,9 @@ interface ModSession {
   pid?: number;
   pane?: string;
   stopNow?: true;
+  skills?: OmpSkill[];
+  /** Ausente = mod antigo, que não informa a fila. */
+  queue?: CommandCodeQueued[];
   /** Conta escolhida sem arquivo da sessão: cede para a pasta em que ele aparecer. */
   provisional?: boolean;
   /** Subagentes abertos (id da chamada → id no escritório) e quantos começaram. */
@@ -184,6 +188,12 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     return { sessionId: agentId.slice('commandcode:'.length), pid: mod.pid, pane: mod.pane };
   }
 
+  /** Catálogo informado pelo mod da sessão viva; undefined = sem mod ou mod antigo. */
+  skillsOf(agentId: string): readonly OmpSkill[] | undefined {
+    if ((this.opts.office.get(agentId)?.status ?? 'offline') === 'offline') return undefined;
+    return this.mods.get(agentId)?.skills;
+  }
+
   applyModEvent(ev: CommandCodeEvent): { ok: boolean; needsStart?: true } {
     const sid = ev.sessionId;
     const id = `commandcode:${sid}`;
@@ -246,6 +256,8 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       mod.nonZdrModels = ev.nonZdrModels;
       this.opts.onCatalog?.({ models: ev.models, nonZdrModels: ev.nonZdrModels ?? [] });
     }
+    if (ev.skills) mod.skills = ev.skills;
+    if (ev.queue) mod.queue = ev.queue.map((m) => ({ id: m.id, text: maskSecrets(m.text) }));
     if (ev.pid) mod.pid = ev.pid;
     if (ev.pane) mod.pane = ev.pane;
     if (ev.event === 'session_start' || ev.event === 'heartbeat') mod.stopNow = ev.stopNow;
@@ -422,6 +434,8 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       modelPrices: mod?.modelPrices,
       nonZdrModels: mod?.nonZdrModels,
       stopNow: mod?.stopNow,
+      skillsAvailable: mod?.skills ? true : undefined,
+      queuedMessages: mod?.queue,
       context: mod?.context,
       stats: withSubagents(current?.stats ?? this.opts.office.get(id)?.stats ?? { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 }, mod?.started ?? 0),
       tasks: current?.tasks ?? [],

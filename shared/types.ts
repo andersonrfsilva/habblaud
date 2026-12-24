@@ -275,8 +275,10 @@ export interface AgentInfo {
   thinking?: string;
   /** Modelos que a sessão aceita, informados pelo mod (omp ou Command Code); só no agente principal. */
   models?: string[];
-  /** Catálogo consultável para esta sessão principal OMP; o conteúdo não vai ao snapshot. */
+  /** Catálogo consultável para esta sessão principal (omp ou Command Code); o conteúdo não vai ao snapshot. */
   skillsAvailable?: true;
+  /** Command Code: mensagens do app que o agente ainda não leu. Ausente = mod antigo; `[]` = fila vazia. */
+  queuedMessages?: { id: string; text: string }[];
   /** Preço (US$ por 1M tokens) de modelos de `models`, informado pelo mod (omp ou Command Code). */
   modelPrices?: Record<string, { input: number; output: number }>;
   /** IDs de `models` que o Command Code identifica como não-ZDR. */

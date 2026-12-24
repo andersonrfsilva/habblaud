@@ -25,13 +25,16 @@
 //    de segurança (isSafetyPrompt): o `cmd` ignora 'allow', então decide só o terminal.
 // 5. Elenco: HABBLAUD_CAST escolhe o membro pedido pela sessão, informado no início e no batimento.
 //
+// 6. Pelo app: entrega de arquivos e instruções do personagem (HABBLAUD_INSTRUCTIONS_FILE) no prompt do sistema,
+//    modo plano respondido no Habblaud, catálogo de skills, fila de mensagens e a marca de interrupção na conversa.
+//
 // Regras: o `cmd` recarrega o mod a cada arquivo gravado na pasta dele, então este mod NUNCA grava em disco; nenhum
 // erro chega ao `cmd` (com HABBLAUD_HOOK_DEBUG=1, vai ao stderr). Textos que vão ao modelo ou ao terminal são em
 // português fixo: o mod roda fora do Habblaud, sem o tr().
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { maskSecrets } from '../../shared/activity';
 import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, clipAnswer, type AsideRequest } from '../../shared/asides';
@@ -46,7 +49,12 @@ import {
   type CommandCodeEvent,
   type CommandCodeEventKind,
   type CommandCodeTool,
+  COMMANDCODE_QUEUE_MAX,
+  COMMANDCODE_QUEUE_TEXT_MAX,
+  type CommandCodeQueued,
 } from '../../shared/commandcode-events';
+import { ASK_QUESTION_MAX } from '../../shared/ask-limits';
+import { readSkills } from './skills';
 
 export const DEFAULT_PORT = 4747;
 export const FETCH_TIMEOUT_MS = 2_000;
@@ -66,6 +74,16 @@ export const LIVE_PROBE_MS = 2_000;
 /** Teto do recorte da conversa que vai com a pergunta paralela. */
 export const ASIDE_CONTEXT_MAX = 40_000;
 const ASK_TOOL = 'ask_user_question';
+const PLAN_TOOLS: readonly string[] = ['enter_plan_mode', 'exit_plan_mode', 'plan_review'];
+const PLAN_YES = 'Sim';
+const PLAN_APPROVE = 'Aprovar e implementar';
+const INSTRUCTIONS_MAX = 32 * 1024;
+const PLAN_FILE_MAX = 256 * 1024;
+export const PLAN_ENTERED = 'O usuário aprovou o modo plano. Só leia e investigue: não altere arquivos do projeto nem rode comandos que mudem algo. Escreva o plano em ~/.commandcode/plans/<nome>.md e então chame exit_plan_mode com o texto do plano.';
+export const PLAN_DECLINED = 'O usuário preferiu seguir sem modo plano.';
+export const PLAN_APPROVED = 'O usuário aprovou o plano pelo Habblaud: saia do modo plano e implemente.';
+export const PLAN_REFUSED = 'O usuário quer continuar planejando: não implemente nada ainda, revise o plano.';
+export const SKILL_HINT = '`skill://nome` numa mensagem do usuário = ative a skill `nome` com a ferramenta activate_skill antes de responder.';
 export const ASK_SKIPPED = 'O usuário preferiu não responder: siga com o seu melhor julgamento.';
 const ASIDE_SYSTEM = 'Responda em português uma pergunta paralela sobre a conversa abaixo. Você não tem ferramentas e a sua resposta não entra na conversa.';
 export const ACK_RETRY_MS: readonly number[] = [300, 1_000, 3_000];
@@ -89,7 +107,8 @@ export interface CmdApi {
   readonly cwd: string;
   hooks(hooks: Rec): Disposable;
   on(event: string, handler: (payload: Rec) => void): Disposable;
-  sendUserMessage(content: string, opts?: { deliverAs?: 'steer' | 'follow-up' }): void;
+  sendUserMessage(content: string, opts?: { deliverAs?: 'steer' | 'follow-up'; onDrained?: () => void }): void;
+  readonly session?: { appendCustomEntry(entry: { customType: string; data?: unknown }): unknown };
   isIdle(): boolean;
   setModel(model: string): void;
   setEffort(effort: string): void;
@@ -291,6 +310,32 @@ function defaultDeps(): Deps {
   return { env: process.env, home: homedir(), fetch: globalThis.fetch.bind(globalThis), now: Date.now, execFile: promisify(execFile) };
 }
 
+/** Instrução de entrega (a mesma do omp, mod/habblaud-omp/habblaud.ts), skills e instruções do personagem. */
+function systemPrompt(env: NodeJS.ProcessEnv, home: string): string {
+  const general = join(home, 'Desenvolvimento', '_geral');
+  const parts = [
+    'Zaplaud: entregue arquivos com [Abrir arquivo](<caminho absoluto>) e cada imagem em linha própria com <img src="caminho absoluto" alt="descrição">. ' +
+      'Use nome único e caminho completo, sem ~ nem base64. ' +
+      (existsSync(general)
+        ? `Salve entregas geradas, inclusive capturas, em dados/entregas/ do projeto responsável pela tarefa, mesmo em sessões abertas fora dele. Só sem projeto use ${join(general, 'dados', 'entregas')}. Não use Downloads nem /tmp.`
+        : 'Salve entregas geradas na pasta do projeto, não em Downloads ou /tmp.'),
+    SKILL_HINT,
+  ];
+  const file = env.HABBLAUD_INSTRUCTIONS_FILE;
+  if (file && isAbsolute(file)) {
+    try {
+      const stat = statSync(file);
+      if (stat.isFile() && stat.size <= INSTRUCTIONS_MAX) {
+        const text = readFileSync(file, 'utf8').trim();
+        if (text) parts.push(text);
+      }
+    } catch {
+      // arquivo ilegível: segue sem as instruções
+    }
+  }
+  return parts.join('\n\n');
+}
+
 /** Monta o mod sobre a API `cmd`. Exportada para os testes (o `cmd` usa o `export default`). */
 export function create(cmd: CmdApi, deps: Deps): void {
   const { env, home } = deps;
@@ -333,6 +378,18 @@ export function create(cmd: CmdApi, deps: Deps): void {
   let asking = 0;
   let inboxStarted = false;
   const inputs = new Map<string, unknown>();
+  const prompt = systemPrompt(env, home);
+  /** `inputTokens` do último pedido ao modelo: o `cmd` não informa o contexto em uso no primeiro turno. */
+  let lastInput: number | undefined;
+  /** O anel de contexto ainda não saiu neste turno. */
+  let beatDue = true;
+  /** Modo plano por instrução, aprovado no Habblaud (o mod não troca o modo do `cmd`). */
+  let planning = false;
+  let planFile: string | undefined;
+  /** Mensagens entregues com o agente ocupado que o `cmd` ainda não leu. */
+  let waiting: CommandCodeQueued[] = [];
+  let skillsSent = '';
+  let noticeTurn = -1;
 
   function warn(err: unknown): void {
     if (debug) process.stderr.write(`[habblaud] ${reasonText(err, 'erro')}\n`);
@@ -386,7 +443,8 @@ export function create(cmd: CmdApi, deps: Deps): void {
       if (model) out.model = model;
       if (effort) out.effort = effort;
       const u = cmd.getContextUsage();
-      if (u && typeof u.tokens === 'number' && u.contextWindow > 0) out.context = { tokens: Math.round(u.tokens), window: Math.round(u.contextWindow) };
+      const tokens = u?.tokens ?? lastInput;
+      if (u && typeof tokens === 'number' && u.contextWindow > 0) out.context = { tokens: Math.round(tokens), window: Math.round(u.contextWindow) };
     } catch (err) {
       warn(err);
     }
@@ -403,7 +461,10 @@ export function create(cmd: CmdApi, deps: Deps): void {
         const reply = jsonOf(r);
         // Só o session_start aceito desfaz a perda: é ele que refaz a sessão no servidor.
         if (!ok(r)) lost = true;
-        else if (event === 'session_start') lost = reply?.ok === false;
+        else if (event === 'session_start') {
+          lost = reply?.ok === false;
+          if (!lost && id === sessionId) sendSkills(true);
+        }
         if (reply?.needsStart === true && id === sessionId) resync();
       })
       .finally(() => queued--);
@@ -411,8 +472,36 @@ export function create(cmd: CmdApi, deps: Deps): void {
     return sent;
   }
 
+  /** Sem `force`, só quando a lista mudou. */
+  function sendSkills(force = false): void {
+    try {
+      const skills = readSkills(home, cmd.cwd);
+      const text = JSON.stringify(skills);
+      if (!force && text === skillsSent) return;
+      skillsSent = text;
+      void emit('skills_catalog', { cwd: cmd.cwd, skills }, true);
+    } catch (err) {
+      warn(err);
+    }
+  }
+
+  const queueList = () => waiting.slice(0, COMMANDCODE_QUEUE_MAX);
+  const sendQueue = () => void emit('queue', { cwd: cmd.cwd, queue: queueList() }, true);
+
+  function unqueue(item: CommandCodeQueued): void {
+    if (!waiting.includes(item)) return;
+    waiting = waiting.filter((m) => m !== item);
+    sendQueue();
+  }
+
+  function clearQueue(): void {
+    if (!waiting.length) return;
+    waiting = [];
+    sendQueue();
+  }
+
   function sessionStart(): Promise<unknown> {
-    return emit('session_start', { ...state(), ...terminal, idle: cmd.isIdle(), ...(models ? { models, ...catalog } : {}) }, true);
+    return emit('session_start', { ...state(), ...terminal, idle: cmd.isIdle(), queue: queueList(), ...(models ? { models, ...catalog } : {}) }, true);
   }
 
   /** Se o catálogo público falhar, o seletor continua disponível só com os ids. */
@@ -459,7 +548,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
     await sessionStart();
   }
 
-  const beat = () => void emit('heartbeat', { ...state(), ...terminal, idle: cmd.isIdle() });
+  const beat = () => void emit('heartbeat', { ...state(), ...terminal, idle: cmd.isIdle(), queue: queueList() });
 
   const heartbeat = safe(() => {
     if (!sessionId) return;
@@ -497,13 +586,22 @@ export function create(cmd: CmdApi, deps: Deps): void {
         out.push({ id: m.id, ok: false, error: 'modo de entrega inválido' });
         continue;
       }
+      let item: CommandCodeQueued | undefined;
       try {
         if (idle) {
           cmd.sendUserMessage(m.text);
           idle = false;
-        } else cmd.sendUserMessage(m.text, { deliverAs: m.deliverAs === 'steer' ? 'steer' : 'follow-up' });
+        } else {
+          // Registrada antes: o `cmd` pode chamar onDrained dentro do próprio sendUserMessage.
+          const queuedItem = { id: m.id, text: maskSecrets(m.text).slice(0, COMMANDCODE_QUEUE_TEXT_MAX) };
+          item = queuedItem;
+          waiting.push(queuedItem);
+          sendQueue();
+          cmd.sendUserMessage(m.text, { deliverAs: m.deliverAs === 'steer' ? 'steer' : 'follow-up', onDrained: safe(() => unqueue(queuedItem)) });
+        }
         out.push({ id: m.id, ok: true });
       } catch (err) {
+        if (item) unqueue(item);
         out.push({ id: m.id, ok: false, error: reasonText(err, 'falha ao entregar a mensagem') });
       }
     }
@@ -560,6 +658,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
     void emit('compaction', { phase: 'start' }, true, session);
     try {
       await cmd.sessions.compact();
+      if (sessionId === session) lastInput = undefined;
       void emit('compaction', { phase: 'done' }, true, session);
     } catch (err) {
       void emit('compaction', { phase: 'failed', error: errorLine(err, 'falha ao compactar') }, true, session);
@@ -584,6 +683,11 @@ export function create(cmd: CmdApi, deps: Deps): void {
     askCalls.clear();
     conversation = '';
     stopLive();
+    clearQueue();
+    lastInput = undefined;
+    beatDue = true;
+    planning = false;
+    planFile = undefined;
   }
 
   // ---- parada imediata ----------------------------------------------------------------------------
@@ -751,8 +855,8 @@ export function create(cmd: CmdApi, deps: Deps): void {
     return outcome;
   }
 
-  /** `ask_user_question` respondido no Habblaud; undefined = o `cmd` abre o diálogo dele. */
-  async function askHabblaud(input: unknown, signal: unknown): Promise<Rec | undefined> {
+  /** Pergunta no Habblaud (`ask_user_question` e modo plano); undefined = o `cmd` abre o diálogo dele. */
+  async function askHabblaud(input: unknown, signal: unknown, reply: (decision: Rec) => string | undefined): Promise<Rec | undefined> {
     const session = sessionId;
     const own = new AbortController();
     question = own;
@@ -765,11 +869,72 @@ export function create(cmd: CmdApi, deps: Deps): void {
       if (!decision) await request('POST', `/api/permissions/${encodeURIComponent(id)}/decision`, { behavior: 'terminal' });
       if (stopping) return blocked();
       if (!decision) return undefined;
-      const text = decision.behavior === 'deny' ? ASK_SKIPPED : answersText(input, decision.answers);
+      const text = reply(decision);
       return text ? { result: [{ type: 'text', text }] } : undefined;
     } finally {
       if (question === own) question = undefined;
     }
+  }
+
+  // ---- modo plano -------------------------------------------------------------------------------
+
+  /** Caminho de um .md direto em ~/.commandcode/plans; fora dali = undefined. */
+  function planPath(raw: unknown): string | undefined {
+    if (typeof raw !== 'string') return undefined;
+    const path = resolve(cmd.cwd, raw.startsWith('~/') ? join(home, raw.slice(2)) : raw);
+    return dirname(path) === join(home, '.commandcode', 'plans') && path.endsWith('.md') ? path : undefined;
+  }
+
+  function lastPlan(): string {
+    if (!planFile) return '';
+    try {
+      const stat = statSync(planFile);
+      return stat.isFile() && stat.size <= PLAN_FILE_MAX ? readFileSync(planFile, 'utf8') : '';
+    } catch (err) {
+      warn(err);
+      return '';
+    }
+  }
+
+  /** O texto da pergunta cabe no limite do registro; o aviso do corte vem antes, para não sumir com ele. */
+  function planQuestion(plan: string): string {
+    const text = maskSecrets(plan.trim()) || '(o agente não enviou o texto do plano)';
+    const full = `Aprovar o plano?\n\n${text}`;
+    if (full.length <= ASK_QUESTION_MAX) return full;
+    return `${`Aprovar o plano? (cortado: veja o resto no terminal ou no arquivo)\n\n${text}`.slice(0, ASK_QUESTION_MAX - 1)}…`;
+  }
+
+  /** Rótulo escolhido (por posição) e o texto livre da única pergunta. */
+  function planAnswer(decision: Rec): { first: boolean; comment: string } {
+    const a = rec(Array.isArray(decision.answers) ? decision.answers[0] : undefined);
+    return { first: Array.isArray(a?.options) && a.options[0] === 0, comment: typeof a?.other === 'string' ? a.other.trim() : '' };
+  }
+
+  const withComment = (text: string, comment: string) => (comment ? `${text}\nComentário do usuário: ${comment}` : text);
+  const oneQuestion = (question: string, header: string, labels: string[]) => ({ questions: [{ question, header, options: labels.map((label) => ({ label })) }] });
+
+  function planTool(name: string, callId: string, input: unknown, signal: unknown): Promise<Rec | undefined> | undefined {
+    askCalls.add(callId);
+    // exit_plan_mode sem o nosso modo plano é o modo real do terminal: o diálogo é do `cmd`.
+    const here = name !== 'exit_plan_mode' || planning;
+    void emit('permission_requested', { tool: { id: callId, name: here && !lost ? ASK_TOOL : name, input: {} } });
+    if (!here || lost) return undefined;
+    if (name === 'enter_plan_mode') {
+      return askHabblaud(oneQuestion('Entrar no modo plano?', 'Plano', [PLAN_YES, 'Não']), signal, (decision) => {
+        const { first, comment } = planAnswer(decision);
+        if (first) planning = true;
+        return withComment(first ? PLAN_ENTERED : PLAN_DECLINED, comment);
+      });
+    }
+    const sent = rec(input)?.plan;
+    const plan = typeof sent === 'string' && sent.trim() ? sent : lastPlan();
+    // Sem plano escrito, o plan_review do `cmd` só devolve o erro.
+    if (name === 'plan_review' && !plan) return undefined;
+    return askHabblaud(oneQuestion(planQuestion(plan), 'Plano', [PLAN_APPROVE, 'Continuar planejando']), signal, (decision) => {
+      const { first, comment } = planAnswer(decision);
+      if (first) planning = false;
+      return withComment(first ? PLAN_APPROVED : PLAN_REFUSED, comment);
+    });
   }
 
   const blocked = () => ({ block: true, terminate: true, additionalContext: STOP_CONTEXT });
@@ -799,6 +964,8 @@ export function create(cmd: CmdApi, deps: Deps): void {
   // ---- ligações --------------------------------------------------------------------------------
 
   cmd.hooks({
+    // Sempre o mesmo texto na sessão: mudar o prompt do sistema perde o cache do modelo.
+    appendSystemPrompt: () => prompt,
     onSessionStart: safe((p: Rec) => {
       const id = typeof p.sessionId === 'string' ? p.sessionId : undefined;
       if (!id) return;
@@ -822,10 +989,12 @@ export function create(cmd: CmdApi, deps: Deps): void {
     shouldStopAfterTurn: () => stopping,
     beforeToolCall: safe((p: Rec, ctx?: Rec) => {
       if (stopping) return blocked();
-      if (p?.toolName !== ASK_TOOL || typeof p.toolCallId !== 'string' || !sessionId) return undefined;
+      if (typeof p?.toolName !== 'string' || typeof p.toolCallId !== 'string' || !sessionId) return undefined;
+      if (PLAN_TOOLS.includes(p.toolName)) return planTool(p.toolName, p.toolCallId, p.input, ctx?.signal);
+      if (p.toolName !== ASK_TOOL) return undefined;
       askCalls.add(p.toolCallId);
       void emit('permission_requested', { tool: { id: p.toolCallId, name: ASK_TOOL, input: {} } });
-      return lost ? undefined : askHabblaud(p.input, ctx?.signal);
+      return lost ? undefined : askHabblaud(p.input, ctx?.signal, (d) => (d.behavior === 'deny' ? ASK_SKIPPED : answersText(p.input, d.answers)));
     }),
     // O `cmd` troca o estado do agente pelo retorno deste hook: sem devolvê-lo, o turno cai.
     onTurnEnd: (p: Rec) => {
@@ -845,8 +1014,18 @@ export function create(cmd: CmdApi, deps: Deps): void {
     }
     runError = undefined;
     turn++;
+    beatDue = true;
     void emit('run_start', state());
   }));
+  cmd.on('model_request_end', safe((p: Rec) => {
+    const tokens = rec(p.usage)?.inputTokens;
+    if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens < 0) return;
+    lastInput = tokens;
+    if (!beatDue || !sessionId) return;
+    beatDue = false;
+    beat();
+  }));
+  cmd.on('compaction_done', safe(() => (lastInput = undefined)));
   cmd.on('interrupted', safe(() => question?.abort()));
   cmd.on('text_delta', safe((p: Rec) => {
     if (!sessionId || typeof p.delta !== 'string' || !p.delta) return;
@@ -877,6 +1056,13 @@ export function create(cmd: CmdApi, deps: Deps): void {
     let stopReason = typeof result?.stopReason === 'string' ? result.stopReason.slice(0, 40) : '';
     // STOP do usuário: o `cmd` culpa o nosso hook ou o bloqueio da ferramenta, mesmo quando o Esc a abortou.
     if (stopped && (stopReason === 'stop_hook' || stopReason === 'terminate')) stopReason = 'interrupted';
+    clearQueue();
+    // A linha fica na conversa (fora do contexto do modelo): o arquivo não registra a interrupção.
+    if (stopReason === 'interrupted' && noticeTurn !== turn) {
+      noticeTurn = turn;
+      safe(() => cmd.session?.appendCustomEntry({ customType: 'habblaud-notice', data: { kind: 'interrupted' } }))();
+    }
+    sendSkills();
     void emit('run_end', { ...state(), ...(stopReason ? { stopReason } : {}), ...(stopReason === 'run_error' && runError ? { error: runError } : {}) });
     runError = undefined;
   }));
@@ -895,6 +1081,9 @@ export function create(cmd: CmdApi, deps: Deps): void {
     cmd.on(ev, safe((p: Rec) => {
       const t = tool(p);
       if (typeof p.toolCallId === 'string') {
+        if (ev === 'tool_completed' && (p.toolName === 'write_file' || p.toolName === 'edit_file')) {
+          planFile = planPath(rec(inputs.get(p.toolCallId))?.file_path) ?? planFile;
+        }
         inputs.delete(p.toolCallId);
         if (askCalls.delete(p.toolCallId)) void emit('permission_resolved', { tool: { id: p.toolCallId, name: ASK_TOOL, input: {} } });
       }

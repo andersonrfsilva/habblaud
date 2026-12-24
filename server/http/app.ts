@@ -1057,14 +1057,15 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
           return true;
         }
         const agent = office.get(id);
-        if (agent ? agent.sessionId !== expected || (agent.provider === 'omp' && agent.kind === 'main' && agent.status === 'offline') :
-            id === `omp:${expected}`) {
+        if (agent ? agent.sessionId !== expected || ((agent.provider === 'omp' || agent.provider === 'commandcode') && agent.kind === 'main' && agent.status === 'offline') :
+            id === `omp:${expected}` || id === `commandcode:${expected}`) {
           sendJson(res, 409, { code: 'session_changed', error: tr('a conversa do agente mudou') });
           return true;
         }
-        const skills = agent?.provider === 'omp' && agent.kind === 'main' && deps.ompLive?.skillsOf?.(id);
+        const live = agent?.kind !== 'main' ? undefined : agent.provider === 'omp' ? deps.ompLive : agent.provider === 'commandcode' ? deps.commandcodeLive : undefined;
+        const skills = live?.skillsOf?.(id);
         if (skills) {
-          const commands = trusted(req, 'terminal') ? deps.ompLive?.commandsOf?.(id) : undefined;
+          const commands = agent?.provider === 'omp' && trusted(req, 'terminal') ? deps.ompLive?.commandsOf?.(id) : undefined;
           sendJson(res, 200, { sessionId: expected, skills, commands });
         } else sendJson(res, 404, { code: 'skills_unavailable', error: tr('catálogo de skills indisponível') });
       } else if (path === '/api/messages/completions') {
