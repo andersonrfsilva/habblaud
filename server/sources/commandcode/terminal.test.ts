@@ -11,7 +11,7 @@ it('relaciona resultados aos tool_use do assistant, sem tratar resultados como p
   const entries = entriesOf('main-tools');
   const tools = entries.filter((e) => e.kind === 'tool');
   const results = entries.filter((e) => e.kind === 'result');
-  expect(tools.map((e) => e.tool)).toEqual(expect.arrayContaining(['read_file', 'write_file', 'shell_command']));
+  expect(tools.map((e) => e.tool)).toEqual(expect.arrayContaining(['Read', 'Write', 'Bash']));
   expect(results.every((r) => tools.some((t) => t.id === r.toolUseId))).toBe(true);
   expect(results.find((e) => e.error)?.text).toBe('Permission denied by the user.');
   expect(entries.filter((e) => e.kind === 'user')).toHaveLength(4);
@@ -55,4 +55,12 @@ it('mostra o prompt do .checkpoints.jsonl antes de o .jsonl gravá-lo, sem repet
   const later = [message('aaaa0002', 'user', Date.parse('2026-12-03T15:51:16.176Z'), 'segundo'),
     message('aaaa0003', 'assistant', Date.parse('2026-12-03T15:52:37.827Z'), 'resposta')].flatMap((l) => parser.push(l));
   expect(later).toEqual([expect.objectContaining({ kind: 'assistant', text: 'resposta' })]);
+});
+
+it('1.96: nomes mapeados, falhas e erro do CLI fora da fala do usuário', () => {
+  const entries = entriesOf('main-1.96');
+  expect(entries.filter((e) => e.kind === 'result' && e.error).map((e) => e.kind === 'result' && e.toolUseId)).toEqual(['s1', 's4', 's5']);
+  expect(entries.find((e) => e.kind === 'tool' && e.id === 's5')).toMatchObject({ tool: 'Edit', inputKind: 'diff' });
+  expect(entries.filter((e) => e.kind === 'user')).toHaveLength(1);
+  expect(entries.at(-1)).toMatchObject({ kind: 'system', level: 'error', text: 'Erro: Error: 400 modelo de exemplo indisponível' });
 });

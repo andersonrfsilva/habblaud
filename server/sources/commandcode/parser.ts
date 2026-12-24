@@ -1,5 +1,5 @@
-import { describeTool, SPECIAL, type ActivityDescription } from '../../../shared/activity';
-import type { Activity, AgentStats } from '../../../shared/types';
+import { describeTool, maskSecrets, SPECIAL, type ActivityDescription } from '../../../shared/activity';
+import type { Activity, AgentStats, TaskItem, TaskStatus } from '../../../shared/types';
 import { oneLine } from '../terminal';
 import { COMMANDCODE_SESSION_ID } from '../../../shared/commandcode-events';
 
@@ -83,17 +83,62 @@ export function commandCodeResultText(content: unknown): string {
   return content.flatMap((block) => block?.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('\n');
 }
 
-export function commandCodeResultError(block: RecordValue, text: string): boolean {
-  return block.is_error === true || text.trim() === DENIED;
+export function commandCodeResultError(block: RecordValue, text: string, tool = ''): boolean {
+  if (block.is_error === true || text.trim() === DENIED || text.startsWith('Blocked: ')) return true;
+  if (tool === 'web_fetch') return text.startsWith('Error fetching ');
+  // Saída 1 de busca sem resultado não é falha.
+  return commandCodeTool(tool) === 'Bash' && /^Exit code: [1-9]\d*/.test(text) && !text.startsWith('Exit code: 1 (No matches found)');
 }
 
+/** Erros do CLI são gravados como mensagem de `user` sem `meta.source`. */
+export function commandCodeCliError(msg: CommandCodeMessage): string | undefined {
+  const [block, ...rest] = msg.blocks;
+  if (msg.role !== 'user' || msg.source || rest.length || block?.type !== 'text') return undefined;
+  const text = stringOf(block.text);
+  return text?.startsWith('Error: ') ? text.replace(/\s*(?:Type "continue" to try again|Trace ID)[\s\S]*$/, '') : undefined;
+}
+
+const TOOL_NAMES = new Map(Object.entries({
+  read_file: 'Read', write_file: 'Write', edit_file: 'Edit', read_directory: 'LS', grep: 'Grep', glob: 'Glob',
+  shell_command: 'Bash', run_command: 'Bash', shell_output: 'BashOutput', bash_output: 'BashOutput', task_output: 'BashOutput',
+  kill_shell: 'KillShell', web_search: 'WebSearch', web_fetch: 'WebFetch', agent: 'Agent', activate_skill: 'Skill',
+  ask_user_question: 'AskUserQuestion', todo_write: 'TodoWrite',
+  task_create: 'TaskCreate', task_update: 'TaskUpdate', task_list: 'TaskList', task_get: 'TaskGet',
+}));
+
 export function commandCodeTool(name: string): string {
-  switch (name) {
-    case 'read_file': return 'Read';
-    case 'write_file': return 'Write';
-    case 'shell_command': return 'Bash';
-    default: return name;
-  }
+  return TOOL_NAMES.get(name) ?? name;
+}
+
+/** Entrada da ferramenta com os campos que `describeTool` e `toolView` esperam. */
+export function commandCodeInput(name: string, raw: unknown): RecordValue {
+  const input = recordOf(raw) ?? {};
+  if (name === 'read_file' && Array.isArray(input.paths)) return { ...input, file_path: input.file_path ?? input.paths[0] };
+  if (name === 'activate_skill') return { ...input, skill: input.name };
+  return input;
+}
+
+const TASK_STATUS: readonly unknown[] = ['pending', 'in_progress', 'completed'] satisfies TaskStatus[];
+
+/** Aplica `task_create`/`task_update`; até chegar o resultado, a tarefa nova usa o id da chamada. */
+function taskUse(tasks: TaskItem[], name: string, useId: string, input: RecordValue): TaskItem[] {
+  const title = stringOf(input.subject);
+  const activeForm = stringOf(input.activeForm);
+  const patch = {
+    ...(title ? { title: maskSecrets(title) } : {}),
+    ...(activeForm ? { activeForm: maskSecrets(activeForm) } : {}),
+  };
+  if (name === 'task_create') return title ? [...tasks, { id: useId, title, status: 'pending', ...patch }] : tasks;
+  if (name !== 'task_update') return tasks;
+  const id = String(input.taskId);
+  if (input.status === 'deleted') return tasks.filter((t) => t.id !== id);
+  const status = TASK_STATUS.includes(input.status) ? { status: input.status as TaskStatus } : {};
+  return tasks.map((t) => (t.id === id ? { ...t, ...patch, ...status } : t));
+}
+
+function taskResult(tasks: TaskItem[], useId: string, text: string, error: boolean): TaskItem[] {
+  if (error) return tasks.filter((t) => t.id !== useId);
+  return tasks.map((t, i) => (t.id === useId ? { ...t, id: /#(\d+)/.exec(text)?.[1] ?? String(i + 1) } : t));
 }
 
 interface Branch {
@@ -104,6 +149,7 @@ interface Branch {
   turnAt?: number;
   stats: AgentStats;
   contextTokens?: number;
+  tasks?: TaskItem[];
 }
 
 export interface CommandCodeState {
@@ -144,8 +190,9 @@ export function parseCommandCodeLine(state: CommandCodeState, raw: string, ctx: 
     if (linkedId && state.branches.has(linkedId)) return result;
     const branch = linkedId ? (parentId ? state.branches.get(parentId) ?? EMPTY : EMPTY) : state.current;
     const model = row.type === 'model_change' ? stringOf(row.model) : undefined;
-    if (!linkedId && !model) return result;
-    const next = model ? { ...branch, model, effort: stringOf(row.effort) ?? branch.effort } : branch;
+    const effort = model || row.type === 'effort_change' ? stringOf(row.effort) : undefined;
+    if (!linkedId && !model && !effort) return result;
+    const next = model || effort ? { ...branch, model: model ?? branch.model, effort: effort ?? branch.effort } : branch;
     const key = linkedId ?? state.latestId;
     // Metadados sem efeitos ainda podem ser o pai da próxima mensagem.
     if (key) state.branches.set(key, next);
@@ -165,18 +212,24 @@ export function parseCommandCodeLine(state: CommandCodeState, raw: string, ctx: 
   let calls = 0;
   let reply: string | undefined;
   let denied = false;
-  for (const [i, block] of msg.blocks.entries()) {
+  const cliError = commandCodeCliError(msg);
+  if (cliError) {
+    const ms = next.turnAt === undefined ? undefined : Math.max(0, at - next.turnAt);
+    if (ctx.activities !== false) push('end', SPECIAL.turnFailed(ms, cliError), undefined, true);
+    next.turnAt = undefined;
+  } else for (const [i, block] of msg.blocks.entries()) {
     const suffix = String(i);
     if (msg.role === 'assistant') {
       if (block.type === 'tool_use') {
         const name = stringOf(block.name);
         if (!name) continue;
         calls++;
-        if (ctx.activities !== false) {
-          const id = stringOf(block.id);
-          if (id) state.tools.set(id, name);
-          push(suffix, describeTool(commandCodeTool(name), block.input), name);
+        const id = stringOf(block.id);
+        if (id) {
+          state.tools.set(id, name);
+          next.tasks = taskUse(next.tasks ?? [], name, id, recordOf(block.input) ?? {});
         }
+        if (ctx.activities !== false) push(suffix, describeTool(commandCodeTool(name), commandCodeInput(name, block.input)), name);
       } else if (block.type === 'thinking' && ctx.activities !== false) {
         push(suffix, SPECIAL.think());
       } else if (block.type === 'text') {
@@ -188,8 +241,11 @@ export function parseCommandCodeLine(state: CommandCodeState, raw: string, ctx: 
     } else if (block.type === 'tool_result') {
       const text = commandCodeResultText(block.content);
       denied ||= text.trim() === DENIED;
-      if (ctx.activities !== false && commandCodeResultError(block, text)) {
-        const name = state.tools.get(stringOf(block.tool_use_id) ?? '');
+      const useId = stringOf(block.tool_use_id) ?? '';
+      const name = state.tools.get(useId);
+      const failed = commandCodeResultError(block, text, name);
+      if (name === 'task_create') next.tasks = taskResult(next.tasks ?? [], useId, text, failed);
+      if (ctx.activities !== false && failed) {
         const desc = text.trim() === DENIED ? SPECIAL.rejected(name) : SPECIAL.error(name, text);
         push(suffix, desc, name, true);
       }

@@ -63,3 +63,30 @@ it('volta ao pai do último registro em vez de somar o ramo abandonado', () => {
   expect(state.current.stats.tokensIn).not.toBe(abandoned.stats.tokensIn + 22486);
   expect(state.current.turnAt).toBeUndefined();
 });
+
+it('1.96: falhas, erro do CLI, ferramentas, esforço e tarefas', () => {
+  const [head, ...lines] = fixture('main-1.96');
+  const state = createCommandCodeState(parseCommandCodeHead(head));
+  const results = lines.map((line) => parseCommandCodeLine(state, line, ctx));
+  const activities = results.flatMap((r) => r.activities);
+  expect(activities.filter((a) => a.kind === 'error').map((a) => a.tool)).toEqual(['shell_command', 'web_fetch', 'edit_file']);
+  expect(activities.map((a) => a.text)).toEqual(expect.arrayContaining(['Editando a.txt', 'Lendo b.txt', 'Usando a skill horta']));
+  expect(activities.at(-1)).toMatchObject({ kind: 'done', error: true, detail: 'Error: 400 modelo de exemplo indisponível' });
+  expect(results.at(-1)!.status).toBe('idle');
+  expect(state.current.turnAt).toBeUndefined();
+  expect(state.current.title).toBe('Error: este texto foi digitado pela pessoa');
+  expect(state.current.effort).toBe('high');
+  expect(state.current.tasks).toEqual([
+    { id: '7', title: 'Arrumar a horta', activeForm: 'Arrumando a horta', status: 'in_progress' },
+    { id: '8', title: 'Regar os vasos', status: 'completed' },
+  ]);
+});
+
+it('não mistura as tarefas de um ramo abandonado', () => {
+  const [head, ...lines] = fixture('main-1.96');
+  const state = createCommandCodeState(parseCommandCodeHead(head));
+  for (const line of lines) parseCommandCodeLine(state, line, ctx);
+  const fork = { type: 'message', id: 'b0000001', parentId: JSON.parse(lines[0]).id, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'f1', name: 'task_create', input: { subject: 'Outro caminho' } }] } };
+  parseCommandCodeLine(state, JSON.stringify(fork), ctx);
+  expect(state.current.tasks).toEqual([{ id: 'f1', title: 'Outro caminho', status: 'pending' }]);
+});

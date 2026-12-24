@@ -68,3 +68,15 @@ it('ignora subagente de outra sessão e pasta de subagentes que é link', async 
     rmSync(other, { recursive: true, force: true });
   }
 });
+
+it('leva as tarefas do Command Code para o resumo', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'commandcode-summary-tasks-'));
+  const path = join(dir, 'main-1.96.jsonl');
+  try {
+    cpSync(new URL('./commandcode/fixtures/main-1.96.jsonl', import.meta.url), path);
+    const summary = await readSessionSummary({ path, provider: 'commandcode', createParser: createCommandCodeTerminalParser });
+    expect(summary.tasks?.map((t) => [t.id, t.status])).toEqual([['7', 'in_progress'], ['8', 'completed']]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

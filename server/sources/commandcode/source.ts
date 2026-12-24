@@ -308,7 +308,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       nonZdrModels: mod?.nonZdrModels,
       context: mod?.context,
       stats: current?.stats ?? this.opts.office.get(id)?.stats ?? { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 },
-      tasks: [],
+      tasks: current?.tasks ?? [],
       lastAt: current?.lastAt,
     });
   }

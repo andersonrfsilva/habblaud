@@ -1,6 +1,8 @@
 import type { TerminalEntry } from '../../../shared/types';
+import { maskSecrets } from '../../../shared/activity';
+import { tr } from '../../../shared/i18n';
 import { marked, oneLine, prepare, RESULT_MAX, RESULT_MAX_LINES, TEXT_MAX, THINKING_MAX, toolView, type TerminalParser } from '../terminal';
-import { commandCodeMessage, commandCodeResultError, commandCodeResultText, commandCodeTool, decode, recordOf, stringOf, timeOf } from './parser';
+import { commandCodeCliError, commandCodeInput, commandCodeMessage, commandCodeResultError, commandCodeResultText, commandCodeTool, decode, recordOf, stringOf, timeOf } from './parser';
 
 export function createCommandCodeTerminalParser(): TerminalParser {
   let cwd: string | undefined;
@@ -9,6 +11,7 @@ export function createCommandCodeTerminalParser(): TerminalParser {
   // e a cópia do .jsonl é pulada. `lastAt`: um checkpoint que o .jsonl já cobre (init, janela cortada) não volta.
   const echoed = new Set<number>();
   let lastAt = 0;
+  const tools = new Map<string, string>();
   return {
     push(raw) {
       const row = decode(raw);
@@ -19,6 +22,11 @@ export function createCommandCodeTerminalParser(): TerminalParser {
       const at = msg.at ?? 0;
       if (at > lastAt) lastAt = at;
       const shown = msg.role === 'user' && echoed.has(at);
+      const cliError = commandCodeCliError(msg);
+      if (cliError) {
+        const text = tr('Erro: {0}', [oneLine(maskSecrets(cliError), 160)]);
+        return [{ kind: 'system', id: `${msg.id}:0`, at, text, level: 'error' }];
+      }
       for (const [i, block] of msg.blocks.entries()) {
         const id = `${msg.id}:${i}`;
         if (block.type === 'text' && msg.source !== 'tool') {
@@ -31,15 +39,16 @@ export function createCommandCodeTerminalParser(): TerminalParser {
           const name = stringOf(block.name);
           const toolId = stringOf(block.id);
           if (!name || !toolId) continue;
-          const tool = oneLine(name, 100);
-          const view = toolView(commandCodeTool(tool), recordOf(block.input) ?? {}, cwd);
+          tools.set(toolId, name);
+          const tool = oneLine(commandCodeTool(name), 100);
+          const view = toolView(tool, commandCodeInput(name, block.input), cwd);
           out.push({ kind: 'tool', id: toolId, at, tool, ...view });
         } else if (msg.role === 'user' && block.type === 'tool_result') {
           const toolUseId = stringOf(block.tool_use_id);
           if (!toolUseId) continue;
           const rawText = commandCodeResultText(block.content);
           const { text, truncated } = prepare(rawText, RESULT_MAX, RESULT_MAX_LINES);
-          out.push({ kind: 'result', id, at, toolUseId, text, error: commandCodeResultError(block, rawText), truncated });
+          out.push({ kind: 'result', id, at, toolUseId, text, error: commandCodeResultError(block, rawText, tools.get(toolUseId)), truncated });
         }
       }
       // O stream atual só acrescenta entradas; um fork aparece na ordem de gravação.

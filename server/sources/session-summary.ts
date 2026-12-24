@@ -127,10 +127,10 @@ async function summarize(file: FileHandle, path: string, size: number, provider:
         isHead = false;
       } else if (state.head) parseCommandCodeLine(state, line, ctx);
     });
-    const { title, model, effort, lastAt, stats, contextTokens } = state.current;
+    const { title, model, effort, lastAt, stats, contextTokens, tasks } = state.current;
     return {
       size, title, project: state.head?.cwd, firstAt: state.head?.startedAt, lastAt: lastAt ?? state.head?.startedAt,
-      model, thinking: effort, stats, context: contextTokens === undefined ? undefined : { tokens: contextTokens },
+      model, thinking: effort, stats, tasks: tasks ?? [], context: contextTokens === undefined ? undefined : { tokens: contextTokens },
     };
   }
   // O espelho do ZeroClaw também grava no formato do Claude Code.

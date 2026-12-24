@@ -213,3 +213,16 @@ it('/clear (fim + início com id novo) troca a sessão do agente sem duplicar', 
     tmp.cleanup();
   }
 });
+
+it('leva as tarefas do transcript ao agente', async () => {
+  const { tmp, project, path, office, source } = setup();
+  try {
+    mkdirSync(project, { recursive: true });
+    copyFileSync(new URL('./fixtures/main-1.96.jsonl', import.meta.url), path);
+    await source.poll();
+    expect(office.list()[0].tasks.map((t) => [t.id, t.status])).toEqual([['7', 'in_progress'], ['8', 'completed']]);
+  } finally {
+    source.stop();
+    tmp.cleanup();
+  }
+});
