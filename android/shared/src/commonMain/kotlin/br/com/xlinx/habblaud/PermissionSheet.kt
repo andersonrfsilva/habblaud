@@ -74,6 +74,7 @@ internal fun PermissionSheet(
     connected: Boolean,
     onUnauthorized: () -> Unit,
     onDraftAnswersChanged: (Boolean) -> Unit = {},
+    idempotencySupported: Boolean = false,
     onClose: () -> Unit,
 ) {
     val id = session.permissionId ?: return
@@ -84,6 +85,8 @@ internal fun PermissionSheet(
     var checking by remember(id) { mutableStateOf(false) }
     var expired by remember(id) { mutableStateOf(false) }
     var ambiguous by remember(id) { mutableStateOf(false) }
+    var clientRequestId by remember(id) { mutableStateOf<String?>(null) }
+    var pendingBehavior by remember(id) { mutableStateOf<String?>(null) }
     var fetchRetry by remember(id) { mutableIntStateOf(0) }
     val selections = remember(id) { mutableStateMapOf<Int, Set<Int>>() }
     val others = remember(id) { mutableStateMapOf<Int, String>() }
@@ -137,6 +140,8 @@ internal fun PermissionSheet(
                 } else {
                     expired = false
                     ambiguous = false
+                    clientRequestId = null
+                    pendingBehavior = null
                     error = null
                 }
             } catch (e: Exception) {
@@ -147,9 +152,19 @@ internal fun PermissionSheet(
             } finally { checking = false }
         }
     }
+    val canRetryIdempotently = idempotencySupported && clientRequestId != null
     fun decide(behavior: String) {
-        if (!allowed || !connected || busy || checking || expired || ambiguous || item == null || permissionExpired(item["expiresAt"]?.jsonPrimitive?.longOrNull ?: 0L, uiNowMillis())) return
-        val body = try { permissionDecision(provider, behavior, questions, selections, others, if (behavior == "allow") suggestion else null, behavior == "deny" && interrupt, message) } catch (_: IllegalArgumentException) { error = "answers"; return }
+        val retryAllowed = canRetryIdempotently && pendingBehavior == behavior
+        if (!allowed || !connected || busy || checking || expired || (ambiguous && !retryAllowed) || item == null || permissionExpired(item["expiresAt"]?.jsonPrimitive?.longOrNull ?: 0L, uiNowMillis())) return
+        val baseBody = try { permissionDecision(provider, behavior, questions, selections, others, if (behavior == "allow") suggestion else null, behavior == "deny" && interrupt, message) } catch (_: IllegalArgumentException) { error = "answers"; return }
+        val body = if (idempotencySupported) {
+            val reqId = clientRequestId ?: newClientRequestId().also { clientRequestId = it }
+            pendingBehavior = behavior
+            buildJsonObject {
+                baseBody.forEach { (k, v) -> put(k, v) }
+                put("clientRequestId", reqId)
+            }
+        } else baseBody
         busy = true
         scope.launch {
             try { api.request("$path/decision", body); onClose() }
@@ -157,7 +172,11 @@ internal fun PermissionSheet(
                 if (e is CancellationException) { ambiguous = true; throw e }
                 if (e is ApiException && e.status == 401) onUnauthorized()
                 else if (e is ApiException && permissionClosed(e.status)) onClose()
-                else if (e is ApiException && e.status in 400..499) error = "decision"
+                else if (e is ApiException && e.status in 400..499) {
+                    clientRequestId = null
+                    pendingBehavior = null
+                    error = "decision"
+                }
                 else { ambiguous = true; error = "unknown" }
             } finally { busy = false }
         }
@@ -245,14 +264,16 @@ internal fun PermissionSheet(
                     Text(stringResource(Res.string.permission_check_status))
                 }
             }
-            val enabled = allowed && connected && item != null && !expired && !busy && !checking && !ambiguous
+            fun actionEnabled(behavior: String) =
+                allowed && connected && item != null && !expired && !busy && !checking &&
+                    (!ambiguous || (canRetryIdempotently && pendingBehavior == behavior))
         Row {
-            if (questions.isNotEmpty()) TextButton(onClick = { decide("answer") }, enabled = enabled) { Text(stringResource(Res.string.permission_answer)) }
+            if (questions.isNotEmpty()) TextButton(onClick = { decide("answer") }, enabled = actionEnabled("answer")) { Text(stringResource(Res.string.permission_answer)) }
             else {
-                Button(onClick = { decide("allow") }, enabled = enabled) { Text(stringResource(Res.string.permission_allow)) }
-                OutlinedButton(onClick = { if (showDeny) decide("deny") else showDeny = true }, enabled = enabled) { Text(stringResource(Res.string.permission_deny)) }
+                Button(onClick = { decide("allow") }, enabled = actionEnabled("allow")) { Text(stringResource(Res.string.permission_allow)) }
+                OutlinedButton(onClick = { if (showDeny) decide("deny") else showDeny = true }, enabled = actionEnabled("deny")) { Text(stringResource(Res.string.permission_deny)) }
             }
-            TextButton(onClick = { decide("terminal") }, enabled = enabled) { Text(stringResource(Res.string.permission_terminal)) }
+            TextButton(onClick = { decide("terminal") }, enabled = actionEnabled("terminal")) { Text(stringResource(Res.string.permission_terminal)) }
         }
         TextButton(onClick = onClose, enabled = !busy && !checking) { Text(stringResource(Res.string.cancel)) }
         }

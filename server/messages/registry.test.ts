@@ -16,6 +16,8 @@ import {
   ERR_NOT_FETCHED,
   ERR_REFUSED,
   ERR_SESSION_CHANGED,
+  IDEMPOTENCY_MAX_ENTRIES,
+  IDEMPOTENCY_TTL_MS,
   INBOX_BATCH,
   KEEP_MS,
   MAX_OPEN,
@@ -803,6 +805,103 @@ describe('MessageRegistry: anexos', () => {
       await Promise.resolve();
       if (node) expect(runs[0]).toContain('/tmp/nota.txt');
       else expect(registry.codexPoll({})[0].text).toContain('/tmp/nota.txt');
+    }
+  });
+});
+
+describe('MessageRegistry: idempotência (clientRequestId)', () => {
+  it('reenvio com mesmo clientRequestId retorna a mesma OutboxMessage sem duplicar nem contar contra MAX_OPEN', () => {
+    const { registry, clock } = setup();
+    registry.inbox({ session: SESSION });
+    const first = registry.send({ agentId: MAIN, text: 'primeira', clientRequestId: 'req_1-abc' });
+    if (!('message' in first)) throw new Error('esperava sucesso');
+    for (let i = 1; i < MAX_OPEN; i++) {
+      expect('message' in registry.send({ agentId: MAIN, text: `extra-${i}` })).toBe(true);
+    }
+    clock.advance(1_000);
+    // Mesmo com a fila em MAX_OPEN, o reenvio idempotente retorna a mesma mensagem.
+    const retry = registry.send({ agentId: MAIN, text: 'primeira', clientRequestId: 'req_1-abc' });
+    expect(retry).toEqual(first);
+    // Nova chave com a fila cheia ainda dá too-many.
+    expect(registry.send({ agentId: MAIN, text: 'nova', clientRequestId: 'req-other' })).toEqual({ error: 'too-many' });
+    const batch = registry.inbox({ session: SESSION });
+    expect(batch).toHaveLength(MAX_OPEN);
+    expect(batch[0]!.id).toBe(first.message.id);
+    // Mesmo depois de enviada/confirmada, o reenvio dentro do TTL retorna a mensagem original sem re-enfileirar.
+    registry.ack({ session: SESSION, results: [{ id: first.message.id, ok: true }] });
+    expect(registry.send({ agentId: MAIN, text: 'primeira', clientRequestId: 'req_1-abc' })).toEqual(first);
+    expect(registry.inbox({ session: SESSION })).toEqual([]);
+  });
+
+  it('isola clientRequestId por agente e sessão e não grava erros', () => {
+    const { office, registry } = setup();
+    // Sem plugin conectado (unavailable / 409): não grava.
+    expect(registry.send({ agentId: MAIN, text: 'antes', clientRequestId: 'req-fail' })).toMatchObject({ error: 'unavailable' });
+    expect(registry.send({ agentId: 'nao-existe', text: 'antes', clientRequestId: 'req-404' })).toEqual({ error: 'not-found' });
+    registry.inbox({ session: SESSION });
+    registry.inbox({ session: 'sess-2' });
+    const okAfterFail = registry.send({ agentId: MAIN, text: 'agora vai', clientRequestId: 'req-fail' });
+    expect('message' in okAfterFail).toBe(true);
+
+    // Mesmo clientRequestId para outro agente gera outra mensagem e não vaza a do primeiro.
+    const a = registry.send({ agentId: MAIN, text: 'para A', clientRequestId: 'shared-key' });
+    const b = registry.send({ agentId: OTHER, text: 'para B', clientRequestId: 'shared-key' });
+    if (!('message' in a) || !('message' in b)) throw new Error('esperava sucesso');
+    expect(b.message.id).not.toBe(a.message.id);
+    expect(b.message.agentId).toBe(OTHER);
+    expect(registry.send({ agentId: MAIN, text: 'para A', clientRequestId: 'shared-key' })).toEqual(a);
+
+    // Após troca de sessão (/clear), a chave da sessão antiga não retorna a mensagem antiga.
+    office.switchSession(MAIN, 'sess-nova');
+    registry.inbox({ session: 'sess-nova' });
+    const afterClear = registry.send({ agentId: MAIN, text: 'nova sessão', clientRequestId: 'shared-key' });
+    if (!('message' in afterClear)) throw new Error('esperava sucesso');
+    expect(afterClear.message.id).not.toBe(a.message.id);
+  });
+
+  it('descarta chaves expiradas após TTL e remove as mais antigas acima de 500 entradas', () => {
+    const { registry, clock } = setup();
+    registry.inbox({ session: SESSION });
+    const first = registry.send({ agentId: MAIN, text: 'ttl', clientRequestId: 'req-ttl' });
+    if (!('message' in first)) throw new Error('esperava sucesso');
+    // Consome e confirma a mensagem para não falhar por QUEUED_TIMEOUT_MS ao avançar o relógio.
+    const initialBatch = registry.inbox({ session: SESSION });
+    registry.ack({ session: SESSION, results: [{ id: initialBatch[0]!.id, ok: true }] });
+    clock.advance(IDEMPOTENCY_TTL_MS - 1);
+    expect(registry.send({ agentId: MAIN, text: 'ttl', clientRequestId: 'req-ttl' })).toEqual(first);
+    clock.advance(1);
+    registry.tick();
+    // Renova presença (PRESENCE_MS já expirou ao avançar 10 min) para testar criação de nova mensagem.
+    registry.inbox({ session: SESSION });
+    const renewed = registry.send({ agentId: MAIN, text: 'ttl-novo', clientRequestId: 'req-ttl' });
+    if (!('message' in renewed)) throw new Error('esperava sucesso');
+    expect(renewed.message.id).not.toBe(first.message.id);
+    const renewedBatch = registry.inbox({ session: SESSION });
+    registry.ack({ session: SESSION, results: [{ id: renewedBatch[0]!.id, ok: true }] });
+
+    // Limite de 500 entradas: envia 501 mensagens distintas e confirma que a 1ª saiu do cache.
+    const ids: string[] = [];
+    for (let i = 0; i <= IDEMPOTENCY_MAX_ENTRIES; i++) {
+      const r = registry.send({ agentId: MAIN, text: `m-${i}`, clientRequestId: `k-${i}` });
+      if (!('message' in r)) throw new Error(`falhou em ${i}: ${JSON.stringify(r)}`);
+      ids.push(r.message.id);
+      const polled = registry.inbox({ session: SESSION });
+      registry.ack({ session: SESSION, results: polled.map((m) => ({ id: m.id, ok: true })) });
+    }
+    const newestRetry = registry.send({ agentId: MAIN, text: 'retry-last', clientRequestId: `k-${IDEMPOTENCY_MAX_ENTRIES}` });
+    if (!('message' in newestRetry)) throw new Error('esperava sucesso');
+    expect(newestRetry.message.id).toBe(ids[IDEMPOTENCY_MAX_ENTRIES]);
+
+    const evictedRetry = registry.send({ agentId: MAIN, text: 'retry-first', clientRequestId: 'k-0' });
+    if (!('message' in evictedRetry)) throw new Error('esperava sucesso');
+    expect(evictedRetry.message.id).not.toBe(ids[0]);
+  });
+
+  it('rejeita clientRequestId inválido com InvalidRequest', () => {
+    const { registry } = setup();
+    registry.inbox({ session: SESSION });
+    for (const bad of ['', ' ', 'com espaço', 'a/b', 'a.b', 'x'.repeat(65), 123, null, {}]) {
+      expect(() => registry.send({ agentId: MAIN, text: 'oi', clientRequestId: bad })).toThrow(/clientRequestId/);
     }
   });
 });

@@ -49,6 +49,10 @@ export const SCAN_EVERY_MS = 1_000;
 /** Principal que esperava (diálogo aberto) e deixou de esperar há este tempo: respondeu no terminal. */
 export const LEFT_WAITING_MS = 3_000;
 export const MAX_PENDING = 32;
+/** Validação e limites do cache de idempotência (`clientRequestId`). */
+export const CLIENT_REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+export const IDEMPOTENCY_TTL_MS = 10 * 60_000;
+export const IDEMPOTENCY_MAX_ENTRIES = 500;
 /**
  * Espera longa (HABBLAUD_PERMISSION_TIMEOUT acima do padrão) sem nenhuma página que responda há este tempo, e sem
  * celular que possa entrar depois: o pedido volta ao terminal (senão ficaria até 24 h onde ninguém o vê; nos
@@ -339,6 +343,14 @@ function parseAnswers(raw: unknown): PermissionAnswer[] | undefined {
   return out;
 }
 
+/** Chave opcional de idempotência no corpo de POST /api/permissions/:id/decision. */
+export function parseClientRequestId(raw: unknown): string | undefined {
+  const v = rec(raw)?.clientRequestId;
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || !CLIENT_REQUEST_ID_RE.test(v)) throw new InvalidRequest('clientRequestId inválido');
+  return v;
+}
+
 /** Corpo de uma decisão vinda da página. */
 export function parseDecision(raw: unknown): PermissionDecision | undefined {
   const r = rec(raw);
@@ -361,6 +373,8 @@ export function parseDecision(raw: unknown): PermissionDecision | undefined {
 
 export class PermissionRegistry {
   private pending = new Map<string, Pending>();
+  /** Cache limitado de idempotência para POST /api/permissions/:id/decision (chave: id + clientRequestId). */
+  private readonly decidedByRequest = new Map<string, { id: string; at: number }>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private seq = 0;
   private readonly now: () => number;
@@ -519,7 +533,34 @@ export class PermissionRegistry {
   }
 
   /** Decisão da página. Pedido do demo vai para `demoDecide` (com as mesmas regras para as perguntas). */
-  decide(id: string, d: PermissionDecision): DecideResult {
+  decide(id: string, d: PermissionDecision, clientRequestId?: string): DecideResult {
+    if (clientRequestId !== undefined) {
+      if (!CLIENT_REQUEST_ID_RE.test(clientRequestId)) throw new InvalidRequest('clientRequestId inválido');
+      const key = `${id}\0${clientRequestId}`;
+      const cached = this.decidedByRequest.get(key);
+      if (cached) {
+        if (this.now() - cached.at >= IDEMPOTENCY_TTL_MS) this.decidedByRequest.delete(key);
+        else if (cached.id === id) return 'ok';
+      }
+    }
+    const result = this.applyDecision(id, d);
+    if (result === 'ok') this.recordDecided(id, clientRequestId, this.now());
+    return result;
+  }
+
+  private recordDecided(id: string, clientRequestId: string | undefined, at: number): void {
+    if (clientRequestId === undefined) return;
+    const key = `${id}\0${clientRequestId}`;
+    this.decidedByRequest.delete(key);
+    this.decidedByRequest.set(key, { id, at });
+    while (this.decidedByRequest.size > IDEMPOTENCY_MAX_ENTRIES) {
+      const oldest = this.decidedByRequest.keys().next().value;
+      if (oldest === undefined) break;
+      this.decidedByRequest.delete(oldest);
+    }
+  }
+
+  private applyDecision(id: string, d: PermissionDecision): DecideResult {
     const p = this.pending.get(id);
     if (!p) {
       const demo = this.opts.demoDetail?.(id);
@@ -591,6 +632,9 @@ export class PermissionRegistry {
       else if (p.hookOnly) continue;
       else if (now - p.lastScanAt >= SCAN_EVERY_MS && this.answeredInTerminal(p, now)) this.release(p, 'answered');
       else if (this.leftWaiting(p, now)) this.release(p, 'answered');
+    }
+    for (const [key, entry] of this.decidedByRequest) {
+      if (now - entry.at >= IDEMPOTENCY_TTL_MS) this.decidedByRequest.delete(key);
     }
   }
 

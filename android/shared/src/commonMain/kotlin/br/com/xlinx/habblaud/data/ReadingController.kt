@@ -70,6 +70,7 @@ internal class ConversationCacheSchedule(private val scope: CoroutineScope, priv
     val reduced: Boolean = false, val terminalAllowed: Boolean = false,
     val connection: String = "connecting", val error: String? = null,
     val messagesAllowed: Boolean = false, val messageGuard: Boolean = false, val permissionsAllowed: Boolean = false,
+    val idempotency: Boolean = false,
     val readingError: String? = null,
     /** Respostas não lidas por sessão (só as com alguma), para o balão da tela principal. */
     val unread: Map<SessionKey, Int> = emptyMap(),
@@ -160,7 +161,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     private var readingVisibleKey: SessionKey? = null
     private val conversation = ConversationState()
     private val conversationEpoch = store.conversationEpoch(api.origin)
-    val messages = MessageController(api, store, scope, ::canSend, ::changed, unauthorized)
+    val messages = MessageController(api, store, scope, ::canSend, ::changed, unauthorized, idempotencySupported = { mutable.value.idempotency })
     /** Bate-papo paralelo do agente aberto; fecha junto com a conversa. */
     val asides = AsideController({ path, body -> api.request(path, body?.let { wireJson.parseToJsonElement(it).jsonObject }) }, scope, unauthorized)
     private fun canSend(key: SessionKey, agentId: String): Boolean {
@@ -324,6 +325,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                                 messagesAllowed = repository.messagesAllowed,
                                 messageGuard = repository.messageGuard,
                                 permissionsAllowed = repository.permissionsAllowed,
+                                idempotency = repository.idempotency,
                                 accessReady = repository.accessLoaded,
                                 recentWindow = repository.recentWindow,
                                 recentRefreshFailed = false,

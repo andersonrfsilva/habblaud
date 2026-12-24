@@ -126,6 +126,19 @@ describe('rotas', () => {
     expect((await request(srv.base, `/api/permissions/${id}/wait`)).json).toEqual({ status: 'decided', behavior: 'allow' });
   });
 
+  it('decidir com clientRequestId: mesmo id + mesma chave retorna 200 ok; chave diferente retorna 409; inválida retorna 400', async () => {
+    srv = await servePermissions();
+    const { id } = (await register(srv)).json as { id: string };
+    expect((await request(srv.base, `/api/permissions/${id}/decision`, { method: 'POST', body: { behavior: 'allow', clientRequestId: 'bad key!' } })).status).toBe(400);
+    const first = await request(srv.base, `/api/permissions/${id}/decision`, { method: 'POST', body: { behavior: 'allow', clientRequestId: 'perm-req-1' } });
+    expect(first).toMatchObject({ status: 200, json: { ok: true } });
+    const retry = await request(srv.base, `/api/permissions/${id}/decision`, { method: 'POST', body: { behavior: 'allow', clientRequestId: 'perm-req-1' } });
+    expect(retry).toMatchObject({ status: 200, json: { ok: true } });
+    const diff = await request(srv.base, `/api/permissions/${id}/decision`, { method: 'POST', body: { behavior: 'deny', clientRequestId: 'perm-req-2' } });
+    expect(diff.status).toBe(409);
+    expect((await request(srv.base, `/api/permissions/${id}/wait`)).json).toEqual({ status: 'decided', behavior: 'allow' });
+  });
+
   it('hook que desiste (conexão fechada) vira órfão e o pedido some', async () => {
     srv = await servePermissions({ registry: { orphanMs: 150 } });
     const { id } = (await register(srv)).json as { id: string };

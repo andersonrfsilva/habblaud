@@ -715,3 +715,21 @@ describe('upload de anexos por HTTP real', () => {
     expect((await post(srv, '/api/mod/inbox', { session: SESSION })).json).toEqual({ messages: [] });
   });
 });
+
+describe('idempotência em /api/access e POST /api/messages', () => {
+  it('anuncia idempotency: true, deduplica clientRequestId e rejeita valor inválido com 400', async () => {
+    srv = await serveMessages();
+    expect((await request(srv.base, '/api/access')).json).toMatchObject({ idempotency: true });
+    await post(srv, '/api/mod/inbox', { session: SESSION });
+    const bad = await post(srv, '/api/messages', { agentId: MAIN, text: 'oi', clientRequestId: 'invalido!' });
+    expect(bad.status).toBe(400);
+    const first = await post(srv, '/api/messages', { agentId: MAIN, text: 'oi', clientRequestId: 'http-req-1' });
+    expect(first.status).toBe(201);
+    const retry = await post(srv, '/api/messages', { agentId: MAIN, text: 'oi', clientRequestId: 'http-req-1' });
+    expect(retry.status).toBe(201);
+    expect(retry.json).toEqual(first.json);
+    const inbox = (await post(srv, '/api/mod/inbox', { session: SESSION })).json as { messages: InboxMessage[] };
+    expect(inbox.messages).toHaveLength(1);
+    expect(inbox.messages[0]!.id).toBe((first.json as OutboxMessage).id);
+  });
+});

@@ -22,6 +22,21 @@ import kotlinx.coroutines.IO
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.add
 import br.com.xlinx.habblaud.data.AttachmentBody
+import kotlin.random.Random
+
+private val HEX_CHARS = "0123456789abcdef"
+
+/** Gera um identificador aleatório compatível com `/^[A-Za-z0-9_-]{1,64}$/` (32 chars hex = 128 bits). */
+internal fun newClientRequestId(): String {
+    val bytes = Random.nextBytes(16)
+    return buildString(32) {
+        for (b in bytes) {
+            val v = b.toInt() and 0xff
+            append(HEX_CHARS[v ushr 4])
+            append(HEX_CHARS[v and 0x0f])
+        }
+    }
+}
 
 internal fun supportsSessionControl(provider: String?) = provider == "omp" || provider == "zeroclaw" || provider == "commandcode"
 /** `/new` pela API: o Command Code não abre conversa nova pela API de mods. */
@@ -70,9 +85,10 @@ class MessageController(
     private val upload: (suspend (String, String, AttachmentBody) -> String)? = null,
     private val inUse: suspend (String) -> Boolean = { false },
     private val attachmentBody: ((Attachment, (Long) -> Unit) -> AttachmentBody)? = null,
+    private val idempotencySupported: () -> Boolean = { false },
 ) {
-    constructor(api: HabblaudApi, store: LocalStateStore, scope: CoroutineScope, eligible: (SessionKey, String) -> Boolean, changed: () -> Unit, unauthorized: () -> Unit) :
-        this({ path, body -> api.request(path, body?.let { wireJson.parseToJsonElement(it).jsonObject }) }, store, scope, eligible, changed, unauthorized, api.attachments, api::upload, store::usesAttachment)
+    constructor(api: HabblaudApi, store: LocalStateStore, scope: CoroutineScope, eligible: (SessionKey, String) -> Boolean, changed: () -> Unit, unauthorized: () -> Unit, idempotencySupported: () -> Boolean = { false }) :
+        this({ path, body -> api.request(path, body?.let { wireJson.parseToJsonElement(it).jsonObject }) }, store, scope, eligible, changed, unauthorized, api.attachments, api::upload, store::usesAttachment, idempotencySupported = idempotencySupported)
 
     private val mutable = MutableStateFlow(ComposerState())
     val state: StateFlow<ComposerState> = mutable
@@ -80,6 +96,7 @@ class MessageController(
     var deliverAs = "aside"
     private val drafts = mutableMapOf<SessionKey, MessageDraft>()
     private val sending = mutableSetOf<SessionKey>()
+    private val requestIds = mutableMapOf<Pair<SessionKey, Long>, String>()
     private var poll: Job? = null
     private var controlPoll: Job? = null
     private val controlling = mutableSetOf<SessionKey>()
@@ -214,8 +231,12 @@ class MessageController(
         if (documentAndClose) {
             if (key.provider != "omp") return
         } else if ((current.draft.text.isBlank() && current.draft.attachments.isEmpty()) || current.draft.text.length > MESSAGE_TEXT_LIMIT || current.unavailable.isNotEmpty()) return
+        val revision = if (documentAndClose) DOCUMENT_CLOSE_REVISION else current.draft.revision
+        val requestKey = key to revision
+        val idempotent = idempotencySupported()
+        val canRetryIdempotently = idempotent && requestKey in requestIds
         val uncertain = if (documentAndClose) current.showUnknownOperation else current.needsResendConfirmation
-        if (uncertain && !confirmed) { mutable.value = current.copy(error = if (documentAndClose) "confirm-close" else "confirm"); return }
+        if (uncertain && !confirmed && !canRetryIdempotently) { mutable.value = current.copy(error = if (documentAndClose) "confirm-close" else "confirm"); return }
         val draft = if (documentAndClose) MessageDraft(DOCUMENT_CLOSE_TEXT, DOCUMENT_CLOSE_REVISION) else current.draft
         val delivery = if (documentAndClose) "followUp" else messageDelivery(key.provider, deliverAs)
         sending.add(key)
@@ -261,13 +282,16 @@ class MessageController(
                     recipientChanged = true
                     throw CancellationException("Recipient changed")
                 }
+                val requestId = if (idempotent) requestIds.getOrPut(requestKey) { newClientRequestId() } else null
                 val body = buildJsonObject {
                     put("agentId", agentId); put("text", draft.text); put("expectedSessionId", key.sessionId)
                     delivery?.let { put("deliverAs", it) }
                     if (ids.isNotEmpty()) put("attachments", buildJsonArray { ids.forEach { add(it) } })
+                    requestId?.let { put("clientRequestId", it) }
                 }
                 dispatched = true
                 val response = wireJson.parseToJsonElement(request("/api/messages", body.toString())).jsonObject
+                requestIds.remove(requestKey)
                 val id = requireNotNull(response.string("id"))
                 val status = requireNotNull(response.string("status"))
                 val op = MessageOperation(id, status, draft.revision)
@@ -288,6 +312,7 @@ class MessageController(
             } catch (e: Exception) {
                 val conflict = e is ApiException && e.code == "session_changed"
                 val definite = e is ApiException && e.status in 400..499
+                if (dispatched && definite) requestIds.remove(requestKey)
                 withContext(NonCancellable) {
                     if (marked && (!dispatched || definite)) runCatching { store.updateMessage(key) { it.copy(operation = previous) } }
                 }

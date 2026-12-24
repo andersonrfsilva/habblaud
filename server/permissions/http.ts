@@ -5,11 +5,11 @@
 //                                                   (o hook do Codex manda também provider: "codex", account e codexHome; a extensão do omp, provider: "omp")
 //   GET  /api/permissions/:id/wait        (hook)    long-poll: {status: pending | decided | released}
 //   GET  /api/permissions/:id             (página)  detalhe com os argumentos (comando, diff...)
-//   POST /api/permissions/:id/decision    (página; a extensão do omp com {behavior: terminal} retira o pedido) {behavior: allow | deny | terminal | answer, message?, answers?, ...}
+//   POST /api/permissions/:id/decision    (página; a extensão do omp com {behavior: terminal} retira o pedido) {behavior: allow | deny | terminal | answer, message?, answers?, clientRequestId?, ...}
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { HttpError, readJson, sendJson } from '../http/app';
 import { log } from '../log';
-import { InvalidRequest, parseDecision, WAIT_MAX_MS, type PermissionRegistry } from './registry';
+import { InvalidRequest, parseClientRequestId, parseDecision, WAIT_MAX_MS, type PermissionRegistry } from './registry';
 import { tr } from '../../shared/i18n';
 
 const ITEM = /^\/api\/permissions\/([^/]+)(?:\/(wait|decision))?$/;
@@ -69,11 +69,12 @@ export function createPermissionRoutes(registry: PermissionRegistry): (req: Inco
   };
 
   const decide = async (req: IncomingMessage, res: ServerResponse, id: string) => {
-    const d = parseDecision(await readJson(req));
+    const body = await readJson(req);
+    const d = parseDecision(body);
     if (!d) {
       throw new HttpError(400, 'esperado {behavior: "allow" | "deny" | "terminal", message?, interrupt?, suggestion?} ou {behavior: "answer", answers: [{question, options?, other?}]}');
     }
-    const result = registry.decide(id, d);
+    const result = registry.decide(id, d, parseClientRequestId(body));
     switch (result) {
       case 'ok':
         return sendJson(res, 200, { ok: true });

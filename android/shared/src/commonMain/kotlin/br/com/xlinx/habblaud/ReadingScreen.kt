@@ -349,6 +349,7 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             permissionState.connection == "connected",
             { onUnauthorized(requested.key.origin) },
             onDraftAnswersChanged = { permissionHasDraft = it },
+            idempotencySupported = permissionState.idempotency,
         ) { permissionSession = null }
     }
     var pickerKey by remember { mutableStateOf<SessionKey?>(null) }

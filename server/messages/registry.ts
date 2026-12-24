@@ -46,6 +46,10 @@ export const MAX_TEXT = MESSAGE_MAX;
 export const MAX_OPEN = 5;
 /** Mensagens entregues ao plugin por rodada. */
 export const INBOX_BATCH = 5;
+/** Validação e limites do cache de idempotência (`clientRequestId`). */
+export const CLIENT_REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+export const IDEMPOTENCY_TTL_MS = 10 * 60_000;
+export const IDEMPOTENCY_MAX_ENTRIES = 500;
 
 export const ERR_NOT_FETCHED = tr('a sessão não buscou a mensagem: o plugin habblaud-mensagens está instalado e a sessão aberta?');
 export const ERR_NOT_CONFIRMED = tr('a sessão não confirmou a entrega');
@@ -174,6 +178,14 @@ function expectedSessionId(r: Rec): string | undefined {
   return r.expectedSessionId;
 }
 
+function parseClientRequestId(v: unknown): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || !CLIENT_REQUEST_ID_RE.test(v)) {
+    throw new InvalidRequest('clientRequestId inválido');
+  }
+  return v;
+}
+
 /** Agente que ainda está no escritório (não saiu nem concluiu). */
 function present(a: AgentInfo | undefined): a is AgentInfo {
   return !!a && a.status !== 'offline' && a.status !== 'done';
@@ -198,8 +210,8 @@ function unavailableReason(a: AgentInfo, reachable: boolean): string | undefined
   return undefined;
 }
 
-/** Corpo de POST /api/messages: `{agentId, text, deliverAs?}`. O texto não é alterado (nem aparado). */
-export function parseSend(raw: unknown): { agentId: string; text: string; attachments?: string[]; deliverAs?: OmpDeliverAs; expectedSessionId?: string } {
+/** Corpo de POST /api/messages: `{agentId, text, deliverAs?, clientRequestId?}`. O texto não é alterado (nem aparado). */
+export function parseSend(raw: unknown): { agentId: string; text: string; attachments?: string[]; deliverAs?: OmpDeliverAs; expectedSessionId?: string; clientRequestId?: string } {
   const r = rec(raw);
   const agentId = shortStr(r?.agentId, ID_MAX);
   if (!r || !agentId || typeof r.text !== 'string') throw new InvalidRequest('esperado {agentId, text}');
@@ -209,7 +221,7 @@ export function parseSend(raw: unknown): { agentId: string; text: string; attach
   if (attachments && attachments.length > MESSAGE_ATTACHMENTS_MAX) throw new InvalidRequest(tr('no máximo {0} anexos por pedido', [MESSAGE_ATTACHMENTS_MAX]));
   if (!r.text.trim() && !attachments?.length) throw new InvalidRequest(tr('a mensagem está vazia'));
   if (r.text.length > MAX_TEXT) throw new InvalidRequest(tr('a mensagem passa de 20.000 caracteres'));
-  return { agentId, text: r.text, attachments, deliverAs: r.deliverAs as OmpDeliverAs | undefined, expectedSessionId: expectedSessionId(r) };
+  return { agentId, text: r.text, attachments, deliverAs: r.deliverAs as OmpDeliverAs | undefined, expectedSessionId: expectedSessionId(r), clientRequestId: parseClientRequestId(r.clientRequestId) };
 }
 
 /**
@@ -276,6 +288,8 @@ function ackResults(raw: unknown): Array<{ id: string; ok: boolean; error?: stri
 
 export class MessageRegistry {
   private messages = new Map<string, Entry>();
+  /** Cache limitado de idempotência para POST /api/messages (chave: agentId + sessionId + clientRequestId). */
+  private readonly byRequestId = new Map<string, { message: OutboxMessage; agentId: string; sessionId: string; at: number }>();
   /** Última vez que a sessão de cada agente principal perguntou pela caixa de entrada. */
   private seen = new Map<string, number>();
   /** Última vez que o auxiliar do Codex no host buscou mensagens. */
@@ -371,7 +385,7 @@ export class MessageRegistry {
    * (too-many). Corpo inválido: lança InvalidRequest.
    */
   send(raw: unknown): SendResult {
-    const { agentId, text, attachments, deliverAs, expectedSessionId } = parseSend(raw);
+    const { agentId, text, attachments, deliverAs, expectedSessionId, clientRequestId } = parseSend(raw);
     const real = this.opts.office.get(agentId);
     const demo = real ? undefined : this.opts.demoAgent?.(agentId);
     const agent = real ?? demo;
@@ -380,6 +394,14 @@ export class MessageRegistry {
     if (deliverAs !== undefined && agent.provider !== 'omp' && agent.provider !== 'zeroclaw' && agent.provider !== 'commandcode') throw new InvalidRequest('deliverAs só é aceito para OMP');
     if (agent.provider === 'commandcode' && deliverAs === 'aside') throw new InvalidRequest(ERR_COMMANDCODE_ASIDE);
     if (agent.provider === 'zeroclaw' && deliverAs === 'aside') throw new InvalidRequest(ERR_ZEROCLAW_ASIDE);
+    const cacheKey = clientRequestId !== undefined ? `${agentId}\0${agent.sessionId}\0${clientRequestId}` : undefined;
+    if (cacheKey !== undefined) {
+      const cached = this.byRequestId.get(cacheKey);
+      if (cached) {
+        if (this.now() - cached.at >= IDEMPOTENCY_TTL_MS) this.byRequestId.delete(cacheKey);
+        else if (cached.agentId === agentId && cached.sessionId === agent.sessionId) return { message: { ...cached.message } };
+      }
+    }
     const reason = agent.provider === 'zeroclaw' ? this.zeroClawReason(agent) : unavailableReason(agent, real ? this.canMessage(agentId) : demo!.canMessage === true);
     if (reason) return { error: 'unavailable', reason };
     if (this.openCount(agentId) >= MAX_OPEN) return { error: 'too-many' };
@@ -394,6 +416,7 @@ export class MessageRegistry {
     else if (real?.provider === 'codex') entry.codex = true;
     else if (real?.provider === 'zeroclaw') entry.zeroclaw = true;
     this.messages.set(entry.msg.id, entry);
+    if (cacheKey !== undefined) this.recordRequestId(cacheKey, agentId, agent.sessionId, entry.msg, entry.msg.createdAt);
     if (files.length) {
       entry.preparing = true;
       entry.releaseAttachments = () => {
@@ -406,6 +429,16 @@ export class MessageRegistry {
     if (entry.codex) this.pumpCodex();
     if (entry.zeroclaw) this.pumpZeroClaw();
     return { message: out };
+  }
+
+  private recordRequestId(key: string, agentId: string, sessionId: string, message: OutboxMessage, at: number): void {
+    this.byRequestId.delete(key);
+    this.byRequestId.set(key, { message: { ...message }, agentId, sessionId, at });
+    while (this.byRequestId.size > IDEMPOTENCY_MAX_ENTRIES) {
+      const oldest = this.byRequestId.keys().next().value;
+      if (oldest === undefined) break;
+      this.byRequestId.delete(oldest);
+    }
   }
 
   uploadAttachment(req: IncomingMessage): Promise<{ id: string; name: string; size: number }> {
@@ -686,6 +719,9 @@ export class MessageRegistry {
       this.bridgeAt = undefined;
       // Sem o binário no modo Node, os agentes do Codex deixam de receber.
       if (!this.opts.codex?.run) this.opts.office.markDirty();
+    }
+    for (const [key, entry] of this.byRequestId) {
+      if (now - entry.at >= IDEMPOTENCY_TTL_MS) this.byRequestId.delete(key);
     }
     this.pumpCodex();
     this.updateZeroClawPresence();

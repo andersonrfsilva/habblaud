@@ -566,6 +566,8 @@ export interface AccessInfo {
   messages: boolean;
   /** Protege mensagens e controles contra troca da sessão antes do enfileiramento. */
   messageSessionGuard?: boolean;
+  /** Suporte a chaves de idempotência (`clientRequestId`) em mensagens e decisões de permissão. */
+  idempotency?: boolean;
   terminal: boolean;
   /** Pode abrir agentes novos no app do Claude (POST /api/spawn). */
   spawn: boolean;

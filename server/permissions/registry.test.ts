@@ -8,7 +8,7 @@ import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
 import { Office, OFFLINE_GRACE_MS } from '../model/office';
 import { appendLines, L, tempDir, writeLines } from '../test/fixtures';
-import { applyPermission, EXPIRY_GRACE_MS, parseDecision, pickSuggestions, PermissionRegistry, UNWATCHED_MS, type WaitResult } from './registry';
+import { applyPermission, EXPIRY_GRACE_MS, IDEMPOTENCY_MAX_ENTRIES, IDEMPOTENCY_TTL_MS, parseClientRequestId, parseDecision, pickSuggestions, PermissionRegistry, UNWATCHED_MS, type WaitResult } from './registry';
 import { callSignature, scanToolCall } from './transcript';
 
 setQuiet(true);
@@ -215,6 +215,54 @@ describe('PermissionRegistry: decisões e esperas do hook', () => {
     await expect(registry.wait(id, 25_000)!.result).resolves.toEqual({ status: 'decided', behavior: 'deny', message: 'use pnpm', interrupt: true });
     // Entregue: some.
     expect(registry.wait(id, 10)).toBeUndefined();
+  });
+
+  it('idempotência: mesmo clientRequestId retorna ok antes e depois de o hook buscar; chave diferente retorna conflict/not-found', async () => {
+    const { registry, clock } = setup();
+    const id = registered(registry.register(hookInput()));
+    const id2 = registered(registry.register(hookInput({ tool_input: { command: 'ls' } })));
+    // Erros não gravam no cache.
+    expect(registry.decide('nao-existe', { behavior: 'allow' }, 'req-err')).toBe('not-found');
+    expect(registry.decide(id, { behavior: 'allow', suggestion: 99 }, 'req-bad')).toBe('invalid');
+    expect(registry.decide(id, { behavior: 'allow' }, 'req-1')).toBe('ok');
+    // Mesmo id e mesma chave: ok (idempotente).
+    expect(registry.decide(id, { behavior: 'deny' }, 'req-1')).toBe('ok');
+    // Mesmo id e chave diferente: conflict.
+    expect(registry.decide(id, { behavior: 'deny' }, 'req-2')).toBe('conflict');
+    expect(registry.decide(id, { behavior: 'deny' })).toBe('conflict');
+    // Outro id com a mesma chave não reaproveita a decisão do primeiro.
+    const w2 = registry.wait(id2, 25_000)!;
+    expect(registry.decide(id2, { behavior: 'deny' }, 'req-1')).toBe('ok');
+    await expect(w2.result).resolves.toEqual({ status: 'decided', behavior: 'deny' });
+
+    // Depois que o hook busca a decisão do primeiro pedido, retry com a mesma chave ainda retorna ok.
+    await expect(registry.wait(id, 25_000)!.result).resolves.toEqual({ status: 'decided', behavior: 'allow' });
+    expect(registry.decide(id, { behavior: 'allow' }, 'req-1')).toBe('ok');
+    expect(registry.decide(id, { behavior: 'allow' }, 'req-other')).toBe('not-found');
+
+    // Após TTL, a chave expira.
+    clock.advance(IDEMPOTENCY_TTL_MS);
+    registry.tick();
+    expect(registry.decide(id, { behavior: 'allow' }, 'req-1')).toBe('not-found');
+  });
+
+  it('idempotência: descarta chaves mais antigas acima de 500 entradas e rejeita chave inválida', () => {
+    const { registry } = setup();
+    for (const bad of ['', ' ', 'a b', 'a/b', 'x'.repeat(65), 123, null]) {
+      expect(() => parseClientRequestId({ clientRequestId: bad })).toThrow(/clientRequestId/);
+    }
+    expect(() => registry.decide('x', { behavior: 'allow' }, 'inválido!')).toThrow(/clientRequestId/);
+    const ids: string[] = [];
+    for (let i = 0; i <= IDEMPOTENCY_MAX_ENTRIES; i++) {
+      const id = registered(registry.register(hookInput({ tool_input: { command: `echo ${i}` } })));
+      ids.push(id);
+      const w = registry.wait(id, 10_000)!;
+      expect(registry.decide(id, { behavior: 'allow' }, `p-${i}`)).toBe('ok');
+      w.cancel();
+    }
+    // Última permanece no cache; primeira foi descartada.
+    expect(registry.decide(ids[IDEMPOTENCY_MAX_ENTRIES]!, { behavior: 'allow' }, `p-${IDEMPOTENCY_MAX_ENTRIES}`)).toBe('ok');
+    expect(registry.decide(ids[0]!, { behavior: 'allow' }, 'p-0')).toBe('not-found');
   });
 
   it('"responder no terminal" libera o hook sem decisão', async () => {

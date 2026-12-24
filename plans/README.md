@@ -225,7 +225,7 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 205 | [Transporte HTTP/SSE resiliente no Zaplaud (pool dedicado, timeouts, watchdog, jitter, `AlertWatcher`, `AsideController`)](205-zaplaud-transporte-http-sse-resiliente.md) | P1 | M | 203 | DONE (2026-12-24) |
 | 206 | [Estabilidade de sessões, compositor (caixa de texto) e ask cards durante quedas e reconexões](206-zaplaud-estabilidade-sessoes-compositor-ask-cards.md) | P1 | M | 205 | DONE (2026-12-24) |
 | 207 | [Cache offline da lista de sessões, detector de rede do SO e estado visual "Reconectando"](207-zaplaud-cache-offline-detector-rede-e-reconectar.md) | P2 | M | 205, 206 | DONE (2026-12-24) |
-| 208 | [Chaves de idempotência (`clientRequestId`) em `/api/messages` e `/api/permissions/:id/decision`](208-idempotencia-mensagens-e-ask-cards.md) | P2 | M | 203, 206 | TODO |
+| 208 | [Chaves de idempotência (`clientRequestId`) em `/api/messages` e `/api/permissions/:id/decision`](208-idempotencia-mensagens-e-ask-cards.md) | P2 | M | 203, 206 | DONE (2026-12-24) |
 | 209 | [Diagnóstico sanitizado de rede (ring buffer no app) e crash report de 40 frames nas três plataformas](209-zaplaud-diagnostico-rede-e-crashes.md) | P2 | M | 205 | TODO |
 | 210 | [Decompor `ReadingScreen.kt` e remover estado global `recentLoad` / `mutableStateListOf`](210-zaplaud-decompor-reading-screen-e-limpar-estado-global.md) | P3 | L | 206, 207 | TODO |
 

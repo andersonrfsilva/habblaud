@@ -98,6 +98,7 @@ class SessionRepository(private val api: HabblaudApi) {
         val messagesAllowed: Boolean = false,
         val messageGuard: Boolean = false,
         val permissionsAllowed: Boolean = false,
+        val idempotency: Boolean = false,
         val serverTime: Long = 0L,
         val accessLoaded: Boolean = false,
     )
@@ -109,6 +110,7 @@ class SessionRepository(private val api: HabblaudApi) {
     val messagesAllowed: Boolean get() = state.value.messagesAllowed
     val messageGuard: Boolean get() = state.value.messageGuard
     val permissionsAllowed: Boolean get() = state.value.permissionsAllowed
+    val idempotency: Boolean get() = state.value.idempotency
     /** Relógio do servidor no último snapshot: as marcas de "lido" usam ele, não o do celular (as respostas também). */
     val serverTime: Long get() = state.value.serverTime
     val accessLoaded: Boolean get() = state.value.accessLoaded
@@ -127,6 +129,7 @@ class SessionRepository(private val api: HabblaudApi) {
                 messagesAllowed = access.flag("messages"),
                 messageGuard = access.flag("messageSessionGuard"),
                 permissionsAllowed = access.flag("permissions"),
+                idempotency = access.flag("idempotency"),
                 accessLoaded = true,
             )
         }

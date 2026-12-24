@@ -30,7 +30,7 @@ class MessageSendTest {
     private val a = SessionKey("https://example.test", "omp", "a", "one")
     private val b = SessionKey("https://example.test", "omp", "a", "two")
     private suspend fun waitFor(predicate: () -> Boolean) = withTimeout(6000) { while (!predicate()) delay(10) }
-    private fun controller(scope: CoroutineScope, store: MemoryStore, server: MockWebServer, changed: () -> Unit = {}): MessageController {
+    private fun controller(scope: CoroutineScope, store: MemoryStore, server: MockWebServer, idempotencySupported: () -> Boolean = { false }, changed: () -> Unit = {}): MessageController {
         val client = httpClient().also { clients += it }
         return MessageController({ path, body ->
             val response = client.request(server.url(path).toString()) {
@@ -47,7 +47,7 @@ class MessageSendTest {
             val text = response.bodyAsText()
             if (response.status.value !in 200..299) throw apiError(response.status.value, response.headers["Retry-After"], text)
             text
-        }, store, scope, { _, _ -> true }, changed, {})
+        }, store, scope, { _, _ -> true }, changed, {}, idempotencySupported = idempotencySupported)
     }
 
     private suspend fun open(c: MessageController, key: SessionKey) { c.start(); c.open(key); waitFor { !c.state.value.loading } }
@@ -497,6 +497,80 @@ class MessageSendTest {
             waitFor { c.state.value.commandResult?.status == "sent" }
             assertEquals(3, server.requestCount)
             c.stop()
+        } finally { server.shutdown() }
+    }
+
+    @Test fun idempotentRetryReusesClientRequestIdWithoutConfirmation() = runBlocking {
+        val server = MockWebServer(); server.start(); val store = MemoryStore()
+        try {
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            val c = controller(this, store, server, idempotencySupported = { true })
+            open(c, a); c.edit(text = "pedido"); c.send("agent")
+            waitFor { c.state.value.operation?.status == "unknown" && !c.state.value.sending }
+            assertEquals(1, server.requestCount)
+            val firstBody = server.takeRequest().body.readUtf8()
+            val firstId = Regex(""""clientRequestId":"([A-Za-z0-9_-]{1,64})"""").find(firstBody)?.groupValues?.get(1)
+            assertNotNull("Expected clientRequestId in $firstBody", firstId)
+
+            server.enqueue(MockResponse().setBody("""{"id":"m1","status":"queued"}"""))
+            c.send("agent")
+            waitFor { c.state.value.operation?.id == "m1" && !c.state.value.sending }
+            assertEquals(2, server.requestCount)
+            assertNull(c.state.value.error)
+            val secondBody = server.takeRequest().body.readUtf8()
+            val secondId = Regex(""""clientRequestId":"([A-Za-z0-9_-]{1,64})"""").find(secondBody)?.groupValues?.get(1)
+            assertEquals(firstId, secondId)
+            c.stop()
+        } finally { server.shutdown() }
+    }
+
+    @Test fun idempotencyFalseOmitsClientRequestIdAndRequiresConfirmation() = runBlocking {
+        val server = MockWebServer(); server.start(); val store = MemoryStore()
+        try {
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            val c = controller(this, store, server, idempotencySupported = { false })
+            open(c, a); c.edit(text = "pedido"); c.send("agent")
+            waitFor { c.state.value.operation?.status == "unknown" && !c.state.value.sending }
+            val firstBody = server.takeRequest().body.readUtf8()
+            assertFalse(firstBody.contains("clientRequestId"))
+
+            c.send("agent")
+            assertEquals("confirm", c.state.value.error)
+            assertEquals(1, server.requestCount)
+
+            server.enqueue(MockResponse().setBody("""{"id":"m2","status":"delivered"}"""))
+            c.send("agent", confirmed = true)
+            waitFor { c.state.value.operation?.id == "m2" }
+            val secondBody = server.takeRequest().body.readUtf8()
+            assertFalse(secondBody.contains("clientRequestId"))
+            c.stop()
+        } finally { server.shutdown() }
+    }
+
+    @Test fun idempotentUnknownAfterRestartStillRequiresConfirmation() = runBlocking {
+        val server = MockWebServer(); server.start(); val store = MemoryStore()
+        try {
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            val c = controller(this, store, server, idempotencySupported = { true })
+            open(c, a); c.edit(text = "pedido"); c.send("agent")
+            waitFor { c.state.value.operation?.status == "unknown" && !c.state.value.sending }
+            val firstId = Regex(""""clientRequestId":"([A-Za-z0-9_-]{1,64})"""").find(server.takeRequest().body.readUtf8())?.groupValues?.get(1)
+            assertNotNull(firstId)
+            c.stop()
+
+            val restored = controller(this, store, server, idempotencySupported = { true })
+            open(restored, a)
+            restored.send("agent")
+            assertEquals("confirm", restored.state.value.error)
+            assertEquals(1, server.requestCount)
+
+            server.enqueue(MockResponse().setBody("""{"id":"m2","status":"queued"}"""))
+            restored.send("agent", confirmed = true)
+            waitFor { restored.state.value.operation?.id == "m2" }
+            val secondId = Regex(""""clientRequestId":"([A-Za-z0-9_-]{1,64})"""").find(server.takeRequest().body.readUtf8())?.groupValues?.get(1)
+            assertNotNull(secondId)
+            assertNotEquals(firstId, secondId)
+            restored.stop()
         } finally { server.shutdown() }
     }
 }
