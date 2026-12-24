@@ -1,4 +1,3 @@
-// Cópia de HttpTransport.android.kt: mantenha as duas iguais.
 package br.com.xlinx.habblaud.data
 
 import io.ktor.client.HttpClient
@@ -11,12 +10,20 @@ internal actual fun httpClient(): HttpClient = HttpClient(OkHttp) {
     expectSuccess = false
     engine {
         config {
+            dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 16
+            })
             followRedirects(false)
             followSslRedirects(false)
-            retryOnConnectionFailure(false)
-            // O servidor anuncia 5 s de keep-alive; descarte o socket ocioso antes disso, sem repetir POST.
-            connectionPool(okhttp3.ConnectionPool(5, 3, TimeUnit.SECONDS))
+            // Permite failover IPv6->IPv4 em redes dual-stack; o interceptor isOneShot impede replay de POST.
+            retryOnConnectionFailure(true)
+            // Mantém 3 s para compatibilidade com servidores antigos (Keep-Alive: timeout=5); HTTP/2 usa pingInterval.
+            connectionPool(okhttp3.ConnectionPool(8, 3, TimeUnit.SECONDS))
+            connectTimeout(20, TimeUnit.SECONDS)
+            writeTimeout(25, TimeUnit.SECONDS)
             readTimeout(45, TimeUnit.SECONDS)
+            pingInterval(15, TimeUnit.SECONDS)
             authenticator(okhttp3.Authenticator.NONE)
             proxyAuthenticator(okhttp3.Authenticator.NONE)
             addInterceptor { chain ->

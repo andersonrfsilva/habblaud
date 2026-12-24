@@ -18,6 +18,7 @@ internal actual fun httpClient(): HttpClient = HttpClient(Darwin) {
             setURLCredentialStorage(null)
             setURLCache(null)
             setRequestCachePolicy(NSURLRequestReloadIgnoringLocalCacheData)
+            setHTTPMaximumConnectionsPerHost(12)
             setTimeoutIntervalForRequest(45.0)
         }
         configureRequest {

@@ -222,7 +222,7 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 202 | [Causa e correção de `systemBackReturnsToSessionsThenExits` em `:395` no laço do par](202-voltar-do-sistema-nao-chega-a-destroyed.md) (falha nova do 198) | P3 | M | 198; emulador autorizado | TODO |
 | 203 | [Servidor SSE resiliente: `PRESENCE_MS`, graça de permissões, `keepAliveTimeout`, backpressure e logs](203-servidor-sse-presenca-permissoes-resiliencia.md) | P1 | M | — | DONE (2026-12-24) |
 | 204 | [Desacoplar throttle de `Hub.current()` e `TranscriptSource.load()` assíncrono sem reset em troca de título OMP](204-servidor-filetail-assincrono-e-throttle-hub.md) | P2 | M | 203 | DONE (2026-12-24) |
-| 205 | [Transporte HTTP/SSE resiliente no Zaplaud (pool dedicado, timeouts, watchdog, jitter, `AlertWatcher`, `AsideController`)](205-zaplaud-transporte-http-sse-resiliente.md) | P1 | M | 203 | TODO |
+| 205 | [Transporte HTTP/SSE resiliente no Zaplaud (pool dedicado, timeouts, watchdog, jitter, `AlertWatcher`, `AsideController`)](205-zaplaud-transporte-http-sse-resiliente.md) | P1 | M | 203 | DONE (2026-12-24) |
 | 206 | [Estabilidade de sessões, compositor (caixa de texto) e ask cards durante quedas e reconexões](206-zaplaud-estabilidade-sessoes-compositor-ask-cards.md) | P1 | M | 205 | TODO |
 | 207 | [Cache offline da lista de sessões, detector de rede do SO e estado visual "Reconectando"](207-zaplaud-cache-offline-detector-rede-e-reconectar.md) | P2 | M | 205, 206 | TODO |
 | 208 | [Chaves de idempotência (`clientRequestId`) em `/api/messages` e `/api/permissions/:id/decision`](208-idempotencia-mensagens-e-ask-cards.md) | P2 | M | 203, 206 | TODO |

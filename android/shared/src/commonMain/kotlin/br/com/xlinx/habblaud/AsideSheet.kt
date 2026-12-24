@@ -114,15 +114,33 @@ private fun AsideContent(asides: AsideController, api: HabblaudApi, modifier: Mo
                 actions()
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
+                val error = state.error
                 when {
                     state.loading && state.topics.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    error != null && state.topics.isEmpty() -> Column(
+                        Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            if (error == "network") stringResource(Res.string.reading_offline) else error,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            stringResource(Res.string.files_retry),
+                            Modifier.clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClick = asides::retry).padding(horizontal = 12.dp, vertical = 10.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                     turns.isEmpty() -> Text(stringResource(Res.string.aside_empty), Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else -> LazyColumn(Modifier.fillMaxSize().testTag("aside-turns"), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(turns, key = { it.id }) { AsideTurnView(it, api) }
                     }
                 }
             }
-            state.error?.let { Text(if (it == "network") stringResource(Res.string.reading_offline) else it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            if (state.topics.isNotEmpty()) state.error?.let { Text(if (it == "network") stringResource(Res.string.reading_offline) else it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             val busy = turns.any { it.running }
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextField(

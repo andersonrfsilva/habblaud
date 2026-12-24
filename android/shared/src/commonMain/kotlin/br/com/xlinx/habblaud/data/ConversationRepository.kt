@@ -13,12 +13,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.io.IOException
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 internal const val FAILURES_BEFORE_NOTICE = 3
+private val DEFAULT_TERMINAL_STATUSES = setOf(-1, 401, 403)
 private val handshakeResponse = AttributeKey<MutableStateFlow<HttpResponse?>>("habblaud-sse-handshake-response")
+private fun defaultStreamJitter(ms: Long): Long =
+    (ms + ((ms * 0.25) * (Random.nextDouble() * 2 - 1)).toLong()).coerceAtLeast(0L)
 internal fun retryAfterMillis(value: String?): Long = value?.let {
     it.toLongOrNull()?.coerceIn(0, 86400)?.times(1000) ?: runCatching {
         (it.fromHttpToGmtDate().timestamp - getTimeMillis()).coerceIn(0, 86400000)
@@ -36,7 +40,7 @@ internal fun sseData(data: String): String = data.replace("\r\n", "\n")
 
 class ConversationRepository(private val origin: String, private val client: () -> HttpClient, private val unauthorized: () -> Unit) {
     private var api: HabblaudApi? = null
-    constructor(api: HabblaudApi) : this(api.origin, { api.client() }, { api.cancelCalls(); api.cookies.clear() }) { this.api = api }
+    constructor(api: HabblaudApi) : this(api.origin, { api.sseClient() }, { api.cancelCalls(); api.cookies.clear() }) { this.api = api }
     private fun once(path: String): Flow<StreamEvent> = flow {
         require(path.startsWith("/api/") && !path.startsWith("//"))
         var requestJob: Job? = null
@@ -76,6 +80,7 @@ class ConversationRepository(private val origin: String, private val client: () 
             emit(StreamEvent.Failure(if (oversized) -1 else status, response?.headers?.get(HttpHeaders.RetryAfter)))
         } catch (_: SseLimitException) { emit(StreamEvent.Failure(-1)) }
         catch (_: IOException) { emit(StreamEvent.Failure(null)) }
+        catch (_: Exception) { emit(StreamEvent.Failure(null)) }
         finally {
             headersSubscription.dispose()
             requestJob?.cancel()
@@ -87,37 +92,48 @@ class ConversationRepository(private val origin: String, private val client: () 
 
     internal fun stream(path: String, timeSource: TimeSource): Flow<StreamEvent> = stream({ path }, timeSource)
     internal fun stream(
-        path: () -> String, timeSource: TimeSource = TimeSource.Monotonic, onDisconnect: () -> Unit = {},
+        path: () -> String,
+        timeSource: TimeSource = TimeSource.Monotonic,
+        onDisconnect: () -> Unit = {},
+        terminalStatuses: Set<Int> = DEFAULT_TERMINAL_STATUSES,
+        terminalOnNotFound: Boolean? = null,
+        jitter: (Long) -> Long = ::defaultStreamJitter,
     ): Flow<StreamEvent> = flow {
         var delayMs = 2000L
         var connection = 0
         var failures = 0
         while (true) {
             var connectedAt: TimeMark? = null
+            var receivedData = false
             var failure: StreamEvent.Failure? = null
+            val currentPath = path()
             try {
-                once(path()).collect { event ->
+                once(currentPath).collect { event ->
                     when (event) {
                         is StreamEvent.Connected -> {
                             connectedAt = timeSource.markNow()
                             connection++
                             emit(event)
                         }
-                        is StreamEvent.Data -> emit(event.copy(firstConnection = connection == 1))
+                        is StreamEvent.Data -> {
+                            receivedData = true
+                            emit(event.copy(firstConnection = connection == 1))
+                        }
                         is StreamEvent.Failure -> failure = event
                     }
                 }
             } catch (_: IOException) { failure = StreamEvent.Failure(null) }
             onDisconnect()
-            if (connectedAt?.elapsedNow()?.let { it >= 15.seconds } == true) {
+            if (receivedData || connectedAt?.elapsedNow()?.let { it >= 15.seconds } == true) {
                 delayMs = 2000L
                 failures = 0
             }
-            val terminal = failure?.status in listOf(-1, 401, 403, 404) || failure?.status?.let { it in 300..399 } == true
+            val effectiveTerminal = if (terminalOnNotFound ?: currentPath.contains("/terminal")) terminalStatuses + 404 else terminalStatuses
+            val terminal = failure?.status in effectiveTerminal
             // Falha de rede passageira (troca de rede, limite de streams): só avisa depois de 3 seguidas.
             failure?.let { failures++; if (terminal || failures >= FAILURES_BEFORE_NOTICE) emit(it) }
             if (terminal) return@flow
-            delay(maxOf(delayMs, retryAfterMillis(failure?.retryAfter)))
+            delay(maxOf(jitter(delayMs), retryAfterMillis(failure?.retryAfter)))
             delayMs = (delayMs * 2).coerceAtMost(30000)
         }
     }

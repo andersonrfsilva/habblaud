@@ -26,75 +26,84 @@ suspend fun watchAlerts(
     val origins = store.servers().filter { UrlPolicy.origin(it) == it }
     if (origins.isEmpty() || !store.notificationsEnabled()) return
     onServers(origins.size)
-    coroutineScope {
+    supervisorScope {
         val rules = MutableStateFlow(store.notificationRules.first())
         val refresh = launch { store.notificationRules.collect { rules.value = it } }
         fun deliver(event: AgentEvent) { if (rules.value.allows(event)) notify(event) }
         try {
             origins.map { origin -> launch {
-                val api = HabblaudApi(origin)
+                var api: HabblaudApi? = null
+                var fallbackJob: Job? = null
                 try {
-                    val sessions = SessionRepository(api)
-                    val streams = ConversationRepository(api)
+                    val serverApi = HabblaudApi(origin).also { api = it }
+                    val sessions = SessionRepository(serverApi)
+                    val streams = ConversationRepository(serverApi)
                     var current = emptyList<SessionItem>()
                     var previous: Map<SessionKey, AgentWatch>? = null
                     var firstSnapshot = true
                     var typedNoticeSeen = false
                     val lock = Mutex()
                     val fallback = linkedMapOf<SessionKey, AgentEvent>()
-                    var fallbackJob: Job? = null
                     while (currentCoroutineContext().isActive) {
-                        var unauthorized = false
-                        // Servidores antigos ignoram a opção e enviam o snapshot completo no mesmo formato.
-                        streams.stream("/api/stream?view=alerts").collect { event -> lock.withLock {
-                            when (event) {
-                                is StreamEvent.Failure -> if (event.status == 401) unauthorized = true else Unit
-                                is StreamEvent.Connected -> {
-                                    firstSnapshot = true
-                                    typedNoticeSeen = false
-                                }
-                                is StreamEvent.Data -> when (event.type) {
-                                    "snapshot" -> {
-                                        current = withContext(Dispatchers.Default) { sessions.snapshot(event.data) }
-                                        val next = watchOf(current)
-                                        previous?.let { before ->
-                                            withdrawnSessions(before, next).forEach { key -> fallback.remove(key); withdraw(key) }
-                                            val changes = agentEvents(before, current, useFallback = useSnapshotDiff(firstSnapshot, typedNoticeSeen))
-                                            for (change in changes) {
-                                                val key = change.session.key
-                                                val promoted = change is AgentEvent.Permission && change.requestId != null && before[key]?.permissionId != null
-                                                if (firstSnapshot || promoted) {
-                                                    fallback.remove(key)
-                                                    deliver(change)
-                                                } else fallback[key] = change
+                        var permanentFailure = false
+                        try {
+                            // Servidores antigos ignoram a opção e enviam o snapshot completo no mesmo formato.
+                            streams.stream("/api/stream?view=alerts").collect { event -> lock.withLock {
+                                when (event) {
+                                    is StreamEvent.Failure -> if (event.status in setOf(-1, 401, 403)) permanentFailure = true else Unit
+                                    is StreamEvent.Connected -> {
+                                        firstSnapshot = true
+                                        typedNoticeSeen = false
+                                    }
+                                    is StreamEvent.Data -> when (event.type) {
+                                        "snapshot" -> {
+                                            current = withContext(Dispatchers.Default) { sessions.snapshot(event.data) }
+                                            val next = watchOf(current)
+                                            previous?.let { before ->
+                                                withdrawnSessions(before, next).forEach { key -> fallback.remove(key); withdraw(key) }
+                                                val changes = agentEvents(before, current, useFallback = useSnapshotDiff(firstSnapshot, typedNoticeSeen))
+                                                for (change in changes) {
+                                                    val key = change.session.key
+                                                    val promoted = change is AgentEvent.Permission && change.requestId != null && before[key]?.permissionId != null
+                                                    if (firstSnapshot || promoted) {
+                                                        fallback.remove(key)
+                                                        deliver(change)
+                                                    } else fallback[key] = change
+                                                }
+                                                // O servidor novo manda notice logo depois do snapshot no mesmo lote.
+                                                if (fallback.isNotEmpty() && fallbackJob?.isActive != true) fallbackJob = launch {
+                                                    delay(250)
+                                                    lock.withLock { fallback.values.forEach(::deliver); fallback.clear(); fallbackJob = null }
+                                                }
                                             }
-                                            // O servidor novo manda notice logo depois do snapshot no mesmo lote.
-                                            if (fallback.isNotEmpty() && fallbackJob?.isActive != true) fallbackJob = launch {
-                                                delay(250)
-                                                lock.withLock { fallback.values.forEach(::deliver); fallback.clear(); fallbackJob = null }
+                                            previous = next
+                                            firstSnapshot = false
+                                        }
+                                        "notice" -> {
+                                            val notice = runCatching { wireJson.parseToJsonElement(event.data) }.getOrNull() as? JsonObject
+                                            if (notice?.string("kind") != null) {
+                                                typedNoticeSeen = true
+                                                fallback.clear()
+                                                noticeEvent(notice, current)?.let(::deliver)
                                             }
                                         }
-                                        previous = next
-                                        firstSnapshot = false
+                                        else -> Unit
                                     }
-                                    "notice" -> {
-                                        val notice = runCatching { wireJson.parseToJsonElement(event.data) }.getOrNull() as? JsonObject
-                                        if (notice?.string("kind") != null) {
-                                            typedNoticeSeen = true
-                                            fallback.clear()
-                                            noticeEvent(notice, current)?.let(::deliver)
-                                        }
-                                    }
-                                    else -> Unit
                                 }
-                            }
-                        } }
-                        // Fim do stream: login vencido (401) ou erro definitivo. Sem login, para; senão tenta de novo daqui a pouco.
-                        if (unauthorized) return@launch
+                            } }
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            // Falha inesperada neste servidor não derruba os demais nem o serviço de alertas.
+                        }
+                        // Fim do stream: erro definitivo (-1, 401, 403) para; senão tenta de novo daqui a pouco.
+                        if (permanentFailure) return@launch
                         delay(30_000)
                     }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                 } finally {
-                    api.close()
+                    fallbackJob?.cancel()
+                    api?.close()
                 }
             } }.joinAll()
         } finally {

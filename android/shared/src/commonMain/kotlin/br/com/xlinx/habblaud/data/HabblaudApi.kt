@@ -18,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlinx.io.readByteArray
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import kotlin.io.encoding.Base64
 
@@ -62,6 +63,13 @@ internal suspend fun mermaidResponseBytes(response: HttpResponse): ByteArray? {
 class ApiException(val status: Int, val retryAfter: String? = null, val code: String? = null, val attachmentsExpired: Boolean = false, val detail: String? = null) : IOException("HTTP $status")
 class RedirectException : IOException("Redirecionamento recusado")
 internal expect fun httpClient(): HttpClient
+internal fun parseJsonObject(body: String): JsonObject = try {
+    wireJson.parseToJsonElement(body).jsonObject
+} catch (e: SerializationException) {
+    throw IOException("Resposta inválida do servidor", e)
+} catch (e: IllegalArgumentException) {
+    throw IOException("Resposta inválida do servidor", e)
+}
 internal fun apiError(status: Int, retryAfter: String?, body: String): ApiException {
     val error = runCatching { wireJson.parseToJsonElement(body).jsonObject }.getOrNull()
     return ApiException(status, retryAfter, error?.string("code")?.ifEmpty { null }, error?.flag("attachmentsExpired") == true, error?.string("error")?.take(500)?.ifBlank { null })
@@ -97,18 +105,25 @@ class HabblaudApi(val origin: String) : AutoCloseable {
     init { require(UrlPolicy.origin(origin) == origin) }
     val cookies = SessionCookieStore(origin)
     private val base = httpClient()
+    private val sseBase = httpClient()
     private val requests = ApiRequests(base)
+    private val sseRequests = ApiRequests(sseBase)
     private val cookieGeneration = AttributeKey<Long>("habblaud-cookie-generation")
     init {
-        base.monitor.subscribe(HttpRequestIsReadyForSending) { request ->
+        attachCookieListeners(base)
+        attachCookieListeners(sseBase)
+    }
+    private fun attachCookieListeners(client: HttpClient) {
+        client.monitor.subscribe(HttpRequestIsReadyForSending) { request ->
             if (!request.attributes.contains(cookieGeneration)) request.attributes.put(cookieGeneration, cookies.generation())
         }
-        base.monitor.subscribe(HttpResponseReceived) { response ->
+        client.monitor.subscribe(HttpResponseReceived) { response ->
             val generation = response.request.attributes.getOrNull(cookieGeneration) ?: return@subscribe
             cookies.saveFromResponse(response.request.url.toString(), response.headers.getAll(HttpHeaders.SetCookie).orEmpty(), generation)
         }
     }
     fun client(): HttpClient = base
+    internal fun sseClient(): HttpClient = sseBase
 
     internal fun authorize(builder: HttpRequestBuilder) {
         builder.attributes.put(cookieGeneration, cookies.generation())
@@ -120,7 +135,10 @@ class HabblaudApi(val origin: String) : AutoCloseable {
     }
     internal fun unauthorized(response: HttpResponse) {
         val generation = response.request.attributes.getOrNull(cookieGeneration) ?: return
-        if (cookies.clear(generation)) requests.cancelCalls(includeDownloads = true, except = response)
+        if (cookies.clear(generation)) {
+            requests.cancelCalls(includeDownloads = true, except = response)
+            sseRequests.cancelCalls(includeDownloads = true, except = response)
+        }
     }
     private suspend fun text(response: HttpResponse): String {
         receive(response)
@@ -167,7 +185,7 @@ class HabblaudApi(val origin: String) : AutoCloseable {
     }.execute { text(it) }
 
     suspend fun login(user: String, password: String) {
-        val result = wireJson.parseToJsonElement(request("/api/remote/login", buildJsonObject { put("user", user); put("password", password) })).jsonObject
+        val result = parseJsonObject(request("/api/remote/login", buildJsonObject { put("user", user); put("password", password) }))
         if (!result.flag("ok")) throw IOException("Login recusado")
     }
     suspend fun access(): String = request("/api/access")
@@ -175,7 +193,7 @@ class HabblaudApi(val origin: String) : AutoCloseable {
     private suspend fun live(action: String, body: JsonObject): JsonObject {
         val response = withTimeoutOrNull(45_000) { request("/api/live/$action", body) }
             ?: throw IOException("Tempo esgotado no Live.")
-        return wireJson.parseToJsonElement(response).jsonObject
+        return parseJsonObject(response)
     }
 
     suspend fun liveStart() {
@@ -210,7 +228,11 @@ class HabblaudApi(val origin: String) : AutoCloseable {
         return pcm
     }
     /** Resumo da resposta do agente em até 5 frases (POST /api/summaries; o servidor guarda e reaproveita). */
-    suspend fun summary(text: String): String = wireJson.parseToJsonElement(request("/api/summaries", buildJsonObject { put("text", text) })).jsonObject["summary"]!!.jsonPrimitive.content
+    suspend fun summary(text: String): String {
+        val result = parseJsonObject(request("/api/summaries", buildJsonObject { put("text", text) }))
+        return (result["summary"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: throw IOException("Resposta inválida do servidor")
+    }
     suspend fun mermaid(source: String): ByteArray? = try {
         val json = buildJsonObject { put("source", source) }.toString().encodeToByteArray()
         client().preparePost(origin + "/api/mermaid") {
@@ -230,7 +252,11 @@ class HabblaudApi(val origin: String) : AutoCloseable {
         println("Zaplaud mermaid: pedido falhou (${e::class.simpleName})")
         null
     }
-    suspend fun logout(): Boolean = try { request("/api/remote/logout", buildJsonObject {}); true } catch (_: IOException) { false } finally { requests.cancelCalls(includeDownloads = true); cookies.clear() }
+    suspend fun logout(): Boolean = try { request("/api/remote/logout", buildJsonObject {}); true } catch (_: IOException) { false } finally {
+        requests.cancelCalls(includeDownloads = true)
+        sseRequests.cancelCalls(includeDownloads = true)
+        cookies.clear()
+    }
     suspend fun avatarBytes(path: String): ByteArray? {
         require(path.startsWith("/api/") && !path.startsWith("//"))
         var received = false
@@ -256,7 +282,7 @@ class HabblaudApi(val origin: String) : AutoCloseable {
         }
     }
     fun cancelCalls() = requests.cancelCalls()
-    override fun close() = requests.close()
+    override fun close() { sseRequests.close(); requests.close() }
 }
 
 internal expect suspend fun platformUpload(api: HabblaudApi, name: String, mime: String, body: AttachmentBody): String

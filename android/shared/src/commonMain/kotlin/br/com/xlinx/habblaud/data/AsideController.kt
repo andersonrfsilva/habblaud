@@ -9,9 +9,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -66,10 +66,12 @@ class AsideController(
     private val mutable = MutableStateFlow(AsideState())
     val state: StateFlow<AsideState> = mutable
     private var poller: Job? = null
+    private var askJob: Job? = null
     private var paused = false
 
     fun open(agentId: String) {
         paused = false
+        askJob?.cancel(); askJob = null
         poller?.cancel(); poller = null
         mutable.value = AsideState(agentId = agentId, loading = true)
         poll()
@@ -77,6 +79,7 @@ class AsideController(
 
     fun close() {
         paused = false
+        askJob?.cancel(); askJob = null
         poller?.cancel(); poller = null
         mutable.value = AsideState()
     }
@@ -84,6 +87,7 @@ class AsideController(
     /** App em segundo plano: para de consultar, mas mantém o agente e a conversa para a volta. */
     fun pause() {
         paused = true
+        askJob?.cancel(); askJob = null
         poller?.cancel(); poller = null
         mutable.value = mutable.value.copy(sending = false)
     }
@@ -91,6 +95,13 @@ class AsideController(
     fun resume() {
         paused = false
         if (mutable.value.agentId != null) poll()
+    }
+
+    fun retry() {
+        if (mutable.value.agentId == null) return
+        paused = false
+        mutable.value = mutable.value.copy(loading = true, error = null)
+        poll()
     }
 
     fun choose(topicId: String) { mutable.value = mutable.value.copy(topicId = topicId, fresh = false, error = null) }
@@ -104,9 +115,10 @@ class AsideController(
         if (text.isEmpty() || text.length > ASIDE_QUESTION_MAX || current.sending || current.topic?.turns?.any { it.running } == true) return
         val topicId = current.topic?.id
         mutable.value = current.copy(sending = true, error = null)
-        scope.launch {
-            val result = call(agentId) { request("/api/asides", buildJsonObject { put("agentId", agentId); put("question", text); topicId?.let { put("topicId", it) } }.toString()) }
-            val topic = result?.let { wireJson.parseToJsonElement(it).jsonObject["topic"]?.jsonObject?.let(::parseAsideTopic) }
+        askJob?.cancel()
+        askJob = scope.launch {
+            val result = callJson(agentId) { request("/api/asides", buildJsonObject { put("agentId", agentId); put("question", text); topicId?.let { put("topicId", it) } }.toString()) }
+            val topic = (result?.get("topic") as? JsonObject)?.let(::parseAsideTopic)
             val now = mutable.value
             if (now.agentId != agentId) return@launch
             mutable.value = if (topic == null) now.copy(sending = false)
@@ -138,10 +150,10 @@ class AsideController(
         poller = scope.launch {
             while (true) {
                 dirty = false
-                val body = call(agentId) { request("/api/asides?agentId=${agentId.encodeURLParameter()}", null) }
+                val parsed = callJson(agentId) { request("/api/asides?agentId=${agentId.encodeURLParameter()}", null) }
                 val now = mutable.value
                 if (now.agentId != agentId) return@launch
-                val topics = body?.let { wireJson.parseToJsonElement(it).jsonObject.objects("topics").mapNotNull(::parseAsideTopic) }
+                val topics = parsed?.objects("topics")?.mapNotNull(::parseAsideTopic)
                 mutable.value = if (topics == null) now.copy(loading = false) else now.copy(loading = false, topics = topics, error = null)
                 if (dirty) continue
                 if (topics == null) {
@@ -155,6 +167,21 @@ class AsideController(
         }
     }
     private var dirty = false
+
+    /** Uma chamada que devolve JSON; falha vira `error` no estado (do mesmo agente) e devolve null. */
+    private suspend fun callJson(agentId: String, block: suspend () -> String): JsonObject? = try {
+        parseJsonObject(block())
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        if (e is ApiException && e.status == 401) unauthorized()
+        val message = when (e) {
+            is ApiException -> e.detail ?: "network"
+            is SerializationException, is IllegalArgumentException -> "network"
+            else -> "network"
+        }
+        if (mutable.value.agentId == agentId) mutable.value = mutable.value.copy(error = message)
+        null
+    }
 
     /** Uma chamada; falha vira `error` no estado (do mesmo agente) e devolve null. */
     private suspend fun call(agentId: String, block: suspend () -> String): String? = try {
