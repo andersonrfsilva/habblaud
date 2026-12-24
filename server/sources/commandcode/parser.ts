@@ -103,6 +103,7 @@ const TOOL_NAMES = new Map(Object.entries({
   shell_command: 'Bash', run_command: 'Bash', shell_output: 'BashOutput', bash_output: 'BashOutput', task_output: 'BashOutput',
   kill_shell: 'KillShell', web_search: 'WebSearch', web_fetch: 'WebFetch', agent: 'Agent', activate_skill: 'Skill',
   ask_user_question: 'AskUserQuestion', todo_write: 'TodoWrite',
+  enter_plan_mode: 'EnterPlanMode', exit_plan_mode: 'ExitPlanMode', plan_review: 'ExitPlanMode',
   task_create: 'TaskCreate', task_update: 'TaskUpdate', task_list: 'TaskList', task_get: 'TaskGet',
 }));
 
@@ -192,7 +193,9 @@ export function parseCommandCodeLine(state: CommandCodeState, raw: string, ctx: 
     const model = row.type === 'model_change' ? stringOf(row.model) : undefined;
     const effort = model || row.type === 'effort_change' ? stringOf(row.effort) : undefined;
     if (!linkedId && !model && !effort) return result;
-    const next = model || effort ? { ...branch, model: model ?? branch.model, effort: effort ?? branch.effort } : branch;
+    // O tamanho medido antes da compactação deixa de valer até a próxima resposta.
+    const next = row.type === 'compaction' ? { ...branch, contextTokens: undefined }
+      : model || effort ? { ...branch, model: model ?? branch.model, effort: effort ?? branch.effort } : branch;
     const key = linkedId ?? state.latestId;
     // Metadados sem efeitos ainda podem ser o pai da próxima mensagem.
     if (key) state.branches.set(key, next);

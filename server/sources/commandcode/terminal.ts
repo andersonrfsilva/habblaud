@@ -17,7 +17,16 @@ export function createCommandCodeTerminalParser(): TerminalParser {
       const row = decode(raw);
       if (row?.type === 'session') cwd = stringOf(row.cwd);
       const msg = commandCodeMessage(row);
-      if (!msg) return [];
+      if (!msg) {
+        const id = stringOf(row?.id);
+        const at = timeOf(row?.timestamp) ?? 0;
+        if (!id) return [];
+        if (row?.type === 'compaction') return [{ kind: 'system', id: `${id}:c`, at, text: tr('Conversa compactada'), level: 'info' }];
+        if (row?.type === 'custom' && row.customType === 'habblaud-notice' && recordOf(row.data)?.kind === 'interrupted') {
+          return [{ kind: 'system', id: `${id}:int`, at, text: tr('Interrompido pelo usuário'), level: 'warn' }];
+        }
+        return [];
+      }
       const out: TerminalEntry[] = [];
       const at = msg.at ?? 0;
       if (at > lastAt) lastAt = at;
@@ -25,7 +34,7 @@ export function createCommandCodeTerminalParser(): TerminalParser {
       const cliError = commandCodeCliError(msg);
       if (cliError) {
         const text = tr('Erro: {0}', [oneLine(maskSecrets(cliError), 160)]);
-        return [{ kind: 'system', id: `${msg.id}:0`, at, text, level: 'error' }];
+        return [{ kind: 'system', id: `${msg.id}:err`, at, text, level: 'error' }];
       }
       for (const [i, block] of msg.blocks.entries()) {
         const id = `${msg.id}:${i}`;

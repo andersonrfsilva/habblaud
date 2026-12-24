@@ -52,6 +52,21 @@ it('preserva a conversa quando um registro de metadados é pai da próxima mensa
   expect(state.current.turnAt).toBeUndefined();
 });
 
+it('mantém estatísticas e tarefas quando a próxima mensagem pende de interrupção ou compactação, e esquece o contexto anterior', () => {
+  const state = createCommandCodeState();
+  const row = (fields: object) => parseCommandCodeLine(state, JSON.stringify(fields), ctx);
+  row({ type: 'message', id: 'abc00001', parentId: null, usage: { inputTokens: 900 }, message: { role: 'assistant',
+    content: [{ type: 'tool_use', id: 't1', name: 'task_create', input: { subject: 'Testar' } }] } });
+  const { stats, tasks } = state.current;
+  row({ type: 'custom', id: 'abc00002', parentId: 'abc00001', customType: 'habblaud-notice', data: { kind: 'interrupted' } });
+  expect(state.current.contextTokens).toBe(900);
+  expect(row({ type: 'compaction', id: 'abc00003', parentId: 'abc00002' }).changed).toBe(true);
+  expect(state.current.contextTokens).toBeUndefined();
+  row({ type: 'message', id: 'abc00004', parentId: 'abc00003', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } });
+  expect(state.current).toMatchObject({ stats, tasks });
+  expect(state.current.contextTokens).toBeUndefined();
+});
+
 it('volta ao pai do último registro em vez de somar o ramo abandonado', () => {
   const [head, ...lines] = fixture('main-headless-fork');
   const state = createCommandCodeState(parseCommandCodeHead(head));

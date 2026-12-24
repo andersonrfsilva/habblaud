@@ -57,10 +57,28 @@ it('mostra o prompt do .checkpoints.jsonl antes de o .jsonl gravá-lo, sem repet
   expect(later).toEqual([expect.objectContaining({ kind: 'assistant', text: 'resposta' })]);
 });
 
+it('mostra interrupção e compactação como entradas de sistema e o plano nas ferramentas de planejamento', () => {
+  const parser = createCommandCodeTerminalParser();
+  const row = (fields: object) => parser.push(JSON.stringify({ parentId: null, timestamp: '2026-01-01T00:00:00Z', ...fields }));
+  const at = Date.parse('2026-01-01T00:00:00Z');
+  expect(row({ type: 'compaction', id: 'abc00001' }))
+    .toEqual([{ kind: 'system', id: 'abc00001:c', at, text: 'Conversa compactada', level: 'info' }]);
+  expect(row({ type: 'custom', id: 'abc00002', customType: 'habblaud-notice', data: { kind: 'interrupted' } }))
+    .toEqual([{ kind: 'system', id: 'abc00002:int', at, text: 'Interrompido pelo usuário', level: 'warn' }]);
+  expect(row({ type: 'custom', id: 'abc00003', customType: 'outro', data: { kind: 'interrupted' } })).toEqual([]);
+  const tools = row({ type: 'message', id: 'abc00004', message: { role: 'assistant', content: [
+    { type: 'tool_use', id: 'p1', name: 'enter_plan_mode', input: {} },
+    { type: 'tool_use', id: 'p2', name: 'exit_plan_mode', input: { plan: '# Plano' } },
+    { type: 'tool_use', id: 'p3', name: 'plan_review', input: {} },
+  ] } });
+  expect(tools).toMatchObject([{ tool: 'EnterPlanMode' }, { tool: 'ExitPlanMode', input: '# Plano' }, { tool: 'ExitPlanMode' }]);
+});
+
 it('1.96: nomes mapeados, falhas e erro do CLI fora da fala do usuário', () => {
   const entries = entriesOf('main-1.96');
   expect(entries.filter((e) => e.kind === 'result' && e.error).map((e) => e.kind === 'result' && e.toolUseId)).toEqual(['s1', 's4', 's5']);
   expect(entries.find((e) => e.kind === 'tool' && e.id === 's5')).toMatchObject({ tool: 'Edit', inputKind: 'diff' });
   expect(entries.filter((e) => e.kind === 'user')).toHaveLength(1);
   expect(entries.at(-1)).toMatchObject({ kind: 'system', level: 'error', text: 'Erro: Error: 400 modelo de exemplo indisponível' });
+  expect(entries.at(-1)!.id).toMatch(/:err$/);
 });

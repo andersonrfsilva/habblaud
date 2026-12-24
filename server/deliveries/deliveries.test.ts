@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { createCommandCodeTerminalParser } from '../sources/commandcode/terminal';
 import { createTerminalParser } from '../sources/terminal';
 import { tempDir } from '../test/fixtures';
 import { DeliveryIndex, headlineOf, linkedFiles, parseTurns, summaryOf } from './deliveries';
@@ -260,6 +261,23 @@ describe('entregas: por sessão, blocos e anexos', () => {
     const oldest = list[list.length - 1].attachments.find((a) => a.capture)!.id;
     expect(idx.attachment(newest)).toBeDefined();
     expect(idx.attachment(oldest)).toBeUndefined();
+  });
+
+  it('Command Code: turno que falhou ou foi interrompido depois de texto e ferramenta não vira entrega', () => {
+    const row = (id: string, fields: object) => JSON.stringify({ id, parentId: null, timestamp: '2026-01-01T00:00:00Z', ...fields });
+    const before = [
+      row('abc00001', { type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'faça' }] } }),
+      row('abc00002', { type: 'message', message: { role: 'assistant', content: [
+        { type: 'text', text: 'Terminei a parte um e parei por aqui mesmo.' },
+        { type: 'tool_use', id: 't1', name: 'shell_command', input: { command: 'ls' } },
+      ] } }),
+    ];
+    for (const end of [
+      row('abc00003', { type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'Error: 400 falhou' }] } }),
+      row('abc00003', { type: 'custom', customType: 'habblaud-notice', data: { kind: 'interrupted' } }),
+    ]) {
+      expect(parseTurns([...before, end], createCommandCodeTerminalParser()).last).toMatchObject({ failed: true, text: '' });
+    }
   });
 
   it('resposta curta sem arquivo não depende de capturas; erro do omp descarta o texto parcial', () => {
