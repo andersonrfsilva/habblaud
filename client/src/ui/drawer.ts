@@ -1041,7 +1041,7 @@ class AgentView {
     st.label('perm', codex ? tr('Aprovações') : tr('Permissões'));
     st.set(
       'perm',
-      a.kind !== 'main' ? null : codex ? (a.permissionMode ? codexApprovalLabel(a.permissionMode) : null) : provider === 'omp' && !a.permissionMode ? null : permissionLabel(a.permissionMode),
+      a.kind !== 'main' ? null : codex ? (a.permissionMode ? codexApprovalLabel(a.permissionMode) : null) : (provider === 'omp' || provider === 'commandcode') && !a.permissionMode ? null : permissionLabel(a.permissionMode),
     );
 
     updateFavStar(this.favStar, favoriteSessionOf(this.ctx, a));

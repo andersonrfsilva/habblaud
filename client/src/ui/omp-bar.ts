@@ -6,6 +6,7 @@
 // confirma ou recusa com o motivo.
 import type { OmpCommand } from '../../../shared/omp-events';
 import type { AgentInfo, OmpControl } from '../../../shared/types';
+import { openCommandCode } from './commandcode';
 import { OFFLINE_ERROR } from './composer-model';
 import type { UiContext } from './context';
 import { h, iconButton, setAttr, setHidden, setStyleVar, setText, setTitle, setVariant } from './dom';
@@ -19,13 +20,13 @@ export function barActions(agent: AgentInfo | undefined, ready: boolean, mock: b
   const live = main && agent.status !== 'offline' && agent.status !== 'done';
   const commands = live && ready && !mock && runtimeAllowsControl(agent.provider);
   const omp = commands && runtimeAllowsOmpTools(agent.provider);
-  // Command Code: só parar (depois da etapa atual) e /compact; a API de mods não abre nem retoma conversas.
+  // Command Code: a API de mods não abre conversas; "Nova conversa" troca a sessão que o Habblaud abriu, e só parada (como o /compact).
   const commandcode = commands && agent.provider === 'commandcode';
   return {
-    new: commands && !commandcode,
+    new: commandcode ? agent.status === 'idle' && !!agent.cast && !!agent.castOpened : commands,
     stop: commands,
     canStop: commands && (agent.status === 'working' || agent.status === 'waiting'),
-    compact: commandcode,
+    compact: commandcode && agent.status === 'idle',
     shake: omp,
     advisor: omp,
     resume: omp,
@@ -180,7 +181,8 @@ export class OmpBar {
     setHidden(this.commandButtons.get('resume')!, !actions.resume);
     setHidden(this.commandButtons.get('compact')!, !actions.compact);
     const commandcode = agent?.provider === 'commandcode';
-    setTitle(this.commandButtons.get('new')!, agent?.provider === 'zeroclaw' ? tr('Começa uma conversa nova no ZeroClaw (a atual fica no histórico)') : BUTTONS[0][1]);
+    setText(this.commandButtons.get('new')!, commandcode ? tr('Nova conversa') : '/new');
+    setTitle(this.commandButtons.get('new')!, commandcode ? tr('Começa uma conversa nova no Command Code (a atual fica no histórico)') : agent?.provider === 'zeroclaw' ? tr('Começa uma conversa nova no ZeroClaw (a atual fica no histórico)') : BUTTONS[0][1]);
     setText(this.stopBtn, commandcode ? tr('Parar depois da etapa atual') : STOP);
     setTitle(this.stopBtn, agent?.provider === 'zeroclaw' ? tr('Interrompe o turno atual no ZeroClaw') : commandcode
       ? tr('O Command Code termina a etapa em andamento e para; as ferramentas que faltam não rodam')
@@ -233,8 +235,42 @@ export class OmpBar {
     const agent = this.agentId ? this.ctx.agent(this.agentId) : undefined;
     const actions = barActions(agent, !!agent?.canMessage, this.ctx.store.mock);
     if (command === 'stop' ? !actions.canStop : command === 'new' ? !actions.new : command === 'compact' ? !actions.compact : !actions.shake) return;
+    if (command === 'new' && agent!.provider === 'commandcode') {
+      if (window.confirm(tr('Começar uma conversa nova no Command Code? A atual continua no histórico.'))) void this.replaceSession(agent!);
+      return;
+    }
     if (command === 'new' && !window.confirm(agent?.provider === 'zeroclaw' ? tr('Começar uma conversa nova no ZeroClaw? A atual continua no histórico.') : tr('Começar uma conversa nova no omp? A atual continua no histórico (/resume).'))) return;
     void this.send(command === 'stop' ? { stop: true } : { command }, command === 'stop' ? (agent?.provider === 'commandcode' ? tr('Parar depois da etapa atual') : STOP) : `/${command}`);
+  }
+
+  /** Command Code: "Nova conversa" fecha a sessão e abre outra pelo auxiliar do host; a nova chega pelo snapshot. */
+  private async replaceSession(previous: AgentInfo): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.ctx.invalidate();
+    this.say(tr('Abrindo o Command Code no host…'));
+    try {
+      const result = await openCommandCode({ replace: previous.id });
+      if ('error' in result) return this.say(result.error, true);
+      // O auxiliar desiste em 60 s; a folga cobre a fila.
+      for (let i = 0; i < 150; i++) {
+        await new Promise((ok) => setTimeout(ok, 500));
+        const next = newSessionAgent(this.ctx.store.snapshot?.agents ?? [], previous);
+        if (next) {
+          if (this.agentId === previous.id) {
+            this.agentId = next.id;
+            this.onResumed?.(next.id);
+          }
+          return this.say(tr('Conversa nova aberta.'));
+        }
+        const job = (await this.ctx.store.castJobs()).jobs.find((entry) => entry.id === result.job?.id);
+        if (job?.status === 'failed') return this.say(job.error ?? tr('o Command Code não rodou o comando'), true);
+      }
+      this.say(tr('O Command Code ainda não confirmou o comando.'), true);
+    } finally {
+      this.busy = false;
+      this.ctx.invalidate();
+    }
   }
 
   private async toggleAdvisor(): Promise<void> {

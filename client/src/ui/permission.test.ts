@@ -71,7 +71,7 @@ describe('responder pelo escritório (peças puras)', () => {
 
   it('cartão do Command Code: só aprovar ou recusar, sem motivo obrigatório, com o aviso do terminal', () => {
     expect(permissionOptions({ provider: 'commandcode' }, { kind: 'main' })).toEqual({
-      always: false, interrupt: false, reasonRequired: false, seconds: true, note: COMMANDCODE_PERMISSION_NOTE,
+      always: false, interrupt: false, reasonRequired: false, noReason: true, seconds: true, note: COMMANDCODE_PERMISSION_NOTE,
     });
   });
 

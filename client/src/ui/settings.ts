@@ -12,6 +12,7 @@ import type { SoundControl } from './sound';
 import { AboutGroup } from './version';
 import type { WorldThemeLink } from './world/world-dialog';
 import { LOCALE_STORAGE_KEY, LOCALES, normalizeLocale, tr, type Locale } from '../../../shared/i18n';
+import { loadCommandCodeSettings, saveCommandCodeZdr } from './commandcode';
 import { normalizeDeliverAs, parseCastModelCatalog, type CastModelCatalog } from './provider';
 
 type LanguageChoice = 'auto' | Locale;
@@ -36,6 +37,8 @@ function pickLanguage(v: LanguageChoice): void {
   }
   location.reload();
 }
+
+const ZDR_HINT = tr('Vale para as próximas sessões do Command Code abertas pelo Habblaud.');
 
 type BoolPref = { [K in keyof UiPrefs]: UiPrefs[K] extends boolean ? K : never }[keyof UiPrefs];
 
@@ -87,7 +90,7 @@ export function segmented<T extends string>(label: string, options: readonly [T,
 
 export class SettingsPopover implements UiComponent {
   readonly el: HTMLElement;
-  private switches = new Map<BoolPref | 'demo' | 'ompRoom', SwitchRefs>();
+  private switches = new Map<BoolPref | 'demo' | 'ompRoom' | 'commandcodeZdr', SwitchRefs>();
   private bubbles: ReturnType<typeof segmented<UiPrefs['bubbles']>>;
   private liveliness: ReturnType<typeof segmented<UiPrefs['liveliness']>>;
   private daylight: ReturnType<typeof segmented<UiPrefs['daylight']>>;
@@ -100,6 +103,10 @@ export class SettingsPopover implements UiComponent {
   private catalog: CastModelCatalog | undefined;
   private catalogLoading = false;
   private catalogLoaded = false;
+  /** undefined = fonte do Command Code desligada: o interruptor não aparece. */
+  private zdr: boolean | undefined;
+  private zdrBusy = false;
+  private zdrError = '';
   private soundGroup: SoundSettingsGroup;
   private demoGroup: HTMLElement;
   /** Só na página do celular (porta remota com login): sair deste aparelho. */
@@ -117,7 +124,7 @@ export class SettingsPopover implements UiComponent {
     /** A janela do Habblaud World: a dica do tema em Aparência e o envio do tema ao prédio. */
     private readonly world: WorldThemeLink,
   ) {
-    const sw = (key: BoolPref | 'demo' | 'ompRoom', label: string, hint: string, onToggle: () => void) => {
+    const sw = (key: BoolPref | 'demo' | 'ompRoom' | 'commandcodeZdr' | 'commandcodeZdr', label: string, hint: string, onToggle: () => void) => {
       const r = switchRow(label, hint, onToggle);
       this.switches.set(key, r);
       return r.row;
@@ -179,7 +186,7 @@ export class SettingsPopover implements UiComponent {
       h('span', { class: 'ui-set__hint', text: tr('Compactas: só a recepção e um lounge com copa, sem banheiros, deixando mais espaço para as salas de projeto. A página recarrega.') }),
     );
     this.ompDeliverAs = segmented<UiPrefs['ompDeliverAs']>(
-      tr('Modo de envio'),
+      tr('Modo de envio (omp e Command Code)'),
       [
         ['aside', tr('Acrescentar agora')],
         ['followUp', tr('Enfileirar')],
@@ -188,7 +195,7 @@ export class SettingsPopover implements UiComponent {
       (v) => ctx.updatePrefs({ ompDeliverAs: v }),
     );
     this.ompDeliverAs.row.append(
-      h('span', { class: 'ui-set__hint', text: tr('Vale para todos os agentes do omp, quando a mensagem chega com ele trabalhando; parado, qualquer modo começa na hora. Sessões abertas antes de atualizar a extensão do Habblaud sempre enfileiram.') }),
+      h('span', { class: 'ui-set__hint', text: tr('Vale para os agentes do omp e do Command Code, quando a mensagem chega com o agente trabalhando; parado, qualquer modo começa na hora. No Command Code, "Acrescentar agora" vale como "Enfileirar". Sessões abertas antes de atualizar a extensão do Habblaud sempre enfileiram.') }),
     );
     this.zeroclawDeliverAs = segmented<UiPrefs['ompDeliverAs']>(
       tr('Modo de envio'),
@@ -264,6 +271,7 @@ export class SettingsPopover implements UiComponent {
           () => void this.toggleOmpRoom(),
         ),
         this.coreLayout.row,
+        sw('commandcodeZdr', tr('Retenção zero no Command Code (ZDR)'), ZDR_HINT, () => void this.toggleZdr()),
       ),
       h(
         'div',
@@ -282,7 +290,10 @@ export class SettingsPopover implements UiComponent {
     this.el.addEventListener('toggle', () => {
       this.anchor?.setAttribute('aria-expanded', String(this.isOpen));
       this.syncRootClass();
-      if (this.isOpen) this.render();
+      if (this.isOpen) {
+        this.render();
+        void this.loadZdr();
+      }
     });
   }
 
@@ -344,10 +355,15 @@ export class SettingsPopover implements UiComponent {
     setHidden(this.messageGroup, !this.catalog);
     setHidden(this.ompDeliverAs.row, this.catalog?.provider !== 'omp');
     setHidden(this.zeroclawDeliverAs.row, this.catalog?.provider !== 'zeroclaw');
-    setText(this.messageGroup.querySelector('h3')!, this.catalog?.provider === 'omp' ? tr('Mensagens ao omp') : tr('Mensagens'));
     this.zeroclawDeliverAs.set(normalizeDeliverAs('zeroclaw', this.ctx.prefs.ompDeliverAs)!);
     const p = this.ctx.prefs;
+    const zdrRefs = this.switches.get('commandcodeZdr')!;
+    setHidden(zdrRefs.row, this.zdr === undefined);
+    setAttr(zdrRefs.btn, 'aria-checked', String(!!this.zdr));
+    zdrRefs.btn.disabled = this.zdrBusy;
+    setText(zdrRefs.hint, this.zdrError || ZDR_HINT);
     for (const [key, r] of this.switches) {
+      if (key === 'commandcodeZdr') continue;
       const meta = this.ctx.store.liveSnapshot?.meta;
       const on = key === 'demo' ? !!meta?.demo : key === 'ompRoom' ? !!meta?.ompRoomByProject : p[key];
       setAttr(r.btn, 'aria-checked', String(on));
@@ -377,6 +393,31 @@ export class SettingsPopover implements UiComponent {
           : tr('Avisa quando alguém precisa de você e a aba está em segundo plano.');
     setText(notif.hint, hint);
     notif.btn.disabled = state === 'unsupported';
+  }
+
+  private async loadZdr(): Promise<void> {
+    if (this.zdrBusy) return;
+    const settings = await loadCommandCodeSettings();
+    this.zdr = settings?.zdr;
+    this.zdrError = '';
+    this.ctx.invalidate();
+  }
+
+  private async toggleZdr(): Promise<void> {
+    if (this.zdrBusy || this.zdr === undefined) return;
+    const previous = this.zdr;
+    this.zdr = !previous;
+    this.zdrBusy = true;
+    this.zdrError = '';
+    this.render();
+    const result = await saveCommandCodeZdr(!previous);
+    if ('error' in result) {
+      this.zdr = previous;
+      this.zdrError = result.error;
+      this.ctx.announce(result.error);
+    } else this.zdr = result.zdr;
+    this.zdrBusy = false;
+    this.ctx.invalidate();
   }
 
   private async loadCatalog(): Promise<void> {

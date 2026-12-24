@@ -62,11 +62,14 @@ describe('controles por recurso', () => {
     }
   });
 
-  it('Command Code: parar e /compact, sem new, shake, advisor nem resume; contexto pelo mod', () => {
-    const cc = barActions(agent({ provider: 'commandcode', context: { tokens: 1_000, window: 256_000 } }), true, false);
-    expect(cc).toMatchObject({ new: false, stop: true, canStop: true, compact: true, shake: false, advisor: false, resume: false });
-    expect(cc.context?.pct).toBe(0.4);
-    expect(barActions(agent({ provider: 'omp' }), true, false).compact).toBe(false);
+  it('Command Code: compactar só parado; "Nova conversa" só parado e na sessão que o Habblaud abriu', () => {
+    const cc = (over: Partial<AgentInfo>) => barActions(agent({ provider: 'commandcode', context: { tokens: 1_000, window: 256_000 }, ...over }), true, false);
+    expect(cc({ status: 'idle', castOpened: true })).toMatchObject({ new: true, stop: true, compact: true, shake: false, advisor: false, resume: false });
+    expect(cc({ status: 'idle' }).new).toBe(false);
+    expect(cc({ status: 'idle', castOpened: true, cast: undefined }).new).toBe(false);
+    for (const status of ['working', 'waiting', 'shell'] as const) expect(cc({ status, castOpened: true })).toMatchObject({ new: false, compact: false });
+    expect(cc({}).context?.pct).toBe(0.4);
+    expect(barActions(agent({ provider: 'omp', status: 'idle' }), true, false).compact).toBe(false);
   });
 
   it('subagente, sessão encerrada, demo e caixa sem acesso não ganham controles', () => {

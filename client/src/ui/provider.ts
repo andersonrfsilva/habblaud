@@ -146,6 +146,11 @@ export function accountChipLabel(account: Pick<AccountInfo, 'name' | 'email' | '
  * shell (a letra de uma conta do Codex ou do omp não é um atalho); o Codex e o omp só entram quando há uma conta deles.
  */
 export function emptyOfficeHint(accounts: readonly Pick<AccountInfo, 'short' | 'provider'>[]): string {
+  const hint = officeHint(accounts);
+  return accounts.some((a) => providerOf(a) === 'commandcode') ? `${hint} ${tr('O Command Code (cmd) também aparece aqui.')}` : hint;
+}
+
+function officeHint(accounts: readonly Pick<AccountInfo, 'short' | 'provider'>[]): string {
   const keys = shortcutHint(accounts.filter((a) => providerOf(a) === 'claude'));
   const keyText = keys ? ` (${keys})` : '';
   const codex = accounts.some(isCodex);

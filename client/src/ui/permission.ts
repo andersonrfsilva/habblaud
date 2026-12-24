@@ -66,6 +66,8 @@ export interface PermissionOptions {
   interrupt: boolean;
   /** Recusar só com motivo. */
   reasonRequired: boolean;
+  /** A ferramenta não leva o motivo ao agente: sem o campo. */
+  noReason?: boolean;
   /** Prazo contado em segundos no último minuto. */
   seconds: boolean;
   /** Aviso curto embaixo da prévia ('' = nenhum). */
@@ -80,7 +82,7 @@ export function permissionOptions(
   // Pergunta do omp: como a do Claude Code, só sem interromper (a extensão não interrompe o agente).
   if (p.provider === 'omp' && p.tool === ASK_TOOL && !!p.questions?.length) return { always: false, interrupt: false, reasonRequired: false, seconds: false, note: '' };
   if (p.provider === 'omp') return { always: false, interrupt: false, reasonRequired: true, seconds: true, note: OMP_PERMISSION_NOTE };
-  if (p.provider === 'commandcode') return { always: false, interrupt: false, reasonRequired: false, seconds: true, note: COMMANDCODE_PERMISSION_NOTE };
+  if (p.provider === 'commandcode') return { always: false, interrupt: false, reasonRequired: false, noReason: true, seconds: true, note: COMMANDCODE_PERMISSION_NOTE };
   // Subagente em segundo plano: o Claude Code só mostra o diálogo depois que o hook responde.
   const blocking = agent.kind === 'sub' && !!agent.background;
   return {
@@ -422,6 +424,7 @@ export class PermissionCard {
     for (const b of this.suggestions.container.querySelectorAll('button')) b.disabled = busy;
     setHidden(this.always, ask || !opts.always || this.phase === 'deny');
     setHidden(this.denyForm, this.phase !== 'deny');
+    setHidden(this.reason, !!opts.noReason);
     setHidden(this.interruptRow, !opts.interrupt);
     setAttr(
       this.reason,
@@ -487,7 +490,7 @@ export class PermissionCard {
     if (this.phase === 'sending' || this.phase === 'sent') return;
     this.phase = open ? 'deny' : 'idle';
     this.ctx.invalidate();
-    if (open) requestAnimationFrame(() => this.reason.focus());
+    if (open) requestAnimationFrame(() => (this.opts.noReason ? this.denySubmit : this.reason).focus());
     else this.denyBtn.focus();
   }
 

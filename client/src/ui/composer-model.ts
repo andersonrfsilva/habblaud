@@ -113,7 +113,7 @@ export function sendStatusText(s: SendState | undefined, now: number, provider: 
       // Entrega ao runtime não confirma leitura pelo modelo nem conclusão do trabalho.
       if (now - s.at >= DELIVERED_SHOW_MS) return '';
       if (provider === 'zeroclaw') return tr('Enviada ao ZeroClaw ✓: escrita na conexão; não confirma leitura nem conclusão.');
-      if (provider === 'omp') {
+      if (provider === 'omp' || provider === 'commandcode') {
         if (s.deliverAs === 'aside') return tr('Aceita pelo runtime ✓: se ocupado, acrescenta no próximo limite de etapa; não confirma leitura nem conclusão.');
         if (s.deliverAs === 'steer') return tr('Aceita pelo runtime ✓: se ocupado, muda direção no próximo ponto possível; não confirma leitura nem conclusão.');
         return tr('Aceita pelo runtime ✓: se ocupado, continua após o turno atual; não confirma leitura nem conclusão.');
@@ -142,11 +142,12 @@ export const LOST_ERROR = tr('o Habblaud não conhece mais esta mensagem (ele re
 export const TIMEOUT_ERROR = tr('sem notícia da entrega: confira no terminal do Claude Code');
 export const CODEX_TIMEOUT_ERROR = tr('sem notícia da entrega: confira no Codex');
 export const OMP_TIMEOUT_ERROR = tr('sem notícia da entrega: confira no omp');
+export const COMMANDCODE_TIMEOUT_ERROR = tr('sem notícia da entrega: confira no Command Code');
 export const OFFLINE_ERROR = tr('não foi possível falar com o Habblaud');
 
 /** Prazo da consulta acabou sem notícia: onde conferir. */
 export function timeoutError(provider: Provider = 'claude'): string {
-  return provider === 'zeroclaw' ? tr('sem notícia da entrega: confira a conversa no ZeroClaw; não reenvie sem conferir') : provider === 'codex' ? CODEX_TIMEOUT_ERROR : provider === 'omp' ? OMP_TIMEOUT_ERROR : TIMEOUT_ERROR;
+  return provider === 'zeroclaw' ? tr('sem notícia da entrega: confira a conversa no ZeroClaw; não reenvie sem conferir') : provider === 'codex' ? CODEX_TIMEOUT_ERROR : provider === 'omp' ? OMP_TIMEOUT_ERROR : provider === 'commandcode' ? COMMANDCODE_TIMEOUT_ERROR : TIMEOUT_ERROR;
 }
 
 /** Texto do clipboard tem precedência, mesmo quando o navegador também oferece uma imagem. */

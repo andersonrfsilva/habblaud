@@ -9,6 +9,8 @@ import { access } from '../net/access';
 import type { AgentInfo, CastMember, RecentSession } from '../../../shared/types';
 import type { UiComponent, UiContext } from './context';
 import { copyText, h, iconButton, setAttr, setHidden, setText, setTitle } from './dom';
+import { openCommandCode } from './commandcode';
+import { COMMANDCODE_SESSION_ID } from '../../../shared/commandcode-events';
 import { favorites, pins, pinnedFirst, sessionKey, splitFavorites } from './favorites';
 import { calendarDayDiff, formatClock, formatDateTime, normalizeSearch, plural, shortPath } from './format';
 import { ICONS } from './icons';
@@ -92,13 +94,13 @@ export function resumeTargets(agents: readonly AgentInfo[]): AgentInfo[] {
 
 /** O elenco só retoma conversas do seu runtime, com identidade e pasta válidas. */
 export function canResumeViaCast(s: RecentSession, catalog: CastModelCatalog | undefined, accountProvider: string | undefined): boolean {
-  return !!catalog && s.provider === catalog.provider && accountProvider === s.provider && !s.open
-    && !!s.project?.startsWith('/') && /^[0-9a-f][0-9a-f-]{7,199}$/i.test(s.sessionId);
+  return (s.provider === 'commandcode' || (!!catalog && s.provider === catalog.provider)) && accountProvider === s.provider && !s.open
+    && !!s.project?.startsWith('/') && (s.provider === 'commandcode' ? COMMANDCODE_SESSION_ID : /^[0-9a-f][0-9a-f-]{7,199}$/i).test(s.sessionId);
 }
 
 export function castResumeTargets(s: RecentSession, members: readonly CastMember[], agents: readonly AgentInfo[]): CastMember[] {
   return members.filter((m) => m.kind === 'main'
-    && (!m.account || m.account === s.account)
+    && (s.provider === 'commandcode' || !m.account || m.account === s.account)
     && !agents.some((a) => a.cast === m.id && a.status !== 'offline' && a.status !== 'done'));
 }
 
@@ -110,6 +112,10 @@ export async function resumeHistoryCast(
   terminal: Pick<TerminalControl, 'openSession'>,
 ): Promise<string | undefined> {
   if (s.open) { terminal.openSession(s); return; }
+  if (s.provider === 'commandcode') {
+    const result = await openCommandCode({ session: s.sessionId, room: s.project!, cast });
+    return 'error' in result ? result.error : undefined;
+  }
   if (cast) return store.startCast(cast, 'resume', '', { room: s.project!, session: s.sessionId, account: s.account });
   try {
     const response = await fetch('/api/cast/new', {

@@ -390,7 +390,9 @@ export function terminalFooter(agent: AgentInfo | undefined, agents: readonly Ag
           ? tr('{0} · responda no Codex: este pedido não chegou ao Habblaud ou passou do tempo de espera', [text])
           : agent.provider === 'omp'
             ? tr('{0} · responda no omp: sem HABBLAUD_OMP_PERMISSOES=1 a decisão é no terminal (ou o pedido passou do tempo de espera)', [text])
-            : tr('{0} · responda no Claude Code: este pedido não chegou ao Habblaud ou passou do tempo de espera', [text]);
+            : agent.provider === 'commandcode'
+              ? tr('{0} · responda no Command Code: este pedido não chegou ao Habblaud ou passou do tempo de espera', [text])
+              : tr('{0} · responda no Claude Code: este pedido não chegou ao Habblaud ou passou do tempo de espera', [text]);
       return { kind: 'waiting', text: hint, since: agent.statusSince };
     }
     default:

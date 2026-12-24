@@ -274,6 +274,7 @@ export function usageSubtitle(a: Pick<AccountInfo, 'email' | 'plan' | 'configDir
 export function usageMessage(a: Pick<AccountInfo, 'usage' | 'usageStatus' | 'provider'>): [string, string] {
   const state = cardState(a);
   if (state === 'noquota') return [tr('sem cota'), tr('sem cota')];
+  if (providerOf(a) === 'commandcode') return [tr('uso do plano não informado'), tr('sem uso')];
   if (isOmp(a)) return a.usage ? [tr('sem uso de 5 h e semana'), tr('sem uso')] : [tr('sem uso informado'), tr('sem uso')];
   if (isCodex(a)) return [tr('sem dados ainda'), tr('sem dados')];
   return [tr('sem dados de uso'), tr('sem dados')];
@@ -308,6 +309,11 @@ export function ompUsageNote(a: Pick<AccountInfo, 'usage' | 'usageStatus' | 'pro
     u.ompProvider ?? '',
     relativeTime(u.fetchedAt, now),
   ]);
+}
+
+/** Explicação do cartão de uma conta do Command Code; '' nas outras. */
+export function commandCodeUsageNote(a: Pick<AccountInfo, 'provider'>): string {
+  return providerOf(a) === 'commandcode' ? tr('O Command Code não informa o uso do plano ao Habblaud.') : '';
 }
 
 export class UsageCards {
@@ -619,7 +625,7 @@ export class UsageCards {
     setText(r.msgLong, msgLong);
     setText(r.msgShort, msgShort);
     setHidden(r.msg, state !== 'empty' && state !== 'noquota');
-    setHidden(r.how, state === 'noquota' || omp);
+    setHidden(r.how, state === 'noquota' || omp || provider === 'commandcode');
     r.msg.classList.toggle('is-noquota', state === 'noquota');
     setTitle(r.msg, state === 'noquota' ? (omp ? ompUsageNote(a, now) : codexUsageNote(a, now)) : '');
     setText(r.howLong, codex ? tr('Como funciona') : tr('Como ativar'));
@@ -677,6 +683,13 @@ export class UsageCards {
     }
     syncRows(r.tipRows, rows);
 
+    const commandCodeNote = commandCodeUsageNote(a);
+    if (commandCodeNote) {
+      setText(r.tipNote, commandCodeNote);
+      setHidden(r.tipNote, false);
+      setHidden(r.tipSetup, true);
+      return;
+    }
     // omp: a explicação dele, sem o passo a passo do Claude Code (o uso chega pelo omp usage).
     if (omp) {
       const note = ompUsageNote(a, now);

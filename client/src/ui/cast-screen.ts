@@ -1,5 +1,5 @@
 // Gestão do elenco: membros existem independentemente das sessões presentes.
-import { CAST_IDLE_MINUTES, type AgentInfo, type CastJobInfo, type CastMember } from '../../../shared/types';
+import { CAST_IDLE_MINUTES, type AgentInfo, type CastJobInfo, type CastMember, type Provider } from '../../../shared/types';
 import { tr } from '../../../shared/i18n';
 import { appearanceFromSeed } from '../art';
 import { AppearanceFields } from './appearance-fields';
@@ -8,14 +8,20 @@ import type { UiContext } from './context';
 import { h, iconButton } from './dom';
 import { ICONS } from './icons';
 import { createAvatar } from './avatar';
+import { commandCodeModelLabel, freeMainCast, loadCommandCodeSettings, openCommandCode } from './commandcode';
 import { shortPath } from './spawn';
 import { filterModelGroups, modelGroups } from './format';
-import { castDefaultModel, castModelOptions, parseCastModelCatalog, PROVIDER_NAME, validCastModel, type CastModelCatalog } from './provider';
+import { castDefaultModel, castModelOptions, parseCastModelCatalog, PROVIDER_NAME, providerOf, validCastModel, type CastModelCatalog } from './provider';
 import { NamedCastSettings } from './cast-named';
 
 const HOST_OFF = (): string => tr('auxiliar do host desligado (npm run codex:bridge)');
 const active = (jobs: readonly CastJobInfo[], cast: string): CastJobInfo | undefined =>
   jobs.find((job) => job.cast === cast && (job.status === 'queued' || job.status === 'sent' || job.status === 'waiting'));
+
+export function dismissConfirmText(provider: Provider, name: string): string {
+  if (provider === 'zeroclaw') return tr('Dispensar') + ` ${name}?`;
+  return tr('Dispensar {0}? A sessão do {1} fecha; a conversa fica guardada para Continuar.', [name, PROVIDER_NAME[provider]]);
+}
 
 export class CastScreen {
   readonly el: HTMLDialogElement;
@@ -64,7 +70,7 @@ export class CastScreen {
   private showList(): void {
     const add = h('button', { class: 'ui-btn ui-btn--primary', type: 'button', text: tr('Criar personagem'), on: { click: () => this.edit() } });
     const newAgent = this.ctx.store.snapshot?.accounts.some((item) => item.provider === 'commandcode')
-      ? h('button', { class: 'ui-btn', type: 'button', text: `${tr('Novo agente')} · ${PROVIDER_NAME.commandcode}`, on: { click: () => this.newCommandCode() } })
+      ? h('button', { class: 'ui-btn', type: 'button', text: `${tr('Novo agente')} · ${PROVIDER_NAME.commandcode}`, on: { click: () => void this.newCommandCode() } })
       : null;
     const list = h('div', { class: 'ui-cast__list' });
     const calls: Array<{ member: CastMember; button: HTMLButtonElement | null; status: HTMLElement }> = [];
@@ -80,7 +86,8 @@ export class CastScreen {
       const call = member.kind === 'main' ? h('button', { class: 'ui-btn ui-btn--sm ui-btn--primary', type: 'button', text: tr('Chamar'), on: { click: () => {
         const agentId = call?.dataset.dismiss;
         if (!agentId) return void this.call(member.id);
-        if (!confirm(this.catalog?.provider === 'zeroclaw' ? tr('Dispensar') + ` ${member.name}?` : tr('Dispensar {0}? A sessão do omp fecha; a conversa fica guardada para Continuar.', [member.name]))) return;
+        const provider = providerOf(this.ctx.agent(agentId));
+        if (!confirm(dismissConfirmText(this.catalog?.provider === 'zeroclaw' ? 'zeroclaw' : provider, member.name))) return;
         call!.disabled = true;
         void this.ctx.store.dismissCast(agentId).then((error) => { if (error) reason.textContent = error; });
       } } }) : null;
@@ -117,7 +124,17 @@ export class CastScreen {
     void watch();
   }
 
-  private newCommandCode(): void {
+  private async newCommandCode(): Promise<void> {
+    this.content.replaceChildren(h('p', { text: tr('Carregando…') }));
+    const loading = this.content.firstChild;
+    const [settings, { jobs }] = await Promise.all([loadCommandCodeSettings(), this.ctx.store.castJobs()]);
+    if (!this.el.open || this.content.firstChild !== loading) return;
+    const snapshot = this.ctx.store.snapshot;
+    const character = h('select', { class: 'ui-rename__input', attrs: { id: 'ui-cast-new-character' } }, h('option', { text: tr('Novo'), attrs: { value: '' } }));
+    for (const m of freeMainCast(this.members, snapshot?.agents ?? [], snapshot?.reserve ?? [], jobs)) character.append(h('option', { text: m.name, attrs: { value: m.id } }));
+    const model = h('select', { class: 'ui-rename__input', attrs: { id: 'ui-cast-new-model' } }, h('option', { text: tr('Padrão do Command Code'), attrs: { value: '' } }));
+    for (const id of settings?.models ?? []) model.append(h('option', { text: commandCodeModelLabel(id, settings!.nonZdrModels), attrs: { value: id } }));
+    const choice = (label: string, control: HTMLSelectElement) => [h('label', { class: 'ui-set__label', attrs: { for: control.id } }, label), control];
     const prompt = h('textarea', { class: 'ui-rename__input ui-spawn__prompt', attrs: { id: 'ui-cast-new-prompt', maxlength: '8000', 'aria-describedby': 'ui-cast-new-status', placeholder: tr('O que ele deve fazer ao chegar (opcional)') } });
     const status = h('p', { class: 'ui-rename__hint', role: 'status', attrs: { id: 'ui-cast-new-status' } });
     const start = h('button', { class: 'ui-btn ui-btn--primary', type: 'button', text: tr('Chamar'), on: { click: () => void submit() } });
@@ -139,21 +156,15 @@ export class CastScreen {
     const submit = async () => {
       start.disabled = true;
       status.textContent = tr('Abrindo o Command Code no host…');
-      try {
-        const response = await fetch('/api/cast/new', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ runtime: 'commandcode', ...(prompt.value ? { prompt: prompt.value } : {}) }),
-        });
-        const data = await response.json().catch(() => ({})) as { job?: CastJobInfo; error?: unknown };
-        if (response.ok && data.job) { void watch(data.job.id); return; }
-        status.textContent = typeof data.error === 'string' ? data.error : tr('Não foi possível falar com o servidor.');
-      } catch {
-        status.textContent = tr('Não foi possível falar com o servidor.');
-      }
+      const result = await openCommandCode({ prompt: prompt.value, model: model.value, cast: character.value });
+      if ('job' in result && result.job) { void watch(result.job.id); return; }
+      status.textContent = 'error' in result ? result.error : tr('Não foi possível falar com o servidor.');
       start.disabled = false;
     };
     this.content.replaceChildren(h('div', { class: 'ui-cast__call' },
       h('h3', { class: 'ui-cast__title', text: `${tr('Novo agente')} · ${PROVIDER_NAME.commandcode}` }),
+      ...choice(tr('Personagem'), character),
+      ...(settings?.models.length ? choice(tr('Modelo'), model) : []),
       h('label', { class: 'ui-set__label', attrs: { for: 'ui-cast-new-prompt' }, text: tr('Pedido') }), prompt,
       status, h('div', { class: 'ui-cast__actions' }, back, start)));
     prompt.focus();
