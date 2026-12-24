@@ -245,6 +245,9 @@ interface Stream {
   live?: NonNullable<TerminalInit['session']> & { agentId: string; sent: Map<string, string> };
 }
 
+/** Ferramentas cujo texto ao vivo chega à página. */
+type LiveProvider = 'omp' | 'commandcode';
+
 export class TerminalStreams {
   private streams = new Set<Stream>();
   /** Leituras `loadAsync()` em andamento, contabilizadas no limite `maxStreams`. */
@@ -294,10 +297,10 @@ export class TerminalStreams {
     this.serve(req, res, agentId, source, new URL(req.url ?? '/', 'http://x').searchParams.get('live') === '1');
   }
 
-  private *liveReaders(sessionId: string) {
-    const agentId = `omp:${sessionId}`;
+  private *liveReaders(sessionId: string, provider: LiveProvider) {
+    const agentId = `${provider}:${sessionId}`;
     const agent = this.opts.office.get(agentId);
-    if (agent?.kind !== 'main' || agent.provider !== 'omp' || agent.sessionId !== sessionId) return;
+    if (agent?.kind !== 'main' || agent.provider !== provider || agent.sessionId !== sessionId) return;
     for (const stream of this.streams) {
       const live = stream.live;
       if (live?.agentId === agentId && live.sessionId === sessionId && live.account === agent.account
@@ -305,22 +308,22 @@ export class TerminalStreams {
     }
   }
 
-  hasLiveReader(sessionId: string): boolean {
-    return this.liveReaders(sessionId.toLowerCase()).next().done === false;
+  hasLiveReader(sessionId: string, provider: LiveProvider = 'omp'): boolean {
+    return this.liveReaders(sessionId.toLowerCase(), provider).next().done === false;
   }
 
-  clearLiveText(sessionId: string): void {
-    for (const { stream, sent } of this.liveReaders(sessionId.toLowerCase())) {
+  clearLiveText(sessionId: string, provider: LiveProvider = 'omp'): void {
+    for (const { stream, sent } of this.liveReaders(sessionId.toLowerCase(), provider)) {
       sent.clear();
       stream.pendingLive?.clear();
     }
   }
 
-  publishLiveText(event: TerminalLiveText): boolean {
+  publishLiveText(event: TerminalLiveText, provider: LiveProvider = 'omp'): boolean {
     const sessionId = event.sessionId.toLowerCase();
     let text: string | undefined;
     let chunk: string | undefined;
-    for (const { stream, sent } of this.liveReaders(sessionId)) {
+    for (const { stream, sent } of this.liveReaders(sessionId, provider)) {
       text ??= marked(prepare(event.text, TEXT_MAX, Infinity, true, true));
       if (!text.trim()) return false;
       if (text === sent.get(event.streamId)) continue;
@@ -388,7 +391,7 @@ export class TerminalStreams {
     req.socket?.setKeepAlive?.(true, 15_000);
     const s: Stream = { res, write: () => false, timer: null };
     s.write = openSse(req, res, () => this.onDrain(s));
-    if (live && init.session?.provider === 'omp') s.live = { ...init.session, agentId: id, sent: new Map() };
+    if (live && (init.session?.provider === 'omp' || init.session?.provider === 'commandcode')) s.live = { ...init.session, agentId: id, sent: new Map() };
     if (!s.write('retry: 2000\n\n')) s.drainingSince = Date.now();
     this.streams.add(s);
     this.write(s, frame('init', sinceCached(init, req)));

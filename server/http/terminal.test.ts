@@ -843,6 +843,33 @@ describe('TerminalStreams: resiliência SSE', () => {
     }
   });
 
+  it('texto ao vivo do Command Code: só o leitor do provedor certo', async () => {
+    const tmp = tempDir();
+    try {
+      const file = join(tmp.dir, 's.jsonl');
+      writeLines(file, [line('a')]);
+      const sid = '01a20000-0000-7000-8000-000000000001';
+      const office = mockOffice();
+      const get = office.get.bind(office);
+      office.get = (id: string) => (id === `commandcode:${sid}` ? { ...get(`omp:${sid}`)!, id, provider: 'commandcode', sessionId: sid } : get(id));
+      const streams = new TerminalStreams({ office, transcriptPathOf: () => file, createParser: fakeParser, pollMs: 60_000, pingMs: 15_000 });
+      try {
+        const a = mockReqRes();
+        a.req.url = '/?live=1';
+        streams.attach(a.req, a.res, `commandcode:${sid}`);
+        await waitFor(() => expect(streams.size).toBe(1));
+        expect(streams.hasLiveReader(sid)).toBe(false);
+        expect(streams.hasLiveReader(sid, 'commandcode')).toBe(true);
+        expect(streams.publishLiveText({ sessionId: sid, streamId: '1:0', text: 'parcial ' }, 'commandcode')).toBe(true);
+        expect(a.written.join('')).toContain('parcial');
+      } finally {
+        streams.stop();
+      }
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
   it('coalesce live_text durante backpressure e desconecta stream travado em drenagem após 45 s', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     const tmp = tempDir();

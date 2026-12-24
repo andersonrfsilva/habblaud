@@ -18,7 +18,7 @@
 // O omp (extensão mod/habblaud-omp, `provider: "omp"`) não tem sugestões, mas envia seu `ask` como AskUserQuestion.
 // O agente casa pelo `session_id`. Quando o diálogo do terminal vence, a extensão retira o pedido com
 // POST /api/permissions/:id/decision ({behavior: "terminal"}).
-// O Command Code (mod mod/habblaud-commandcode, `provider: "commandcode"`) segue o omp, sem perguntas: só aprova ou
+// O Command Code (mod mod/habblaud-commandcode, `provider: "commandcode"`) segue o omp (perguntas do ask_user_question inclusas): aprova ou
 // recusa (a recusa não leva motivo ao agente), casa pela sessão e retira o pedido do mesmo jeito.
 import { randomBytes } from 'node:crypto';
 import { askRealCount, codexApprovalReason, describeTool, maskSecrets, truncate } from '../../shared/activity';

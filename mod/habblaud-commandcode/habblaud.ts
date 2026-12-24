@@ -31,10 +31,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { maskSecrets } from '../../shared/activity';
+import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, clipAnswer, type AsideRequest } from '../../shared/asides';
 import {
   COMMANDCODE_CATALOG_URL,
   COMMANDCODE_PANE,
   COMMANDCODE_HEARTBEAT_MS,
+  COMMANDCODE_LIVE_TEXT_MAX,
   COMMANDCODE_TOOL_TEXT_MAX,
   matchCommandCodeCatalog,
   parseCommandCodeModels,
@@ -53,6 +55,15 @@ export const INBOX_OFFLINE_MS = 30_000;
 export const INBOX_BACKOFF_MS: readonly number[] = [2_000, 5_000, 10_000, INBOX_OFFLINE_MS];
 /** Intervalo mínimo entre buscas da lista de modelos pedidas pelo servidor. */
 export const MODELS_RETRY_MS = 60_000;
+/** Espera de uma resposta ao `ask_user_question` dada no Habblaud. */
+export const ASK_WAIT_MS = 24 * 60 * 60_000;
+export const LIVE_TEXT_MS = 150;
+export const LIVE_PROBE_MS = 2_000;
+/** Teto do recorte da conversa que vai com a pergunta paralela. */
+export const ASIDE_CONTEXT_MAX = 40_000;
+const ASK_TOOL = 'ask_user_question';
+export const ASK_SKIPPED = 'O usuário preferiu não responder: siga com o seu melhor julgamento.';
+const ASIDE_SYSTEM = 'Responda em português uma pergunta paralela sobre a conversa abaixo. Você não tem ferramentas e a sua resposta não entra na conversa.';
 export const ACK_RETRY_MS: readonly number[] = [300, 1_000, 3_000];
 export const DEFAULT_PERMISSION_MS = 120_000;
 /** Duração de cada long-poll de GET /api/permissions/:id/wait (s): o servidor corta em 25 s. */
@@ -83,6 +94,9 @@ export interface CmdApi {
   getContextUsage(): { tokens: number | null; contextWindow: number; percent: number | null } | undefined;
   exec(opts: { command: string; args?: string[] }): Promise<{ stdout: string; stderr: string; code: number }>;
   sessions: { compact(): Promise<unknown> };
+  model?: {
+    complete?(opts: { prompt: string; system?: string; maxOutputTokens?: number; signal?: AbortSignal }): Promise<{ isAnswered: boolean; text?: string; reason?: string; error?: string }>;
+  };
   clock: { every(ms: number, fn: () => void): Disposable; after(ms: number, fn: () => void): Disposable };
 }
 
@@ -97,6 +111,7 @@ export interface InboxItem {
   id: string;
   text: string;
   deliverAs?: unknown;
+  aside?: Pick<AsideRequest, 'turnId' | 'question' | 'history'>;
   control?: { model?: string; thinking?: string; command?: string; stop?: boolean; resume?: string };
 }
 
@@ -181,6 +196,11 @@ export function parseInbox(text: string): InboxItem[] | undefined {
       if (c.stop === true) msg.control.stop = true;
       if (typeof c.resume === 'string' && c.resume) msg.control.resume = c.resume;
     }
+    const a = rec(m.aside);
+    if (a && typeof a.turnId === 'string' && typeof a.question === 'string') {
+      const past = Array.isArray(a.history) ? (a.history as AsideRequest['history']) : [];
+      msg.aside = { turnId: a.turnId, question: a.question, history: past };
+    }
     out.push(msg);
   }
   return out;
@@ -191,6 +211,43 @@ function reasonText(raw: unknown, fallback: string): string {
   const line = msg.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!line) return fallback;
   return line.length > MAX_REASON ? `${line.slice(0, MAX_REASON - 1)}…` : line;
+}
+
+/** Só o texto do usuário e do agente, do fim para o começo até o teto. */
+function conversationText(messages: unknown): string {
+  if (!Array.isArray(messages)) return '';
+  let out = '';
+  for (let i = messages.length - 1; i >= 0 && out.length < ASIDE_CONTEXT_MAX; i--) {
+    const m = rec(messages[i]);
+    if (m?.role !== 'user' && m?.role !== 'assistant') continue;
+    const text = typeof m.content === 'string' ? m.content : Array.isArray(m.content)
+      ? m.content.flatMap((b) => (rec(b)?.type === 'text' && typeof rec(b)!.text === 'string' ? [rec(b)!.text as string] : [])).join('\n')
+      : '';
+    if (text.trim()) out = `${m.role === 'user' ? 'Usuário' : 'Agente'}: ${text}\n\n${out}`;
+  }
+  return out.slice(-ASIDE_CONTEXT_MAX);
+}
+
+/** As respostas dadas no Habblaud (por posição) em texto, como saída da ferramenta. */
+function answersText(input: unknown, answers: unknown): string | undefined {
+  const questions = rec(input)?.questions;
+  if (!Array.isArray(questions) || !Array.isArray(answers)) return undefined;
+  const lines = questions.map((raw, i) => {
+    const q = rec(raw);
+    const a = rec(answers.find((x) => rec(x)?.question === i));
+    const options = Array.isArray(q?.options) ? q.options : [];
+    const picked = Array.isArray(a?.options) ? a.options.flatMap((k) => (typeof k === 'number' ? [rec(options[k])?.label] : [])) : [];
+    if (typeof a?.other === 'string' && a.other) picked.push(a.other);
+    return `${String(q?.question ?? i + 1)}: ${picked.filter((v) => typeof v === 'string').join(', ') || '(sem resposta)'}`;
+  });
+  return `Respostas do usuário pelo Habblaud:\n${lines.join('\n')}`;
+}
+
+/** O `cmd` resume a entrada da ferramenta do subagente em texto: volta ao campo que a descreve. */
+function subagentInput(name: string, input: unknown): CommandCodeTool['input'] {
+  if (typeof input !== 'string') return toolInput(input);
+  const key = name === 'shell_command' ? 'command' : /_file$/.test(name) ? 'file_path' : name === 'grep' || name === 'glob' ? 'pattern' : 'description';
+  return toolInput({ [key]: input });
 }
 
 /** Erro em uma linha, sem segredos, para sair do terminal. */
@@ -243,7 +300,17 @@ export function create(cmd: CmdApi, deps: Deps): void {
   let resyncing = false;
   let loadingModels = false;
   let modelsAt = -Infinity;
-  let compacting = false;
+  /** Compactação em andamento: vale só para a conversa em que foi pedida. */
+  let compaction: { session: string } | undefined;
+  let question: AbortController | undefined;
+  /** Chamadas de `ask_user_question` ainda sem resultado. */
+  const askCalls = new Set<string>();
+  let aside: { turnId: string; session: string; abort: AbortController } | undefined;
+  let conversation = '';
+  let stream: { id: string; text: string; sent: string; busy: boolean } | undefined;
+  let liveReady = false;
+  let streamSeq = 0;
+  let subagentTools = 0;
   /** Textos buscados antes de a compactação começar: esperam o fim dela. */
   const held: Array<{ session: string; item: InboxItem }> = [];
   let failures = 0;
@@ -404,7 +471,11 @@ export function create(cmd: CmdApi, deps: Deps): void {
         out.push(await applyControl(m.id, m.control));
         continue;
       }
-      if (compacting) {
+      if (m.aside) {
+        out.push(startAside(m.id, session, m.aside));
+        continue;
+      }
+      if (compaction?.session === session) {
         held.push({ session, item: m });
         continue;
       }
@@ -434,15 +505,17 @@ export function create(cmd: CmdApi, deps: Deps): void {
       if (control.stop) {
         if (cmd.isIdle()) return { id, ok: false, error: 'o agente já está parado' };
         stopping = true;
+        question?.abort();
         return { id, ok: true };
       }
       if (control.resume || control.command === 'new') return { id, ok: false, error: 'o Command Code não abre nem retoma conversas pelo mod' };
       if (control.command) {
         if (control.command !== 'compact') return { id, ok: false, error: 'comando desconhecido' };
-        if (compacting) return { id, ok: false, error: 'uma compactação já está em andamento' };
+        if (compaction) return { id, ok: false, error: 'uma compactação já está em andamento' };
         if (!cmd.isIdle()) return { id, ok: false, error: 'o agente está trabalhando: espere o turno acabar' };
-        compacting = true;
-        void compact(sessionId).catch(warn);
+        if (!sessionId) return { id, ok: false, error: SESSION_CHANGED };
+        compaction = { session: sessionId };
+        void compact(compaction).catch(warn);
         return { id, ok: true };
       }
       if (!control.model && !control.thinking) return { id, ok: true };
@@ -470,7 +543,8 @@ export function create(cmd: CmdApi, deps: Deps): void {
   }
 
   /** Fora do laço da caixa: ela continua marcando presença enquanto a compactação dura. */
-  async function compact(session: string | undefined): Promise<void> {
+  async function compact(current: { session: string }): Promise<void> {
+    const { session } = current;
     void emit('compaction', { phase: 'start' }, true, session);
     try {
       await cmd.sessions.compact();
@@ -478,12 +552,87 @@ export function create(cmd: CmdApi, deps: Deps): void {
     } catch (err) {
       void emit('compaction', { phase: 'failed', error: errorLine(err, 'falha ao compactar') }, true, session);
     } finally {
-      compacting = false;
-      const waiting = held.splice(0);
-      for (const id of new Set(waiting.map((h) => h.session))) {
-        await sendAck(id, await deliver(id, waiting.filter((h) => h.session === id).map((h) => h.item)));
+      // Conversa trocada no meio: os textos já falharam em leaveSession.
+      if (compaction === current) {
+        compaction = undefined;
+        const items = held.splice(0).map((h) => h.item);
+        if (items.length) await sendAck(session, await deliver(session, items));
       }
     }
+  }
+
+  /** A conversa trocou: nada do que estava em andamento passa para a nova. */
+  function leaveSession(): void {
+    const failed = held.splice(0);
+    if (failed.length) void sendAck(failed[0]!.session, failed.map((h) => ({ id: h.item.id, ok: false, error: SESSION_CHANGED }))).catch(warn);
+    compaction = undefined;
+    question?.abort();
+    aside?.abort.abort();
+    askCalls.clear();
+    conversation = '';
+    stopLive();
+  }
+
+  // ---- bate-papo paralelo -------------------------------------------------------------------------
+
+  function startAside(id: string, session: string, request: NonNullable<InboxItem['aside']>): AckResult {
+    if (!cmd.model?.complete) return { id, ok: false, error: 'este Command Code não oferece o bate-papo paralelo' };
+    if (aside) return { id, ok: false, error: 'uma pergunta paralela já está em andamento' };
+    aside = { turnId: request.turnId, session, abort: new AbortController() };
+    void answerAside(aside, request).catch(warn);
+    return { id, ok: true };
+  }
+
+  async function answerAside(current: NonNullable<typeof aside>, { question: asked, history }: NonNullable<InboxItem['aside']>): Promise<void> {
+    const { turnId, session, abort } = current;
+    const progress = async (state: string, text = '', error?: string) => {
+      const reply = await request('POST', '/api/omp/aside', { sessionId: session, turnId, state, text: clipAnswer(text, ASIDE_ANSWER_MAX), ...(error ? { error } : {}) });
+      if (jsonOf(reply)?.cancel === true) abort.abort();
+    };
+    const beat = cmd.clock.every(ASIDE_HEARTBEAT_MS, () => {
+      if (aside === current && !abort.signal.aborted) void progress('running').catch(warn);
+    });
+    try {
+      const past = history.map((h) => `Pergunta paralela anterior: ${h.question}\nResposta: ${h.answer}\n\n`).join('');
+      const prompt = `Conversa:\n\n${conversation}${past}Pergunta: ${asked}`;
+      await progress('running');
+      const result = abort.signal.aborted ? undefined : await cmd.model!.complete!({ prompt, system: ASIDE_SYSTEM, signal: abort.signal });
+      if (!result || abort.signal.aborted) await progress('cancelled');
+      else if (result.isAnswered) await progress('complete', result.text ?? '');
+      else await progress('failed', '', errorLine(result.error ?? result.reason, 'o modelo não respondeu'));
+    } catch (err) {
+      await progress(abort.signal.aborted ? 'cancelled' : 'failed', '', errorLine(err, 'o modelo não respondeu'));
+    } finally {
+      beat.dispose();
+      if (aside === current) aside = undefined;
+    }
+  }
+
+  // ---- texto ao vivo ------------------------------------------------------------------------------
+
+  function stopLive(): void {
+    stream = undefined;
+  }
+
+  /** Na fila dos eventos, para um parcial não chegar depois do run_end que o apaga. */
+  function scheduleLive(delay: number): void {
+    const current = stream;
+    if (!current || current.busy || !sessionId || (liveReady && current.text === current.sent)) return;
+    current.busy = true;
+    setTimeout(() => {
+      const { text } = current;
+      const probing = !liveReady;
+      const body: CommandCodeEvent = { event: probing ? 'live_probe' : 'live_text', sessionId: sessionId!, at: deps.now(), ...(probing ? {} : { streamId: current.id, text }) };
+      const sent = queue.then(() => (stream === current && sessionId ? request('POST', '/api/commandcode/events', body) : undefined));
+      queue = sent;
+      void sent.then((reply) => {
+        current.busy = false;
+        if (stream !== current) return;
+        liveReady = jsonOf(reply)?.live === true;
+        if (!probing && liveReady) current.sent = text;
+        scheduleLive(liveReady ? LIVE_TEXT_MS : LIVE_PROBE_MS);
+      }).catch(warn);
+    }, delay).unref?.();
   }
 
   /** Confirma o lote; repete só com falha de rede ou 5xx (o servidor ignora ack repetido). */
@@ -508,7 +657,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
       const session = sessionId;
       if (session) {
         next = cmd.isIdle() ? INBOX_IDLE_MS : INBOX_BUSY_MS;
-        const res = await request('POST', '/api/mod/inbox', { session, ...(compacting ? { hold: true } : {}) });
+        const res = await request('POST', '/api/mod/inbox', { session, ...(compaction?.session === session ? { hold: true } : {}) });
         const items = ok(res) ? parseInbox(res.text) : undefined;
         if (!items) next = backoff(res?.status);
         else {
@@ -537,7 +686,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
   type Outcome = 'allow' | 'deny' | undefined;
 
   /** Long-poll até o Habblaud decidir, largar o pedido ou o prazo acabar. */
-  async function waitDecision(id: string, signal: AbortSignal): Promise<Outcome> {
+  async function waitDecision(id: string, signal: AbortSignal): Promise<Rec | undefined> {
     while (!signal.aborted) {
       const res = await request('GET', `/api/permissions/${encodeURIComponent(id)}/wait?timeout=${POLL_SECONDS}`, undefined, signal, (POLL_SECONDS + 5) * 1_000);
       if (signal.aborted) return undefined;
@@ -547,7 +696,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
         await sleep(1_000, signal);
         continue;
       }
-      if (j.status === 'decided') return j.behavior === 'allow' ? 'allow' : j.behavior === 'deny' ? 'deny' : undefined;
+      if (j.status === 'decided') return j;
       if (j.status === 'released') return undefined;
     }
     return undefined;
@@ -561,11 +710,35 @@ export function create(cmd: CmdApi, deps: Deps): void {
     // 201 = registrado; `{skip}` (ninguém olhando, sessão desconhecida...) ou fora do ar: o terminal decide.
     const id = res?.status === 201 ? jsonOf(res)?.id : undefined;
     if (typeof id !== 'string') return undefined;
-    const outcome = await waitDecision(id, AbortSignal.timeout(timeoutMs));
+    const behavior = (await waitDecision(id, AbortSignal.timeout(timeoutMs)))?.behavior;
+    const outcome = behavior === 'allow' || behavior === 'deny' ? behavior : undefined;
     // Sem decisão (prazo, "responder no terminal", Habblaud fora do ar): retira o pedido e o terminal decide.
     if (!outcome) await request('POST', `/api/permissions/${encodeURIComponent(id)}/decision`, { behavior: 'terminal' });
     return outcome;
   }
+
+  /** `ask_user_question` respondido no Habblaud; undefined = o `cmd` abre o diálogo dele. */
+  async function askHabblaud(input: unknown, signal: unknown): Promise<Rec | undefined> {
+    const session = sessionId;
+    const own = new AbortController();
+    question = own;
+    try {
+      const res = await request('POST', '/api/permissions', { provider: 'commandcode', session_id: session, tool_name: 'AskUserQuestion', tool_input: input, cwd: cmd.cwd, timeout_ms: ASK_WAIT_MS });
+      const id = res?.status === 201 ? jsonOf(res)?.id : undefined;
+      if (typeof id !== 'string') return stopping ? blocked() : undefined;
+      const signals = [own.signal, AbortSignal.timeout(ASK_WAIT_MS), ...(signal instanceof AbortSignal ? [signal] : [])];
+      const decision = await waitDecision(id, AbortSignal.any(signals));
+      if (!decision) await request('POST', `/api/permissions/${encodeURIComponent(id)}/decision`, { behavior: 'terminal' });
+      if (stopping) return blocked();
+      if (!decision) return undefined;
+      const text = decision.behavior === 'deny' ? ASK_SKIPPED : answersText(input, decision.answers);
+      return text ? { result: [{ type: 'text', text }] } : undefined;
+    } finally {
+      if (question === own) question = undefined;
+    }
+  }
+
+  const blocked = () => ({ block: true, terminate: true, additionalContext: STOP_CONTEXT });
 
   const onPermissionRequest = safe(async (p: Rec): Promise<Outcome> => {
     const toolName = typeof p.toolName === 'string' ? p.toolName : 'ferramenta';
@@ -583,12 +756,19 @@ export function create(cmd: CmdApi, deps: Deps): void {
     void emit('permission_resolved', { tool: { id: `perm-${deps.now()}`, name, input: {} } });
   }
 
+  function subagent(phase: 'start' | 'tool' | 'stop', p: Rec, tool?: CommandCodeTool): void {
+    if (typeof p.toolCallId !== 'string') return;
+    const type = typeof p.subagentType === 'string' ? p.subagentType.slice(0, 120) : '';
+    void emit('subagent', { phase, id: p.toolCallId, ...(type ? { type } : {}), ...(tool ? { tool } : {}) }, phase !== 'tool');
+  }
+
   // ---- ligações --------------------------------------------------------------------------------
 
   cmd.hooks({
     onSessionStart: safe((p: Rec) => {
       const id = typeof p.sessionId === 'string' ? p.sessionId : undefined;
       if (!id) return;
+      if (sessionId && sessionId !== id) leaveSession();
       sessionId = id;
       stopping = false;
       startInbox();
@@ -599,24 +779,49 @@ export function create(cmd: CmdApi, deps: Deps): void {
     }),
     onSessionEnd: safe((p: Rec) => {
       if (p.reason === 'reload' || !sessionId) return;
+      leaveSession();
       void emit('session_end', {}, true);
       sessionId = undefined;
       stopping = false;
       asking = 0;
     }),
     shouldStopAfterTurn: () => stopping,
-    beforeToolCall: () => (stopping ? { block: true, terminate: true, additionalContext: STOP_CONTEXT } : undefined),
+    beforeToolCall: safe((p: Rec, ctx?: Rec) => {
+      if (stopping) return blocked();
+      if (p?.toolName !== ASK_TOOL || typeof p.toolCallId !== 'string' || !sessionId) return undefined;
+      askCalls.add(p.toolCallId);
+      void emit('permission_requested', { tool: { id: p.toolCallId, name: ASK_TOOL, input: {} } });
+      return lost ? undefined : askHabblaud(p.input, ctx?.signal);
+    }),
+    onTurnEnd: safe((p: Rec) => {
+      conversation = conversationText(rec(p.state)?.messages);
+    }),
     onPermissionRequest,
   });
 
   cmd.on('run_start', safe((p: Rec) => {
     if (typeof p.sessionId === 'string' && p.sessionId !== sessionId) {
+      if (sessionId) leaveSession();
       sessionId = p.sessionId;
       startInbox();
     }
     runError = undefined;
     void emit('run_start', state());
   }));
+  cmd.on('interrupted', safe(() => question?.abort()));
+  cmd.on('text_delta', safe((p: Rec) => {
+    if (!sessionId || typeof p.delta !== 'string' || !p.delta) return;
+    stream ??= { id: `${deps.now()}:${++streamSeq}`, text: '', sent: '', busy: false };
+    if (stream.text.length < COMMANDCODE_LIVE_TEXT_MAX) stream.text = (stream.text + p.delta).slice(0, COMMANDCODE_LIVE_TEXT_MAX);
+    scheduleLive(liveReady ? LIVE_TEXT_MS : 0);
+  }));
+  for (const ev of ['stream_restart', 'message_end']) cmd.on(ev, safe(stopLive));
+  cmd.on('subagent_start', safe((p: Rec) => subagent('start', p)));
+  cmd.on('subagent_progress', safe((p: Rec) => {
+    if (typeof p.toolName !== 'string' || typeof p.toolCallId !== 'string') return;
+    subagent('tool', p, { id: `${p.toolCallId}:${++subagentTools}`, name: p.toolName, input: subagentInput(p.toolName, p.toolInput) });
+  }));
+  cmd.on('subagent_stop', safe((p: Rec) => subagent('stop', p)));
   cmd.on('run_error', safe((p: Rec) => {
     runError = errorLine(rec(p.error)?.message ?? p.error, 'falha no turno');
   }));
@@ -624,6 +829,10 @@ export function create(cmd: CmdApi, deps: Deps): void {
     stopping = false;
     asking = 0;
     inputs.clear();
+    question?.abort();
+    askCalls.clear();
+    stopLive();
+    liveReady = false;
     const result = rec(p.result);
     const stopReason = typeof result?.stopReason === 'string' ? result.stopReason.slice(0, 40) : '';
     void emit('run_end', { ...state(), ...(stopReason ? { stopReason } : {}), ...(stopReason === 'run_error' && runError ? { error: runError } : {}) });
@@ -643,7 +852,10 @@ export function create(cmd: CmdApi, deps: Deps): void {
   for (const ev of ['tool_completed', 'tool_errored', 'tool_hook_blocked']) {
     cmd.on(ev, safe((p: Rec) => {
       const t = tool(p);
-      if (typeof p.toolCallId === 'string') inputs.delete(p.toolCallId);
+      if (typeof p.toolCallId === 'string') {
+        inputs.delete(p.toolCallId);
+        if (askCalls.delete(p.toolCallId)) void emit('permission_resolved', { tool: { id: p.toolCallId, name: ASK_TOOL, input: {} } });
+      }
       if (t) void emit('tool_done', { tool: { ...t, input: {} } });
     }));
   }

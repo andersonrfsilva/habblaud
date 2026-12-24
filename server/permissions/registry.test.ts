@@ -630,3 +630,12 @@ describe('peças puras', () => {
     }
   });
 });
+
+it('Command Code: a pergunta do ask_user_question vira cartão e aceita resposta', () => {
+  const { office, registry } = setup();
+  office.addMain({ id: 'commandcode:cc', provider: 'commandcode', account: 'acc', sessionId: 'cc', cwd: '/p/cmd', role: 'Agente principal', startedAt: 0, status: 'working' });
+  const reg = registry.register({ provider: 'commandcode', session_id: 'cc', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Qual?', header: 'Q', options: [{ label: 'a' }, { label: 'b' }] }] } });
+  if (!('id' in reg)) throw new Error(reg.skip);
+  expect(snapAgent(office, 'commandcode:cc')).toMatchObject({ status: 'waiting', permission: { id: reg.id, questions: [{ question: 'Qual?' }] } });
+  expect(registry.decide(reg.id, { behavior: 'answer', answers: [{ question: 0, options: [1] }] })).toBe('ok');
+});

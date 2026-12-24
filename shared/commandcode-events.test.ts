@@ -69,3 +69,14 @@ describe('parseCommandCodeEvent: estado, terminal e fim de turno', () => {
       ev('heartbeat', { phase: 'done' }), ev('heartbeat', { stopReason: 'x' }), ev('run_end', { error: 'x'.repeat(501) })]) expect(bad).toBeUndefined();
   });
 });
+
+describe('parseCommandCodeEvent: subagente e texto ao vivo', () => {
+  const ev = (event: string, extra: object) => parseCommandCodeEvent({ event, sessionId: SID, at: 1, ...extra });
+  it('limita cada campo novo', () => {
+    expect(ev('subagent', { phase: 'start', id: 'a', type: 't' })).toMatchObject({ id: 'a', type: 't' });
+    expect(ev('live_text', { streamId: '1:2', text: 'oi' })).toMatchObject({ text: 'oi' });
+    for (const bad of [ev('subagent', { phase: 'done', id: 'a' }), ev('subagent', { phase: 'start' }), ev('subagent', { phase: 'start', id: 'x'.repeat(201) }),
+      ev('subagent', { phase: 'start', id: 'a', type: 'x'.repeat(121) }), ev('subagent', { phase: 'tool', id: 'a' }), ev('heartbeat', { id: 'a' }),
+      ev('live_text', { streamId: 'x', text: 'oi' }), ev('live_text', { streamId: '1:2', text: 'x'.repeat(32_001) }), ev('live_probe', { text: 'oi' })]) expect(bad).toBeUndefined();
+  });
+});

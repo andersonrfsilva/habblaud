@@ -766,7 +766,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       if (method !== 'POST') methodNotAllowed(res, 'POST');
       else if (!trusted(req) || (!deps.inDocker && !isLoopbackAddress(req.socket.remoteAddress))) {
         sendJson(res, 403, { error: denied(req, tr('eventos do Command Code só são aceitos pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
-      } else handleCommandCodeEvent(req, res, deps.commandcodeLive).catch((err) => fail(res, err));
+      } else handleCommandCodeEvent(req, res, deps.commandcodeLive, terminals).catch((err) => fail(res, err));
       return true;
     }
     if (path === '/api/omp/events') {

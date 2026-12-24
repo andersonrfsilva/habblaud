@@ -9,11 +9,20 @@ import { parseCommandCodeEvent } from '../../shared/commandcode-events';
 import { tr } from '../../shared/i18n';
 import { HttpError, readJson, sendJson } from '../http/app';
 import { errMsg, log } from '../log';
+import type { TerminalStreams } from '../http/terminal';
 import type { CommandCodeLive } from '../sources/commandcode/live';
 
-export async function handleCommandCodeEvent(req: IncomingMessage, res: ServerResponse, live?: CommandCodeLive): Promise<void> {
+export async function handleCommandCodeEvent(req: IncomingMessage, res: ServerResponse, live?: CommandCodeLive, terminals?: TerminalStreams): Promise<void> {
   const event = parseCommandCodeEvent(await readJson(req));
   if (!event) throw new HttpError(400, tr('esperado um evento do mod do Command Code ({event, sessionId, at, ...})'));
+  const { sessionId, streamId, text } = event;
+  if (event.event === 'live_probe' || event.event === 'live_text') {
+    // Parciais não passam pela fonte nem pelo escritório.
+    const ok = event.event === 'live_probe' || !!(live && streamId && text && terminals?.publishLiveText({ sessionId, streamId, text }, 'commandcode'));
+    sendJson(res, 200, { ok, live: !!(live && terminals?.hasLiveReader(sessionId, 'commandcode')) });
+    return;
+  }
+  if (event.event === 'run_end' || event.event === 'session_end') terminals?.clearLiveText(sessionId, 'commandcode');
   let result: ReturnType<CommandCodeLive['applyModEvent']> = { ok: false };
   try {
     result = live?.applyModEvent(event) ?? result;

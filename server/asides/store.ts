@@ -96,7 +96,7 @@ export class AsideStore {
 
   /** Conversas da sessão atual do agente, da mais nova para a mais velha; undefined = agente desconhecido ou fora do omp. */
   list(agentId: string): { topics: AsideTopic[] } | undefined {
-    const sessionId = this.ompSession(agentId);
+    const sessionId = this.asideSession(agentId);
     if (!sessionId) return undefined;
     return { topics: structuredClone([...this.topics(sessionId)].reverse()) };
   }
@@ -111,8 +111,8 @@ export class AsideStore {
 
     const agent = this.opts.office.get(agentId);
     if (!agent) return { error: 'not-found' };
-    const sessionId = this.ompSession(agentId);
-    if (!sessionId) return { error: 'unavailable', reason: tr('só agentes do omp respondem perguntas paralelas') };
+    const sessionId = this.asideSession(agentId);
+    if (!sessionId) return { error: 'unavailable', reason: tr('só agentes do omp e do Command Code respondem perguntas paralelas') };
 
     const topics = this.topics(sessionId);
     const existing = r.topicId === undefined ? undefined : topics.find((t) => t.id === r.topicId);
@@ -160,7 +160,7 @@ export class AsideStore {
     if (turn.status !== 'queued') return;
     const now = this.now();
     if (status === 'failed') {
-      this.finishTurn(found, 'failed', error?.trim() ? error.slice(0, ERROR_MAX) : tr('a pergunta não chegou ao omp'), now);
+      this.finishTurn(found, 'failed', error?.trim() ? error.slice(0, ERROR_MAX) : tr('a pergunta não chegou à sessão'), now);
     } else {
       turn.status = 'running';
       turn.updatedAt = now;
@@ -243,7 +243,7 @@ export class AsideStore {
       if (now - at < this.lostMs) continue;
       const found = this.find(turnId);
       if (found && !isFinalAside(found.turn.status)) {
-        this.finishTurn(found, 'failed', tr('a extensão do omp parou de mandar notícias da resposta'), now);
+        this.finishTurn(found, 'failed', tr('a sessão parou de mandar notícias da resposta'), now);
         changed.add(found.sessionId);
       } else this.lastProgress.delete(turnId);
     }
@@ -252,10 +252,10 @@ export class AsideStore {
 
   // ---- internos ----
 
-  /** Sessão do omp de um agente principal ao vivo, só se o id servir de nome de arquivo. */
-  private ompSession(agentId: string): string | undefined {
+  /** Sessão do omp ou do Command Code de um agente principal ao vivo, só se o id servir de nome de arquivo. */
+  private asideSession(agentId: string): string | undefined {
     const a = this.opts.office.get(agentId);
-    return a && a.provider === 'omp' && a.kind === 'main' && OMP_SESSION_ID.test(a.sessionId) ? a.sessionId : undefined;
+    return a && (a.provider === 'omp' || a.provider === 'commandcode') && a.kind === 'main' && OMP_SESSION_ID.test(a.sessionId) ? a.sessionId : undefined;
   }
 
   private newId(prefix: 't' | 'q', now: number): string {
@@ -272,7 +272,7 @@ export class AsideStore {
   private findTopic(topicId: string, raw: unknown): { sessionId: string; topic: AsideTopic } | undefined {
     const agentId = idStr(rec(raw)?.agentId);
     if (!agentId) throw new InvalidRequest('esperado {agentId}');
-    const sessionId = this.ompSession(agentId);
+    const sessionId = this.asideSession(agentId);
     const topic = sessionId ? this.topics(sessionId).find((t) => t.id === topicId) : undefined;
     return sessionId && topic ? { sessionId, topic } : undefined;
   }

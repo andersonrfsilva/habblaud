@@ -528,7 +528,7 @@ export class MessageRegistry {
     const agent = real ?? demo;
     if (!agent) return { error: 'not-found' };
     if (agent.provider === 'zeroclaw') return { error: 'unavailable', reason: ERR_ZEROCLAW_ASIDE };
-    if (agent.provider !== 'omp') return { error: 'unavailable', reason: tr('só agentes do omp respondem perguntas paralelas') };
+    if (agent.provider !== 'omp' && agent.provider !== 'commandcode') return { error: 'unavailable', reason: tr('só agentes do omp e do Command Code respondem perguntas paralelas') };
     const reason = unavailableReason(agent, real ? this.canMessage(agentId) : false);
     if (reason) return { error: 'unavailable', reason };
     if (this.openCount(agentId) >= MAX_OPEN) return { error: 'too-many' };
@@ -601,7 +601,7 @@ export class MessageRegistry {
       }
       if (blocked && !e.control && !e.aside) continue;
       // Command Code compactando: só controles saem; o texto não seria confirmado a tempo.
-      if (r.hold === true && !e.control) {
+      if (r.hold === true && !e.control && !e.aside) {
         e.heldAt = now;
         continue;
       }

@@ -4,7 +4,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { create, SESSION_CHANGED, STOP_CONTEXT, toolInput, parseInbox, type CmdApi } from '../../mod/habblaud-commandcode/habblaud';
+import { ASK_SKIPPED, create, SESSION_CHANGED, STOP_CONTEXT, toolInput, parseInbox, type CmdApi } from '../../mod/habblaud-commandcode/habblaud';
 import { COMMANDCODE_CATALOG_URL } from '../../shared/commandcode-events';
 
 const SID = '7e254e8f-d04e-2405-4252-ec5722147de3';
@@ -337,5 +337,132 @@ describe('mod do Command Code: recuperação e controles', () => {
     status = 403;
     await f.round();
     expect(f.delays).toEqual([2_000, 5_000, 10_000, 30_000, 30_000, 2_000, 30_000]);
+  });
+});
+
+describe('mod do Command Code: perguntas, parciais, subagentes e paralelo', () => {
+  const start = (f: ReturnType<typeof fake>, sessionId = SID) => f.hook('onSessionStart', { source: 'startup', sessionId });
+  const acks = (session = SID) => calls.filter(([p, b]) => p === 'POST /api/mod/inbox/ack' && (b as Rec).session === session).flatMap(([, b]) => (b as { results: Rec[] }).results);
+  const input = { questions: [{ question: 'Qual banco?', header: 'Banco', options: [{ label: 'SQLite' }, { label: 'Postgres' }] }, { question: 'Extras?', header: 'Extras', multiSelect: true, options: [{ label: 'a' }, { label: 'b' }] }] };
+  const askIt = (f: ReturnType<typeof fake>) => f.hook<Promise<unknown>>('beforeToolCall', { toolCallId: 'q1', toolName: 'ask_user_question', input }, {});
+  const permissions = (decision: () => Rec) => (p: string): [number, unknown] | undefined =>
+    p === 'POST /api/permissions' ? [201, { id: 'p-9' }] : p.startsWith('GET /api/permissions/p-9/wait') ? [200, decision()] : undefined;
+
+  it('pergunta respondida (múltipla e texto livre), recusada e sem servidor', async () => {
+    const f = fake();
+    let decision: Rec = { status: 'decided', behavior: 'answer', answers: [{ question: 0, options: [1] }, { question: 1, options: [0, 1], other: 'c' }] };
+    route = permissions(() => decision);
+    start(f);
+    expect(await askIt(f)).toEqual({ result: [{ type: 'text', text: 'Respostas do usuário pelo Habblaud:\nQual banco?: Postgres\nExtras?: a, b, c' }] });
+    expect(calls.find(([p]) => p === 'POST /api/permissions')?.[1]).toMatchObject({ provider: 'commandcode', tool_name: 'AskUserQuestion', tool_input: input, timeout_ms: 86_400_000 });
+    f.fire('tool_completed', { toolCallId: 'q1', toolName: 'ask_user_question' });
+    await vi.waitFor(() => expect(events().map((e) => e.event)).toEqual(expect.arrayContaining(['permission_requested', 'permission_resolved'])));
+    decision = { status: 'decided', behavior: 'deny' };
+    expect(await askIt(f)).toEqual({ result: [{ type: 'text', text: ASK_SKIPPED }] });
+    decision = { status: 'released', reason: 'terminal' };
+    expect(await askIt(f)).toBeUndefined();
+    route = (p) => (p === 'POST /api/permissions' ? [200, { skip: 'no-viewers' }] : undefined);
+    expect(await askIt(f)).toBeUndefined();
+    await new Promise<void>((ok) => server.close(() => ok()));
+    server.closeAllConnections();
+    expect(await askIt(f)).toBeUndefined();
+  });
+
+  it('STOP encerra a espera da pergunta, retira o cartão e bloqueia', async () => {
+    const f = fake();
+    let inbox: unknown[] = [];
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : permissions(() => ({ status: 'pending' }))(p));
+    start(f);
+    f.state.idle = false;
+    const pending = askIt(f);
+    await vi.waitFor(() => expect(paths().some((p) => p.includes('/wait'))).toBe(true));
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    inbox = [{ id: 's', text: '', control: { stop: true } }];
+    await f.round();
+    expect(await pending).toMatchObject({ block: true, additionalContext: STOP_CONTEXT });
+    expect(calls.find(([p]) => p === 'POST /api/permissions/p-9/decision')?.[1]).toEqual({ behavior: 'terminal' });
+  });
+
+  it('texto ao vivo: sonda, manda o acumulado só com leitor e zera na mensagem nova', async () => {
+    const f = fake();
+    let reader = false;
+    route = (p) => (p === 'POST /api/commandcode/events' ? [200, { ok: true, live: reader }] : undefined);
+    start(f);
+    f.fire('text_delta', { delta: 'Ol' });
+    await vi.waitFor(() => expect(events().filter((e) => e.event === 'live_probe')).toHaveLength(1));
+    expect(events().some((e) => e.event === 'live_text')).toBe(false);
+    f.fire('message_end');
+    reader = true;
+    f.fire('text_delta', { delta: 'Oi' });
+    f.fire('text_delta', { delta: ' você' });
+    await vi.waitFor(() => expect(events().find((e) => e.event === 'live_text')).toMatchObject({ text: 'Oi você' }));
+    f.fire('run_end', {});
+  });
+
+  it('subagentes viram eventos com a ferramenta', async () => {
+    const f = fake();
+    start(f);
+    f.fire('subagent_start', { toolCallId: 'a1', subagentType: 'explore' });
+    f.fire('subagent_progress', { toolCallId: 'a1', toolName: 'shell_command', toolInput: 'ls' });
+    f.fire('subagent_stop', { toolCallId: 'a1', tokensUsed: 3 });
+    await vi.waitFor(() => expect(events().filter((e) => e.event === 'subagent')).toHaveLength(3));
+    expect(events().filter((e) => e.event === 'subagent')).toMatchObject([
+      { phase: 'start', id: 'a1', type: 'explore' }, { phase: 'tool', tool: { name: 'shell_command', input: { command: 'ls' } } }, { phase: 'stop', id: 'a1' }]);
+  });
+
+  it('paralelo: responde com o recorte da conversa, um por vez, cancela e recusa sem `model.complete`', async () => {
+    const f = fake();
+    let inbox: unknown[] = [];
+    let cancel = false;
+    const progress = () => calls.filter(([p]) => p === 'POST /api/omp/aside').map(([, b]) => b!);
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : p === 'POST /api/omp/aside' ? [200, { cancel }] : undefined);
+    const item = (id: string) => ({ id, text: '', aside: { turnId: `t-${id}`, question: 'e agora?', history: [] } });
+    start(f);
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    inbox = [item('x')];
+    await f.round();
+    expect(acks().at(-1)).toMatchObject({ id: 'x', ok: false });
+
+    const complete = vi.fn(async (_o: Rec) => ({ isAnswered: true, text: 'resposta' }));
+    f.cmd.model = { complete };
+    f.hook('onTurnEnd', { state: { messages: [{ role: 'user', content: 'oi' }, { role: 'assistant', content: [{ type: 'text', text: 'olá' }, { type: 'tool_use' }] }, { role: 'tool', content: 'segredo' }] } });
+    inbox = [item('a')];
+    await f.round();
+    await vi.waitFor(() => expect(progress().at(-1)).toMatchObject({ turnId: 't-a', state: 'complete', text: 'resposta' }));
+    expect(complete.mock.calls[0]![0].prompt).toBe('Conversa:\n\nUsuário: oi\n\nAgente: olá\n\nPergunta: e agora?');
+
+    complete.mockImplementation((o: Rec) => new Promise((ok) => (o.signal as AbortSignal).addEventListener('abort', () => ok({ isAnswered: false, text: '' }))));
+    inbox = [item('b'), item('c')];
+    await f.round();
+    expect(acks().slice(-2)).toMatchObject([{ id: 'b', ok: true }, { id: 'c', ok: false }]);
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+    cancel = true;
+    f.ticks.at(-1)!();
+    await vi.waitFor(() => expect(progress().at(-1)).toMatchObject({ turnId: 't-b', state: 'cancelled' }));
+  });
+
+  it('trocar de conversa na compactação falha o texto da antiga e a nova não herda a espera', async () => {
+    for (const change of ['end', 'run'] as const) {
+      calls.length = 0;
+      const f = fake();
+      const done = Promise.withResolvers<void>();
+      f.compact.mockImplementation(() => done.promise);
+      let inbox: unknown[] = [{ id: 'c', text: '', control: { command: 'compact' } }, { id: 't', text: 'para a antiga' }];
+      route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+      start(f);
+      await vi.waitFor(() => expect(f.later.length).toBe(1));
+      if (change === 'end') {
+        f.hook('onSessionEnd', { reason: 'clear' });
+        start(f, OTHER);
+      } else f.fire('run_start', { sessionId: OTHER });
+      await vi.waitFor(() => expect(acks()).toContainEqual({ id: 't', ok: false, error: SESSION_CHANGED }));
+      inbox = [{ id: 'n', text: 'nova' }];
+      await f.round();
+      expect(calls.filter(([p]) => p === 'POST /api/mod/inbox').at(-1)?.[1]).toEqual({ session: OTHER });
+      expect(f.sent.map(([text]) => text)).toEqual(['nova']);
+      done.resolve();
+      await new Promise((ok) => setTimeout(ok, 20));
+      expect(f.sent.map(([text]) => text)).toEqual(['nova']);
+    }
   });
 });

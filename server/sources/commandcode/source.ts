@@ -2,7 +2,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { describeTool, SPECIAL, type ActivityDescription } from '../../../shared/activity';
 import { tr } from '../../../shared/i18n';
-import type { AgentInfo, ContextUsage, SourceInfo } from '../../../shared/types';
+import type { AgentInfo, AgentStats, ContextUsage, SourceInfo } from '../../../shared/types';
 import { COMMANDCODE_HEARTBEAT_LOST_MS, type CommandCodeEvent } from '../../../shared/commandcode-events';
 import type { AccountEntry, AccountsService } from '../../accounts/service';
 import { errMsg, log } from '../../log';
@@ -54,6 +54,12 @@ interface ModSession {
   pane?: string;
   /** Conta escolhida sem arquivo da sessão: cede para a pasta em que ele aparecer. */
   provisional?: boolean;
+  /** Subagentes abertos (id da chamada → id no escritório) e quantos começaram. */
+  subs: Map<string, string>;
+  started: number;
+  /** Turno em andamento: é a chave da única atividade de falha dele. */
+  turn: number;
+  turnAt?: number;
 }
 
 /** Arquivo da sessão `sid` na conta, se o caminho informado pelo mod é dela; `{path}` sem arquivo ainda. */
@@ -75,6 +81,11 @@ function modTranscript(account: AccountEntry, path: string, sid: string): { path
     if (stat.isFile()) return { path: canonical, file: { id: sid, path: canonical, mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino } };
   } catch { /* Conta inacessível ou caminho inválido. */ }
 }
+
+const failureId = (id: string, mod: { turn: number }) => `${id}:failed:${mod.turn}`;
+
+/** O arquivo não registra os subagentes: a contagem vem dos inícios que o mod viu. */
+const withSubagents = (stats: AgentStats, started: number): AgentStats => (started > stats.subagents ? { ...stats, subagents: started } : stats);
 
 /** Id da atividade de cada `tool_use` da linha → id pela chamada, o mesmo que o mod usa: ela não repete. */
 function toolCallIds(id: string, line: string): Map<string, string> {
@@ -210,7 +221,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
           role: tr('Agente principal (Command Code)'), startedAt: now, status: 'idle', cast: ev.cast });
       }
       const status = office.get(id)?.status;
-      mod = { account, at: now, working: status === 'working' || status === 'waiting', tools: new Map(), provisional };
+      mod = { account, at: now, working: status === 'working' || status === 'waiting', tools: new Map(), provisional, subs: new Map(), started: 0, turn: 0 };
       this.mods.set(id, mod);
     }
     this.ended.delete(id);
@@ -241,6 +252,8 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
         break;
       case 'run_start':
         mod.working = true;
+        mod.turn++;
+        mod.turnAt = now;
         break;
       case 'run_end': {
         mod.working = false;
@@ -248,8 +261,11 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
         // Antes do setStatus: é a atividade atual que diz ao escritório para não avisar "concluiu".
         const failure = ev.stopReason === 'interrupted' ? SPECIAL.interrupted()
           : ev.stopReason === 'run_error' ? SPECIAL.error(undefined, ev.error) : undefined;
-        if (failure) office.addActivity(id, { ...failure, id: `${id}:mod:${++this.modActivity}`, at: now }, true);
+        // Erro do modelo também vira linha no arquivo: os dois usam o mesmo id e sai uma entrada só.
+        if (failure) office.addActivity(id, { ...failure, id: ev.stopReason === 'run_error' ? failureId(id, mod) : `${id}:mod:${++this.modActivity}`, at: now }, true, { replace: true });
         else readNow = true;
+        for (const sub of mod.subs.values()) office.completeSub(sub, { notify: false });
+        mod.subs.clear();
         break;
       }
       case 'compaction': {
@@ -257,6 +273,22 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
           : ev.phase === 'done' ? { ...SPECIAL.compact(), text: tr('Conversa compactada') }
           : SPECIAL.error('compact', ev.error);
         office.addActivity(id, { ...desc, id: `${id}:mod:${++this.modActivity}`, at: now }, true);
+        break;
+      }
+      case 'subagent': {
+        if (!ev.id) break;
+        const known = mod.subs.get(ev.id);
+        if (ev.phase === 'start' && !known) {
+          const subId = `${id}:sub:${ev.id}`;
+          if (!office.addSub({ id: subId, parentId: id, sessionId: sid, role: tr('Subagente (Command Code)'), agentType: ev.type, background: false, startedAt: now })) break;
+          mod.subs.set(ev.id, subId);
+          mod.started++;
+        } else if (ev.phase === 'tool' && known && tool) {
+          office.addActivity(known, { ...describeTool(commandCodeTool(tool.name), tool.input), tool: tool.name, id: `${known}:${tool.id}`, at: now }, true);
+        } else if (ev.phase === 'stop' && known) {
+          office.completeSub(known);
+          mod.subs.delete(ev.id);
+        }
         break;
       }
       case 'tool_running':
@@ -278,7 +310,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
         break;
       case 'permission_requested':
         mod.working = true;
-        mod.waiting = tr('aprovar no terminal: {0}', [tool?.name ?? 'Command Code']);
+        mod.waiting = tool?.name === 'ask_user_question' ? tr('responder uma pergunta') : tr('aprovar no terminal: {0}', [tool?.name ?? 'Command Code']);
         break;
       case 'permission_resolved':
         delete mod.waiting;
@@ -380,7 +412,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       modelPrices: mod?.modelPrices,
       nonZdrModels: mod?.nonZdrModels,
       context: mod?.context,
-      stats: current?.stats ?? this.opts.office.get(id)?.stats ?? { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 },
+      stats: withSubagents(current?.stats ?? this.opts.office.get(id)?.stats ?? { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 }, mod?.started ?? 0),
       tasks: current?.tasks ?? [],
       lastAt: current?.lastAt,
     });
@@ -418,7 +450,8 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
           const calls = toolCallIds(id, line);
           for (const found of result.activities) {
             const callId = calls.get(found.id);
-            const activity = callId ? { ...found, id: callId } : found;
+            let activity = callId ? { ...found, id: callId } : found;
+            if (mod?.turnAt !== undefined && found.kind === 'done' && found.error && found.at >= mod.turnAt) activity = { ...found, id: failureId(id, mod) };
             office.addActivity(id, activity, !mod || (feed && !mod.working && activity.finalReply === true), { feed });
           }
         }

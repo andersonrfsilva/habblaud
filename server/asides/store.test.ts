@@ -309,3 +309,10 @@ describe('AsideStore: disco', () => {
     expect(s.store.list(AGENT)!.topics).toHaveLength(1);
   });
 });
+
+it('agente principal do Command Code também pergunta em paralelo', () => {
+  const { store, agents, calls } = setup();
+  agents.set('commandcode:x', { id: 'commandcode:x', kind: 'main', provider: 'commandcode', sessionId: SID } as AgentInfo);
+  expect(store.ask({ agentId: 'commandcode:x', question: 'oi?' })).toHaveProperty('topic');
+  expect(calls[0]!.agentId).toBe('commandcode:x');
+});

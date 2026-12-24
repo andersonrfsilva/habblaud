@@ -328,3 +328,52 @@ it('fim de turno: resume a resposta, não diz "concluiu" em erro/interrupção e
     tmp.cleanup();
   }
 });
+
+it('erro do modelo sai uma vez só, chegue antes o arquivo ou o mod', async () => {
+  for (const fileFirst of [true, false]) {
+    const { tmp, project, path, clock, office, source, ev } = setup();
+    try {
+      mkdirSync(project, { recursive: true });
+      appendFileSync(path, head(clock.now));
+      source.applyModEvent(ev('session_start', { sessionFile: path, cwd: CWD }));
+      source.applyModEvent(ev('run_start'));
+      const write = () => appendFileSync(path, row('00000001', null, 'user', [{ type: 'text', text: 'Error: sem crédito' }], clock.now));
+      if (fileFirst) {
+        write();
+        await source.poll();
+      }
+      source.applyModEvent(ev('run_end', { stopReason: 'run_error', error: 'sem crédito' }));
+      if (!fileFirst) {
+        write();
+        await source.poll();
+      }
+      expect(office.detail(ID)!.history.filter((a) => a.id.includes(':failed:'))).toHaveLength(1);
+      expect(office.detail(ID)!.history.filter((a) => a.kind === 'error' || a.error)).toHaveLength(1);
+      expect(office.commit().notices.filter((n) => n.kind === 'done')).toEqual([]);
+    } finally {
+      tmp.cleanup();
+    }
+  }
+});
+
+it('subagentes: criam, mostram a ferramenta, contam e os que sobram saem no fim do turno', () => {
+  const { tmp, office, source, ev } = setup();
+  try {
+    source.applyModEvent(ev('session_start', { cwd: CWD }));
+    source.applyModEvent(ev('run_start'));
+    source.applyModEvent(ev('subagent', { phase: 'start', id: 'a1', type: 'explore' }));
+    source.applyModEvent(ev('subagent', { phase: 'start', id: 'a2' }));
+    source.applyModEvent(ev('subagent', { phase: 'tool', id: 'a1', tool: { id: 'a1:1', name: 'shell_command', input: { command: 'ls' } } }));
+    const subs = () => office.list().filter((a) => a.kind === 'sub');
+    expect(subs().map((a) => [a.status, a.activity?.tool])).toEqual([['working', 'shell_command'], ['working', undefined]]);
+    expect(office.get(ID)!.stats.subagents).toBe(2);
+    source.applyModEvent(ev('subagent', { phase: 'stop', id: 'a1' }));
+    expect(subs().map((a) => a.status)).toEqual(['done', 'working']);
+    source.applyModEvent(ev('run_end', { stopReason: 'end_turn' }));
+    expect(subs().map((a) => a.status)).toEqual(['done', 'done']);
+    source.applyModEvent(ev('permission_requested', { tool: { id: 'q', name: 'ask_user_question', input: {} } }));
+    expect(office.get(ID)).toMatchObject({ status: 'waiting', waitingFor: 'responder uma pergunta' });
+  } finally {
+    tmp.cleanup();
+  }
+});

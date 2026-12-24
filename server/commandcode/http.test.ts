@@ -5,6 +5,7 @@ import { AccountsService } from '../accounts/service';
 import { createApiHandler } from '../http/app';
 import { createRequestGuard } from '../http/guard';
 import { Hub } from '../http/sse';
+import type { TerminalStreams } from '../http/terminal';
 import { NameStore } from '../model/names';
 import { Office } from '../model/office';
 import { tempDir } from '../test/fixtures';
@@ -17,9 +18,10 @@ it('aceita só POST local com um evento válido e o repassa à fonte', async () 
   const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, onChange: () => {} });
   const event = { event: 'session_start', sessionId: '7e254e8f-d04e-2405-4252-ec5722147de3', cwd: '/tmp/x', at: 1 };
   const applyModEvent = vi.fn(() => ({ ok: true }));
+  const terminals = { publishLiveText: vi.fn(() => true), hasLiveReader: vi.fn(() => true), clearLiveText: vi.fn() };
   const remote = http.createServer();
-  const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false,
-    commandcodeLive: { applyModEvent }, remote: { is: (req) => req.socket.localPort === (remote.address() as AddressInfo).port, allows: () => true } });
+  const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false, terminal: true,
+    commandcodeLive: { applyModEvent }, terminals: terminals as unknown as TerminalStreams, remote: { is: (req) => req.socket.localPort === (remote.address() as AddressInfo).port, allows: () => true } });
   const guard = createRequestGuard({ allowedHosts: new Set(['habblaud.lan']) });
   const handle: http.RequestListener = (req, res) => {
     if (guard(req, res)) return;
@@ -42,6 +44,13 @@ it('aceita só POST local com um evento válido e o repassa à fonte', async () 
     }
     expect(await request(base, path, post)).toMatchObject({ status: 200, json: { ok: true } });
     expect(applyModEvent.mock.calls).toEqual([[event]]);
+    terminals.clearLiveText.mockClear();
+    const partial = { event: 'live_text', sessionId: event.sessionId, streamId: '1:1', text: 'oi', at: 1 };
+    expect(await request(base, path, { method: 'POST', body: partial })).toMatchObject({ status: 200, json: { ok: true, live: true } });
+    expect(terminals.publishLiveText).toHaveBeenCalledWith({ sessionId: event.sessionId, streamId: '1:1', text: 'oi' }, 'commandcode');
+    await request(base, path, { method: 'POST', body: { event: 'run_end', sessionId: event.sessionId, at: 2 } });
+    expect(terminals.clearLiveText).toHaveBeenCalledWith(event.sessionId, 'commandcode');
+    expect(applyModEvent).toHaveBeenCalledTimes(2);
     expect(await request(base, '/api/health')).toMatchObject({ json: { commandcodeEvents: true } });
   } finally {
     hub.stop();

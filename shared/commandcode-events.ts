@@ -15,6 +15,9 @@ export const COMMANDCODE_EVENT_KINDS = [
   'permission_resolved',
   'heartbeat',
   'compaction',
+  'subagent',
+  'live_probe',
+  'live_text',
 ] as const;
 
 export type CommandCodeEventKind = (typeof COMMANDCODE_EVENT_KINDS)[number];
@@ -30,6 +33,9 @@ export const COMMANDCODE_EFFORT_LEVELS = ['off', 'low', 'medium', 'high', 'xhigh
 /** Comandos que o mod roda pela API (POST /api/messages/control {command}); `/clear` não roda por cmd.prompt.submit. */
 export const COMMANDCODE_COMMANDS = ['compact'] as const;
 export type CommandCodeCommand = (typeof COMMANDCODE_COMMANDS)[number];
+
+/** Teto do texto ao vivo de uma mensagem. */
+export const COMMANDCODE_LIVE_TEXT_MAX = 32_000;
 
 /** Id de pane do tmux (`$TMUX_PANE`). */
 export const COMMANDCODE_PANE = /^%\d{1,9}$/;
@@ -64,8 +70,14 @@ export interface CommandCodeEvent {
   /** session_start e heartbeat: processo do `cmd` e pane do tmux onde ele roda. */
   pid?: number;
   pane?: string;
-  /** compaction: andamento do /compact pedido pelo Habblaud. */
-  phase?: 'start' | 'done' | 'failed';
+  /** compaction: andamento do /compact pedido pelo Habblaud. subagent: início, ferramenta e fim. */
+  phase?: 'start' | 'done' | 'failed' | 'tool' | 'stop';
+  /** subagent: id da chamada que o criou, o tipo e (fase `tool`, em `tool`) a ferramenta que ele pediu. */
+  id?: string;
+  type?: string;
+  /** live_text: a mensagem em andamento e o texto acumulado dela. */
+  streamId?: string;
+  text?: string;
   /** run_end: `result.stopReason` do `cmd`. */
   stopReason?: string;
   /** run_end com erro e compaction que falhou: texto em uma linha, já mascarado. */
@@ -83,7 +95,7 @@ export const COMMANDCODE_TOOL_TEXT_MAX = 2_000;
 
 type Rec = Record<string, unknown>;
 
-const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, at: true };
+const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, id: true, type: true, streamId: true, text: true, at: true };
 
 function rec(v: unknown): Rec | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
@@ -181,7 +193,22 @@ export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefine
   if (r.event === 'compaction') {
     if (r.phase !== 'start' && r.phase !== 'done' && r.phase !== 'failed') return undefined;
     out.phase = r.phase;
+  } else if (r.event === 'subagent') {
+    if (r.phase !== 'start' && r.phase !== 'tool' && r.phase !== 'stop') return undefined;
+    const id = str(r.id, ID_MAX);
+    const type = r.type === undefined ? undefined : str(r.type, 120);
+    if (!id || (r.type !== undefined && !type) || (r.phase === 'tool' && r.tool === undefined)) return undefined;
+    out.phase = r.phase;
+    out.id = id;
+    if (type) out.type = type;
   } else if (r.phase !== undefined) return undefined;
+  if (r.event !== 'subagent' && (r.id !== undefined || r.type !== undefined)) return undefined;
+  if (r.event === 'live_text') {
+    if (typeof r.streamId !== 'string' || !/^\d{1,16}:\d{1,10}$/.test(r.streamId)) return undefined;
+    if (typeof r.text !== 'string' || !r.text || r.text.length > COMMANDCODE_LIVE_TEXT_MAX) return undefined;
+    out.streamId = r.streamId;
+    out.text = r.text;
+  } else if (r.streamId !== undefined || r.text !== undefined) return undefined;
   if (r.stopReason !== undefined && (r.event !== 'run_end' || !opt('stopReason', 40))) return undefined;
   if (r.error !== undefined && ((r.event !== 'run_end' && r.event !== 'compaction') || !opt('error', 500))) return undefined;
   if (r.cast !== undefined) {
