@@ -12,7 +12,7 @@ import uuid
 
 IMAGE = 'docker.io/library/node:24-bookworm-slim'
 SIZE = 15 * 1024 * 1024
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CLIENT = r'''
 const http = require('node:http');
 const { once } = require('node:events');

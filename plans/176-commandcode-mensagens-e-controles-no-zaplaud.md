@@ -10,7 +10,7 @@
 ## Status
 
 - **Prioridade**: P1 · **Esforço**: M · **Risco**: MED
-- **Depende de**: `plans/175-commandcode-mod-mensagens-e-controles.md` (DONE; o servidor entrega mensagens e
+- **Depende de**: `plans/arquivo/175-commandcode-mod-mensagens-e-controles.md` (DONE; o servidor entrega mensagens e
   controles ao Command Code e informa `canMessage`)
 - **Categoria**: direction · **Planejado em**: commit `ba12db79` + plano 175, 2026-12-02
 

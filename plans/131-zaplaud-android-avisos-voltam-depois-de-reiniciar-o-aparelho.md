@@ -21,7 +21,7 @@
 
 Hoje, depois de reiniciar o telefone, os avisos do Zaplaud só voltam quando o dono abre o app: o serviço é
 `START_STICKY` (o sistema tenta recriá-lo se matar o processo) mas nada o inicia no boot. Quem reinicia o aparelho
-e não abre o app fica sem saber que um agente terminou ou pediu aprovação. O spike 113 (`plans/113-resultado.md`)
+e não abre o app fica sem saber que um agente terminou ou pediu aprovação. O spike 113 (`plans/arquivo/113-resultado.md`)
 recomendou a opção A — receptor de boot, sem serviço externo — e o dono aprovou. Aviso nativo no iPad ficou fora:
 exige Apple Developer Program pago.
 

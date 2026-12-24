@@ -23,7 +23,7 @@ O caso de uso central do app no celular é "o que ficou pronto?". Hoje, tocar no
 conversa, e o usuário rola a saída de ferramentas para achar o resultado; para ver um arquivo, navega pela pasta
 de trabalho. O servidor já monta **entregas**: o fim de cada pedido em que o agente trabalhou e respondeu, com
 manchete, resumo e os arquivos entregues. A página usa isso; o Zaplaud não. O spike 112
-(`plans/112-resultado.md`) comparou opções e o dono escolheu a A: uma lista de entregas da sessão aberta, somente
+(`plans/arquivo/112-resultado.md`) comparou opções e o dono escolheu a A: uma lista de entregas da sessão aberta, somente
 leitura, com download pelos meios que já existem. Sem prévia de arquivo e sem mudar o destino do aviso.
 
 ## Estado atual

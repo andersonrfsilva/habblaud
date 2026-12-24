@@ -12,7 +12,7 @@
 - **Priority**: P2
 - **Effort**: M
 - **Risk**: MED (investigação em emulador; a correção pode cair no produto, e aí é STOP)
-- **Depends on**: plans/196-instrumentados-com-prazo-e-continue.md só para o Passo 5 (rodada completa que termina
+- **Depends on**: plans/arquivo/196-instrumentados-com-prazo-e-continue.md só para o Passo 5 (rodada completa que termina
   sozinha se travar). **Os passos 2-6 rodam no emulador e exigem autorização expressa do dono.**
 - **Category**: tests / bug
 - **Planned at**: commit `d4ebea94`, 2026-12-17

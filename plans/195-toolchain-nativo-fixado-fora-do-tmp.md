@@ -12,7 +12,7 @@
 - **Priority**: P2
 - **Effort**: M
 - **Risk**: LOW
-- **Depends on**: plans/193-testes-em-aparelho-so-com-autorizacao.md só para a linha da trava em
+- **Depends on**: plans/arquivo/193-testes-em-aparelho-so-com-autorizacao.md só para a linha da trava em
   `install-andersonix.sh` (se o 193 ainda não foi feito, não acrescente a trava aqui); parte macOS depende da decisão
   abaixo
 - **Category**: dx / supply chain

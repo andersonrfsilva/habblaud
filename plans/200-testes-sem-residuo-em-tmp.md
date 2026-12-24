@@ -200,7 +200,7 @@ dono. `/tmp/zapgraal.VSaL` continua lá (plano 195).
 
 ### Step 5 (STOP: peça autorização ao dono): pasta temporária no macmira
 
-Host remoto do dono (`mira@100.94.162.61`, Tailscale; veja `plans/180-zaplaud-macos-nativo-build-versionado.md:8`).
+Host remoto do dono (`mira@100.94.162.61`, Tailscale; veja `plans/arquivo/180-zaplaud-macos-nativo-build-versionado.md:8`).
 Só com autorização expressa. Primeiro, só leitura:
 
 ```bash

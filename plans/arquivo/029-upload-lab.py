@@ -10,7 +10,7 @@ import time
 import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent
-CANDIDATE = ROOT.parent.parent / 'habblaud-029'
+CANDIDATE = ROOT.parent.parent.parent / 'habblaud-029'
 IMAGE = 'docker.io/library/node:24-bookworm-slim'
 
 def run(*args, **kwargs):
