@@ -322,6 +322,79 @@ describe('mod do Command Code', () => {
       expect(f.sent).toEqual([]);
     });
 
+    describe('aprovar o alerta pelo Habblaud', () => {
+      const MENU = '⚠ Destructive command\n\n❯ 1. Yes\n  2. No, or tell Command Code what to do instead…\n\n↑/↓ navigate · enter select\n\n';
+      const approving = (screen: () => string) => {
+        const keys: string[] = [];
+        const tmux: string[] = [];
+        const f = fake({ TMUX: '/tmp/tmux,1,0', TMUX_PANE: '%7' }, async (_file, args) => {
+          tmux.push(args[0]!);
+          if (args[0] === 'send-keys') keys.push(args.at(-1)!);
+          return { stdout: args[0] === 'capture-pane' ? screen() : `${process.pid} 0 0\n` };
+        });
+        f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+        decided({ status: 'decided', behavior: 'answer', answers: [{ question: 0, options: [0] }] });
+        /** Espera o mod olhar a tela mais `n` vezes. */
+        const looks = async (n: number) => {
+          const seen = tmux.filter((t) => t === 'capture-pane').length;
+          await vi.waitFor(() => expect(tmux.filter((t) => t === 'capture-pane').length).toBeGreaterThanOrEqual(seen + n), { timeout: 3_000 });
+        };
+        return { f, keys, tmux, looks };
+      };
+      const requestedTools = () => events().filter((e) => e.event === 'permission_requested').map((e) => (e.tool as Rec).name);
+
+      it('aperta 1 uma vez, só com o diálogo aberto e desenhado', async () => {
+        let screen = 'desenhando';
+        const { f, keys, tmux, looks } = approving(() => screen);
+        const before = tmux.length;
+        expect(await ask(f, true)).toBeUndefined();
+        expect(calls.find(([p]) => p === 'POST /api/permissions')?.[1]).toMatchObject({ tool_input: { questions: [{ options: [{ label: 'Aprovar' }, { label: 'Recusar' }, { label: 'Decidir no terminal' }] }] } });
+        expect(tmux.slice(before)).not.toContain('capture-pane');
+        f.fire('interaction_requested', { kind: 'permission' });
+        await looks(2);
+        expect(keys).toEqual([]);
+        screen = MENU;
+        await vi.waitFor(() => expect(keys).toEqual(['1']));
+        f.fire('interaction_resolved', { kind: 'permission' });
+        f.fire('tool_running', { toolCallId: 'c1', toolName: 'shell_command' });
+        await vi.waitFor(() => expect(events().some((e) => e.event === 'permission_resolved')).toBe(true));
+        expect(requestedTools()).toEqual(['ask_user_question']);
+      });
+
+      it('cursor fora do sim: nenhuma tecla', async () => {
+        const { f, keys, looks } = approving(() => MENU.replace('❯ 1.', '  1.').replace('  2.', '❯ 2.'));
+        await ask(f, true);
+        f.fire('interaction_requested', { kind: 'permission' });
+        await looks(3);
+        expect(keys).toEqual([]);
+        f.fire('run_end', {});
+      });
+
+      it('a aprovação de um pedido não vale para o seguinte', async () => {
+        const { f, keys } = approving(() => MENU);
+        await ask(f, true);
+        await ask(f, true);
+        f.fire('interaction_requested', { kind: 'permission' });
+        // O diálogo não fecha: o aviso só sai 1 s depois da tecla, tempo de sobra para a aprovação velha agir.
+        await vi.waitFor(() => expect(requestedTools()).toEqual(['ask_user_question', 'ask_user_question', 'shell_command']), { timeout: 3_000 });
+        expect(keys).toEqual(['1']);
+      });
+
+      it('a tecla não fechou o diálogo: o app volta a dizer que espera no terminal', async () => {
+        const { f, keys } = approving(() => MENU);
+        await ask(f, true);
+        f.fire('interaction_requested', { kind: 'permission' });
+        await vi.waitFor(() => expect(requestedTools()).toEqual(['ask_user_question', 'shell_command']), { timeout: 3_000 });
+        expect(keys).toEqual(['1']);
+      });
+
+      it('comando que não coube na conversa não se aprova daqui', async () => {
+        const { f } = approving(() => MENU);
+        await f.hook('onPermissionRequest', { toolName: 'shell_command', input: { command: 'x'.repeat(50_000) }, isSafetyPrompt: true });
+        expect(calls.find(([p]) => p === 'POST /api/permissions')?.[1]).toMatchObject({ tool_input: { questions: [{ options: [{ label: 'Recusar' }, { label: 'Decidir no terminal' }] }] } });
+      });
+    });
+
     it('modo desligado: o terminal decide, sem registrar', async () => {
       decided({ status: 'decided', behavior: 'allow' });
       const off = fake();

@@ -17,7 +17,7 @@ export const METHODS = [
 ];
 export const HOOKS = ['onSessionStart', 'onSessionEnd', 'shouldStopAfterTurn', 'beforeToolCall', 'onTurnEnd', 'onPermissionRequest', 'appendSystemPrompt', 'beforeModelRequest', 'transformInput'];
 export const EVENTS = [
-  'run_start', 'run_end', 'run_error', 'interrupted', 'tool_queued', 'tool_running', 'tool_completed', 'tool_errored', 'tool_denied',
+  'run_start', 'run_end', 'run_error', 'interrupted', 'tool_queued', 'tool_running', 'tool_completed', 'tool_errored', 'tool_denied', 'interaction_requested', 'interaction_resolved',
   'tool_hook_blocked', 'text_delta', 'subagent_start', 'subagent_progress', 'subagent_stop', 'compaction_start', 'compaction_done',
   'message_end', 'stream_restart',
   'model_request_end', 'model_request_start',

@@ -152,13 +152,14 @@ ambiente do `cmd`, de `~/.habblaud/commandcode-mod.json` ou de 4747.
   em disco (a porta fica fora da pasta de mods).
 - **Parar:** a API não tem um Esc. O STOP do escritório faz o turno acabar depois da etapa atual
   (`shouldStopAfterTurn`), bloqueia as ferramentas que faltam (`beforeToolCall`) e, se o `cmd` for o processo do próprio
-  pane do tmux, manda um `Esc` a esse pane para parar na hora. Nunca manda texto nem `Enter`.
+  pane do tmux, manda um `Esc` a esse pane para parar na hora. Nunca manda `Enter`.
 - **Prompt do sistema:** o mod acrescenta a instrução de entrega de arquivos, a leitura de `skill://nome` e as instruções do
   personagem (`HABBLAUD_INSTRUCTIONS_FILE`).
 - **Modo plano:** `enter_plan_mode`, `exit_plan_mode` e `plan_review` viram perguntas no escritório. É por instrução: o `cmd`
   não bloqueia a escrita como no modo plano real, que continua sendo respondido no terminal.
 - **Alertas de segurança** (comando destrutivo, arquivo sensível): viram pergunta no escritório, com o comando na conversa.
-  Dá para recusar, com ou sem instrução; aprovar só no terminal, porque o `cmd` ignora o `allow` de um mod.
+  Dá para aprovar ou recusar, com ou sem instrução. O `cmd` ignora o `allow` de um mod: a aprovação aperta `1` no diálogo
+  dele, uma vez, conferido no pane. Fora do tmux, ou com o comando cortado na conversa, só se aprova no terminal.
 - **Fila:** as mensagens entregues com o agente ocupado saem da lista quando o `cmd` as lê (`onDrained`).
 - **Variáveis** (no ambiente do `command-code`): `HABBLAUD_PORT`; `HABBLAUD_CAST` (membro do elenco, posto pelo
   `npm run codex:bridge`); `HABBLAUD_COMMANDCODE_PERMISSOES=1` liga as permissões pelo escritório;

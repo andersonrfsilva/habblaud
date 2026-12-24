@@ -166,6 +166,9 @@ vale; o envio de mensagens não.
 ## Atualização de 2026-12-24 (`cmd` 1.96.2)
 
 - Mensagens vão pelo mod (plano 175); a proibição de `send-keys` continua para texto e `Enter`.
+- Alerta de segurança (`isSafetyPrompt`): `onPermissionRequest` só vale para recusar. O menu aceita `1`-`9` sem `Enter`, e
+  `interaction_requested`/`interaction_resolved` (`kind: "permission"`) marcam o diálogo aberto e fechado. É a única tecla
+  além do `Esc` que o mod manda, e só depois de o usuário aprovar aquele pedido.
 - `tool_result` não traz `is_error`: shell com falha começa com `Exit code: N`; ferramenta bloqueada, com `Blocked: `.
 - Erros do CLI (400/403/404) são gravados como `role: "user"`, sem `meta.source`, começando por `Error: `.
 - `run_end` sempre sai, inclusive após `run_error` e `interrupted`; o motivo está em `result.stopReason`.
