@@ -38,7 +38,12 @@ export function parseCastMember(raw: unknown, namedAliases: readonly string[] = 
     }
     last = Object.fromEntries(rooms);
   }
-  return { id: v.id, name, seed, look: v.look, kind: v.kind, ...(parts && Object.keys(parts).length ? { parts } : {}), ...(v.match !== undefined ? { match: [...v.match as string[]] } : {}), ...(v.agent !== undefined ? { agent: v.agent as string } : { ...(v.model !== undefined ? { model: v.model as string } : {}), ...(v.instructions !== undefined ? { instructions: v.instructions as string } : {}) }), ...(v.idleMinutes !== undefined ? { idleMinutes: v.idleMinutes as number } : {}), ...(v.account !== undefined ? { account: v.account as string } : {}), ...(last ? { last } : {}) };
+  // Marca sem conversa em `last` (ou inválida) é descartada, sem perder o personagem.
+  const runtimes = Object.entries(last && v.lastRuntime && typeof v.lastRuntime === 'object' ? v.lastRuntime : {}).flatMap(([room, cli]) => {
+    const key = normalizeCwd(room);
+    return cli === 'commandcode' && Object.hasOwn(last!, key) ? [[key, 'commandcode' as const] as const] : [];
+  });
+  return { id: v.id, name, seed, look: v.look, kind: v.kind, ...(parts && Object.keys(parts).length ? { parts } : {}), ...(v.match !== undefined ? { match: [...v.match as string[]] } : {}), ...(v.agent !== undefined ? { agent: v.agent as string } : { ...(v.model !== undefined ? { model: v.model as string } : {}), ...(v.instructions !== undefined ? { instructions: v.instructions as string } : {}) }), ...(v.idleMinutes !== undefined ? { idleMinutes: v.idleMinutes as number } : {}), ...(v.account !== undefined ? { account: v.account as string } : {}), ...(last ? { last } : {}), ...(runtimes.length ? { lastRuntime: Object.fromEntries(runtimes) } : {}) };
 }
 
 export class CastStore {

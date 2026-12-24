@@ -161,7 +161,8 @@ describe('rotas do auxiliar do elenco', () => {
   });
   it('Configurações › Retenção zero do Command Code: GET/POST com a trava do elenco', async () => {
     let zdr = false;
-    const commandcodeZdr = { get: () => zdr, set: (on: boolean) => { zdr = on; return zdr; } };
+    const catalog = { models: ['a/b'], nonZdrModels: [] };
+    const commandcodeZdr = { get: () => zdr, set: (on: boolean) => { zdr = on; return zdr; }, catalog: () => catalog };
     const off = await start({ terminal: true }, {}, false);
     try {
       expect((await fetch(`${off.base}/api/cast/commandcode`)).status).toBe(404);
@@ -182,14 +183,14 @@ describe('rotas do auxiliar do elenco', () => {
     try {
       const get = await fetch(`${env.base}/api/cast/commandcode`);
       expect(get.status).toBe(200);
-      expect(await get.json()).toEqual({ zdr: false });
+      expect(await get.json()).toEqual({ zdr: false, ...catalog });
       for (const body of [{}, { zdr: 'true' }, { zdr: 1 }, null]) {
         expect((await fetch(`${env.base}/api/cast/commandcode`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) })).status).toBe(400);
       }
       const post = await fetch(`${env.base}/api/cast/commandcode`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ zdr: true }) });
       expect(post.status).toBe(200);
-      expect(await post.json()).toEqual({ zdr: true });
-      expect(await (await fetch(`${env.base}/api/cast/commandcode`)).json()).toEqual({ zdr: true });
+      expect(await post.json()).toEqual({ zdr: true, ...catalog });
+      expect(await (await fetch(`${env.base}/api/cast/commandcode`)).json()).toEqual({ zdr: true, ...catalog });
     } finally {
       await env.close();
       env.cleanup();

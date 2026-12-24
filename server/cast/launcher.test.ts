@@ -103,7 +103,7 @@ describe('CastLauncher', () => {
     const { launcher, agents } = setup(true);
     expect(launcher.startNew({ runtime })).toMatchObject({ status: 503 });
     launcher.poll();
-    for (const fields of [{ model: 'provider/model' }, { account: '.commandcode' }, { prompt: ' --trust' }, { session: 'bad-id' }]) {
+    for (const fields of [{ model: '-x' }, { account: '.commandcode' }, { prompt: ' --trust' }, { session: 'bad-id' }]) {
       expect(launcher.startNew({ runtime, ...fields })).toMatchObject({ status: 422 });
     }
     const session = '7e254e8f-d04e-2405-4252-ec5722147de3';
@@ -288,5 +288,81 @@ describe('CastLauncher', () => {
     const fresh = new CastLauncher({ dataDir: '/tmp', member: () => member, agents: () => [], account: () => '/tmp', changed: () => {}, now: () => 0, max: 2 });
     fresh.poll({ open: ['ana', 'bia'] });
     expect(fresh.start('caio', { room: '/a', mode: 'new' })).toMatchObject({ status: 409 });
+  });
+  it('Command Code: Continuar volta no CLI da última conversa', () => {
+    const sid = '7e254e8f-d04e-2405-4252-ec5722147de3';
+    const { launcher, member: setMember } = setup(true);
+    launcher.poll();
+    setMember({ ...member, model: 'omp/model', last: { '/a': sid }, lastRuntime: { '/a': 'commandcode' } });
+    expect(launcher.start('ana', { mode: 'resume' })).toHaveProperty('job');
+    expect(launcher.poll()).toEqual([{ id: expect.any(String), op: 'start', runtime: 'commandcode', cast: 'ana', folder: '/a', resume: sid, zdr: false, trust: false }]);
+    const other = setup(true);
+    other.launcher.poll();
+    expect(other.launcher.start('ana', { mode: 'new', runtime: 'commandcode' })).toMatchObject({ status: 422 });
+    expect(other.launcher.start('ana', { mode: 'resume', runtime: 'commandcode', room: '/b', session: sid })).toHaveProperty('job');
+    expect(other.launcher.poll()).toEqual([expect.objectContaining({ runtime: 'commandcode', folder: '/b', resume: sid })]);
+  });
+
+  it('Command Code: modelo na abertura, ZDR x modelo e cast com session', () => {
+    let zdr = false;
+    const launcher = new CastLauncher({ dataDir: '/tmp', member: () => member, agents: () => [], account: () => '/tmp', changed: () => {}, commandcode: true, commandcodeZdr: () => zdr, commandcodeNonZdr: () => ['x/free'] });
+    launcher.poll();
+    const runtime = 'commandcode';
+    const session = '7e254e8f-d04e-2405-4252-ec5722147de3';
+    for (const fields of [{ model: '-x' }, { model: 'a b' }, { model: 7 }, { model: 'a/b', session, room: '/a' }]) {
+      expect(launcher.startNew({ runtime, ...fields })).toMatchObject({ status: 422 });
+    }
+    zdr = true;
+    expect(launcher.startNew({ runtime, model: 'x/free' })).toMatchObject({ status: 422, error: expect.stringContaining('ZDR') });
+    expect(launcher.startNew({ runtime, model: 'a/b', cast: 'ana' })).toHaveProperty('job');
+    expect(launcher.poll()).toEqual([expect.objectContaining({ cast: 'ana', model: 'a/b', zdr: true })]);
+    expect(launcher.startNew({ runtime, cast: 'bia', session, room: '/a' })).toHaveProperty('job');
+  });
+
+  it('Command Code: conversa nova no mesmo contato só com terminal conhecido e agente ocioso', () => {
+    const agents: AgentInfo[] = [];
+    const replaced: string[] = [];
+    let terminal: { pid: number; pane: string } | undefined;
+    const launcher = new CastLauncher({ dataDir: '/tmp', member: () => ({ ...member, idleMinutes: 0 }), agents: () => agents, account: () => '/tmp', changed: () => {}, commandcode: true, terminalOf: () => terminal, replaced: (id) => replaced.push(id) });
+    const old = { ...agent, id: 'commandcode:a', provider: 'commandcode', cwd: '/a' } as AgentInfo;
+    const request = { runtime: 'commandcode', replace: old.id };
+    agents.push(old);
+    launcher.poll({ open: [] });
+    terminal = { pid: 10, pane: '%1' };
+    expect(launcher.startNew(request)).toMatchObject({ status: 409 });
+    launcher.poll({ open: ['ana'] });
+    terminal = undefined;
+    expect(launcher.startNew(request)).toMatchObject({ status: 409 });
+    terminal = { pid: 10, pane: '%1' };
+    for (const change of [{ status: 'working' as const }, { provider: undefined }, { kind: 'sub' as const }]) {
+      agents[0] = { ...old, ...change };
+      expect(launcher.startNew(request)).toMatchObject({ status: 409 });
+    }
+    agents[0] = old;
+    const result = launcher.startNew(request);
+    if (!('job' in result)) throw new Error('replace failed');
+    expect(launcher.poll()).toEqual([expect.objectContaining({ op: 'start', cast: 'ana', folder: '/a', replace: terminal })]);
+    launcher.ack({ results: [{ id: result.job.id, ok: true }] });
+    expect(replaced).toEqual([old.id]);
+    launcher.tick();
+    expect(launcher.jobs()[0].status).toBe('waiting');
+    agents[0] = { ...old, id: 'commandcode:b' };
+    launcher.tick();
+    expect(launcher.jobs()[0].status).toBe('done');
+    expect(launcher.dismiss(agents[0])).toHaveProperty('job');
+    expect(launcher.poll()).toEqual([expect.objectContaining({ op: 'stop', pid: 10, pane: '%1' })]);
+  });
+
+  it('Command Code: prazo sem confirmação fala da confiança só sem --trust', () => {
+    for (const [folder, warns] of [[undefined, true], ['/dev', false]] as const) {
+      let now = 0;
+      const launcher = new CastLauncher({ dataDir: '/tmp', member: () => member, agents: () => [], account: () => '/tmp', changed: () => {}, commandcode: true, now: () => now, ...(folder ? { folder } : {}) });
+      launcher.poll();
+      launcher.startNew({ runtime: 'commandcode' });
+      launcher.ack({ results: launcher.poll().map(({ id }) => ({ id, ok: true })) });
+      now = 60_000;
+      launcher.tick();
+      expect(launcher.jobs()[0].error?.includes('confiança')).toBe(warns);
+    }
   });
 });

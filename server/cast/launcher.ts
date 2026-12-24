@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
-import { CAST_IDLE_MINUTES, NEW_CAST_PREFIX, OMP_EDITABLE_ROLES, OMP_PRESET_NAME, type AgentInfo, type CastJob, type CastJobInfo, type CastMember, type OmpPreset, type OmpRoles } from '../../shared/types';
+import { CAST_IDLE_MINUTES, COMMANDCODE_MODEL, NEW_CAST_PREFIX, OMP_EDITABLE_ROLES, OMP_PRESET_NAME, type AgentInfo, type CastJob, type CastJobInfo, type CastMember, type CommandCodeTerminal, type OmpPreset, type OmpRoles } from '../../shared/types';
 import { tr } from '../../shared/i18n';
 import { HOST_PRESENCE_MS, KEEP_MS, PROMPT_MAX, QUEUED_TIMEOUT_MS, SENT_TIMEOUT_MS } from '../spawn/spawn';
 import { normalizeCwd } from '../model/rooms';
@@ -11,6 +11,8 @@ import { COMMANDCODE_SESSION_ID } from '../sources/commandcode/parser';
 
 type Entry = ({ runtime: 'host'; job: CastJob } | { runtime: 'zeroclaw'; job: ZeroClawCastJob }) & {
   info: CastJobInfo; at: number; started: number; delivering?: boolean; opening?: boolean;
+  /** Agente cujo terminal esta abertura substitui. */
+  replaced?: string;
 };
 interface Options {
   dataDir: string;
@@ -28,6 +30,12 @@ interface Options {
   commandcode?: boolean;
   /** Retenção zero do Command Code (CommandCodeSettings), lida ao enfileirar cada sessão nova ou retomada. */
   commandcodeZdr?: () => boolean;
+  /** Modelos do Command Code que não aceitam retenção zero (último catálogo). */
+  commandcodeNonZdr?: () => readonly string[];
+  /** Terminal tmux de um agente do Command Code, informado pelo mod. */
+  terminalOf?(agentId: string): CommandCodeTerminal | undefined;
+  /** O terminal do agente foi encerrado numa substituição: libera o personagem. */
+  replaced?(agentId: string): void;
 }
 
 export class CastLauncher {
@@ -78,8 +86,17 @@ export class CastLauncher {
         [room, resume] = Object.entries(member.last ?? {}).at(-1) ?? [];
         if (!room) return { status: 422, error: tr('personagem sem conversa anterior') };
       }
-      if (!/^[0-9a-f][0-9a-f-]{7,199}$/i.test(resume!)) return { status: 422, error: tr('pedido inválido') };
     }
+    // A conversa volta no CLI em que aconteceu: a escolhida diz qual; a última lembra em `lastRuntime`.
+    const commandcode = body.runtime === 'commandcode'
+      || (body.mode === 'resume' && body.session === undefined && member.lastRuntime?.[room!] === 'commandcode');
+    if (body.runtime !== undefined && (body.runtime !== 'commandcode' || body.session === undefined || body.account !== undefined)) return { status: 422, error: tr('pedido inválido') };
+    if (commandcode) {
+      if (!this.opts.commandcode || this.opts.zeroclaw || member.agent !== undefined || !COMMANDCODE_SESSION_ID.test(resume!)) return { status: 422, error: tr('pedido inválido') };
+      if (!this.hostAvailable()) return { status: 503, error: tr('auxiliar do host desligado (npm run codex:bridge)') };
+      return { job: this.enqueue({ id: randomUUID(), op: 'start', cast: id, folder: room!, resume, ...(body.prompt ? { prompt: body.prompt as string } : {}), ...this.commandcodeOpening(room!) }) };
+    }
+    if (body.mode === 'resume' && !/^[0-9a-f][0-9a-f-]{7,199}$/i.test(resume!)) return { status: 422, error: tr('pedido inválido') };
     // ZeroClaw: `model` do pedido vale só nesta conversa nova; retomar segue o modelo em que a conversa começou.
     if (this.opts.zeroclaw) return this.startZeroClaw({ cast: id, name: member.name, room, agent: member.agent,
       model: member.agent || resume ? undefined : (body.model as string | undefined) ?? member.model,
@@ -111,13 +128,19 @@ export class CastLauncher {
     const body = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
     const commandcode = body.runtime === 'commandcode';
     if ((body.runtime !== undefined && !commandcode)
-      || (commandcode && (!this.opts.commandcode || body.model !== undefined || body.account !== undefined))
+      || (commandcode && (!this.opts.commandcode || body.account !== undefined))
       || (!commandcode && ((body.account !== undefined && typeof body.account !== 'string') || !validModel(body, this.opts.zeroclaw)))
+      || (commandcode && body.model !== undefined && (typeof body.model !== 'string' || !COMMANDCODE_MODEL.test(body.model) || body.session !== undefined))
+      || (body.replace !== undefined && (!commandcode || typeof body.replace !== 'string' || body.session !== undefined || body.cast !== undefined))
       || (body.prompt !== undefined && (typeof body.prompt !== 'string' || body.prompt.length > PROMPT_MAX || /^\s*-/.test(body.prompt)))) return { status: 422, error: tr('pedido inválido') };
     if (body.session !== undefined && (typeof body.session !== 'string' || !(commandcode ? COMMANDCODE_SESSION_ID : /^[0-9a-f][0-9a-f-]{7,199}$/i).test(body.session))) return { status: 422, error: tr('pedido inválido') };
+    if (commandcode && typeof body.model === 'string' && this.opts.commandcodeZdr?.() && this.opts.commandcodeNonZdr?.().includes(body.model)) {
+      return { status: 422, error: tr('este modelo não aceita retenção zero: escolha outro ou desligue a ZDR') };
+    }
+    if (typeof body.replace === 'string') return this.replaceCommandCode(body.replace, body.model as string | undefined, body.prompt as string | undefined);
     const chosen = body.cast;
     if (chosen !== undefined) {
-      if (!commandcode || body.session !== undefined || typeof chosen !== 'string' || !/^[a-z0-9-]{1,40}$/.test(chosen) || this.opts.member(chosen)?.kind !== 'main') return { status: 422, error: tr('pedido inválido') };
+      if (!commandcode || typeof chosen !== 'string' || !/^[a-z0-9-]{1,40}$/.test(chosen) || this.opts.member(chosen)?.kind !== 'main') return { status: 422, error: tr('pedido inválido') };
       if (this.state(chosen) || this.opts.agents().some((a) => a.cast === chosen && a.status !== 'offline' && a.status !== 'done') || this.isOpened(chosen)) return { status: 409, error: tr('personagem ocupado') };
     }
     const limit = this.limitError();
@@ -130,13 +153,36 @@ export class CastLauncher {
     const cast = chosen ?? `${NEW_CAST_PREFIX}${randomUUID().slice(0, 8)}`;
     const folder = room ?? this.opts.folder;
     const job = { id: randomUUID(), op: 'start' as const, cast, ...(folder ? { folder } : {}), ...(body.session ? { resume: body.session as string } : {}), ...(body.prompt ? { prompt: body.prompt as string } : {}) };
-    // `trust`: o cmd só pula a pergunta de confiança dentro da pasta do elenco (HABBLAUD_CAST_FOLDER, escolhida por quem
-    // administra o host); fora dela, a pasta precisa ter sido confiada antes, no terminal.
-    if (commandcode) return { job: this.enqueue({ ...job, runtime: 'commandcode', zdr: this.opts.commandcodeZdr?.() ?? false, trust: insideFolder(folder, this.opts.folder) }) };
+    if (commandcode) return { job: this.enqueue({ ...job, ...this.commandcodeOpening(folder), ...(body.model ? { model: body.model as string } : {}) }) };
     const agentDir = this.opts.account(body.account as string | undefined);
     if (!agentDir) return { status: 422, error: tr('conta não encontrada') };
     return { job: this.enqueue({ ...job, agentDir }) };
   }
+  /** Parte do pedido de abertura que é só do Command Code. `trust`: o cmd só pula a pergunta de confiança dentro da
+   * pasta do elenco (HABBLAUD_CAST_FOLDER, escolhida por quem administra o host); fora dela, a pasta precisa ter sido
+   * confiada antes, no terminal. */
+  private commandcodeOpening(folder: string | undefined): { runtime: 'commandcode'; zdr: boolean; trust: boolean } {
+    return { runtime: 'commandcode', zdr: this.opts.commandcodeZdr?.() ?? false, trust: insideFolder(folder, this.opts.folder) };
+  }
+
+  /** Conversa nova no mesmo contato: o auxiliar confere o terminal, encerra e abre outro com o mesmo cast e pasta. */
+  private replaceCommandCode(agentId: string, model: string | undefined, prompt: string | undefined): { job: CastJobInfo } | { status: number; error: string } {
+    const agent = this.opts.agents().find((a) => a.id === agentId);
+    if (agent?.provider !== 'commandcode' || agent.kind !== 'main') return { status: 409, error: tr('só dá para substituir a conversa principal de um agente do Command Code') };
+    const cast = agent.cast;
+    if (!cast || typeof this.opened.get(cast) !== 'number') return { status: 409, error: tr('o Habblaud não abriu o terminal deste agente') };
+    if (agent.status !== 'idle' || this.state(cast)) return { status: 409, error: tr('personagem ocupado') };
+    const terminal = this.opts.terminalOf?.(agentId);
+    if (!terminal) return { status: 409, error: tr('terminal do agente desconhecido (rode npm run commandcode:install e abra a conversa de novo)') };
+    const folder = resumeRoom(agent.cwd);
+    if (!folder) return { status: 409, error: tr('pasta do projeto desconhecida') };
+    if (!this.hostAvailable()) return { status: 503, error: tr('auxiliar do host desligado (npm run codex:bridge)') };
+    return { job: this.enqueue({
+      id: randomUUID(), op: 'start', cast, folder, ...(model ? { model } : {}), ...(prompt ? { prompt } : {}),
+      ...this.commandcodeOpening(folder), replace: { pid: terminal.pid, pane: terminal.pane },
+    }, agentId) };
+  }
+
   private limitError(): { status: number; error: string } | undefined {
     if (this.opts.max === undefined || this.openCount() < this.opts.max) return undefined;
     return { status: 409, error: this.opts.max === 1 ? tr('só 1 personagem trabalha por vez: dispense o atual antes de chamar outro') : tr('limite de {0} personagens trabalhando ao mesmo tempo: dispense um antes de chamar outro', [this.opts.max]) };
@@ -147,7 +193,8 @@ export class CastLauncher {
     const active = this.state(agent.cast);
     if (active) return { status: 409, error: tr('personagem ocupado') };
     if (agent.provider === 'commandcode' && typeof this.opened.get(agent.cast) === 'number') {
-      return { job: this.enqueue({ id: randomUUID(), op: 'stop', cast: agent.cast, runtime: 'commandcode' }) };
+      const terminal = this.opts.terminalOf?.(agent.id);
+      return { job: this.enqueue({ id: randomUUID(), op: 'stop', cast: agent.cast, runtime: 'commandcode', ...(terminal ? { pid: terminal.pid, pane: terminal.pane } : {}) }) };
     }
     if (this.opts.zeroclaw) {
       const sessionId = this.opened.get(agent.cast);
@@ -199,10 +246,10 @@ export class CastLauncher {
     for (const e of this.entries.values()) if (e.job.op === 'start' && (e.info.status === 'queued' || e.info.status === 'sent' || e.info.status === 'waiting')) casts.add(e.job.cast);
     return casts.size;
   }
-  private enqueue(job: CastJob): CastJobInfo {
+  private enqueue(job: CastJob, replaced?: string): CastJobInfo {
     const now = this.now();
     const info: CastJobInfo = { id: job.id, cast: job.cast, op: job.op, status: 'queued', ...('runtime' in job && job.runtime ? { runtime: job.runtime } : {}) };
-    this.entries.set(job.id, { runtime: 'host', job, info, at: now, started: now });
+    this.entries.set(job.id, { runtime: 'host', job, info, at: now, started: now, ...(replaced ? { replaced } : {}) });
     this.opts.changed();
     return { ...info };
   }
@@ -349,6 +396,8 @@ export class CastLauncher {
       if (r.ok !== true) e.info.error = typeof r.error === 'string' ? r.error.slice(0, 300) : tr('o auxiliar não abriu a sessão');
       e.at = this.now();
       if (r.ok === true && e.job.op === 'start') this.opened.set(e.job.cast, this.now());
+      // Antes de a conversa nova aparecer: a antiga precisa soltar o personagem (o cmd não avisa ao ser morto).
+      if (r.ok === true && e.replaced) this.opts.replaced?.(e.replaced);
       if (r.ok === true && commandcodeStopped) this.opened.delete(e.job.cast);
       // O auxiliar só relê os papéis na rodada seguinte: sem isto, quem consulta logo após o ack vê os antigos.
       if (r.ok === true && e.job.op === 'roles') {
@@ -381,11 +430,14 @@ export class CastLauncher {
         if (!e.opening && ['done', 'failed'].includes(e.info.status) && now - e.at > KEEP_MS) this.entries.delete(id);
         continue;
       }
-      if (e.job.op === 'start' && e.info.status === 'waiting' && agents.some((a) => a.cast === e.job.cast && a.status !== 'offline' && (e.info.runtime !== 'commandcode' || a.provider === 'commandcode'))) { e.info.status = 'done'; e.at = now; this.opts.changed(); }
+      if (e.job.op === 'start' && e.info.status === 'waiting' && agents.some((a) => a.cast === e.job.cast && a.status !== 'offline' && a.id !== e.replaced && (e.info.runtime !== 'commandcode' || a.provider === 'commandcode'))) { e.info.status = 'done'; e.at = now; this.opts.changed(); }
       if (e.job.op === 'stop' && e.info.status === 'waiting' && !agents.some((a) => a.cast === e.job.cast && a.status !== 'offline')) { e.info.status = 'done'; e.at = now; this.opened.delete(e.job.cast); this.opts.changed(); }
       if ((e.info.status === 'queued' && now - e.at > QUEUED_TIMEOUT_MS) || (e.info.status === 'sent' && now - e.at > SENT_TIMEOUT_MS) || (e.job.op === 'start' && e.info.status === 'waiting' && now - e.started >= 60_000)) {
         const needsStop = e.job.op === 'start' && (e.info.status === 'waiting' || e.info.status === 'sent');
-        e.info.status = 'failed'; e.info.error = tr('o auxiliar não confirmou a sessão'); e.at = now;
+        e.info.status = 'failed'; e.info.error = e.job.op === 'start' && e.job.runtime === 'commandcode' && !e.job.trust
+          ? tr('o auxiliar não confirmou a sessão; o cmd pode estar esperando a confiança na pasta (abra o cmd nela uma vez e confie)')
+          : tr('o auxiliar não confirmou a sessão');
+        e.at = now;
         if (needsStop) this.enqueue({ id: randomUUID(), op: 'stop', cast: e.job.cast, ...(e.info.runtime ? { runtime: e.info.runtime } : {}) });
         this.opts.changed();
       }

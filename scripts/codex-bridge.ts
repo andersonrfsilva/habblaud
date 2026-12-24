@@ -34,7 +34,7 @@ import { tr } from '../shared/i18n';
 import { createCliRunner, createOpener, folderProblem, launch, parseSpawn, type CliRunner, type Opener, type SpawnHow } from '../server/spawn/spawn';
 import { runnableClaudeBin } from '../server/claude-bin';
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_SPAWN, attachmentsRoot, promptWithAttachments, safeFileName } from '../server/spawn/attachments';
-import { OMP_EDITABLE_ROLES, OMP_PRESET_NAME, type AttachmentDescriptor, type OmpPreset } from '../shared/types';
+import { COMMANDCODE_MODEL, OMP_EDITABLE_ROLES, OMP_PRESET_NAME, type AttachmentDescriptor, type OmpPreset } from '../shared/types';
 import { createWhisperTranscriber, findWhisper, type Transcriber } from '../server/dictation/whisper';
 import { checkFile, insideKnownFolder, tempRoots } from '../server/deliveries/files';
 import { discoverClaudeDirs } from '../server/accounts/detect';
@@ -355,9 +355,9 @@ export async function spawnRound(
   return { state: 'ok', results };
 }
 
-export type CastRun = (file: string, args: string[]) => Promise<void>;
+export type CastRun = (file: string, args: string[]) => Promise<string | void>;
 const exec = promisify(execFile);
-const runCast: CastRun = async (file, args) => { await exec(file, args, { timeout: 10_000, windowsHide: true }); };
+const runCast: CastRun = async (file, args) => (await exec(file, args, { timeout: 10_000, windowsHide: true })).stdout;
 
 /** Personagens com sessão tmux `hb-<id>` aberta agora (sem servidor tmux: nenhum). */
 export async function openCasts(tmux: string | undefined): Promise<string[]> {
@@ -446,8 +446,14 @@ export function ompRoles(omp: string, now: () => number = Date.now): OmpRolesIO 
 
 const ROLE_VALUE = /^[A-Za-z0-9][\w.-]*\/[^\s\x00-\x1f\x7f]{1,200}$/;
 
+/** A marca do loader que `npm run commandcode:install` grava (a mesma de commandcode-install.ts, que roda ao importar). */
+function hasCommandCodeMod(home: string): boolean {
+  try { return readFileSync(join(home, '.commandcode', 'mods', 'habblaud.ts'), 'utf8').split(/\r?\n/, 1)[0]?.trim() === '// @habblaud-managed-commandcode-mod'; }
+  catch { return false; }
+}
+
 /** O auxiliar valida cada pedido antes de usar o servidor tmux do usuário. */
-export async function castRound(post: Post, run: CastRun, log: (line: string) => void = () => {}, opts: { port: number; dataDir: string; omp?: string; commandcode?: string; tmux?: string; list?: () => Promise<string[]>; roles?: OmpRolesIO }): Promise<RoundResult> {
+export async function castRound(post: Post, run: CastRun, log: (line: string) => void = () => {}, opts: { port: number; dataDir: string; omp?: string; commandcode?: string; tmux?: string; list?: () => Promise<string[]>; roles?: OmpRolesIO; home?: string }): Promise<RoundResult> {
   // As sessões abertas vão junto: o servidor reconstrói quem pode ser dispensado depois de reiniciar. Os papéis também.
   const reported = opts.roles?.report();
   const presets = opts.roles?.presets?.();
@@ -480,10 +486,14 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
       if (!job || typeof job.cast !== 'string' || !/^[a-z0-9-]{1,40}$/.test(job.cast) || (job.op !== 'start' && job.op !== 'stop') || !opts.tmux) throw new Error(tr('pedido inválido'));
       const commandcode = job.runtime === 'commandcode';
       if (job.runtime !== undefined && !commandcode) throw new Error(tr('pedido inválido'));
+      // Identidade do terminal: no `stop` (pid/pane) ou na abertura que substitui outra (`replace`).
+      const identity = job.op === 'stop' ? (job.pid !== undefined || job.pane !== undefined ? job : undefined) : job.replace !== undefined ? rec(job.replace) ?? {} : undefined;
+      if (identity && (!commandcode || !Number.isSafeInteger(identity.pid) || (identity.pid as number) <= 1 || typeof identity.pane !== 'string' || !/^%\d{1,9}$/.test(identity.pane))) throw new Error(tr('pedido inválido'));
       if (job.op === 'start') {
-        if (commandcode && (job.agentDir !== undefined || job.model !== undefined || job.instructionsFile !== undefined || typeof job.zdr !== 'boolean' || typeof job.trust !== 'boolean')) throw new Error(tr('pedido inválido'));
+        if (commandcode && (job.agentDir !== undefined || job.instructionsFile !== undefined || typeof job.zdr !== 'boolean' || typeof job.trust !== 'boolean')) throw new Error(tr('pedido inválido'));
         if (commandcode && (!opts.commandcode || !isAbsolute(opts.commandcode))) throw new Error(tr('Command Code não encontrado no host'));
-        if (job.model !== undefined && (typeof job.model !== 'string' || job.model.startsWith('-') || !/^[^\s\x00-\x1f\x7f]{1,200}$/.test(job.model))) throw new Error(tr('pedido inválido'));
+        if (job.model !== undefined && (typeof job.model !== 'string' || job.model.startsWith('-') || !(commandcode ? COMMANDCODE_MODEL : /^[^\s\x00-\x1f\x7f]{1,200}$/).test(job.model))) throw new Error(tr('pedido inválido'));
+        if (commandcode && job.model !== undefined && job.resume !== undefined) throw new Error(tr('pedido inválido'));
         if (job.resume !== undefined && (typeof job.resume !== 'string' || !(commandcode ? COMMANDCODE_SESSION_ID : /^[0-9a-f][0-9a-f-]{7,199}$/i).test(job.resume))) throw new Error(tr('pedido inválido'));
         if (job.prompt !== undefined && (typeof job.prompt !== 'string' || job.prompt.length > 8000 || /^\s*-/.test(job.prompt))) throw new Error(tr('pedido inválido'));
       }
@@ -491,10 +501,18 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
       let exists = false;
       try { await run(opts.tmux, ['has-session', '-t', `=${name}`]); exists = true; }
       catch (err) { if (!err || typeof err !== 'object' || !('code' in err) || err.code !== 1) throw err; }
+      // Só encerra se o pane ainda for o mesmo processo, na sessão deste personagem: o nome `hb-<cast>` é reutilizado.
+      const killSame = async (tmux: string, { pid, pane }: Record<string, unknown>) => {
+        const found = await run(tmux, ['display-message', '-p', '-t', pane as string, '#{session_name} #{pane_id} #{pane_pid}']).catch(() => '');
+        if (String(found ?? '').trim() !== `${name} ${pane} ${pid}`) throw new Error(tr('a sessão mudou'));
+        await run(tmux, ['kill-session', '-t', pane as string]);
+      };
       if (job.op === 'stop') {
-        if (exists) await run(opts.tmux, ['kill-session', '-t', `=${name}`]);
+        if (exists && identity) await killSame(opts.tmux, identity);
+        else if (exists) await run(opts.tmux, ['kill-session', '-t', `=${name}`]);
       } else {
-        if (exists) throw new Error(tr('personagem ocupado'));
+        if (exists && !identity) throw new Error(tr('personagem ocupado'));
+        if (!exists && identity) throw new Error(tr('a sessão mudou'));
         // Sem `folder` (sessão nova), abre na pasta pessoal do host.
         const folder = job.folder ?? homedir();
         if (typeof folder !== 'string' || !isAbsolute(folder) || !isDir(folder)) throw new Error(tr('pedido inválido'));
@@ -509,8 +527,12 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
           args.push('-e', `HABBLAUD_PORT=${opts.port}`, '-e', job.zdr === true ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', ...enter, opts.commandcode!, '--yolo');
           // O servidor só confere o caminho escrito; aqui no host, um link simbólico no caminho tira o --trust.
           if (job.trust === true && realpathSync(folder) === resolve(folder)) args.push('--trust');
+          if (typeof job.model === 'string') args.push('-m', job.model);
           if (typeof job.resume === 'string') args.push('--session', job.resume);
           if (typeof job.prompt === 'string' && job.prompt) args.push(job.prompt);
+          // Sem o mod a sessão abre e nunca aparece no escritório.
+          if (!hasCommandCodeMod(opts.home ?? (process.env.HOME || homedir()))) throw new Error(tr('mod do Habblaud não instalado (npm run commandcode:install)'));
+          if (identity) await killSame(opts.tmux, identity);
           try { await run(opts.tmux, args); }
           catch { throw new Error(tr('o auxiliar não abriu a sessão')); }
         } else {

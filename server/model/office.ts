@@ -1045,9 +1045,12 @@ export class Office {
     const member = info.cast && this.cast.get(info.cast);
     if (!member || member.kind !== 'main') return;
     const { [info.roomId]: previous, ...rest } = member.last ?? {};
+    const { [info.roomId]: cli, ...others } = member.lastRuntime ?? {};
+    const commandcode = info.provider === 'commandcode';
     // Reinsere a sala no fim: a última chave é a sessão mais recente (o "Continuar" do Chamar usa ela).
-    if (previous === info.sessionId && Object.keys(member.last!).at(-1) === info.roomId) return;
-    this.cast.put({ ...member, last: { ...rest, [info.roomId]: info.sessionId } });
+    if (previous === info.sessionId && !!cli === commandcode && Object.keys(member.last!).at(-1) === info.roomId) return;
+    const lastRuntime = commandcode ? { ...others, [info.roomId]: 'commandcode' as const } : others;
+    this.cast.put({ ...member, last: { ...rest, [info.roomId]: info.sessionId }, lastRuntime });
   }
 
   requestCast(id: string, castId: string): void {

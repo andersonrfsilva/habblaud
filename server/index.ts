@@ -193,6 +193,9 @@ const castLauncher: CastLauncher | undefined = config.terminal ? new CastLaunche
   idle: (agent) => office.castIdle(agent),
   commandcode: config.commandcodeDirs.length > 0,
   commandcodeZdr: () => commandcodeSettings.zdr,
+  commandcodeNonZdr: () => commandcodeSettings.nonZdrModels,
+  terminalOf: (id) => commandcode?.terminalOf(id),
+  replaced: (id) => office.closeMain(id),
   zeroclaw: config.zeroclawCatalog ? new ZeroClawCast({
     catalog: config.zeroclawCatalog,
     home: config.castFolder ?? config.home,
@@ -254,7 +257,7 @@ if (zeroclawConnector && zeroclawMirror) {
   zeroclaw = new ZeroClawSource({ accounts, office, connector: zeroclawConnector, mirror: zeroclawMirror });
   agents.add(zeroclaw);
 }
-const commandcode = config.commandcodeDirs.length ? new CommandCodeSource({ accounts, office, dirs: config.commandcodeDirs }) : undefined;
+const commandcode = config.commandcodeDirs.length ? new CommandCodeSource({ accounts, office, dirs: config.commandcodeDirs, onCatalog: (c) => commandcodeSettings.setCatalog(c) }) : undefined;
 if (commandcode) agents.add(commandcode);
 late.office = office;
 if (config.artificialAnalysisKey) office.setModelIntelligence((models) => intelligence.lookup(models));
@@ -547,7 +550,7 @@ const api = createApiHandler({
   spawn,
   castLauncher,
   commandcodeZdr: config.commandcodeDirs.length
-    ? { get: () => commandcodeSettings.zdr, set: (on) => { commandcodeSettings.setZdr(on); return commandcodeSettings.zdr; } }
+    ? { get: () => commandcodeSettings.zdr, set: (on) => { commandcodeSettings.setZdr(on); return commandcodeSettings.zdr; }, catalog: () => ({ models: commandcodeSettings.models, nonZdrModels: commandcodeSettings.nonZdrModels }) }
     : undefined,
   castNamed: zeroclawConnector ? new NamedAgentSettings(config.dataDir, zeroclawConnector) : undefined,
   attachments,

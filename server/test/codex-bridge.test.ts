@@ -50,7 +50,52 @@ afterEach(async () => {
   tmp.cleanup();
 });
 
+/** HOME com o loader do mod instalado. */
+function modHome(): string {
+  mkdirSync(join(tmp.dir, '.commandcode', 'mods'), { recursive: true });
+  writeFileSync(join(tmp.dir, '.commandcode', 'mods', 'habblaud.ts'), '// @habblaud-managed-commandcode-mod\n');
+  return tmp.dir;
+}
+
 describe('rodada do elenco', () => {
+  it('Command Code: modelo, identidade do terminal e mod ausente', async () => {
+    const base = { op: 'start', runtime: 'commandcode', cast: 'ana', folder: tmp.dir, zdr: false, trust: false };
+    const terminal = { pid: 4321, pane: '%7' };
+    let found = 'hb-ana %7 4321\n';
+    const calls: string[][] = [];
+    const run = async (job: object, home = modHome()) => {
+      calls.length = 0;
+      const post: Post = async (path) => ({ status: 200, json: path.endsWith('/poll') ? { jobs: [{ id: 'a', ...job }] } : {} });
+      const result = await castRound(post, async (_file, args) => {
+        calls.push(args);
+        if (args[0] === 'has-session' && !found) throw Object.assign(new Error('not found'), { code: 1 });
+        return found;
+      }, () => {}, { port: 1, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode: '/bin/command-code', home });
+      return result.state === 'ok' ? result.results[0] : undefined;
+    };
+    const sent = () => calls.map((args) => args[0]);
+    expect(await run({ ...base, replace: terminal, model: 'a/b:free' })).toMatchObject({ ok: true });
+    expect(sent()).toEqual(['has-session', 'display-message', 'kill-session', 'new-session']);
+    expect(calls[2]).toEqual(['kill-session', '-t', '%7']);
+    expect(calls[3].slice(-2)).toEqual(['-m', 'a/b:free']);
+    const stop = { op: 'stop', runtime: 'commandcode', cast: 'ana', ...terminal };
+    expect(await run(stop)).toMatchObject({ ok: true });
+    expect(sent()).toContain('kill-session');
+    for (const other of ['hb-bia %7 4321', 'hb-ana %8 4321', 'hb-ana %7 9999']) {
+      found = other;
+      for (const job of [stop, { ...base, replace: terminal }]) {
+        expect(await run(job)).toMatchObject({ ok: false, error: 'a sessão mudou' });
+        expect(sent()).toEqual(['has-session', 'display-message']);
+      }
+    }
+    found = 'hb-ana %7 4321';
+    expect(await run({ ...base, replace: terminal }, join(tmp.dir, 'sem-mod'))).toMatchObject({ ok: false, error: expect.stringContaining('commandcode:install') });
+    expect(sent()).toEqual(['has-session']);
+    found = '';
+    expect(await run({ ...base, model: '-x' })).toMatchObject({ ok: false });
+    expect(await run(base, join(tmp.dir, 'sem-mod'))).toMatchObject({ ok: false });
+    expect(sent()).not.toContain('new-session');
+  });
   it('executa tmux sem shell, com porta e argumentos literais, e recusa pedidos inválidos', async () => {
     for (const key of ['PUPPETEER_EXECUTABLE_PATH', 'MOLI_BIN', 'MOLI_CHROME_HEADED']) vi.stubEnv(key, undefined);
     const castDir = join(tmp.dir, 'cast');
@@ -95,7 +140,7 @@ describe('rodada do elenco', () => {
       if (args[0] === 'has-session') throw Object.assign(new Error('not found'), { code: 1 });
     });
     const commandcode = join(tmp.dir, 'command code', 'command-code');
-    const opts = { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode };
+    const opts = { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode, home: modHome() };
     const result = await castRound(post, run, () => {}, opts);
     expect(result).toMatchObject({ state: 'ok', results: jobs.map(({ id }, i) => ({ id, ok: i < 3 })) });
     const head = ['new-session', '-d', '-s', 'hb-novo-abcdef12', '-c', tmp.dir, '-e', 'HABBLAUD_CAST=novo-abcdef12', '-e',
@@ -120,7 +165,7 @@ describe('rodada do elenco', () => {
     await castRound(post, async (_file, args) => {
       calls.push(args);
       if (args[0] === 'has-session') throw Object.assign(new Error('not found'), { code: 1 });
-    }, () => {}, { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode: '/bin/command-code' });
+    }, () => {}, { port: 12345, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode: '/bin/command-code', home: modHome() });
     const args = calls.find((call) => call[0] === 'new-session')!;
     expect(args).not.toContain('--trust');
     expect(args.slice(-2)).toEqual(['/bin/command-code', '--yolo']);

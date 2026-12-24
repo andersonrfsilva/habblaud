@@ -3807,4 +3807,12 @@ export const FR: Readonly<Record<string, string>> = {
   "Terminal SSE: cliente lento desconectado por excesso de buffer.": "Terminal SSE : client lent déconnecté pour excès de tampon.",
   "omp: não foi possível ler o início de um transcript ({0}).": "omp : impossible de lire le début d'une transcription ({0}).",
   "usage-history.json ilegível ({0}); começando do zero.": "usage-history.json illisible ({0}) ; on repart de zéro.",
+  "este modelo não aceita retenção zero: escolha outro ou desligue a ZDR": "ce modèle n'accepte pas la rétention zéro : choisissez-en un autre ou désactivez ZDR",
+  "só dá para substituir a conversa principal de um agente do Command Code": "seule la conversation principale d'un agent Command Code peut être remplacée",
+  "o Habblaud não abriu o terminal deste agente": "Habblaud n'a pas ouvert le terminal de cet agent",
+  "terminal do agente desconhecido (rode npm run commandcode:install e abra a conversa de novo)": "terminal de l'agent inconnu (lancez npm run commandcode:install et rouvrez la conversation)",
+  "pasta do projeto desconhecida": "dossier du projet inconnu",
+  "o auxiliar não confirmou a sessão; o cmd pode estar esperando a confiança na pasta (abra o cmd nela uma vez e confie)": "l'assistant n'a pas confirmé la session ; cmd attend peut-être la confiance dans le dossier (ouvrez-y cmd une fois et accordez-la)",
+  "a sessão mudou": "la session a changé",
+  "mod do Habblaud não instalado (npm run commandcode:install)": "mod Habblaud non installé (npm run commandcode:install)",
 };

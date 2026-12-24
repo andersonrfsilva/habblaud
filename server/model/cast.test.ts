@@ -13,6 +13,9 @@ describe('CastStore', () => {
   it('persists main profiles and rejects invalid fields', () => {
     const file = join(folder(), 'cast.json');
     const member = { ...ana, model: 'provider/model', instructions: 'Teste', idleMinutes: 5, account: 'omp', last: { '/a': 'session' } };
+    // Marca de CLI sem conversa em `last` (ou desconhecida) é descartada, sem perder o personagem.
+    expect(parseCastMember({ ...member, lastRuntime: { '/a': 'commandcode', '/b': 'commandcode' } })?.lastRuntime).toEqual({ '/a': 'commandcode' });
+    expect(parseCastMember({ ...member, lastRuntime: { '/a': 'outro' } })).not.toHaveProperty('lastRuntime');
     const store = new CastStore(file);
     expect(store.put(member)).toBe(true);
     store.flush();

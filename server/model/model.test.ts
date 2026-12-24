@@ -635,6 +635,17 @@ describe('Office: elenco', () => {
     expect(Object.entries(office.cast.get('ana')!.last!)).toEqual([['/p/web', 'old-web'], ['/p/api', 's1']]);
   });
 
+  it('last guarda o CLI da conversa por sala e o apaga quando a sala volta para outro', () => {
+    const { office, now } = makeOffice();
+    office.cast.put({ ...ana });
+    office.addMain({ ...main('commandcode:s1', 's1', '/p/api', now()), provider: 'commandcode', cast: 'ana' });
+    expect(office.cast.get('ana')!.lastRuntime).toEqual({ '/p/api': 'commandcode' });
+    office.closeMain('commandcode:s1');
+    office.addMain({ ...main('b', 's2', '/p/api', now()), cast: 'ana' });
+    expect(office.cast.get('ana')).toMatchObject({ last: { '/p/api': 's2' } });
+    expect(office.cast.get('ana')!.lastRuntime).toBeUndefined();
+  });
+
   it('une a sala do Claude à do Codex e mantém a aparência da sessão vinculada após reiniciar', () => {
     const cast = new CastStore(null);
     cast.put({ ...ana, seed: 77, parts: { hairStyle: 'bob' } });

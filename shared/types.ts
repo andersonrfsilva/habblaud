@@ -36,6 +36,8 @@ export interface CastMember {
   account?: string;
   /** Última sessão por sala; a ordem das chaves segue o uso (a última é a mais recente). */
   last?: Record<string, string>;
+  /** CLI da conversa em `last`, por sala; ausente = omp (ou ZeroClaw). */
+  lastRuntime?: Record<string, 'commandcode'>;
 }
 
 /** Ociosidade padrão de um personagem do elenco aberto pelo Habblaud. */
@@ -55,15 +57,23 @@ export const OMP_PRESET_NAME = /^[a-zA-Z][\w-]{0,39}$/;
 export interface OmpPreset { modelRoles: Record<string, string>; defaultThinkingLevel?: string }
 export type OmpPresetAction = 'apply' | 'save' | 'delete';
 
+/** Modelo do Command Code escolhido na abertura (`cmd -m`). */
+export const COMMANDCODE_MODEL = /^[A-Za-z0-9][\w./:-]{0,199}$/;
+
+/** Identidade do terminal tmux de uma sessão: PID e pane. */
+export interface CommandCodeTerminal { pid: number; pane: string }
+
 export type CastJob =
   /** `folder` ausente: o auxiliar abre na pasta pessoal do host. */
   | ({ id: string; op: 'start'; cast: string; folder?: string; resume?: string; prompt?: string } & (
     | { runtime?: never; agentDir: string; model?: string; instructionsFile?: string }
     /** `zdr`: retenção zero (CMD_ZDR=1), conforme Configurações no momento do pedido. `trust`: a pasta fica dentro da
      * pasta do elenco, então o cmd abre com --trust. */
-    | { runtime: 'commandcode'; agentDir?: never; zdr: boolean; trust: boolean }
+    /** `replace`: terminal a encerrar (conferido no host) antes de abrir a conversa nova no mesmo contato. */
+    | { runtime: 'commandcode'; agentDir?: never; model?: string; zdr: boolean; trust: boolean; replace?: CommandCodeTerminal }
   ))
-  | { id: string; op: 'stop'; cast: string; runtime?: 'commandcode' }
+  /** `pid`/`pane`: do Command Code, quando conhecidos; o auxiliar só encerra se ainda for o mesmo terminal. */
+  | { id: string; op: 'stop'; cast: string; runtime?: 'commandcode'; pid?: number; pane?: string }
   | { id: string; op: 'roles'; cast: ''; agentDir: string; roles: OmpRoles }
   /** `save` grava os papéis e o raciocínio atuais como `name`; `apply` os troca pelos do preset; `delete` o apaga. */
   | { id: string; op: 'preset'; cast: ''; agentDir: string; action: OmpPresetAction; name: string };

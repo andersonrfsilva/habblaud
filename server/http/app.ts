@@ -104,7 +104,7 @@ export interface ApiDeps {
   spawn?: SpawnService;
   castLauncher?: CastLauncher;
   /** Configurações › Retenção zero do Command Code: GET/POST /api/cast/commandcode. Ausente = fonte desligada (404). */
-  commandcodeZdr?: { get(): boolean; set(on: boolean): boolean };
+  commandcodeZdr?: { get(): boolean; set(on: boolean): boolean; catalog(): { models: string[]; nonZdrModels: string[] } };
   castNamed?: NamedAgentSettings;
   /** Pastas sugeridas no "Novo agente" (GET /api/spawn/folders; spawn/folders.ts): projetos recentes. */
   spawnFolders?: () => Promise<SpawnFolder[]>;
@@ -697,12 +697,12 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       if (!zdr) sendJson(res, 404, { error: tr('desligado') });
       else if (method !== 'GET' && method !== 'POST') methodNotAllowed(res, 'GET, POST');
       else if (!deps.terminal || !trusted(req, 'terminal')) sendJson(res, 403, { error: denied(req, tr('o elenco só pode ser editado pelo próprio computador')) });
-      else if (method === 'GET') sendJson(res, 200, { zdr: zdr.get() });
+      else if (method === 'GET') sendJson(res, 200, { zdr: zdr.get(), ...zdr.catalog() });
       else {
         readJson(req).then((body) => {
           const on = (body as { zdr?: unknown } | null)?.zdr;
           if (typeof on !== 'boolean') sendJson(res, 400, { error: tr('esperado {zdr: boolean}') });
-          else sendJson(res, 200, { zdr: zdr.set(on) });
+          else sendJson(res, 200, { zdr: zdr.set(on), ...zdr.catalog() });
         }).catch((err) => fail(res, err));
       }
       return true;
