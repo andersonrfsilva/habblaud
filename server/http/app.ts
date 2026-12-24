@@ -383,10 +383,19 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
     return authenticateCodexHook(req, res);
   };
   const watchRemoteStream = (req: IncomingMessage, res: ServerResponse): void => {
-    if (!deps.remoteSessions || !res.headersSent || res.writableEnded || res.destroyed) return;
+    if (!deps.remoteSessions || res.writableEnded || res.destroyed) return;
     const token = remoteTokenOf(req);
-    if (!token || String(res.getHeader('Content-Type')).split(';', 1)[0] !== 'text/event-stream') return;
-    res.once('close', deps.remoteSessions.watch(token, () => res.destroy()));
+    if (!token) return;
+    if (res.headersSent) {
+      if (String(res.getHeader('Content-Type')).split(';', 1)[0] !== 'text/event-stream') return;
+      res.once('close', deps.remoteSessions.watch(token, () => res.destroy()));
+      return;
+    }
+    // Rotas SSE assíncronas (ex.: TerminalStreams.loadAsync) enviam os cabeçalhos depois do retorno síncrono.
+    const unwatch = deps.remoteSessions.watch(token, () => {
+      if (!res.headersSent || String(res.getHeader('Content-Type')).split(';', 1)[0] === 'text/event-stream') res.destroy();
+    });
+    res.once('close', unwatch);
   };
   /**
    * A trava "pelo próprio computador": na porta local, o Host precisa ser loopback (como antes); na porta remota, só o
