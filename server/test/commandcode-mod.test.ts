@@ -706,7 +706,7 @@ describe('mod do Command Code: prompt, contexto, plano, skills, fila e interrupÃ
     }
   });
 
-  it('fila: entra ocupado, sai no onDrained e esvazia no run_end e na troca de sessÃ£o', async () => {
+  it('fila: entra ocupado, sobrevive ao fim do turno, sai no onDrained e esvazia na troca de sessÃ£o', async () => {
     const f = fake();
     let inbox: unknown[] = [];
     route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
@@ -724,7 +724,11 @@ describe('mod do Command Code: prompt, contexto, plano, skills, fila e interrupÃ
     expect((of('queue')[0]!.queue as { text: string }[])[0]!.text).toHaveLength(300);
     f.ticks.at(-1)!();
     await vi.waitFor(() => expect(of('heartbeat').at(-1)!.queue).toMatchObject([{ id: 'm2' }]));
-    f.fire('run_end', {});
+    f.fire('run_end', { result: { stopReason: 'interrupted' } });
+    f.ticks.at(-1)!();
+    await vi.waitFor(() => expect(of('run_end')).toHaveLength(1));
+    expect(lists().at(-1)).toEqual(['m2']);
+    (f.sent[1]![1] as { onDrained: () => void }).onDrained();
     await vi.waitFor(() => expect(lists().at(-1)).toEqual([]));
     await send('m3');
     f.hook('onSessionEnd', { reason: 'clear' });

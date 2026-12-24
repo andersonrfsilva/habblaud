@@ -84,7 +84,8 @@ export const PLAN_ENTERED = 'O usuário aprovou o modo plano. Só leia e investi
 export const PLAN_DECLINED = 'O usuário preferiu seguir sem modo plano.';
 export const PLAN_APPROVED = 'O usuário aprovou o plano pelo Habblaud: saia do modo plano e implemente.';
 export const PLAN_REFUSED = 'O usuário quer continuar planejando: não implemente nada ainda, revise o plano.';
-export const SKILL_HINT = '`skill://nome` numa mensagem do usuário = ative a skill `nome` com a ferramenta activate_skill antes de responder.';
+export const SKILL_HINT = '`skill://nome` numa mensagem do usuário = ative a skill `nome` com a ferramenta activate_skill antes de responder. ' +
+  'Se ela disser que a skill não existe, rode `cat ~/.agents/skills/<nome>/SKILL.md` (ou ~/.commandcode/skills, ou as mesmas pastas no projeto) e siga o texto.';
 export const ASK_SKIPPED = 'O usuário preferiu não responder: siga com o seu melhor julgamento.';
 const ASIDE_SYSTEM = 'Responda em português uma pergunta paralela sobre a conversa abaixo. Você não tem ferramentas e a sua resposta não entra na conversa.';
 export const ACK_RETRY_MS: readonly number[] = [300, 1_000, 3_000];
@@ -1087,7 +1088,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
     let stopReason = typeof result?.stopReason === 'string' ? result.stopReason.slice(0, 40) : '';
     // STOP do usuário: o `cmd` culpa o nosso hook ou o bloqueio da ferramenta, mesmo quando o Esc a abortou.
     if (stopped && (stopReason === 'stop_hook' || stopReason === 'terminate')) stopReason = 'interrupted';
-    clearQueue();
+    // A fila não se esvazia aqui: depois de uma parada, o `cmd` guarda as mensagens e as envia no fim do próximo turno.
     // A linha fica na conversa (fora do contexto do modelo): o arquivo não registra a interrupção.
     if (stopReason === 'interrupted' && noticeTurn !== turn) {
       noticeTurn = turn;
