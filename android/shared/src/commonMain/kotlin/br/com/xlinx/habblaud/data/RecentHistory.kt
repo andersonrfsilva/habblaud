@@ -1,6 +1,7 @@
 package br.com.xlinx.habblaud.data
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 private const val LAST_RECENT_STEP = 4
 
@@ -17,8 +18,23 @@ internal data class RecentLoad(val step: Int = 1, val loading: Boolean = false, 
     }
 }
 
-// Compartilhado pelas telas e pelos controladores enquanto o processo está vivo.
-internal val recentLoad = MutableStateFlow(RecentLoad())
+/** Coordena a paginação de Recentes entre os servidores atualmente logados. */
+internal class RecentLoadState(private val flow: MutableStateFlow<RecentLoad> = MutableStateFlow(RecentLoad())) {
+    val state: StateFlow<RecentLoad> = flow
+    val value: RecentLoad get() = flow.value
+
+    fun begin(): RecentLoad? {
+        val previous = flow.value
+        val next = previous.begin()
+        if (next == previous) return null
+        flow.value = next
+        return next
+    }
+
+    fun finish(expected: RecentLoad, anyLoaded: Boolean) {
+        flow.value = expected.finish(anyLoaded)
+    }
+}
 
 internal data class RecentFooter(val days: Int?, val canLoadMore: Boolean)
 

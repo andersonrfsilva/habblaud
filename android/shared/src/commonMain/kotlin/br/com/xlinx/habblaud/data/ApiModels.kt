@@ -1,6 +1,5 @@
 package br.com.xlinx.habblaud.data
 
-import androidx.compose.runtime.mutableStateListOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -115,7 +114,7 @@ data class TerminalEntry(val id: String, val kind: String, val text: String, val
 }
 
 class ConversationState {
-    private val entries = mutableStateListOf<TerminalEntry>()
+    private val entries = ArrayList<TerminalEntry>()
     private val ids = HashSet<String>()
     private var bytes = 0
     var truncated = false; private set

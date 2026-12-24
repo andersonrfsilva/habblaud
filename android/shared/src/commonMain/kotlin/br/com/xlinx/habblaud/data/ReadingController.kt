@@ -134,7 +134,19 @@ internal fun terminalInitMatchesSession(init: JsonObject, key: SessionKey, agent
 internal fun initKeepsSession(snapshotMatches: Boolean, sessions: List<SessionItem>, item: SessionItem): Boolean =
     snapshotMatches && sessions.none { it.agentId == item.agentId && it.key != item.key }
 
-class ReadingController(private val api: HabblaudApi, private val store: LocalStateStore, private val scope: CoroutineScope, private val unauthorized: () -> Unit) {
+class ReadingController internal constructor(
+    private val api: HabblaudApi,
+    private val store: LocalStateStore,
+    private val scope: CoroutineScope,
+    private val recentLoad: RecentLoadState,
+    private val unauthorized: () -> Unit,
+) {
+    constructor(
+        api: HabblaudApi,
+        store: LocalStateStore,
+        scope: CoroutineScope,
+        unauthorized: () -> Unit,
+    ) : this(api, store, scope, RecentLoadState(), unauthorized)
     private val repository = SessionRepository(api)
     private val streams = ConversationRepository(api)
     private val mutable = MutableStateFlow(ReadingState())
