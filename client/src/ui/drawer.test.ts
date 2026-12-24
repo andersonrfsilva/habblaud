@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { questionAnswerHint } from './drawer';
+import { answerWhere, questionAnswerHint, thinkingLabel } from './drawer';
 
 describe('dica de perguntas na gaveta', () => {
   it('orienta ao terminal quando há perguntas ocultas', () => {
@@ -16,5 +16,19 @@ describe('dica de perguntas na gaveta', () => {
   it('mostra a dica do plugin quando todas as perguntas estão visíveis', () => {
     expect(questionAnswerHint(2, 0, false, false, true)).toContain('plugin habblaud-permissoes');
     expect(questionAnswerHint(2, 0, false, false, false)).toBeNull();
+  });
+});
+
+describe('aviso e raciocínio na gaveta', () => {
+  it('nomeia o Command Code no aviso', () => {
+    expect(answerWhere('commandcode', 'Conta 1')).toBe('ao Command Code');
+    expect(answerWhere('omp', 'Conta 1')).toBe('ao omp');
+  });
+
+  it('mostra o padrão do modelo só no Command Code sem nível', () => {
+    expect(thinkingLabel('commandcode', undefined)).toBe('Padrão do modelo');
+    expect(thinkingLabel('commandcode', 'high')).toBe('high');
+    expect(thinkingLabel('omp', undefined)).toBe('');
+    expect(thinkingLabel('omp', 'low')).toBe('low');
   });
 });

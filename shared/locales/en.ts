@@ -308,6 +308,8 @@ export const EN: Readonly<Record<string, string>> = {
 
   // client/src/ui/drawer.ts
   "ao omp": "to omp",
+  "ao Command Code": "to Command Code",
+  "Padrão do modelo": "Model default",
   "Copiado!": "Copied!",
   "Não foi possível copiar": "Couldn't copy",
   "concluída": "completed",

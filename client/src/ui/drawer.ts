@@ -87,6 +87,20 @@ export function questionAnswerHint(shown: number, hidden: number, mock: boolean,
   return answerable ? tr('Com o plugin habblaud-permissoes (npm run mod:install), dá para responder as perguntas por aqui.') : null;
 }
 
+/** Onde responder, para o aviso "Vá {0} em {1}". No Codex, sem repetir a conta que já se chama "Codex". */
+export function answerWhere(provider: string, accName: string): string {
+  if (provider === 'zeroclaw') return tr('ao ZeroClaw');
+  if (provider === 'codex') return tr('ao Codex{0}', [/codex/i.test(accName) ? '' : ` (${accName})`]);
+  if (provider === 'omp') return tr('ao omp');
+  if (provider === 'commandcode') return tr('ao Command Code');
+  return tr('ao terminal da {0}', [accName]);
+}
+
+/** Sem nível no Command Code vale o padrão do modelo, que o CLI não informa. */
+export function thinkingLabel(provider: string | undefined, thinking: string | undefined): string {
+  return thinking || (provider === 'commandcode' ? tr('Padrão do modelo') : '');
+}
+
 // ---------------------------------------------------------------- peças
 
 function section(title: string, ...children: (Node | null)[]): { el: HTMLElement; title: HTMLElement; extra: HTMLElement } {
@@ -719,8 +733,7 @@ class AgentView {
     setHidden(this.alert, !waiting || this.perm.visible);
     if (waiting) {
       const accName = account?.name ?? a.account;
-      // Codex e omp: "Vá ao Codex (Conta X)" / "Vá ao omp"; sem repetir quando a conta já se chama "Codex".
-      const where = provider === 'zeroclaw' ? tr('ao ZeroClaw') : codex ? tr('ao Codex{0}', [/codex/i.test(accName) ? '' : ` (${accName})`]) : provider === 'omp' ? tr('ao omp') : tr('ao terminal da {0}', [accName]);
+      const where = answerWhere(provider, accName);
       setText(this.alertText, tr('Vá {0} em {1} para responder{2}', [where, room?.name ?? tr('seu projeto'), a.waitingFor ? `: ${a.waitingFor}` : '.']));
     }
     // Perguntas do AskUserQuestion (só leitura): o Codex e o omp não perguntam pelo escritório.
@@ -886,9 +899,10 @@ class AgentView {
   private renderControls(a: AgentInfo, editable: boolean): void {
     const st = this.stats;
     st.show('model', true);
-    st.show('thinking', editable || !!a.thinking);
+    const thinking = thinkingLabel(a.provider, a.thinking);
+    st.show('thinking', editable || !!thinking);
     setText(this.modelText, modelOptionLabel(a.model));
-    setText(this.thinkText, a.thinking ?? '');
+    setText(this.thinkText, thinking);
     for (const [text, sel] of [[this.modelText, this.modelSel], [this.thinkText, this.thinkSel]] as const) {
       setHidden(text, editable);
       setHidden(sel, !editable);
@@ -938,7 +952,10 @@ class AgentView {
     const levels = a.provider === 'commandcode' ? COMMANDCODE_EFFORT_LEVELS : OMP_THINKING_LEVELS;
     if (levels !== this.thinkLevels) {
       this.thinkLevels = levels;
-      this.thinkSel.replaceChildren(...levels.map((level) => h('option', { text: level, attrs: { value: level } })));
+      const options = levels.map((level) => h('option', { text: level, attrs: { value: level } }));
+      // Só mostra o padrão: desabilitada, nunca vai ao servidor.
+      if (a.provider === 'commandcode') options.unshift(h('option', { text: thinkingLabel(a.provider, undefined), attrs: { value: '', disabled: 'true' } }));
+      this.thinkSel.replaceChildren(...options);
       this.thinkSynced = '';
     }
     const thinkState = `${a.id}|${a.thinking ?? ''}`;
