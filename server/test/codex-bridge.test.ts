@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { castRound, checkMessage, cleanupAttachmentStaging, dictationRound, downloadAttachments, filesRound, httpAttachmentDownload, httpPost, ompRoles, parseArgs, round, spawnRound, type OmpRolesIO, type Post } from '../../scripts/codex-bridge';
 import { spawnUrl } from '../spawn/spawn';
@@ -144,7 +144,7 @@ describe('rodada do elenco', () => {
     const result = await castRound(post, run, () => {}, opts);
     expect(result).toMatchObject({ state: 'ok', results: jobs.map(({ id }, i) => ({ id, ok: i < 3 })) });
     const head = ['new-session', '-d', '-s', 'hb-novo-abcdef12', '-c', tmp.dir, '-e', 'HABBLAUD_CAST=novo-abcdef12', '-e',
-      'HABBLAUD_PORT=12345', '-e', zdr ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', '/bin/sh', '-c', 'cd "$0" && exec "$@"', tmp.dir, commandcode, '--yolo'];
+      'HABBLAUD_PORT=12345', '-e', zdr ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '-e', 'HABBLAUD_INSTRUCTIONS_FILE=', '--', '/bin/sh', '-c', 'cd "$0" && exec "$@"', tmp.dir, commandcode, '--yolo'];
     const args = [...head, '--trust'];
     expect(run.mock.calls.filter(([, argv]) => argv[0] === 'new-session')).toEqual([
       ['/bin/tmux', [...args, '--session', THREAD, prompt]],
@@ -155,6 +155,28 @@ describe('rodada do elenco', () => {
     const missing = await castRound(post, run, () => {}, { ...opts, commandcode: undefined });
     expect(missing).toMatchObject({ results: [{ id: 'ok', ok: false, error: 'Command Code não encontrado no host' }, ...jobs.slice(1).map(({ id }) => ({ id, ok: false }))] });
     expect(run).not.toHaveBeenCalled();
+  });
+  it('Command Code: passa o arquivo de instruções e recusa caminho relativo, fora de cast ou por link para fora', async () => {
+    const castDir = join(tmp.dir, 'cast');
+    mkdirSync(castDir);
+    const instructionsFile = join(castDir, 'ana.md');
+    const outside = join(tmp.dir, 'fora.md');
+    writeFileSync(instructionsFile, 'instruções');
+    writeFileSync(outside, 'x');
+    const link = join(castDir, 'link.md');
+    symlinkSync(outside, link);
+    const base = { op: 'start', runtime: 'commandcode', cast: 'ana', folder: tmp.dir, zdr: false, trust: false, replace: { pid: 4321, pane: '%7' } };
+    const jobs = [instructionsFile, outside, relative(process.cwd(), instructionsFile), link].map((file, i) => ({ ...base, id: String(i), instructionsFile: file }));
+    const post: Post = async (path) => ({ status: 200, json: path.endsWith('/poll') ? { jobs } : {} });
+    const calls: string[][] = [];
+    const result = await castRound(post, async (_file, args) => {
+      calls.push(args);
+      return 'hb-ana %7 4321';
+    }, () => {}, { port: 1, dataDir: tmp.dir, tmux: '/bin/tmux', commandcode: '/bin/command-code', home: modHome() });
+    expect(result).toMatchObject({ results: jobs.map(({ id }, i) => ({ id, ok: i === 0 })) });
+    // Os recusados não encerram a sessão que seria substituída.
+    expect(calls.filter((args) => args[0] === 'kill-session')).toHaveLength(1);
+    expect(calls.find((args) => args[0] === 'new-session')).toContain(`HABBLAUD_INSTRUCTIONS_FILE=${instructionsFile}`);
   });
   it('não passa --trust quando a pasta do Command Code passa por link simbólico', async () => {
     const link = join(tmp.dir, 'atalho');

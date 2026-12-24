@@ -1,15 +1,18 @@
+import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AgentInfo, CastMember } from '../../shared/types';
+import { HAS_POSIX_MODES, tempDir } from '../test/fixtures';
 import { CastLauncher } from './launcher';
 
 const member: CastMember = { id: 'ana', name: 'Ana', kind: 'main', look: 'f', seed: 1, idleMinutes: 5 };
 const agent = { id: 'agent', cast: 'ana', kind: 'main', status: 'idle', statusSince: 0 } as AgentInfo;
 
-function setup(commandcode = false, zdr = false) {
+function setup(commandcode = false, zdr = false, dataDir = '/tmp') {
   let now = 0;
   let current = { ...member };
   const agents: AgentInfo[] = [];
-  const launcher = new CastLauncher({ dataDir: '/tmp', member: () => current, agents: () => agents, account: () => '/tmp', changed: () => {}, now: () => now, commandcode, commandcodeZdr: () => zdr });
+  const launcher = new CastLauncher({ dataDir, member: () => current, agents: () => agents, account: () => '/tmp', changed: () => {}, now: () => now, commandcode, commandcodeZdr: () => zdr });
   return { launcher, agents, time: (value: number) => { now = value; }, member: (value: CastMember) => { current = value; } };
 }
 
@@ -124,7 +127,8 @@ describe('CastLauncher', () => {
   });
   it('abre Command Code com o personagem escolhido sem reutilizar as opções do omp', () => {
     const runtime = 'commandcode';
-    const { launcher, member: setMember } = setup(true);
+    const tmp = tempDir();
+    const { launcher, member: setMember } = setup(true, false, tmp.dir);
     launcher.poll();
     expect(launcher.startNew({ cast: 'ana' })).toMatchObject({ status: 422 });
     expect(launcher.startNew({ runtime, cast: '../ana' })).toMatchObject({ status: 422 });
@@ -132,8 +136,36 @@ describe('CastLauncher', () => {
     setMember({ ...member, model: 'omp/model', instructions: 'Instruções do omp' });
     expect(launcher.startNew({ runtime, cast: 'ana' })).toMatchObject({ job: { cast: 'ana', runtime } });
     expect(launcher.startNew({ runtime, cast: 'ana' })).toMatchObject({ status: 409 });
-    expect(launcher.poll()).toEqual([{ id: expect.any(String), op: 'start', cast: 'ana', runtime, zdr: false, trust: false }]);
+    expect(launcher.poll()).toEqual([{ id: expect.any(String), op: 'start', cast: 'ana', runtime, zdr: false, trust: false, instructionsFile: join(tmp.dir, 'cast', 'ana.md') }]);
     expect(launcher.startNew({ runtime })).toMatchObject({ job: { cast: expect.stringMatching(/^novo-/), runtime } });
+  });
+  it.each(['Seja breve.', undefined])('Command Code leva as instruções do personagem ao retomar, escolher e substituir (%s)', (instructions) => {
+    const tmp = tempDir();
+    const session = '7e254e8f-d04e-2405-4252-ec5722147de3';
+    const who = { ...member, instructions };
+    const live = { ...agent, provider: 'commandcode', cwd: '/projeto' } as AgentInfo;
+    const agents: AgentInfo[] = [];
+    const launcher = new CastLauncher({ dataDir: tmp.dir, member: (id) => (id === 'ana' ? who : undefined), agents: () => agents, account: () => '/tmp', changed: () => {}, commandcode: true, terminalOf: () => ({ pid: 4321, pane: '%7' }) });
+    launcher.poll();
+    const file = join(tmp.dir, 'cast', 'ana.md');
+    const sent = (result: ReturnType<CastLauncher['startNew']>) => {
+      expect(result).toHaveProperty('job');
+      const [job] = launcher.poll();
+      if (instructions) {
+        expect(job).toMatchObject({ runtime: 'commandcode', instructionsFile: file });
+        expect(readFileSync(file, 'utf8')).toBe(instructions);
+        if (HAS_POSIX_MODES) expect(statSync(file).mode & 0o777).toBe(0o600);
+      } else expect(job).not.toHaveProperty('instructionsFile');
+      launcher.ack({ results: [{ id: job.id, ok: false }] });
+    };
+    sent(launcher.start('ana', { mode: 'resume', runtime: 'commandcode', session, room: '/projeto' }));
+    sent(launcher.startNew({ runtime: 'commandcode', cast: 'ana' }));
+    launcher.poll({ open: ['ana'] });
+    agents.push(live);
+    sent(launcher.startNew({ runtime: 'commandcode', replace: live.id }));
+    agents.length = 0;
+    launcher.startNew({ runtime: 'commandcode' });
+    expect(launcher.poll()[0]).not.toHaveProperty('instructionsFile');
   });
   it('Command Code leva a retenção zero de Configurações no pedido', () => {
     const { launcher } = setup(true, true);

@@ -65,8 +65,8 @@ export interface CommandCodeTerminal { pid: number; pane: string }
 
 export type CastJob =
   /** `folder` ausente: o auxiliar abre na pasta pessoal do host. */
-  | ({ id: string; op: 'start'; cast: string; folder?: string; resume?: string; prompt?: string } & (
-    | { runtime?: never; agentDir: string; model?: string; instructionsFile?: string }
+  | ({ id: string; op: 'start'; cast: string; folder?: string; resume?: string; prompt?: string; instructionsFile?: string } & (
+    | { runtime?: never; agentDir: string; model?: string }
     /** `zdr`: retenção zero (CMD_ZDR=1), conforme Configurações no momento do pedido. `trust`: a pasta fica dentro da
      * pasta do elenco, então o cmd abre com --trust. */
     /** `replace`: terminal a encerrar (conferido no host) antes de abrir a conversa nova no mesmo contato. */

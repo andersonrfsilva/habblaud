@@ -490,11 +490,17 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
       const identity = job.op === 'stop' ? (job.pid !== undefined || job.pane !== undefined ? job : undefined) : job.replace !== undefined ? rec(job.replace) ?? {} : undefined;
       if (identity && (!commandcode || !Number.isSafeInteger(identity.pid) || (identity.pid as number) <= 1 || typeof identity.pane !== 'string' || !/^%\d{1,9}$/.test(identity.pane))) throw new Error(tr('pedido inválido'));
       if (job.op === 'start') {
-        if (commandcode && (job.agentDir !== undefined || job.instructionsFile !== undefined || typeof job.zdr !== 'boolean' || typeof job.trust !== 'boolean')) throw new Error(tr('pedido inválido'));
+        if (commandcode && (job.agentDir !== undefined || typeof job.zdr !== 'boolean' || typeof job.trust !== 'boolean')) throw new Error(tr('pedido inválido'));
         if (commandcode && (!opts.commandcode || !isAbsolute(opts.commandcode))) throw new Error(tr('Command Code não encontrado no host'));
         if (job.model !== undefined && (typeof job.model !== 'string' || job.model.startsWith('-') || !(commandcode ? COMMANDCODE_MODEL : /^[^\s\x00-\x1f\x7f]{1,200}$/).test(job.model))) throw new Error(tr('pedido inválido'));
         if (job.resume !== undefined && (typeof job.resume !== 'string' || !(commandcode ? COMMANDCODE_SESSION_ID : /^[0-9a-f][0-9a-f-]{7,199}$/i).test(job.resume))) throw new Error(tr('pedido inválido'));
         if (job.prompt !== undefined && (typeof job.prompt !== 'string' || job.prompt.length > 8000 || /^\s*-/.test(job.prompt))) throw new Error(tr('pedido inválido'));
+        // Antes de qualquer comando: um arquivo recusado não pode encerrar a sessão a substituir.
+        if (job.instructionsFile !== undefined) {
+          if (typeof job.instructionsFile !== 'string' || !isAbsolute(job.instructionsFile)) throw new Error(tr('pedido inválido'));
+          const rel = relative(realpathSync(join(opts.dataDir, 'cast')), realpathSync(job.instructionsFile));
+          if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(tr('pedido inválido'));
+        }
       }
       const name = `hb-${job.cast}`;
       let exists = false;
@@ -523,7 +529,9 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
           // --trust só com `trust` do servidor (pasta dentro de HABBLAUD_CAST_FOLDER): no tmux ninguém responde "Do you
           // trust the files in this folder?" e, sem resposta, o cmd não abre a sessão.
           // --yolo: no tmux ninguém responde os pedidos de permissão de cada ferramenta.
-          args.push('-e', `HABBLAUD_PORT=${opts.port}`, '-e', job.zdr === true ? 'CMD_ZDR=1' : 'CMD_ZDR=0', '--', ...enter, opts.commandcode!, '--yolo');
+          args.push('-e', `HABBLAUD_PORT=${opts.port}`, '-e', job.zdr === true ? 'CMD_ZDR=1' : 'CMD_ZDR=0',
+          // Sempre presente, mesmo vazia: o servidor tmux pode ter herdado a de outro personagem.
+          '-e', `HABBLAUD_INSTRUCTIONS_FILE=${job.instructionsFile ?? ''}`, '--', ...enter, opts.commandcode!, '--yolo');
           // O servidor só confere o caminho escrito; aqui no host, um link simbólico no caminho tira o --trust.
           if (job.trust === true && realpathSync(folder) === resolve(folder)) args.push('--trust');
           if (typeof job.model === 'string') args.push('-m', job.model);
@@ -536,11 +544,6 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
           catch { throw new Error(tr('o auxiliar não abriu a sessão')); }
         } else {
           if (!opts.omp || typeof job.agentDir !== 'string' || !isAbsolute(job.agentDir) || !isDir(join(job.agentDir, 'sessions'))) throw new Error(tr('pedido inválido'));
-          if (job.instructionsFile !== undefined) {
-            if (typeof job.instructionsFile !== 'string' || !isAbsolute(job.instructionsFile)) throw new Error(tr('pedido inválido'));
-            const rel = relative(realpathSync(join(opts.dataDir, 'cast')), realpathSync(job.instructionsFile));
-            if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(tr('pedido inválido'));
-          }
           args.push('-e', `PI_CODING_AGENT_DIR=${job.agentDir}`, '-e', `HABBLAUD_PORT=${opts.port}`);
           // O servidor tmux pode manter um ambiente anterior ao reinício do auxiliar.
           for (const key of ['PUPPETEER_EXECUTABLE_PATH', 'MOLI_BIN', 'MOLI_CHROME_HEADED']) {

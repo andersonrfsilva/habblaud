@@ -96,7 +96,9 @@ export class CastLauncher {
     if (commandcode) {
       if (!this.opts.commandcode || this.opts.zeroclaw || member.agent !== undefined || !COMMANDCODE_SESSION_ID.test(resume!)) return { status: 422, error: tr('pedido inválido') };
       if (!this.hostAvailable()) return { status: 503, error: tr('auxiliar do host desligado (npm run codex:bridge)') };
-      return { job: this.enqueue({ id: randomUUID(), op: 'start', cast: id, folder: room!, resume, ...(body.prompt ? { prompt: body.prompt as string } : {}), ...this.commandcodeOpening(room!, resume) }) };
+      const saved = this.writeInstructions(id, member.instructions);
+      if ('error' in saved) return saved;
+      return { job: this.enqueue({ id: randomUUID(), op: 'start', cast: id, folder: room!, resume, ...saved, ...(body.prompt ? { prompt: body.prompt as string } : {}), ...this.commandcodeOpening(room!, resume) }) };
     }
     if (body.mode === 'resume' && !/^[0-9a-f][0-9a-f-]{7,199}$/i.test(resume!)) return { status: 422, error: tr('pedido inválido') };
     // ZeroClaw: `model` do pedido vale só nesta conversa nova; retomar segue o modelo em que a conversa começou.
@@ -108,17 +110,10 @@ export class CastLauncher {
     if (body.account !== undefined && typeof body.account !== 'string') return { status: 422, error: tr('pedido inválido') };
     const agentDir = this.opts.account((body.account as string | undefined) ?? member.account);
     if (!agentDir) return { status: 422, error: tr('conta não encontrada') };
-    let instructionsFile: string | undefined;
-    if (member.instructions) {
-      try {
-        const dir = join(this.opts.dataDir, 'cast');
-        mkdirSync(dir, { recursive: true, mode: 0o700 });
-        instructionsFile = join(dir, `${id}.md`);
-        writeFileSync(instructionsFile, member.instructions, { mode: 0o600 });
-      } catch { return { status: 500, error: tr('não foi possível gravar as instruções') }; }
-    }
+    const saved = this.writeInstructions(id, member.instructions);
+    if ('error' in saved) return saved;
     const folder = room ?? this.opts.folder;
-    const job: CastJob = { id: randomUUID(), op: 'start', cast: id, ...(folder ? { folder } : {}), agentDir, ...(member.model ? { model: member.model } : {}), ...(instructionsFile ? { instructionsFile } : {}), ...(resume ? { resume } : {}), ...(body.prompt ? { prompt: body.prompt as string } : {}) };
+    const job: CastJob = { id: randomUUID(), op: 'start', cast: id, ...(folder ? { folder } : {}), agentDir, ...(member.model ? { model: member.model } : {}), ...saved, ...(resume ? { resume } : {}), ...(body.prompt ? { prompt: body.prompt as string } : {}) };
     return { job: this.enqueue(job) };
   }
   /**
@@ -155,7 +150,12 @@ export class CastLauncher {
     const cast = chosen ?? `${NEW_CAST_PREFIX}${randomUUID().slice(0, 8)}`;
     const folder = room ?? this.opts.folder;
     const job = { id: randomUUID(), op: 'start' as const, cast, ...(folder ? { folder } : {}), ...(body.session ? { resume: body.session as string } : {}), ...(body.prompt ? { prompt: body.prompt as string } : {}) };
-    if (commandcode) return { job: this.enqueue({ ...job, ...this.commandcodeOpening(folder, body.session as string | undefined), ...(body.model ? { model: body.model as string } : {}) }) };
+    if (commandcode) {
+      // "Novo" não é personagem: sem instruções.
+      const saved = this.writeInstructions(cast, chosen === undefined ? undefined : this.opts.member(cast)?.instructions);
+      if ('error' in saved) return saved;
+      return { job: this.enqueue({ ...job, ...saved, ...this.commandcodeOpening(folder, body.session as string | undefined), ...(body.model ? { model: body.model as string } : {}) }) };
+    }
     const agentDir = this.opts.account(body.account as string | undefined);
     if (!agentDir) return { status: 422, error: tr('conta não encontrada') };
     return { job: this.enqueue({ ...job, agentDir }) };
@@ -183,10 +183,24 @@ export class CastLauncher {
     const folder = resumeRoom(agent.cwd ?? agent.roomId);
     if (!folder) return { status: 409, error: tr('pasta do projeto desconhecida') };
     if (!this.hostAvailable()) return { status: 503, error: tr('auxiliar do host desligado (npm run codex:bridge)') };
+    const saved = this.writeInstructions(cast, this.opts.member(cast)?.instructions);
+    if ('error' in saved) return saved;
     return { job: this.enqueue({
-      id: randomUUID(), op: 'start', cast, folder, ...(model ? { model } : {}), ...(prompt ? { prompt } : {}),
+      id: randomUUID(), op: 'start', cast, folder, ...saved, ...(model ? { model } : {}), ...(prompt ? { prompt } : {}),
       ...this.commandcodeOpening(folder), replace: { pid: terminal.pid, pane: terminal.pane },
     }, agentId) };
+  }
+
+  /** Grava as instruções do personagem no arquivo que o CLI lê na abertura; sem texto, não há arquivo. */
+  private writeInstructions(id: string, instructions: string | undefined): { instructionsFile?: string } | { status: number; error: string } {
+    if (!instructions) return {};
+    try {
+      const dir = join(this.opts.dataDir, 'cast');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const instructionsFile = join(dir, `${id}.md`);
+      writeFileSync(instructionsFile, instructions, { mode: 0o600 });
+      return { instructionsFile };
+    } catch { return { status: 500, error: tr('não foi possível gravar as instruções') }; }
   }
 
   private limitError(): { status: number; error: string } | undefined {
