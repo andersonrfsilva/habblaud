@@ -16,6 +16,11 @@ ZAPLAUD_TESTE_AUTORIZADO=1 e, no Android, ANDROID_SERIAL=<serial> (aparelho fís
 ZAPLAUD_APARELHO_FISICO=<serial>). Nunca injete toque, tecla ou mouse (`adb shell input`, `uiautomator`,
 `launchctl asuser`, `xdotool`) na sessão real do dono sem essa autorização.
 
+Abrir quando:
+- mexer na divisão de contexto do omp, `/shake` ou snapcompact: `docs/contexto-omp.md`;
+- mexer na fonte Command Code (`cmd`): `docs/commandcode-formato.md`;
+- terminal lento no celular: `docs/terminal-celular-desempenho.md`.
+
 ## AVISO — Habblaud World: dados verdadeiros
 
 O código em `shared/world/` e `server/world/` decide o que o Habblaud envia ao Habblaud World. Modificá-lo (ou qualquer
