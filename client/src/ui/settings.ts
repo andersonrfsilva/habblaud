@@ -39,7 +39,8 @@ function pickLanguage(v: LanguageChoice): void {
 }
 
 const ZDR_HINT = tr('Vale para as próximas sessões do Command Code abertas pelo Habblaud.');
-const SUGGEST_HINT = tr('Depois de cada turno, o Qwen3.7-Flash sugere a próxima mensagem no Zaplaud, só com retenção zero. É pago e para sozinho se o preço subir.');
+const suggestHint = (model?: string) =>
+  tr('Depois de cada turno, {0} sugere a próxima mensagem no Zaplaud, só com retenção zero. O preço visto na escolha é o teto: se subir, para sozinho.', [model ?? tr('o modelo escolhido')]);
 
 type BoolPref = { [K in keyof UiPrefs]: UiPrefs[K] extends boolean ? K : never }[keyof UiPrefs];
 
@@ -108,7 +109,7 @@ export class SettingsPopover implements UiComponent {
   private zdr: boolean | undefined;
   private zdrBusy = false;
   private zdrError = '';
-  private suggest: Pick<CommandCodeSettings, 'suggestions' | 'suggestionsBlocked'> = {};
+  private suggest: Pick<CommandCodeSettings, 'suggestions' | 'suggestionsBlocked' | 'suggestionsModel'> = {};
   private suggestBusy = false;
   private suggestError = '';
   private soundGroup: SoundSettingsGroup;
@@ -276,7 +277,7 @@ export class SettingsPopover implements UiComponent {
         ),
         this.coreLayout.row,
         sw('commandcodeZdr', tr('Retenção zero no Command Code (ZDR)'), ZDR_HINT, () => void this.toggleZdr()),
-        sw('commandcodeSuggest', tr('Sugestões no Command Code'), SUGGEST_HINT, () => void this.toggleSuggestions()),
+        sw('commandcodeSuggest', tr('Sugestões no Command Code'), suggestHint(), () => void this.toggleSuggestions()),
       ),
       h(
         'div',
@@ -370,11 +371,12 @@ export class SettingsPopover implements UiComponent {
     zdrRefs.btn.disabled = this.zdrBusy;
     setText(zdrRefs.hint, this.zdrError || ZDR_HINT);
     const suggestRefs = this.switches.get('commandcodeSuggest')!;
-    const { suggestions, suggestionsBlocked } = this.suggest;
+    const { suggestions, suggestionsBlocked, suggestionsModel } = this.suggest;
+    const suggestText = suggestHint(suggestionsModel);
     setHidden(suggestRefs.row, suggestions === undefined);
     setAttr(suggestRefs.btn, 'aria-checked', String(!!suggestions));
     suggestRefs.btn.disabled = this.suggestBusy;
-    setText(suggestRefs.hint, this.suggestError || (suggestionsBlocked ? `${SUGGEST_HINT} ${suggestionsBlockedText(suggestionsBlocked)}` : SUGGEST_HINT));
+    setText(suggestRefs.hint, this.suggestError || (suggestionsBlocked ? `${suggestText} ${suggestionsBlockedText(suggestionsBlocked)}` : suggestText));
     for (const [key, r] of this.switches) {
       if (key === 'commandcodeZdr' || key === 'commandcodeSuggest') continue;
       const meta = this.ctx.store.liveSnapshot?.meta;
@@ -414,7 +416,7 @@ export class SettingsPopover implements UiComponent {
     this.zdr = settings?.zdr;
     this.zdrError = '';
     if (!this.suggestBusy) {
-      this.suggest = { suggestions: settings?.suggestions, suggestionsBlocked: settings?.suggestionsBlocked };
+      this.suggest = { suggestions: settings?.suggestions, suggestionsBlocked: settings?.suggestionsBlocked, suggestionsModel: settings?.suggestionsModel };
       this.suggestError = '';
     }
     this.ctx.invalidate();
@@ -440,7 +442,7 @@ export class SettingsPopover implements UiComponent {
   private async toggleSuggestions(): Promise<void> {
     const previous = this.suggest;
     if (this.suggestBusy || previous.suggestions === undefined) return;
-    this.suggest = { suggestions: !previous.suggestions };
+    this.suggest = { suggestions: !previous.suggestions, suggestionsModel: previous.suggestionsModel };
     this.suggestBusy = true;
     this.suggestError = '';
     this.render();

@@ -10,6 +10,7 @@ import type { AccountsService } from '../accounts/service';
 import { handleCodexEvent } from '../codex/http';
 import { createHookAuthenticator, NONCE_HEADER, PROOF_HEADER } from '../codex/key';
 import { handleCommandCodeEvent } from '../commandcode/http';
+import { parseSuggestModel, type CommandCodeSuggestModel } from '../../shared/commandcode-events';
 import { handleOmpEvent } from '../omp/http';
 import { OMP_SESSION_ID } from '../../shared/omp-events';
 import type { DayStatsService } from '../history/daystats';
@@ -105,7 +106,8 @@ export interface ApiDeps {
   castLauncher?: CastLauncher;
   /** Configurações › Retenção zero do Command Code: GET/POST /api/cast/commandcode. Ausente = fonte desligada (404). */
   commandcodeZdr?: { get(): boolean; set(on: boolean): boolean; catalog(): { models: string[]; nonZdrModels: string[] };
-    suggestions?: { get(): { suggestions: boolean; suggestionsBlocked?: string }; set(on: boolean): void } };
+    suggestions?: { get(): { suggestions: boolean; suggestionsBlocked?: string; suggestionsModel?: CommandCodeSuggestModel; suggestionsModels?: CommandCodeSuggestModel[] };
+      set(on: boolean): void; choose?(model: CommandCodeSuggestModel): 'ok' | 'unlisted' | 'price' | 'unsaved' } };
   castNamed?: NamedAgentSettings;
   /** Pastas sugeridas no "Novo agente" (GET /api/spawn/folders; spawn/folders.ts): projetos recentes. */
   spawnFolders?: () => Promise<SpawnFolder[]>;
@@ -702,14 +704,19 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       else {
         readJson(req).then((body) => {
           const fields = Object.entries(body && typeof body === 'object' && !Array.isArray(body) ? body : {});
-          const valid = fields.length > 0 && fields.every(([k, v]) => typeof v === 'boolean' && (k === 'zdr' || (k === 'suggestions' && !!zdr.suggestions)));
-          if (!valid) sendJson(res, 400, { error: tr('esperado {zdr?: boolean, suggestions?: boolean}') });
-          else {
-            const change = body as { zdr?: boolean; suggestions?: boolean };
-            if (change.suggestions !== undefined) zdr.suggestions!.set(change.suggestions);
-            const on = change.zdr === undefined ? zdr.get() : zdr.set(change.zdr);
-            sendJson(res, 200, { zdr: on, ...zdr.catalog(), ...zdr.suggestions?.get() });
-          }
+          const model = parseSuggestModel((body as { suggestionsModel?: unknown } | null)?.suggestionsModel);
+          const valid = fields.length > 0 && fields.every(([k, v]) =>
+            k === 'suggestionsModel' ? !!model && !!zdr.suggestions?.choose : typeof v === 'boolean' && (k === 'zdr' || (k === 'suggestions' && !!zdr.suggestions)));
+          if (!valid) return sendJson(res, 400, { error: tr('esperado {zdr?: boolean, suggestions?: boolean, suggestionsModel?: {id, input, output}}') });
+          // O modelo vai primeiro: recusado, nada mais é gravado.
+          const chosen = model ? zdr.suggestions!.choose!(model) : 'ok';
+          if (chosen === 'unlisted') return sendJson(res, 422, { error: tr('modelo fora da lista das sugestões') });
+          if (chosen === 'price') return sendJson(res, 409, { error: tr('o preço do modelo mudou: confira e escolha de novo') });
+          if (chosen === 'unsaved') return sendJson(res, 500, { error: tr('não consegui gravar a escolha') });
+          const change = body as { zdr?: boolean; suggestions?: boolean };
+          if (change.suggestions !== undefined) zdr.suggestions!.set(change.suggestions);
+          const on = change.zdr === undefined ? zdr.get() : zdr.set(change.zdr);
+          sendJson(res, 200, { zdr: on, ...zdr.catalog(), ...zdr.suggestions?.get() });
         }).catch((err) => fail(res, err));
       }
       return true;

@@ -54,8 +54,13 @@ import {
   COMMANDCODE_QUEUE_TEXT_MAX,
   type CommandCodeQueued,
   type CommandCodeSuggestBlock,
+  type CommandCodeSuggestModel,
+  type CommandCodeSuggestRequest,
+  COMMANDCODE_SUGGEST_DEFAULT,
+  isSuggestPrice,
 } from '../../shared/commandcode-events';
 import { PREDICTION_MAX } from '../../shared/omp-events';
+import { COMMANDCODE_MODEL } from '../../shared/types';
 import { ASK_QUESTION_MAX } from '../../shared/ask-limits';
 import { readCommands, readSkills } from './skills';
 
@@ -78,11 +83,7 @@ export const LIVE_TEXT_MS = 150;
 export const LIVE_PROBE_MS = 2_000;
 /** Teto do recorte da conversa que vai com a pergunta paralela. */
 export const ASIDE_CONTEXT_MAX = 40_000;
-// Sugestões da próxima mensagem: chamada paga. Modelo e tetos são constantes de propósito (nada os muda por fora).
-export const SUGGEST_MODEL = 'Qwen/Qwen3.7-Flash';
-/** US$ por 1M de tokens. */
-export const SUGGEST_MAX_INPUT = 0.03;
-export const SUGGEST_MAX_OUTPUT = 0.13;
+// Sugestões da próxima mensagem: chamada paga. O modelo e o teto vêm do servidor (a escolha do dono).
 export const SUGGEST_DELAY_MS = 1_000;
 export const SUGGEST_TIMEOUT_MS = 20_000;
 export const SUGGEST_CATALOG_MS = 60 * 60_000;
@@ -211,15 +212,45 @@ export function portOf(env: NodeJS.ProcessEnv, home: string): number {
   return DEFAULT_PORT;
 }
 
-/** Por que não chamar o modelo das sugestões, segundo o catálogo; undefined = pode. Na dúvida, bloqueia. */
-export function suggestBlock(catalog: unknown): CommandCodeSuggestBlock | undefined {
+const DEFAULT_SUGGEST: CommandCodeSuggestRequest = {
+  model: COMMANDCODE_SUGGEST_DEFAULT.id, maxInput: COMMANDCODE_SUGGEST_DEFAULT.input, maxOutput: COMMANDCODE_SUGGEST_DEFAULT.output,
+};
+
+/** O `suggest` da resposta ao run_end: `true` = padrão; fora do formato = nenhuma sugestão. */
+export function suggestRequest(raw: unknown): CommandCodeSuggestRequest | undefined {
+  if (raw === true) return DEFAULT_SUGGEST;
+  const r = rec(raw);
+  if (!r || typeof r.model !== 'string' || !COMMANDCODE_MODEL.test(r.model) || !isSuggestPrice(r.maxInput) || !isSuggestPrice(r.maxOutput)) return undefined;
+  return { model: r.model, maxInput: r.maxInput, maxOutput: r.maxOutput };
+}
+
+const catalogList = (catalog: unknown): Rec[] => {
   const list = Array.isArray(catalog) ? catalog : rec(catalog)?.data;
-  const found = (Array.isArray(list) ? list : []).map(rec).filter((r) => r?.id === SUGGEST_MODEL);
-  if (!found.length || found.some((r) => r!.hidden !== undefined && r!.hidden !== false)) return 'catalog';
-  if (found.some((r) => r!.zdr !== true)) return 'zdr';
-  const within = (v: unknown, max: number) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max;
-  const cheap = found.every((r) => within(rec(r!.pricing)?.inputCost, SUGGEST_MAX_INPUT) && within(rec(r!.pricing)?.outputCost, SUGGEST_MAX_OUTPUT));
+  return (Array.isArray(list) ? list : []).map(rec).filter((r): r is Rec => !!r);
+};
+const hidden = (r: Rec) => r.hidden !== undefined && r.hidden !== false;
+const prices = (r: Rec) => ({ input: rec(r.pricing)?.inputCost, output: rec(r.pricing)?.outputCost });
+
+/** Por que não chamar o modelo pedido, segundo o catálogo; undefined = pode. Na dúvida, bloqueia. */
+export function suggestBlock(catalog: unknown, request = DEFAULT_SUGGEST): CommandCodeSuggestBlock | undefined {
+  const found = catalogList(catalog).filter((r) => r.id === request.model);
+  if (!found.length || found.some(hidden)) return 'catalog';
+  if (found.some((r) => r.zdr !== true)) return 'zdr';
+  const cheap = found.map(prices).every((p) => isSuggestPrice(p.input) && p.input <= request.maxInput && isSuggestPrice(p.output) && p.output <= request.maxOutput);
   return cheap ? undefined : 'price';
+}
+
+/** Os modelos da sessão que podem sugerir: id exato no catálogo, retenção zero, visível e com os dois preços. */
+export function suggestModels(models: readonly string[], catalog: unknown): CommandCodeSuggestModel[] {
+  const byId = new Map<unknown, Rec[]>();
+  for (const r of catalogList(catalog)) byId.set(r.id, [...(byId.get(r.id) ?? []), r]);
+  return models.flatMap((id) => {
+    const found = byId.get(id) ?? [];
+    const priced = found.map(prices);
+    if (!COMMANDCODE_MODEL.test(id) || !found.length || found.some((r) => hidden(r) || r.zdr !== true)) return [];
+    if (!priced.every((p) => isSuggestPrice(p.input) && isSuggestPrice(p.output))) return [];
+    return [{ id, input: Math.max(...priced.map((p) => p.input as number)), output: Math.max(...priced.map((p) => p.output as number)) }];
+  });
 }
 
 /** As linhas da resposta, sem marcadores e aspas, sem repetir. */
@@ -395,6 +426,7 @@ function systemPrompt(env: NodeJS.ProcessEnv, home: string): string {
 
 interface Suggestion {
   session: string;
+  request: CommandCodeSuggestRequest;
   abort: AbortController;
   timer: Disposable;
 }
@@ -469,7 +501,10 @@ export function create(cmd: CmdApi, deps: Deps): void {
   let suggestion: Suggestion | undefined;
   /** Turno em que já houve cancelamento ou agendamento: uma chamada por turno. */
   let suggestedTurn = -1;
-  let suggestCatalog: { at: number; block?: CommandCodeSuggestBlock } | undefined;
+  /** O catálogo (não o veredito, que é de cada pedido); `distrusted` = modelos que responderam como outro. */
+  let suggestCatalog: { at: number; data: unknown; distrusted: Set<string> } | undefined;
+  /** O servidor recusou `suggest_models`: é antigo. */
+  let noSuggestModels = false;
   /** Subagentes abertos (podem seguir depois do run_end, chamando o modelo). */
   const subagents = new Set<string>();
 
@@ -546,13 +581,19 @@ export function create(cmd: CmdApi, deps: Deps): void {
         if (r?.status === 400 && extra.commands) {
           noCommands = true;
           if (id === sessionId) sendSkills(true);
-        } else if (!ok(r)) lost = true;
+        } else if (r?.status === 400 && event === 'suggest_models') noSuggestModels = true;
+        else if (!ok(r)) lost = true;
         else if (event === 'session_start') {
           lost = reply?.ok === false;
-          if (!lost && id === sessionId) sendSkills(true);
+          if (!lost && id === sessionId) {
+            sendSkills(true);
+            // Só o que levou os modelos: o primeiro pode sair antes deles.
+            if (extra.models) sendSuggestModels();
+          }
         }
         if (reply?.needsStart === true && id === sessionId) resync();
-        if (event === 'run_end' && reply?.suggest === true && id === sessionId && emittedAt === turn) scheduleSuggestion(id);
+        const request = event === 'run_end' ? suggestRequest(reply?.suggest) : undefined;
+        if (request && id === sessionId && emittedAt === turn) scheduleSuggestion(id, request);
       })
       .finally(() => queued--);
     queue = sent;
@@ -596,7 +637,10 @@ export function create(cmd: CmdApi, deps: Deps): void {
   async function loadCatalog(list: string[]): Promise<typeof catalog> {
     try {
       const res = await deps.fetch(COMMANDCODE_CATALOG_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS) });
-      return res.ok ? matchCommandCodeCatalog(list, await res.json()) : {};
+      if (!res.ok) return {};
+      const data: unknown = await res.json();
+      suggestCatalog = { at: deps.now(), data, distrusted: new Set() };
+      return matchCommandCodeCatalog(list, data);
     } catch (err) {
       warn(err);
       return {};
@@ -886,26 +930,34 @@ export function create(cmd: CmdApi, deps: Deps): void {
     }
   }
 
-  async function checkSuggestModel(): Promise<CommandCodeSuggestBlock | undefined> {
-    if (suggestCatalog && deps.now() - suggestCatalog.at < SUGGEST_CATALOG_MS) return suggestCatalog.block;
+  function sendSuggestModels(): void {
+    if (noSuggestModels || !models || !suggestCatalog) return;
+    void emit('suggest_models', { suggestModels: suggestModels(models, suggestCatalog.data) }, true);
+  }
+
+  async function checkSuggestModel(request: CommandCodeSuggestRequest): Promise<CommandCodeSuggestBlock | undefined> {
+    const verdict = (cached: NonNullable<typeof suggestCatalog>) => (cached.distrusted.has(request.model) ? 'price' : suggestBlock(cached.data, request));
+    if (suggestCatalog && deps.now() - suggestCatalog.at < SUGGEST_CATALOG_MS) return verdict(suggestCatalog);
     suggestCatalog = undefined;
     try {
       const at = deps.now();
       const res = await deps.fetch(COMMANDCODE_CATALOG_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS) });
       if (!res.ok) return 'catalog';
-      suggestCatalog = { at, block: suggestBlock(await res.json()) };
-      return suggestCatalog.block;
+      suggestCatalog = { at, data: await res.json(), distrusted: new Set() };
+      sendSuggestModels();
+      return verdict(suggestCatalog);
     } catch (err) {
       warn(err);
       return 'catalog';
     }
   }
 
-  function scheduleSuggestion(session: string): void {
+  function scheduleSuggestion(session: string, request: CommandCodeSuggestRequest): void {
     if (suggestedTurn === turn || suggestion || !cmd.model?.complete) return;
     suggestedTurn = turn;
     const current: Suggestion = {
       session,
+      request,
       abort: new AbortController(),
       timer: cmd.clock.after(SUGGEST_DELAY_MS, () => void suggest(current).catch(warn)),
     };
@@ -913,11 +965,11 @@ export function create(cmd: CmdApi, deps: Deps): void {
   }
 
   async function suggest(current: Suggestion): Promise<void> {
-    const { session, abort } = current;
+    const { session, abort, request } = current;
     const free = () => suggestion === current && sessionId === session && cmd.isIdle() && !stopping && !compaction && !aside && !waiting.length && !held.length && !subagents.size;
     try {
       if (!free()) return;
-      const block = await checkSuggestModel();
+      const block = await checkSuggestModel(request);
       if (!free()) return;
       if (block) return void emit('prediction', { blocked: block }, true, session);
       const tail = maskSecrets(conversation).slice(-SUGGEST_CONTEXT_MAX);
@@ -926,14 +978,14 @@ export function create(cmd: CmdApi, deps: Deps): void {
         if (suggestion === current) cancelSuggestion();
       });
       const result = await withZdr(abort.signal, () => cmd.model!.complete!({
-        prompt: `Conversa:\n\n${tail}`, system: SUGGEST_SYSTEM, model: SUGGEST_MODEL, maxOutputTokens: SUGGEST_OUTPUT_TOKENS, signal: abort.signal,
+        prompt: `Conversa:\n\n${tail}`, system: SUGGEST_SYSTEM, model: request.model, maxOutputTokens: SUGGEST_OUTPUT_TOKENS, signal: abort.signal,
       }));
       if (!result || abort.signal.aborted) return;
       if (!result.isAnswered) {
         if (/zero.data.retention|CMD_ZDR/i.test(String(result.error ?? ''))) void emit('prediction', { blocked: 'zdr' }, true, session);
-      } else if (result.model !== SUGGEST_MODEL) {
+      } else if (result.model !== request.model) {
         // Outro modelo respondeu: o preço não foi conferido. Fora até o próximo catálogo.
-        if (suggestCatalog) suggestCatalog.block = 'price';
+        suggestCatalog?.distrusted.add(request.model);
         void emit('prediction', { blocked: 'price' }, true, session);
       } else void emit('prediction', { predictions: parseSuggestions(result.text ?? '') }, true, session);
     } finally {

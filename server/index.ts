@@ -553,10 +553,15 @@ const api = createApiHandler({
   commandcodeZdr: config.commandcodeDirs.length
     ? { get: () => commandcodeSettings.zdr, set: (on) => { commandcodeSettings.setZdr(on); return commandcodeSettings.zdr; }, catalog: () => ({ models: commandcodeSettings.models, nonZdrModels: commandcodeSettings.nonZdrModels }),
         suggestions: {
-          get: () => ({ suggestions: commandcodeSettings.suggestions, ...(commandcodeSettings.suggestionsBlocked ? { suggestionsBlocked: commandcodeSettings.suggestionsBlocked } : {}) }),
+          get: () => ({ suggestions: commandcodeSettings.suggestions, suggestionsModel: commandcodeSettings.suggestionsModel, suggestionsModels: commandcodeSettings.suggestionsModels, ...(commandcodeSettings.suggestionsBlocked ? { suggestionsBlocked: commandcodeSettings.suggestionsBlocked } : {}) }),
           set: (on) => {
             commandcodeSettings.setSuggestions(on);
             if (!on) commandcode?.clearPredictions();
+          },
+          choose: (model) => {
+            const result = commandcodeSettings.chooseSuggestModel(model);
+            if (result === 'ok') commandcode?.clearPredictions();
+            return result;
           },
         } }
     : undefined,

@@ -18,6 +18,7 @@ import { createCommandCodeTerminalParser } from './terminal';
 
 export const SCAN_MS = 3_000;
 const READ_ROUNDS = 8;
+import type { CommandCodeSuggestRequest } from '../../../shared/commandcode-events';
 import type { CommandCodeSettings } from './settings';
 /** Pasta que nunca existe: caminho do transcript de uma sessão do mod antes do primeiro .jsonl. */
 const PENDING_DIR = '.habblaud-sem-arquivo';
@@ -30,7 +31,7 @@ interface Options {
   /** Chamada quando o mod manda a lista de modelos. */
   onCatalog?: (catalog: { models: string[]; nonZdrModels: string[] }) => void;
   /** Opção, limite do dia e bloqueio das sugestões; ausente = nunca pede sugestão. */
-  suggestions?: Pick<CommandCodeSettings, 'suggestions' | 'takeSuggestion' | 'suggestionResult'>;
+  suggestions?: Pick<CommandCodeSettings, 'suggestions' | 'takeSuggestion' | 'suggestionResult' | 'suggestionRequest' | 'setSuggestModels'>;
 }
 
 interface Tracker {
@@ -61,6 +62,8 @@ interface ModSession {
   commands?: OmpSkill[];
   /** Sugestões da próxima mensagem; somem quando um turno começa. */
   prediction?: string[];
+  /** O pedido do último `suggest`: resposta de um modelo já trocado não vale. */
+  asked?: string;
   /** Ausente = mod antigo, que não informa a fila. */
   queue?: CommandCodeQueued[];
   /** Conta escolhida sem arquivo da sessão: cede para a pasta em que ele aparecer. */
@@ -214,7 +217,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     return this.mods.get(agentId)?.commands;
   }
 
-  applyModEvent(ev: CommandCodeEvent): { ok: boolean; needsStart?: true; suggest?: true } {
+  applyModEvent(ev: CommandCodeEvent): { ok: boolean; needsStart?: true; suggest?: true | CommandCodeSuggestRequest } {
     const sid = ev.sessionId;
     const id = `commandcode:${sid}`;
     const office = this.opts.office;
@@ -285,7 +288,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     if (ev.event === 'session_start' || ev.event === 'heartbeat') mod.stopNow = ev.stopNow;
     const tool = ev.tool;
     let readNow = false;
-    let suggest = false;
+    let suggest: true | CommandCodeSuggestRequest | undefined;
     switch (ev.event) {
       case 'session_start':
       case 'heartbeat':
@@ -311,16 +314,23 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
         else readNow = true;
         for (const sub of mod.subs.values()) office.completeSub(sub, { notify: false });
         mod.subs.clear();
-        suggest = ev.stopReason === 'end_turn' && !mod.queue?.length && !!this.opts.suggestions?.takeSuggestion();
+        const settings = this.opts.suggestions;
+        if (ev.stopReason === 'end_turn' && !mod.queue?.length && settings?.takeSuggestion()) {
+          suggest = settings.suggestionRequest();
+          mod.asked = JSON.stringify(suggest);
+        }
         break;
       }
       case 'prediction': {
         const settings = this.opts.suggestions;
-        if (!settings?.suggestions) break;
+        if (!settings?.suggestions || (mod.asked !== undefined && mod.asked !== JSON.stringify(settings.suggestionRequest()))) break;
         settings.suggestionResult(ev.blocked);
         mod.prediction = ev.predictions?.length ? ev.predictions.map((p) => maskSecrets(p)) : undefined;
         break;
       }
+      case 'suggest_models':
+        if (ev.suggestModels) this.opts.suggestions?.setSuggestModels(ev.suggestModels);
+        break;
       case 'compaction': {
         const desc = ev.phase === 'start' ? SPECIAL.compact()
           : ev.phase === 'done' ? { ...SPECIAL.compact(), text: tr('Conversa compactada') }
@@ -373,7 +383,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     office.setStatus(id, mod.waiting ? 'waiting' : mod.working ? 'working' : 'idle', mod.waiting);
     this.applySummary(id);
     if (readNow) this.readTail(id, sid, now);
-    const result = suggest ? { ok: true, suggest: true as const } : { ok: true };
+    const result = suggest ? { ok: true, suggest } : { ok: true };
     return mod.models || ev.event === 'session_start' ? result : { ...result, needsStart: true };
   }
 

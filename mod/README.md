@@ -143,10 +143,10 @@ ambiente do `cmd`, de `~/.habblaud/commandcode-mod.json` ou de 4747.
 - **Modos de envio** (agente ocupado): "Enfileirar" espera o turno; "Acrescentar agora" usa o `steer` do `cmd`
   (depois da ferramenta atual); "Mudar direção" manda um `Esc`, espera o `run_end` (até 3 s) e envia já parado. Fora
   do tmux, com pergunta, permissão ou compactação, vale o `steer`.
-- **Sugestões da próxima mensagem:** 1 s depois do turno, se o servidor pedir, uma chamada a `Qwen/Qwen3.7-Flash`
-  (pago) com os últimos 6 000 caracteres da conversa, segredos mascarados, e no máximo 300 tokens de resposta. Só com
-  retenção zero (`CMD_ZDR=1` enquanto a chamada dura) e até US$ 0,03 / 0,13 por 1M tokens, conferidos no catálogo;
-  preço maior, modelo sem ZDR ou catálogo fora do ar param as sugestões. Qualquer atividade cancela a chamada e
+- **Sugestões da próxima mensagem:** 1 s depois do turno, se o servidor pedir, uma chamada ao modelo pedido (sem
+  escolha, `Qwen/Qwen3.7-Flash`) com os últimos 6 000 caracteres da conversa, segredos mascarados, e no máximo 300 tokens de resposta. Só com
+  retenção zero (`CMD_ZDR=1` enquanto a chamada dura) e preço até o teto do pedido, conferidos no catálogo
+  (a lista do que dá para escolher vai no evento `suggest_models`); preço maior, modelo sem ZDR ou catálogo fora do ar param as sugestões. Qualquer atividade cancela a chamada e
   devolve o `CMD_ZDR` antes.
 - **Recarga automática:** o `cmd` recarrega o mod a cada arquivo gravado na pasta dele. Por isso o mod nunca grava
   em disco (a porta fica fora da pasta de mods).

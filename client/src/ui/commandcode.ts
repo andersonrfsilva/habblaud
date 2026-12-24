@@ -13,6 +13,8 @@ export interface CommandCodeSettings {
   /** Ausente = servidor antigo: a opção não aparece. */
   suggestions?: boolean;
   suggestionsBlocked?: CommandCodeSuggestionsBlocked;
+  /** Id do modelo em uso (a escolha é feita no Zaplaud). */
+  suggestionsModel?: string;
 }
 
 export function parseCommandCodeSettings(raw: unknown): CommandCodeSettings | undefined {
@@ -23,6 +25,8 @@ export function parseCommandCodeSettings(raw: unknown): CommandCodeSettings | un
   if (typeof value.suggestions === 'boolean') out.suggestions = value.suggestions;
   const blocked = value.suggestionsBlocked;
   if (blocked === 'price' || blocked === 'zdr' || blocked === 'catalog' || blocked === 'limit') out.suggestionsBlocked = blocked;
+  const model = (value.suggestionsModel as { id?: unknown } | undefined)?.id;
+  if (typeof model === 'string' && model) out.suggestionsModel = model;
   return out;
 }
 
@@ -54,13 +58,13 @@ export async function saveCommandCodeZdr(zdr: boolean): Promise<{ zdr: boolean }
   return saved ? { zdr: saved.zdr } : { error: tr('Não foi possível falar com o servidor.') };
 }
 
-export async function saveCommandCodeSuggestions(suggestions: boolean): Promise<{ suggestions: boolean; suggestionsBlocked?: CommandCodeSuggestionsBlocked } | { error: string }> {
+export async function saveCommandCodeSuggestions(suggestions: boolean): Promise<{ suggestions: boolean; suggestionsBlocked?: CommandCodeSuggestionsBlocked; suggestionsModel?: string } | { error: string }> {
   const result = await post(SETTINGS_URL, { suggestions });
   if ('error' in result) return result;
   const saved = parseCommandCodeSettings(result.data);
   return saved?.suggestions === undefined
     ? { error: tr('Não foi possível falar com o servidor.') }
-    : { suggestions: saved.suggestions, suggestionsBlocked: saved.suggestionsBlocked };
+    : { suggestions: saved.suggestions, suggestionsBlocked: saved.suggestionsBlocked, suggestionsModel: saved.suggestionsModel };
 }
 
 export function suggestionsBlockedText(reason: CommandCodeSuggestionsBlocked): string {

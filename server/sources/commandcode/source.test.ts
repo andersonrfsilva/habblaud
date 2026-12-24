@@ -108,6 +108,12 @@ it('sugestões: pede só em end_turn com fila vazia e opção ligada; guarda, li
     expect(end('end_turn')).toEqual({ ok: true });
     source.applyModEvent(ev('queue', { queue: [] }));
     expect(end('end_turn')).toEqual({ ok: true, suggest: true });
+    source.applyModEvent(ev('suggest_models', { suggestModels: [{ id: 'a/b', input: 1, output: 2 }] }));
+    expect(suggestions.chooseSuggestModel({ id: 'a/b', input: 1, output: 2 })).toBe('ok');
+    // Resposta ao pedido do modelo anterior: fora.
+    source.applyModEvent(ev('prediction', { blocked: 'zdr' }));
+    expect(suggestions.suggestionsBlocked).toBeUndefined();
+    expect(end('end_turn')).toEqual({ ok: true, suggest: { model: 'a/b', maxInput: 1, maxOutput: 2 } });
     const agent = () => office.list()[0]!;
     source.applyModEvent(ev('prediction', { predictions: ['Roda os testes'] }));
     expect(agent().prediction).toEqual(['Roda os testes']);

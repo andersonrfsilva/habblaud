@@ -1,7 +1,7 @@
 // Eventos do mod do Habblaud no Command Code (mod/habblaud-commandcode/habblaud.ts) para POST /api/commandcode/events.
 // Módulo compartilhado: o mod monta o corpo com estes tipos e o servidor (server/commandcode/http.ts) o valida com
 // parseCommandCodeEvent. Sem dependências: o mod roda no Node do `cmd`, fora do projeto.
-import type { ContextUsage } from './types';
+import { COMMANDCODE_MODEL, type ContextUsage } from './types';
 import { OMP_COMMANDS_MAX, OMP_SKILL_DESCRIPTION_MAX, OMP_SKILLS_MAX, parseOmpCommandName, parseOmpSkillName, PREDICTION_MAX, PREDICTIONS_MAX, type OmpSkill } from './omp-events';
 import { modelPrice, parseModelPrices, type ModelPrices } from './model-prices';
 
@@ -22,6 +22,7 @@ export const COMMANDCODE_EVENT_KINDS = [
   'skills_catalog',
   'queue',
   'prediction',
+  'suggest_models',
 ] as const;
 
 export type CommandCodeEventKind = (typeof COMMANDCODE_EVENT_KINDS)[number];
@@ -72,6 +73,29 @@ export type CommandCodeSuggestBlock = (typeof COMMANDCODE_SUGGEST_BLOCKS)[number
 /** O mesmo, mais o limite do dia (decidido pelo servidor). */
 export type CommandCodeSuggestionsBlocked = CommandCodeSuggestBlock | 'limit';
 
+/** Modelo das sugestões e preço (US$ por 1M de tokens): na lista, o de agora; na escolha, o teto. */
+export interface CommandCodeSuggestModel {
+  id: string;
+  input: number;
+  output: number;
+}
+/** O pedido do servidor ao mod; `suggest: true` é o padrão. */
+export interface CommandCodeSuggestRequest {
+  model: string;
+  maxInput: number;
+  maxOutput: number;
+}
+/** Sem escolha do dono. */
+export const COMMANDCODE_SUGGEST_DEFAULT: Readonly<CommandCodeSuggestModel> = { id: 'Qwen/Qwen3.7-Flash', input: 0.03, output: 0.13 };
+
+export const isSuggestPrice = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+export function parseSuggestModel(raw: unknown): CommandCodeSuggestModel | undefined {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
+  if (!r || typeof r.id !== 'string' || !COMMANDCODE_MODEL.test(r.id) || !isSuggestPrice(r.input) || !isSuggestPrice(r.output)) return undefined;
+  return { id: r.id, input: r.input, output: r.output };
+}
+
 export interface CommandCodeEvent {
   event: CommandCodeEventKind;
   sessionId: string;
@@ -117,6 +141,8 @@ export interface CommandCodeEvent {
   predictions?: string[];
   /** ...ou o motivo de não ter chamado o modelo (um dos dois). */
   blocked?: CommandCodeSuggestBlock;
+  /** suggest_models: os modelos da sessão que podem sugerir (retenção zero e preço no catálogo). */
+  suggestModels?: CommandCodeSuggestModel[];
   /** queue, session_start e heartbeat: a fila inteira de mensagens. Ausente = mod antigo. */
   queue?: CommandCodeQueued[];
   /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
@@ -132,7 +158,7 @@ export const COMMANDCODE_TOOL_TEXT_MAX = 2_000;
 
 type Rec = Record<string, unknown>;
 
-const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, id: true, type: true, streamId: true, text: true, stopNow: true, skills: true, commands: true, predictions: true, blocked: true, queue: true, at: true };
+const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, id: true, type: true, streamId: true, text: true, stopNow: true, skills: true, commands: true, predictions: true, blocked: true, suggestModels: true, queue: true, at: true };
 
 function rec(v: unknown): Rec | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
@@ -344,6 +370,12 @@ export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefine
       out.predictions = list as string[];
     }
   } else if (r.predictions !== undefined || r.blocked !== undefined) return undefined;
+  if (r.event === 'suggest_models') {
+    if (!Array.isArray(r.suggestModels) || r.suggestModels.length > MODELS_MAX) return undefined;
+    const list = r.suggestModels.map(parseSuggestModel);
+    if (list.some((m) => !m)) return undefined;
+    out.suggestModels = list as CommandCodeSuggestModel[];
+  } else if (r.suggestModels !== undefined) return undefined;
   if (r.queue !== undefined) {
     if (!presence && r.event !== 'queue') return undefined;
     const queue = parseQueue(r.queue);

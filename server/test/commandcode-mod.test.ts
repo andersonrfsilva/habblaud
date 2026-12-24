@@ -6,7 +6,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { suggestBlock, parseSuggestions, SUGGEST_CATALOG_MS, SUGGEST_MODEL, ASK_SKIPPED, create, PLAN_APPROVED, PLAN_DECLINED, PLAN_ENTERED, PLAN_REFUSED, SESSION_CHANGED, SKILL_HINT, STOP_CONTEXT, toolInput, parseInbox, type CmdApi } from '../../mod/habblaud-commandcode/habblaud';
+import { suggestBlock, suggestModels, suggestRequest, parseSuggestions, SUGGEST_CATALOG_MS, ASK_SKIPPED, create, PLAN_APPROVED, PLAN_DECLINED, PLAN_ENTERED, PLAN_REFUSED, SESSION_CHANGED, SKILL_HINT, STOP_CONTEXT, toolInput, parseInbox, type CmdApi } from '../../mod/habblaud-commandcode/habblaud';
 import { COMMANDCODE_CATALOG_URL, parseCommandCodeEvent } from '../../shared/commandcode-events';
 import { tempDir } from './fixtures';
 
@@ -128,7 +128,7 @@ describe('mod do Command Code', () => {
     await vi.waitFor(() => expect(events().at(-1)?.event).toBe('session_end'));
     const kinds = events().map((e) => e.event);
     expect(kinds.filter((k) => k === 'session_start')).toHaveLength(2);
-    expect(kinds.slice(2).filter((k) => k !== 'skills_catalog')).toEqual(['tool_running', 'tool_done', 'heartbeat', 'session_end']);
+    expect(kinds.slice(2).filter((k) => k !== 'skills_catalog' && k !== 'suggest_models')).toEqual(['tool_running', 'tool_done', 'heartbeat', 'session_end']);
     expect(events().find((e) => e.event === 'tool_running')?.tool).toEqual({ id: 'c1', name: 'shell_command', input: { command: 'ls' } });
     expect(events().find((e) => e.event === 'heartbeat')).toMatchObject({ idle: true });
   });
@@ -997,6 +997,7 @@ describe('mod do Command Code: prompt, contexto, plano, skills, fila e interrup�
 });
 
 describe('mod do Command Code: sugestões da próxima mensagem', () => {
+  const SUGGEST_MODEL = 'Qwen/Qwen3.7-Flash';
   const entry = (over: Rec = {}) => ({ id: SUGGEST_MODEL, zdr: true, pricing: { inputCost: 0.03, outputCost: 0.13 }, ...over });
 
   it('trava de preço e ZDR: só o id exato, visível, com retenção zero e até o teto', () => {
@@ -1019,10 +1020,11 @@ describe('mod do Command Code: sugestões da próxima mensagem', () => {
 
   type Result = { isAnswered: boolean; text?: string; model?: string; reason?: string; error?: string };
   /** Turno encerrado com `suggest: true`; `clock.after` das sugestões fica em `timers`. */
-  async function turn(opts: { env?: Rec; complete?: (o: { signal?: AbortSignal }) => Promise<Result>; price?: Rec } = {}) {
+  async function turn(opts: { env?: Rec; complete?: (o: { signal?: AbortSignal }) => Promise<Result>; price?: Rec; suggest?: unknown; refuse?: boolean } = {}) {
     calls.length = 0;
     catalog = { data: [entry(opts.price)] };
-    route = (p, b) => (p === 'POST /api/commandcode/events' ? [200, { ok: true, ...(b?.event === 'run_end' ? { suggest: true } : {}) }] : undefined);
+    route = (p, b) => (p !== 'POST /api/commandcode/events' ? undefined
+      : opts.refuse && b?.event === 'suggest_models' ? [400, {}] : [200, { ok: true, ...(b?.event === 'run_end' ? { suggest: 'suggest' in opts ? opts.suggest : true } : {}) }]);
     const env: Rec = { ...opts.env };
     const f = fake(env);
       const complete = vi.fn(async (o: { signal?: AbortSignal }) => (opts.complete ?? (async () => ({ isAnswered: true, model: SUGGEST_MODEL, text: 'Roda os testes' })))(o));
@@ -1140,5 +1142,53 @@ describe('mod do Command Code: sugestões da próxima mensagem', () => {
     next.fn();
     await new Promise((ok) => setTimeout(ok, 20));
     expect(t.complete).not.toHaveBeenCalled();
+  });
+
+  it('lista para escolher: só id exato da sessão, com ZDR, visível e com os dois preços', () => {
+    const data = [entry({ id: 'a/ok', pricing: { inputCost: 0, outputCost: 0 } }), entry({ id: 'a/sem-zdr', zdr: false }), entry({ id: 'a/oculto', hidden: true }),
+      entry({ id: 'a/sem-preco', pricing: { inputCost: 1 } }), entry({ id: 'b/ok' }), entry({ id: 'fora/da-sessao' })];
+    expect(suggestModels(['a/ok', 'a/sem-zdr', 'a/oculto', 'a/sem-preco', 'ok', 'c/nao-ha'], { data })).toEqual([{ id: 'a/ok', input: 0, output: 0 }]);
+  });
+
+  it('pedido: `true` é o padrão; fora do formato não vale', () => {
+    expect(suggestRequest(true)).toEqual({ model: SUGGEST_MODEL, maxInput: 0.03, maxOutput: 0.13 });
+    for (const bad of [undefined, 'true', {}, { model: 'a b', maxInput: 1, maxOutput: 1 }, { model: 'a/b', maxInput: -1, maxOutput: 1 }, { model: 'a/b', maxInput: 1 }, { model: 'a/b', maxInput: Infinity, maxOutput: 1 }]) {
+      expect(suggestRequest(bad)).toBeUndefined();
+    }
+  });
+
+  it('modelo pedido pelo servidor: chama esse, até o teto dele; 0,0001 acima não; inválido não', async () => {
+    const chosen = { model: 'a/outro', maxInput: 1, maxOutput: 2 };
+    for (const [inputCost, calls_] of [[1, 1], [1.0001, 0]] as const) {
+      const t = await turn({ suggest: chosen, price: { id: 'a/outro', pricing: { inputCost, outputCost: 2 } } });
+      t.complete.mockResolvedValue({ isAnswered: true, model: 'a/outro', text: 'ok' });
+      (await t.run()).fn();
+      await vi.waitFor(() => expect(t.predictions()).toHaveLength(1));
+      expect(t.complete).toHaveBeenCalledTimes(calls_);
+      if (calls_) expect(t.complete.mock.calls[0]![0]).toMatchObject({ model: 'a/outro' });
+      else expect(t.predictions()[0]).toMatchObject({ blocked: 'price' });
+    }
+    const t = await turn({ suggest: { model: 'a/outro' } });
+    t.f.fire('run_start', { sessionId: SID });
+    t.f.fire('run_end', { result: { stopReason: 'end_turn' } });
+    await new Promise((ok) => setTimeout(ok, 30));
+    expect(t.timers.filter((x) => x.ms === 1_000)).toEqual([]);
+  });
+
+  it('manda a lista depois do session_start; servidor antigo que a recusa não vira sessão perdida nem repetição', async () => {
+    for (const refuse of [false, true]) {
+      const t = await turn({ refuse });
+      const sent = () => events().filter((e) => e.event === 'suggest_models');
+      await vi.waitFor(() => expect(sent()).toHaveLength(1));
+      await new Promise((ok) => setTimeout(ok, 20));
+      t.f.clock.now += SUGGEST_CATALOG_MS;
+      (await t.run()).fn();
+      await vi.waitFor(() => expect(t.predictions()).toHaveLength(1));
+      expect(sent()).toHaveLength(refuse ? 1 : 2);
+      const starts = events().filter((e) => e.event === 'session_start').length;
+      t.f.ticks.at(-1)!();
+      await vi.waitFor(() => expect(events().at(-1)!.event).toBe('heartbeat'));
+      expect(events().filter((e) => e.event === 'session_start')).toHaveLength(starts);
+    }
   });
 });

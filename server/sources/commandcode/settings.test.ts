@@ -80,4 +80,30 @@ describe('CommandCodeSettings (Configurações › Retenção zero do Command Co
     writeFileSync(f, '{ quebrado');
     expect(open().takeSuggestion()).toBe(false);
   });
+
+  it('modelo escolhido: o preço visto vira teto e só o dono o muda', () => {
+    const f = file();
+    const open = () => {
+      const s = new CommandCodeSettings(f);
+      s.load();
+      return s;
+    };
+    const a = open();
+    expect(a.suggestionRequest()).toBe(true);
+    a.setSuggestModels([{ id: 'a/b', input: 1, output: 2 }]);
+    expect(a.chooseSuggestModel({ id: 'a/c', input: 1, output: 2 })).toBe('unlisted');
+    expect(a.chooseSuggestModel({ id: 'a/b', input: 1, output: 3 })).toBe('price');
+    expect(a.suggestionRequest()).toBe(true);
+    a.suggestionResult('price');
+    expect(a.chooseSuggestModel({ id: 'a/b', input: 1, output: 2 })).toBe('ok');
+    expect(a.suggestionsBlocked).toBeUndefined();
+    const request = { model: 'a/b', maxInput: 1, maxOutput: 2 };
+    for (const price of [5, 0.5]) {
+      a.setSuggestModels([{ id: 'a/b', input: price, output: price }]);
+      expect(open().suggestionRequest()).toEqual(request);
+    }
+    expect(open().suggestions).toBe(true);
+    writeFileSync(f, JSON.stringify({ suggestionsModel: { id: 'a/b', input: -1, output: 2 } }));
+    expect([open().suggestions, open().takeSuggestion()]).toEqual([false, false]);
+  });
 });

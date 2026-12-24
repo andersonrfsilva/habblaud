@@ -61,10 +61,12 @@ seguinte. O mod também:
   mensagem. `/api/messages/completions` sugere modelos e níveis;
 - **sugere a próxima mensagem** (`AgentInfo.prediction`): a resposta ao `run_end` leva `suggest: true` com a opção
   ligada (padrão), turno acabado em `end_turn`, fila vazia e menos de 500 chamadas no dia (contadas em
-  `commandcode.json`). O mod só chama `Qwen/Qwen3.7-Flash` (pago), com `CMD_ZDR=1`, se o catálogo de no máximo 1 h
-  disser retenção zero e preço até US$ 0,03 / 0,13 por 1M tokens; senão manda o motivo. `GET/POST
-  /api/cast/commandcode` traz e grava `suggestions` e mostra `suggestionsBlocked` (`price`, `zdr`, `catalog`,
-  `limit`);
+  `commandcode.json`). O mod só chama o modelo escolhido, com `CMD_ZDR=1`, se o catálogo de no máximo 1 h disser
+  retenção zero e preço até o teto; senão manda o motivo. Sem escolha: `Qwen/Qwen3.7-Flash`, teto US$ 0,03 / 0,13
+  por 1M tokens (`suggest: true`); outra escolha vai como `suggest: {model, maxInput, maxOutput}`, que o mod antigo
+  ignora. `GET /api/cast/commandcode` traz `suggestions`, `suggestionsBlocked` (`price`, `zdr`, `catalog`, `limit`),
+  `suggestionsModel: {id, input, output}` (os tetos) e `suggestionsModels` (os que o mod informou, com o preço de
+  agora). `POST {suggestionsModel}` grava o preço visto como teto: 409 se mudou, 422 fora da lista;
 - troca de modelo (só os da lista de `command-code --list-models`, mandada no início) e de raciocínio
   (`off`, `low`, `medium`, `high`, `xhigh`, `max`, conforme o modelo), recusando a troca que não pegou, e roda
   `/compact` com o agente parado; as mensagens esperam a compactação acabar;

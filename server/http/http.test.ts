@@ -204,9 +204,27 @@ describe('rotas do auxiliar do elenco', () => {
       expect(await (await send({ suggestions: false })).json()).toEqual({ zdr: true, ...catalog, suggestions: false });
       expect(await (await send({ zdr: false })).json()).toEqual({ zdr: false, ...catalog, suggestions: false });
       expect(await (await send({ zdr: true, suggestions: true })).json()).toEqual({ zdr: true, ...catalog, suggestions: true });
+      expect((await send({ suggestionsModel: { id: 'a/b', input: 1, output: 2 } })).status).toBe(400);
     } finally {
       await both.close();
       both.cleanup();
+    }
+    const picks: string[] = [];
+    const pick = await start({ terminal: true, commandcodeZdr: { ...commandcodeZdr, suggestions: {
+      get: () => ({ suggestions }), set: (on) => void (suggestions = on),
+      choose: (m) => (picks.push(m.id), m.id === 'x/y' ? 'unlisted' : m.input > 1 ? 'price' : 'ok'),
+    } } }, {}, false);
+    try {
+      const send = (body: unknown) => fetch(`${pick.base}/api/cast/commandcode`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
+      expect((await send({ suggestionsModel: { id: 'a/b', input: '1', output: 2 } })).status).toBe(400);
+      expect((await send({ suggestions: false, suggestionsModel: { id: 'x/y', input: 1, output: 2 } })).status).toBe(422);
+      expect((await send({ suggestionsModel: { id: 'a/b', input: 9, output: 2 } })).status).toBe(409);
+      expect(suggestions).toBe(true);
+      expect((await send({ suggestionsModel: { id: 'a/b', input: 1, output: 2 } })).status).toBe(200);
+      expect(picks).toEqual(['x/y', 'a/b', 'a/b']);
+    } finally {
+      await pick.close();
+      pick.cleanup();
     }
   });
   it('publica catálogo OMP vazio sem auxiliar nem sessões', async () => {
