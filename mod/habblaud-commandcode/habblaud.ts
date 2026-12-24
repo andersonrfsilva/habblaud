@@ -30,8 +30,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { maskSecrets } from '../../shared/activity';
 import {
   COMMANDCODE_CATALOG_URL,
+  COMMANDCODE_PANE,
   COMMANDCODE_HEARTBEAT_MS,
   COMMANDCODE_TOOL_TEXT_MAX,
   matchCommandCodeCatalog,
@@ -47,6 +49,10 @@ const CATALOG_TIMEOUT_MS = 5_000;
 export const INBOX_IDLE_MS = 2_000;
 export const INBOX_BUSY_MS = 5_000;
 export const INBOX_OFFLINE_MS = 30_000;
+/** Espera depois de falhas seguidas da caixa de entrada; o 403 vai direto à última. */
+export const INBOX_BACKOFF_MS: readonly number[] = [2_000, 5_000, 10_000, INBOX_OFFLINE_MS];
+/** Intervalo mínimo entre buscas da lista de modelos pedidas pelo servidor. */
+export const MODELS_RETRY_MS = 60_000;
 export const ACK_RETRY_MS: readonly number[] = [300, 1_000, 3_000];
 export const DEFAULT_PERMISSION_MS = 120_000;
 /** Duração de cada long-poll de GET /api/permissions/:id/wait (s): o servidor corta em 25 s. */
@@ -187,6 +193,11 @@ function reasonText(raw: unknown, fallback: string): string {
   return line.length > MAX_REASON ? `${line.slice(0, MAX_REASON - 1)}…` : line;
 }
 
+/** Erro em uma linha, sem segredos, para sair do terminal. */
+function errorLine(raw: unknown, fallback: string): string {
+  return reasonText(maskSecrets(reasonText(raw, fallback)), fallback);
+}
+
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<void>();
   if (signal?.aborted) {
@@ -229,6 +240,16 @@ export function create(cmd: CmdApi, deps: Deps): void {
   let catalog: Pick<CommandCodeEvent, 'prices' | 'nonZdrModels'> = {};
   /** O último evento não chegou: o próximo batimento vai como session_start (o Habblaud pode ter reiniciado). */
   let lost = false;
+  let resyncing = false;
+  let loadingModels = false;
+  let modelsAt = -Infinity;
+  let compacting = false;
+  /** Textos buscados antes de a compactação começar: esperam o fim dela. */
+  const held: Array<{ session: string; item: InboxItem }> = [];
+  let failures = 0;
+  let runError: string | undefined;
+  const pane = env.TMUX_PANE;
+  const terminal = { pid: process.pid, ...(pane && COMMANDCODE_PANE.test(pane) ? { pane } : {}) };
   /** STOP pedido: para depois da etapa atual e bloqueia as ferramentas que faltam, até o run_end. */
   let stopping = false;
   /** Pedidos de permissão em aberto (o terminal pode estar mostrando o diálogo). */
@@ -302,7 +323,11 @@ export function create(cmd: CmdApi, deps: Deps): void {
     const sent = queue
       .then(() => request('POST', '/api/commandcode/events', body))
       .then((r) => {
-        lost = !ok(r);
+        const reply = jsonOf(r);
+        // Só o session_start aceito desfaz a perda: é ele que refaz a sessão no servidor.
+        if (!ok(r)) lost = true;
+        else if (event === 'session_start') lost = reply?.ok === false;
+        if (reply?.needsStart === true && id === sessionId) resync();
       })
       .finally(() => queued--);
     queue = sent;
@@ -310,7 +335,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
   }
 
   function sessionStart(): Promise<unknown> {
-    return emit('session_start', { ...state(), ...(models ? { models, ...catalog } : {}) }, true);
+    return emit('session_start', { ...state(), ...terminal, idle: cmd.isIdle(), ...(models ? { models, ...catalog } : {}) }, true);
   }
 
   /** Se o catálogo público falhar, o seletor continua disponível só com os ids. */
@@ -324,8 +349,27 @@ export function create(cmd: CmdApi, deps: Deps): void {
     }
   }
 
+  /** O servidor está sem a lista de modelos (reiniciou): manda de novo, ou busca se nunca veio. */
+  function resync(): void {
+    if (resyncing) return;
+    if (models) {
+      resyncing = true;
+      void sessionStart().finally(() => (resyncing = false));
+    } else if (deps.now() - modelsAt >= MODELS_RETRY_MS) void loadModels().catch(warn);
+  }
+
   async function loadModels(): Promise<void> {
-    if (models) return;
+    if (models || loadingModels) return;
+    loadingModels = true;
+    modelsAt = deps.now();
+    try {
+      await fetchModels();
+    } finally {
+      loadingModels = false;
+    }
+  }
+
+  async function fetchModels(): Promise<void> {
     // O mesmo Node e o mesmo script deste cmd: aberto pelo Habblaud, o PATH do serviço não tem ~/.local/bin.
     const script = process.argv[1];
     const r = script
@@ -338,10 +382,12 @@ export function create(cmd: CmdApi, deps: Deps): void {
     await sessionStart();
   }
 
+  const beat = () => void emit('heartbeat', { ...state(), ...terminal, idle: cmd.isIdle() });
+
   const heartbeat = safe(() => {
     if (!sessionId) return;
     if (lost) void sessionStart();
-    else void emit('heartbeat', { ...state(), idle: cmd.isIdle() });
+    else beat();
   });
 
   // ---- caixa de entrada ------------------------------------------------------------------------
@@ -356,6 +402,10 @@ export function create(cmd: CmdApi, deps: Deps): void {
       }
       if (m.control) {
         out.push(await applyControl(m.id, m.control));
+        continue;
+      }
+      if (compacting) {
+        held.push({ session, item: m });
         continue;
       }
       if (!m.text.trim()) {
@@ -389,16 +439,50 @@ export function create(cmd: CmdApi, deps: Deps): void {
       if (control.resume || control.command === 'new') return { id, ok: false, error: 'o Command Code não abre nem retoma conversas pelo mod' };
       if (control.command) {
         if (control.command !== 'compact') return { id, ok: false, error: 'comando desconhecido' };
+        if (compacting) return { id, ok: false, error: 'uma compactação já está em andamento' };
         if (!cmd.isIdle()) return { id, ok: false, error: 'o agente está trabalhando: espere o turno acabar' };
-        await cmd.sessions.compact();
+        compacting = true;
+        void compact(sessionId).catch(warn);
         return { id, ok: true };
       }
-      if (control.model) cmd.setModel(control.model);
-      if (control.thinking) cmd.setEffort(control.thinking);
-      if (control.model || control.thinking) void emit('heartbeat', { ...state(), idle: cmd.isIdle() });
-      return { id, ok: true };
+      if (!control.model && !control.thinking) return { id, ok: true };
+      const error = switchModel(control);
+      beat();
+      return error ? { id, ok: false, error } : { id, ok: true };
     } catch (err) {
       return { id, ok: false, error: reasonText(err, 'falha ao aplicar a troca') };
+    }
+  }
+
+  /** O `cmd` engole erro na troca: relê o que ficou valendo. */
+  function switchModel({ model, thinking }: NonNullable<InboxItem['control']>): string | undefined {
+    if (model) {
+      cmd.setModel(model);
+      const current = cmd.getModel();
+      if (current?.toLowerCase() !== model.toLowerCase()) return `o modelo continua ${current ?? 'desconhecido'}`;
+    }
+    if (thinking) {
+      cmd.setEffort(thinking);
+      const current = cmd.getEffort() ?? 'off';
+      if (current.toLowerCase() !== thinking.toLowerCase()) return `o raciocínio continua ${current}`;
+    }
+    return undefined;
+  }
+
+  /** Fora do laço da caixa: ela continua marcando presença enquanto a compactação dura. */
+  async function compact(session: string | undefined): Promise<void> {
+    void emit('compaction', { phase: 'start' }, true, session);
+    try {
+      await cmd.sessions.compact();
+      void emit('compaction', { phase: 'done' }, true, session);
+    } catch (err) {
+      void emit('compaction', { phase: 'failed', error: errorLine(err, 'falha ao compactar') }, true, session);
+    } finally {
+      compacting = false;
+      const waiting = held.splice(0);
+      for (const id of new Set(waiting.map((h) => h.session))) {
+        await sendAck(id, await deliver(id, waiting.filter((h) => h.session === id).map((h) => h.item)));
+      }
     }
   }
 
@@ -413,20 +497,31 @@ export function create(cmd: CmdApi, deps: Deps): void {
     }
   }
 
+  function backoff(status?: number): number {
+    failures = status === 403 ? INBOX_BACKOFF_MS.length : failures + 1;
+    return INBOX_BACKOFF_MS[Math.min(failures, INBOX_BACKOFF_MS.length) - 1]!;
+  }
+
   async function inboxRound(): Promise<void> {
     let next = INBOX_IDLE_MS;
     try {
       const session = sessionId;
       if (session) {
         next = cmd.isIdle() ? INBOX_IDLE_MS : INBOX_BUSY_MS;
-        const res = await request('POST', '/api/mod/inbox', { session });
+        const res = await request('POST', '/api/mod/inbox', { session, ...(compacting ? { hold: true } : {}) });
         const items = ok(res) ? parseInbox(res.text) : undefined;
-        if (!items) next = INBOX_OFFLINE_MS;
-        else if (items.length) await sendAck(session, await deliver(session, items));
+        if (!items) next = backoff(res?.status);
+        else {
+          failures = 0;
+          if (items.length) {
+            const results = await deliver(session, items);
+            if (results.length) await sendAck(session, results);
+          }
+        }
       }
     } catch (err) {
       warn(err);
-      next = INBOX_OFFLINE_MS;
+      next = backoff();
     }
     cmd.clock.after(next, () => void inboxRound());
   }
@@ -498,8 +593,8 @@ export function create(cmd: CmdApi, deps: Deps): void {
       stopping = false;
       startInbox();
       // Recarga do próprio mod (mesma sessão): só um batimento, sem duplicar o início.
-      if (p.source === 'reload') return heartbeat();
-      void sessionStart();
+      if (p.source === 'reload') heartbeat();
+      else void sessionStart();
       void loadModels().catch(warn);
     }),
     onSessionEnd: safe((p: Rec) => {
@@ -519,13 +614,20 @@ export function create(cmd: CmdApi, deps: Deps): void {
       sessionId = p.sessionId;
       startInbox();
     }
+    runError = undefined;
     void emit('run_start', state());
   }));
-  cmd.on('run_end', safe(() => {
+  cmd.on('run_error', safe((p: Rec) => {
+    runError = errorLine(rec(p.error)?.message ?? p.error, 'falha no turno');
+  }));
+  cmd.on('run_end', safe((p: Rec) => {
     stopping = false;
     asking = 0;
     inputs.clear();
-    void emit('run_end', state());
+    const result = rec(p.result);
+    const stopReason = typeof result?.stopReason === 'string' ? result.stopReason.slice(0, 40) : '';
+    void emit('run_end', { ...state(), ...(stopReason ? { stopReason } : {}), ...(stopReason === 'run_error' && runError ? { error: runError } : {}) });
+    runError = undefined;
   }));
   cmd.on('tool_queued', safe((p: Rec) => {
     if (typeof p.toolCallId === 'string') inputs.set(p.toolCallId, p.input);

@@ -16,7 +16,7 @@ it('aceita só POST local com um evento válido e o repassa à fonte', async () 
   const hub = new Hub(office, { throttleMs: 10 });
   const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, onChange: () => {} });
   const event = { event: 'session_start', sessionId: '7e254e8f-d04e-2405-4252-ec5722147de3', cwd: '/tmp/x', at: 1 };
-  const applyModEvent = vi.fn(() => true);
+  const applyModEvent = vi.fn(() => ({ ok: true }));
   const remote = http.createServer();
   const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false,
     commandcodeLive: { applyModEvent }, remote: { is: (req) => req.socket.localPort === (remote.address() as AddressInfo).port, allows: () => true } });

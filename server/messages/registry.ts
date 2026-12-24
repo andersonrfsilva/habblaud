@@ -147,6 +147,8 @@ interface Entry {
   /** Sessão que buscou a mensagem (sent): só ela confirma a entrega. */
   session?: string;
   sentAt?: number;
+  /** Texto na fila que a sessão não pode receber agora (compactando): o prazo de busca conta daqui. */
+  heldAt?: number;
   /** Mensagem a um agente do demo: nunca sai pela caixa de entrada. */
   demo?: boolean;
   /** Mensagem a um agente do Codex: sai pelo entregador do Codex ('node' = o servidor rodou; 'bridge' = o auxiliar). */
@@ -598,6 +600,12 @@ export class MessageRegistry {
         continue;
       }
       if (blocked && !e.control && !e.aside) continue;
+      // Command Code compactando: só controles saem; o texto não seria confirmado a tempo.
+      if (r.hold === true && !e.control) {
+        e.heldAt = now;
+        continue;
+      }
+      if (agent.provider === 'commandcode' && e.control?.command === 'compact') blocked = true;
       this.setStatus(e, 'sent', now);
       e.session = session;
       e.sentAt = now;
@@ -702,7 +710,7 @@ export class MessageRegistry {
       const a = this.opts.office.get(e.msg.agentId);
       if (!present(a) && !(a && e.zeroclaw && this.opts.zeroclaw?.continuityLost(e.target))) this.fail(e, now, ERR_GONE);
       else if (e.msg.status === 'queued' && a && a.sessionId !== e.target) this.fail(e, now, ERR_SESSION_CHANGED);
-      else if (e.msg.status === 'queued' && now - e.msg.createdAt >= this.queuedTimeoutMs) {
+      else if (e.msg.status === 'queued' && now - (e.heldAt ?? e.msg.createdAt) >= this.queuedTimeoutMs) {
         this.fail(e, now, e.zeroclaw ? ERR_ZEROCLAW_QUEUED : !e.codex ? ERR_NOT_FETCHED : this.opts.codex?.run ? ERR_CODEX_SLOW : ERR_CODEX_NOT_FETCHED);
       } else if (e.msg.status === 'sent' && now - (e.sentAt ?? now) >= this.sentTimeoutMs) {
         this.fail(e, now, e.zeroclaw ? ERR_ZEROCLAW_DELIVERY : e.codex ? ERR_CODEX_NOT_CONFIRMED : ERR_NOT_CONFIRMED);

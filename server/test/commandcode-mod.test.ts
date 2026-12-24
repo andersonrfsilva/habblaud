@@ -54,7 +54,9 @@ function fake(env: Rec = {}) {
   const hooks: Rec = {};
   const handlers = new Map<string, Array<(p: Rec) => void>>();
   const later: Array<() => void> = [];
+  const delays: number[] = [];
   const ticks: Array<() => void> = [];
+  const clock = { now: 1 };
   const state = { idle: true, model: 'stealth/glyph-cluster:free', effort: 'low' };
   const sent: Array<[string, unknown]> = [];
   const compact = vi.fn(async () => {});
@@ -72,9 +74,9 @@ function fake(env: Rec = {}) {
     getContextUsage: () => ({ tokens: 1_000, contextWindow: 256_000, percent: 0 }),
     exec: vi.fn(async (_opts: { command: string; args?: string[] }) => ({ stdout: 'Available models  ·  3 models\n\nOpen Source\n\nrecursive/flint-v1.0:free    FREE\nstealth/glyph-cluster:free   free\n\nAnthropic\n\nclaude-sonnet-5-5                       best combo\n\nDocs:  https://commandcode.ai/docs\n\nDecision models (headless only)\ntypesafe/jev  typed questions in\n', stderr: '', code: 0 })),
     sessions: { compact },
-    clock: { every: (_ms, fn) => (ticks.push(fn), disposable), after: (_ms, fn) => (later.push(fn), disposable) },
+    clock: { every: (_ms, fn) => (ticks.push(fn), disposable), after: (ms, fn) => (later.push(fn), delays.push(ms), disposable) },
   };
-  create(cmd, { env: { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv, home: '/nao-existe', fetch: fakeFetch, now: () => 1 });
+  create(cmd, { env: { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv, home: '/nao-existe', fetch: fakeFetch, now: () => clock.now });
   const fire = (event: string, p: Rec = {}) => handlers.get(event)?.forEach((fn) => fn(p));
   const hook = <T,>(name: string, ...args: unknown[]) => (hooks[name] as (...a: unknown[]) => T)(...args);
   /** Roda a próxima rodada agendada da caixa de entrada. */
@@ -83,7 +85,7 @@ function fake(env: Rec = {}) {
     fn?.();
     await vi.waitFor(() => expect(later.length).toBeGreaterThan(0));
   };
-  return { cmd, state, sent, compact, fire, hook, round, later, ticks };
+  return { cmd, state, sent, compact, fire, hook, round, later, ticks, delays, clock };
 }
 
 const paths = () => calls.map(([p]) => p);
@@ -257,5 +259,83 @@ describe('mod do Command Code', () => {
       expect(paths()).not.toContain('POST /api/permissions');
       await vi.waitFor(() => expect(events().filter((e) => e.event === 'permission_requested')).toHaveLength(2));
     });
+  });
+});
+
+describe('mod do Command Code: recuperação e controles', () => {
+  const start = (f: ReturnType<typeof fake>) => f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+  const acks = () => calls.filter(([p]) => p === 'POST /api/mod/inbox/ack').flatMap(([, b]) => (b as { results: Rec[] }).results);
+
+  it('`needsStart` manda o session_start completo de novo, com o estado e o processo', async () => {
+    const f = fake({ TMUX_PANE: '%7' });
+    let needs = false;
+    route = (p, b) => (p === 'POST /api/commandcode/events' ? [200, { ok: true, ...(needs && b?.event === 'heartbeat' ? { needsStart: true } : {}) }] : undefined);
+    start(f);
+    await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(1));
+    expect(events()[0]).toMatchObject({ idle: true, pid: process.pid, pane: '%7' });
+    needs = true;
+    f.ticks.at(-1)!();
+    await vi.waitFor(() => expect(events().filter((e) => e.models)).toHaveLength(2));
+  });
+
+  it('compactação não segura a caixa: confirma já, pede `hold`, adia o texto e recusa outra', async () => {
+    const f = fake();
+    const done = Promise.withResolvers<void>();
+    f.compact.mockImplementation(() => done.promise);
+    let inbox: unknown[] = [{ id: 'c', text: '', control: { command: 'compact' } }, { id: 't', text: 'depois' }];
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+    start(f);
+    await vi.waitFor(() => expect(acks()).toEqual([{ id: 'c', ok: true }]));
+    inbox = [{ id: 'c2', text: '', control: { command: 'compact' } }];
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    f.clock.now += 60_000;
+    await f.round();
+    expect(calls.filter(([p]) => p === 'POST /api/mod/inbox').at(-1)?.[1]).toEqual({ session: SID, hold: true });
+    expect(acks().at(-1)).toMatchObject({ id: 'c2', ok: false });
+    expect(f.sent).toEqual([]);
+    done.resolve();
+    await vi.waitFor(() => expect(acks().at(-1)).toEqual({ id: 't', ok: true }));
+    expect(f.sent).toEqual([['depois', undefined]]);
+    await vi.waitFor(() => expect(events().filter((e) => e.event === 'compaction').map((e) => e.phase)).toEqual(['start', 'done']));
+  });
+
+  it('compact que rejeita vira `failed`; troca ignorada pelo CLI falha', async () => {
+    const f = fake();
+    f.compact.mockRejectedValue(new Error('sem\nespaço'));
+    f.cmd.setModel = () => {};
+    const inbox: unknown[] = [{ id: 'm', text: '', control: { model: 'outro', thinking: 'high' } }, { id: 'c', text: '', control: { command: 'compact' } }];
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+    start(f);
+    await vi.waitFor(() => expect(events().find((e) => e.phase === 'failed')).toMatchObject({ error: 'sem espaço' }));
+    expect(acks()[0]).toMatchObject({ id: 'm', ok: false, error: 'o modelo continua stealth/glyph-cluster:free' });
+    expect(f.state.effort).toBe('low');
+  });
+
+  it('run_end leva o motivo e o erro do run_error', async () => {
+    const f = fake();
+    start(f);
+    f.fire('run_start', { sessionId: SID });
+    f.fire('run_error', { error: new Error('estourou') });
+    f.fire('run_end', { result: { stopReason: 'run_error' } });
+    f.fire('run_end', { result: { stopReason: 'interrupted' } });
+    await vi.waitFor(() => expect(events().filter((e) => e.event === 'run_end')).toHaveLength(2));
+    const [failed, stopped] = events().filter((e) => e.event === 'run_end');
+    expect(failed).toMatchObject({ stopReason: 'run_error', error: 'estourou' });
+    expect(stopped).toMatchObject({ stopReason: 'interrupted' });
+    expect(stopped).not.toHaveProperty('error');
+  });
+
+  it('falhas seguidas da caixa: 2, 5, 10, 30 s; 403 direto em 30; sucesso zera', async () => {
+    const f = fake();
+    let status = 500;
+    route = (p) => (p === 'POST /api/mod/inbox' ? [status, { messages: [] }] : undefined);
+    start(f);
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    for (let i = 0; i < 4; i++) await f.round();
+    status = 200;
+    await f.round();
+    status = 403;
+    await f.round();
+    expect(f.delays).toEqual([2_000, 5_000, 10_000, 30_000, 30_000, 2_000, 30_000]);
   });
 });

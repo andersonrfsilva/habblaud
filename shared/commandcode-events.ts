@@ -14,6 +14,7 @@ export const COMMANDCODE_EVENT_KINDS = [
   'permission_requested',
   'permission_resolved',
   'heartbeat',
+  'compaction',
 ] as const;
 
 export type CommandCodeEventKind = (typeof COMMANDCODE_EVENT_KINDS)[number];
@@ -29,6 +30,9 @@ export const COMMANDCODE_EFFORT_LEVELS = ['off', 'low', 'medium', 'high', 'xhigh
 /** Comandos que o mod roda pela API (POST /api/messages/control {command}); `/clear` não roda por cmd.prompt.submit. */
 export const COMMANDCODE_COMMANDS = ['compact'] as const;
 export type CommandCodeCommand = (typeof COMMANDCODE_COMMANDS)[number];
+
+/** Id de pane do tmux (`$TMUX_PANE`). */
+export const COMMANDCODE_PANE = /^%\d{1,9}$/;
 
 /** Ferramenta em execução ou concluída; os valores de texto da entrada já vêm cortados. */
 export interface CommandCodeTool {
@@ -55,8 +59,17 @@ export interface CommandCodeEvent {
   prices?: ModelPrices;
   /** session_start: só ids cujo catálogo informa zdr: false. Ausência não garante retenção zero. */
   nonZdrModels?: string[];
-  /** heartbeat: o agente está parado (cmd.isIdle()); corrige o estado se um run_start/run_end se perdeu. */
+  /** session_start e heartbeat: o agente está parado (cmd.isIdle()); corrige o estado se um run_start/run_end se perdeu. */
   idle?: boolean;
+  /** session_start e heartbeat: processo do `cmd` e pane do tmux onde ele roda. */
+  pid?: number;
+  pane?: string;
+  /** compaction: andamento do /compact pedido pelo Habblaud. */
+  phase?: 'start' | 'done' | 'failed';
+  /** run_end: `result.stopReason` do `cmd`. */
+  stopReason?: string;
+  /** run_end com erro e compaction que falhou: texto em uma linha, já mascarado. */
+  error?: string;
   /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
   at: number;
 }
@@ -70,7 +83,7 @@ export const COMMANDCODE_TOOL_TEXT_MAX = 2_000;
 
 type Rec = Record<string, unknown>;
 
-const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, at: true };
+const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, at: true };
 
 function rec(v: unknown): Rec | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
@@ -144,7 +157,7 @@ export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefine
   if (typeof r.at !== 'number' || !Number.isFinite(r.at)) return undefined;
   if (Object.keys(r).some((k) => !Object.hasOwn(EVENT_FIELDS, k))) return undefined;
   const out: CommandCodeEvent = { event: r.event as CommandCodeEventKind, sessionId: r.sessionId.toLowerCase(), at: r.at };
-  const opt = (key: 'sessionFile' | 'cwd' | 'model' | 'effort', max: number): boolean => {
+  const opt = (key: 'sessionFile' | 'cwd' | 'model' | 'effort' | 'stopReason' | 'error', max: number): boolean => {
     if (r[key] === undefined) return true;
     const v = str(r[key], max);
     if (!v) return false;
@@ -152,10 +165,25 @@ export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefine
     return true;
   };
   if (!opt('sessionFile', PATH_MAX) || !opt('cwd', PATH_MAX) || !opt('model', ID_MAX) || !opt('effort', 40)) return undefined;
+  const presence = r.event === 'session_start' || r.event === 'heartbeat';
   if (r.idle !== undefined) {
-    if (r.event !== 'heartbeat' || typeof r.idle !== 'boolean') return undefined;
+    if (!presence || typeof r.idle !== 'boolean') return undefined;
     out.idle = r.idle;
   }
+  if (r.pid !== undefined) {
+    if (!presence || !isTokenCount(r.pid) || r.pid <= 1) return undefined;
+    out.pid = r.pid;
+  }
+  if (r.pane !== undefined) {
+    if (!presence || typeof r.pane !== 'string' || !COMMANDCODE_PANE.test(r.pane)) return undefined;
+    out.pane = r.pane;
+  }
+  if (r.event === 'compaction') {
+    if (r.phase !== 'start' && r.phase !== 'done' && r.phase !== 'failed') return undefined;
+    out.phase = r.phase;
+  } else if (r.phase !== undefined) return undefined;
+  if (r.stopReason !== undefined && (r.event !== 'run_end' || !opt('stopReason', 40))) return undefined;
+  if (r.error !== undefined && ((r.event !== 'run_end' && r.event !== 'compaction') || !opt('error', 500))) return undefined;
   if (r.cast !== undefined) {
     if (typeof r.cast !== 'string' || !/^[a-z0-9-]{1,40}$/.test(r.cast)) return undefined;
     out.cast = r.cast;

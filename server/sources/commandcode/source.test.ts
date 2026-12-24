@@ -75,7 +75,7 @@ it('descobre a retomada de um transcript antigo em um projeto sem arquivos novos
   }
 });
 
-function setup() {
+function setup(options: { dirs?: string[]; onCatalog?: (c: unknown) => void } = {}) {
   const tmp = tempDir();
   const dir = join(tmp.dir, '.commandcode');
   const projects = join(dir, 'projects');
@@ -87,7 +87,8 @@ function setup() {
   const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, now, onChange: () => {} });
   const office = new Office({ names: new NameStore(null), version: 'teste', startedAt: clock.now, now,
     accounts: (s) => accounts.list(s), sources: () => [], accountName: (id) => accounts.find(id)?.detected.name });
-  const source = new CommandCodeSource({ accounts, office, dirs: [dir], now });
+  const source = new CommandCodeSource({ accounts, office, dirs: [dir, ...(options.dirs ?? []).map((d) => join(tmp.dir, d))], now, onCatalog: options.onCatalog });
+  for (const d of options.dirs ?? []) mkdirSync(join(tmp.dir, d), { recursive: true });
   const ev = (event: CommandCodeEvent['event'], extra: Partial<CommandCodeEvent> = {}): CommandCodeEvent => ({ event, sessionId: SID, at: clock.now, ...extra });
   return { tmp, projects, project, path, clock, office, source, ev };
 }
@@ -96,7 +97,7 @@ it('aplica a aparência do personagem pedido à sessão do Command Code', () => 
   const { tmp, office, source, ev } = setup();
   try {
     office.cast.put({ id: 'ana', name: 'Ana', kind: 'main', look: 'f', seed: 314 });
-    expect(source.applyModEvent(ev('session_start', { cwd: '/tmp/cc-spike', cast: 'ana' }))).toBe(true);
+    expect(source.applyModEvent(ev('session_start', { cwd: '/tmp/cc-spike', cast: 'ana' }))).toMatchObject({ ok: true });
     expect(office.list()).toMatchObject([{ provider: 'commandcode', cast: 'ana', name: 'Ana', look: 'f', seed: 314 }]);
   } finally {
     source.stop();
@@ -107,15 +108,15 @@ it('aplica a aparência do personagem pedido à sessão do Command Code', () => 
 it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe chegam ao agente', async () => {
   const { tmp, projects, project, path, clock, office, source, ev } = setup();
   try {
-    expect(source.applyModEvent(ev('heartbeat'))).toBe(false);
-    expect(source.applyModEvent(ev('session_start', { sessionFile: join(tmp.dir, `${SID}.jsonl`), cwd: '/tmp/cc-spike' }))).toBe(false);
+    expect(source.applyModEvent(ev('heartbeat'))).toMatchObject({ ok: false });
+    expect(source.applyModEvent(ev('session_start', { sessionFile: join(tmp.dir, `${SID}.jsonl`), cwd: '/tmp/cc-spike' }))).toMatchObject({ ok: false });
     mkdirSync(projects);
     symlinkSync(tmp.dir, join(projects, 'outside'), 'dir');
-    expect(source.applyModEvent(ev('session_start', { sessionFile: join(projects, 'outside', `${SID}.jsonl`) }))).toBe(false);
+    expect(source.applyModEvent(ev('session_start', { sessionFile: join(projects, 'outside', `${SID}.jsonl`) }))).toMatchObject({ ok: false });
 
     expect(source.applyModEvent(ev('session_start', { cwd: '/tmp/cc-spike', cast: 'novo-1a2b3c4d', models: ['a/b', 'stealth/glyph-cluster:free'],
       nonZdrModels: ['stealth/glyph-cluster:free'],
-      prices: { 'a/b': { input: 0.15, output: 0.6 } }, model: 'stealth/glyph-cluster:free', effort: 'low' }))).toBe(true);
+      prices: { 'a/b': { input: 0.15, output: 0.6 } }, model: 'stealth/glyph-cluster:free', effort: 'low' }))).toEqual({ ok: true });
     expect(office.list()).toMatchObject([{ status: 'idle', roomId: normalizeCwd('/tmp/cc-spike'), cast: 'novo-1a2b3c4d',
       model: 'stealth/glyph-cluster:free', thinking: 'low', models: ['a/b', 'stealth/glyph-cluster:free'] }]);
     // Sem .jsonl ainda: a conversa abre num caminho que não existe, com o parser do Command Code.
@@ -130,7 +131,7 @@ it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe 
     symlinkSync(join(tmp.dir, 'nao-existe'), join(projects, '.habblaud-sem-arquivo'));
     expect(source.transcriptPathOf(`commandcode:${SID}`)).toBeUndefined();
     rmSync(join(projects, '.habblaud-sem-arquivo'));
-    expect(source.applyModEvent(ev('run_start'))).toBe(true);
+    expect(source.applyModEvent(ev('run_start'))).toMatchObject({ ok: true });
     expect(office.list()[0].status).toBe('working');
     source.applyModEvent(ev('tool_running', { tool: { id: 'c1', name: 'write_file', input: { file_path: 'a.txt' } } }));
     expect(office.list()[0]).toMatchObject({ status: 'working', activity: { kind: 'write', tool: 'write_file' } });
@@ -145,7 +146,7 @@ it('session_start faz entrar; run_start/run_end, ferramentas e o que o mod sabe 
       modelPrices: { 'a/b': { input: 0.15, output: 0.6 } }, nonZdrModels: ['stealth/glyph-cluster:free'] });
     source.applyModEvent(ev('session_start', { models: ['stealth/glyph-cluster:free'] }));
     expect(office.list()[0]).not.toHaveProperty('nonZdrModels');
-    expect(source.applyModEvent(ev('run_end'))).toBe(true);
+    expect(source.applyModEvent(ev('run_end'))).toMatchObject({ ok: true });
     expect(office.list()[0].status).toBe('idle');
     // Batimento corrige um run_start/run_end perdido.
     source.applyModEvent(ev('heartbeat', { idle: false }));
@@ -175,7 +176,7 @@ it('sem evento do mod por 30 s a sessão sai, e session_end a tira na hora', asy
     mkdirSync(project, { recursive: true });
     copyFileSync(new URL('./fixtures/main-tools.jsonl', import.meta.url), path);
     utimesSync(path, new Date(clock.now), new Date(clock.now));
-    source.applyModEvent(ev('session_start', { sessionFile: path }));
+    source.applyModEvent(ev('session_start', { sessionFile: path, idle: true }));
     expect(office.list()[0].status).toBe('idle');
     clock.now += 30_000;
     await source.poll();
@@ -183,15 +184,18 @@ it('sem evento do mod por 30 s a sessão sai, e session_end a tira na hora', asy
     clock.now += 1;
     await source.poll();
     expect(office.list()[0].status).toBe('offline');
-    // Batimento atrasado não traz de volta; arquivo sem escrita nova também não.
-    expect(source.applyModEvent(ev('heartbeat'))).toBe(true);
+    // Batimento perdido volta com qualquer evento, sem esperar escrita no arquivo.
+    expect(source.applyModEvent(ev('heartbeat', { idle: true, cwd: CWD }))).toMatchObject({ ok: true, needsStart: true });
+    expect(office.list()[0].status).toBe('idle');
+    expect(source.applyModEvent(ev('session_end'))).toEqual({ ok: true });
+    expect(source.applyModEvent(ev('heartbeat'))).toEqual({ ok: true });
     await source.poll();
     expect(office.list()[0].status).toBe('offline');
 
     clock.now += 1_000;
-    source.applyModEvent(ev('session_start', { sessionFile: path }));
+    source.applyModEvent(ev('session_start', { sessionFile: path, idle: true }));
     expect(office.list()[0].status).toBe('idle');
-    expect(source.applyModEvent(ev('session_end'))).toBe(true);
+    expect(source.applyModEvent(ev('session_end'))).toMatchObject({ ok: true });
     expect(office.list()[0].status).toBe('offline');
     await source.poll();
     expect(office.list()[0].status).toBe('offline');
@@ -223,6 +227,104 @@ it('leva as tarefas do transcript ao agente', async () => {
     expect(office.list()[0].tasks.map((t) => [t.id, t.status])).toEqual([['7', 'in_progress'], ['8', 'completed']]);
   } finally {
     source.stop();
+    tmp.cleanup();
+  }
+});
+
+const CWD = '/tmp/cc-spike';
+const ID = `commandcode:${SID}`;
+const row = (id: string, parentId: string | null, role: string, content: unknown[], at: number) =>
+  `${JSON.stringify({ type: 'message', id, parentId, timestamp: new Date(at).toISOString(), message: { role, content } })}\n`;
+const head = (at: number) => `${JSON.stringify({ type: 'session', id: SID, cwd: CWD, timestamp: new Date(at).toISOString() })}\n`;
+
+it('agente fechado pelo escritório (dispensa/troca) entra de novo quando a conversa é retomada', () => {
+  const { tmp, office, source, ev } = setup();
+  try {
+    source.applyModEvent(ev('session_start', { cwd: CWD }));
+    office.closeMain(ID);
+    expect(source.applyModEvent(ev('session_start', { cwd: CWD })).ok).toBe(true);
+    expect(office.list()).toMatchObject([{ id: ID, status: 'idle' }]);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+it('pede os modelos, avisa o catálogo, guarda o terminal e herda o estado sem `idle`', () => {
+  const catalog: unknown[] = [];
+  const { tmp, office, source, ev } = setup({ onCatalog: (c) => catalog.push(c) });
+  try {
+    expect(source.applyModEvent(ev('session_start', { cwd: CWD }))).toEqual({ ok: true });
+    expect(source.applyModEvent(ev('run_start'))).toEqual({ ok: true, needsStart: true });
+    expect(source.terminalOf(ID)).toBeUndefined();
+    expect(source.applyModEvent(ev('session_start', { models: ['a/b'], pid: 42, pane: '%3' }))).toEqual({ ok: true });
+    expect(office.list()[0].status).toBe('working');
+    expect(catalog).toEqual([{ models: ['a/b'], nonZdrModels: [] }]);
+    expect(source.terminalOf(ID)).toEqual({ sessionId: SID, pid: 42, pane: '%3' });
+    expect(source.applyModEvent(ev('heartbeat', { idle: false }))).toEqual({ ok: true });
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+it('conta suposta cede para a pasta em que o arquivo aparece', async () => {
+  const { tmp, clock, office, source, ev } = setup({ dirs: ['.commandcode-b'] });
+  try {
+    source.applyModEvent(ev('session_start', { cwd: CWD }));
+    expect(office.list()[0].account).toBe('.commandcode');
+    const other = join(tmp.dir, '.commandcode-b', 'projects', 'p');
+    mkdirSync(other, { recursive: true });
+    appendFileSync(join(other, `${SID}.jsonl`), head(clock.now));
+    await source.poll();
+    expect(office.list()[0].account).toBe('.commandcode-b');
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+it('chamada vista pelo arquivo e pelo mod aparece uma vez e vira a atual', async () => {
+  const { tmp, project, path, clock, office, source, ev } = setup();
+  try {
+    mkdirSync(project, { recursive: true });
+    appendFileSync(path, head(clock.now));
+    source.applyModEvent(ev('session_start', { sessionFile: path, cwd: CWD }));
+    source.applyModEvent(ev('run_start'));
+    appendFileSync(path, row('00000001', null, 'assistant', [{ type: 'tool_use', id: 'c1', name: 'write_file', input: { file_path: 'a.txt' } }], clock.now));
+    await source.poll();
+    source.applyModEvent(ev('tool_running', { tool: { id: 'c1', name: 'write_file', input: { file_path: 'a.txt' } } }));
+    expect(office.detail(ID)!.history.filter((a) => a.tool === 'write_file')).toHaveLength(1);
+    expect(office.list()[0].activity?.tool).toBe('write_file');
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+it('fim de turno: resume a resposta, não diz "concluiu" em erro/interrupção e não pendura sem texto', () => {
+  const { tmp, project, path, clock, office, source, ev } = setup();
+  const done = () => office.commit().notices.filter((n) => n.kind === 'done');
+  try {
+    mkdirSync(project, { recursive: true });
+    appendFileSync(path, head(clock.now));
+    source.applyModEvent(ev('session_start', { sessionFile: path, cwd: CWD }));
+    for (const extra of [{ stopReason: 'run_error', error: 'sem crédito' }, { stopReason: 'interrupted' }]) {
+      source.applyModEvent(ev('run_start'));
+      source.applyModEvent(ev('run_end', extra));
+      clock.now += 6_000;
+      office.tick();
+      expect(done()).toEqual([]);
+    }
+    source.applyModEvent(ev('run_start'));
+    appendFileSync(path, row('00000001', null, 'assistant', [{ type: 'text', text: 'Pronto, feito.' }], clock.now));
+    source.applyModEvent(ev('run_end', { stopReason: 'end_turn' }));
+    expect(done()).toMatchObject([{ excerpt: 'Pronto, feito.' }]);
+
+    clock.now += 1_000;
+    source.applyModEvent(ev('run_start'));
+    source.applyModEvent(ev('run_end', { stopReason: 'end_turn' }));
+    expect(done()).toEqual([]);
+    clock.now += 5_000;
+    office.tick();
+    expect(done()).toHaveLength(1);
+  } finally {
     tmp.cleanup();
   }
 });

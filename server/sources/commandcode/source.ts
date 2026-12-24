@@ -12,7 +12,7 @@ import { FileTail } from '../tail';
 import { COMMANDCODE_PROJECTS, detectCommandCodeAccounts } from './accounts';
 import { discoverCommandCodeFiles, isCommandCodeFile, PRESENT_MS, readCommandCodeHead, readCommandCodeTitle, type CommandCodeFile } from './files';
 import type { CommandCodeLive } from './live';
-import { commandCodeTool, createCommandCodeState, parseCommandCodeLine, type CommandCodeState } from './parser';
+import { commandCodeMessage, commandCodeTool, createCommandCodeState, decode, stringOf, parseCommandCodeLine, type CommandCodeState } from './parser';
 import { createCommandCodeTerminalParser } from './terminal';
 
 export const SCAN_MS = 3_000;
@@ -25,6 +25,8 @@ interface Options {
   office: Office;
   dirs: string[];
   now?: () => number;
+  /** Chamada quando o mod manda a lista de modelos. */
+  onCatalog?: (catalog: { models: string[]; nonZdrModels: string[] }) => void;
 }
 
 interface Tracker {
@@ -48,6 +50,10 @@ interface ModSession {
   models?: string[];
   modelPrices?: AgentInfo['modelPrices'];
   nonZdrModels?: string[];
+  pid?: number;
+  pane?: string;
+  /** Conta escolhida sem arquivo da sessão: cede para a pasta em que ele aparecer. */
+  provisional?: boolean;
 }
 
 /** Arquivo da sessão `sid` na conta, se o caminho informado pelo mod é dela; `{path}` sem arquivo ainda. */
@@ -70,14 +76,28 @@ function modTranscript(account: AccountEntry, path: string, sid: string): { path
   } catch { /* Conta inacessível ou caminho inválido. */ }
 }
 
+/** Id da atividade de cada `tool_use` da linha → id pela chamada, o mesmo que o mod usa: ela não repete. */
+function toolCallIds(id: string, line: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const msg = commandCodeMessage(decode(line));
+  for (const [i, block] of msg?.blocks.entries() ?? []) {
+    const callId = block.type === 'tool_use' ? stringOf(block.id) : undefined;
+    if (callId) out.set(`${id}:${msg!.id}:${i}`, `${id}:call:${callId}`);
+  }
+  return out;
+}
+
 /** Lê projetos do Command Code, sem executar o CLI, observar processos ou gravar nos projetos. */
 export class CommandCodeSource implements AgentSource, CommandCodeLive {
   readonly provider = 'commandcode' as const;
   private readonly entries: readonly AccountEntry[];
   private readonly trackers = new Map<string, Tracker>();
   private readonly mods = new Map<string, ModSession>();
-  /** Sessões que o mod encerrou (session_end ou batimento perdido): o arquivo só as reabre com escrita nova. */
-  private readonly ended = new Map<string, number>();
+  /**
+   * Sessões que saíram: o arquivo só as reabre com escrita nova. Do mod, `ended` (session_end) só volta com
+   * session_start; `lost` (batimento perdido) volta com qualquer evento.
+   */
+  private readonly ended = new Map<string, { at: number; reason: 'ended' | 'lost' }>();
   private readonly errors = new Map<string, string>();
   private readonly now: () => number;
   private timer?: NodeJS.Timeout;
@@ -137,19 +157,33 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     return this.trackers.has(id) || this.mods.has(id) ? createCommandCodeTerminalParser() : undefined;
   }
 
-  applyModEvent(ev: CommandCodeEvent): boolean {
+  /** Terminal de uma sessão com o mod, para agir nela pelo tmux. */
+  terminalOf(agentId: string): { sessionId: string; pid: number; pane: string } | undefined {
+    const mod = this.mods.get(agentId);
+    if (!mod?.pid || !mod.pane) return undefined;
+    return { sessionId: agentId.slice('commandcode:'.length), pid: mod.pid, pane: mod.pane };
+  }
+
+  applyModEvent(ev: CommandCodeEvent): { ok: boolean; needsStart?: true } {
     const sid = ev.sessionId;
     const id = `commandcode:${sid}`;
     const office = this.opts.office;
     const now = this.now();
+    // O escritório fechou o agente (dispensa/troca) sem a fonte saber: a mesma conversa retomada entra de novo.
+    if (ev.event === 'session_start' && (office.get(id)?.status ?? 'offline') === 'offline') {
+      this.mods.delete(id);
+      this.trackers.delete(id);
+    }
     let mod = this.mods.get(id);
     const tracked = this.trackers.get(id);
     if (ev.event === 'session_end') {
-      if (!mod && !tracked) return false;
-      this.end(id, now);
-      return true;
+      const gone = this.ended.get(id);
+      if (mod || tracked) this.end(id, now, 'ended');
+      else if (gone) gone.reason = 'ended';
+      else return { ok: false };
+      return { ok: true };
     }
-    if (this.ended.has(id) && ev.event !== 'session_start') return true; // evento atrasado de quem já saiu
+    if (this.ended.get(id)?.reason === 'ended' && ev.event !== 'session_start') return { ok: true }; // evento atrasado de quem já saiu
     if (!mod) {
       let account = tracked?.account;
       let file: CommandCodeFile | undefined;
@@ -162,19 +196,21 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
           file = match.file;
           break;
         }
-        if (!found) return false;
+        if (!found) return { ok: false };
         account = found;
       }
+      const provisional = !account;
       account ??= this.entries[0];
-      if (!account) return false;
+      if (!account) return { ok: false };
       if (!tracked && file) {
-        if (!this.update(id, account, file, now)) return false;
+        if (!this.update(id, account, file, now)) return { ok: false };
       } else if (!tracked) {
-        if (!ev.cwd || !isAbsolute(ev.cwd)) return false;
+        if (!ev.cwd || !isAbsolute(ev.cwd)) return { ok: false };
         office.addMain({ id, provider: this.provider, account: account.id, sessionId: sid, cwd: ev.cwd,
           role: tr('Agente principal (Command Code)'), startedAt: now, status: 'idle', cast: ev.cast });
       }
-      mod = { account, at: now, working: false, tools: new Map() };
+      const status = office.get(id)?.status;
+      mod = { account, at: now, working: status === 'working' || status === 'waiting', tools: new Map(), provisional };
       this.mods.set(id, mod);
     }
     this.ended.delete(id);
@@ -188,11 +224,16 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       mod.models = ev.models;
       mod.modelPrices = ev.prices;
       mod.nonZdrModels = ev.nonZdrModels;
+      this.opts.onCatalog?.({ models: ev.models, nonZdrModels: ev.nonZdrModels ?? [] });
     }
+    if (ev.pid) mod.pid = ev.pid;
+    if (ev.pane) mod.pane = ev.pane;
     const tool = ev.tool;
+    let readNow = false;
     switch (ev.event) {
+      case 'session_start':
       case 'heartbeat':
-        if (ev.idle === true && mod.working) {
+        if (ev.idle === true && (mod.working || ev.event === 'session_start')) {
           mod.working = false;
           delete mod.waiting;
           mod.tools.clear();
@@ -201,24 +242,38 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       case 'run_start':
         mod.working = true;
         break;
-      case 'run_end':
+      case 'run_end': {
         mod.working = false;
         delete mod.waiting;
-        mod.tools.clear();
+        // Antes do setStatus: é a atividade atual que diz ao escritório para não avisar "concluiu".
+        const failure = ev.stopReason === 'interrupted' ? SPECIAL.interrupted()
+          : ev.stopReason === 'run_error' ? SPECIAL.error(undefined, ev.error) : undefined;
+        if (failure) office.addActivity(id, { ...failure, id: `${id}:mod:${++this.modActivity}`, at: now }, true);
+        else readNow = true;
         break;
+      }
+      case 'compaction': {
+        const desc = ev.phase === 'start' ? SPECIAL.compact()
+          : ev.phase === 'done' ? { ...SPECIAL.compact(), text: tr('Conversa compactada') }
+          : SPECIAL.error('compact', ev.error);
+        office.addActivity(id, { ...desc, id: `${id}:mod:${++this.modActivity}`, at: now }, true);
+        break;
+      }
       case 'tool_running':
         if (tool) {
           mod.working = true;
           const activity = { ...describeTool(commandCodeTool(tool.name), tool.input), tool: tool.name };
           mod.tools.set(tool.id, activity);
-          office.addActivity(id, { ...activity, id: `${id}:mod:${++this.modActivity}`, at: now }, true, { filler: true });
+          // `replace`: o arquivo pode ter trazido a chamada antes; ela volta a ser a atual sem repetir.
+          office.addActivity(id, { ...activity, id: `${id}:call:${tool.id}`, at: now }, true, { filler: true, replace: true });
         }
         break;
       case 'tool_done':
         if (tool && mod.tools.delete(tool.id)) {
-          let next: ActivityDescription = SPECIAL.think();
-          for (const remaining of mod.tools.values()) next = remaining;
-          office.addActivity(id, { ...next, id: `${id}:mod:${++this.modActivity}`, at: now }, true, { filler: true });
+          const remaining = [...mod.tools].at(-1);
+          const next: ActivityDescription = remaining?.[1] ?? SPECIAL.think();
+          const activityId = remaining ? `${id}:call:${remaining[0]}` : `${id}:mod:${++this.modActivity}`;
+          office.addActivity(id, { ...next, id: activityId, at: now }, true, { filler: true, replace: true });
         }
         break;
       case 'permission_requested':
@@ -231,14 +286,27 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     }
     office.setStatus(id, mod.waiting ? 'waiting' : mod.working ? 'working' : 'idle', mod.waiting);
     this.applySummary(id);
-    return true;
+    if (readNow) this.readTail(id, sid, now);
+    return mod.models || ev.event === 'session_start' ? { ok: true } : { ok: true, needsStart: true };
+  }
+
+  /** Lê já o fim do turno, sem esperar a próxima varredura: é dele que sai o resumo do "concluiu". */
+  private readTail(id: string, sid: string, now: number): void {
+    const t = this.trackers.get(id);
+    if (!t) return;
+    const file = modTranscript(t.account, t.file.path, sid)?.file;
+    try {
+      if (file) this.update(id, t.account, file, now);
+    } catch (err) {
+      log.warnOnce(`${id}:${errMsg(err)}`, tr('Command Code: não foi possível ler a sessão {0} ({1}).', [sid, errMsg(err)]));
+    }
   }
 
   /** O mod disse que a sessão acabou (ou sumiu): o agente sai na hora e o arquivo só o traz de volta com escrita nova. */
-  private end(id: string, now: number): void {
+  private end(id: string, now: number, reason: 'ended' | 'lost'): void {
     this.mods.delete(id);
     this.trackers.delete(id);
-    this.ended.set(id, now);
+    this.ended.set(id, { at: now, reason });
     this.opts.office.closeMain(id);
   }
 
@@ -256,7 +324,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     const now = this.now();
     const seen = new Set<string>();
     const previous = new Map(this.trackers);
-    for (const [id, at] of this.ended) if (now - at > PRESENT_MS) this.ended.delete(id);
+    for (const [id, { at }] of this.ended) if (now - at > PRESENT_MS) this.ended.delete(id);
     for (const account of this.entries) {
       this.errors.delete(account.id);
       try {
@@ -264,11 +332,16 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
           if (signal.aborted) return;
           const id = `commandcode:${file.id}`;
           const mod = this.mods.get(id);
-          if (mod && mod.account !== account) continue;
-          const endedAt = this.ended.get(id);
+          if (mod && mod.account !== account && !mod.provisional) continue;
+          const endedAt = this.ended.get(id)?.at;
           if (endedAt !== undefined && file.mtimeMs <= endedAt) continue;
           if ((!mod && now - file.mtimeMs > PRESENT_MS) || seen.has(id)) continue;
           if (!isCommandCodeFile(account.dir, file.path)) continue;
+          if (mod) {
+            if (mod.account !== account) this.opts.office.setAccount(id, account.id);
+            mod.account = account;
+            mod.provisional = false;
+          }
           try {
             if (this.update(id, account, file, now)) {
               seen.add(id);
@@ -290,7 +363,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     }
     const finishedAt = this.now();
     for (const [id, mod] of this.mods) {
-      if (finishedAt - mod.at > COMMANDCODE_HEARTBEAT_LOST_MS) this.end(id, finishedAt);
+      if (finishedAt - mod.at > COMMANDCODE_HEARTBEAT_LOST_MS) this.end(id, finishedAt, 'lost');
     }
   }
 
@@ -342,7 +415,10 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
         for (const line of read.lines) {
           const result = parseCommandCodeLine(t.state, line, { idPrefix: id, now });
           if (feed && !mod && result.status) office.setStatus(id, result.status, undefined, t.state.current.lastAt);
-          for (const activity of result.activities) {
+          const calls = toolCallIds(id, line);
+          for (const found of result.activities) {
+            const callId = calls.get(found.id);
+            const activity = callId ? { ...found, id: callId } : found;
             office.addActivity(id, activity, !mod || (feed && !mod.working && activity.finalReply === true), { feed });
           }
         }

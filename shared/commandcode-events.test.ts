@@ -58,3 +58,14 @@ describe('parseCommandCodeEvent: prices', () => {
     expect(parseCommandCodeEvent({ event: 'heartbeat', sessionId: SID, at: 1, prices: {} })).toBeUndefined();
   });
 });
+
+describe('parseCommandCodeEvent: estado, terminal e fim de turno', () => {
+  const ev = (event: string, extra: object) => parseCommandCodeEvent({ event, sessionId: SID, at: 1, ...extra });
+  it('aceita os campos novos só nos eventos deles e dentro do formato', () => {
+    expect(ev('session_start', { idle: false, pid: 2, pane: '%12' })).toMatchObject({ idle: false, pid: 2, pane: '%12' });
+    expect(ev('run_end', { stopReason: 'run_error', error: 'x' })).toMatchObject({ stopReason: 'run_error', error: 'x' });
+    expect(ev('compaction', { phase: 'failed', error: 'x' })).toMatchObject({ phase: 'failed' });
+    for (const bad of [ev('heartbeat', { pid: 1 }), ev('heartbeat', { pane: '12' }), ev('run_end', { pid: 5 }), ev('compaction', {}),
+      ev('heartbeat', { phase: 'done' }), ev('heartbeat', { stopReason: 'x' }), ev('run_end', { error: 'x'.repeat(501) })]) expect(bad).toBeUndefined();
+  });
+});

@@ -666,6 +666,22 @@ describe('MessageRegistry: agentes do Command Code', () => {
     expect(registry.get(a)?.status).toBe('delivered');
   });
 
+  it('compactando (`hold`): só controles saem; o texto espera sem vencer e sai depois', () => {
+    const { registry, clock } = setupCc();
+    registry.inbox({ session: CC_SESSION });
+    const compact = sent(registry.control({ agentId: CC, command: 'compact' }));
+    const text = sent(registry.send({ agentId: CC, text: 'depois' }));
+    expect(registry.inbox({ session: CC_SESSION }).map((m) => m.id)).toEqual([compact]);
+    for (let i = 0; i < 40; i++) {
+      clock.advance(2_000);
+      expect(registry.inbox({ session: CC_SESSION, hold: true })).toEqual([]);
+      registry.tick();
+    }
+    expect(registry.canMessage(CC)).toBe(true);
+    expect(registry.get(text)?.status).toBe('queued');
+    expect(registry.inbox({ session: CC_SESSION }).map((m) => m.id)).toEqual([text]);
+  });
+
   it('aside para o Command Code: 400 com texto claro', () => {
     const { registry } = setupCc();
     registry.inbox({ session: CC_SESSION });

@@ -42,6 +42,8 @@ import type { WorldMeta } from '../../shared/world/api';
 
 export const OFFLINE_GRACE_MS = 20_000;
 export const DONE_GRACE_MS = 25_000;
+/** Quanto o aviso de fim do Command Code espera a resposta aparecer no arquivo. */
+const DONE_REPLY_WAIT_MS = 5_000;
 export const SLOT_COOLDOWN_MS = 30_000;
 export const NOTICE_DEDUPE_MS = 10_000;
 /** Aviso "está esperando o shell": no máximo um a cada 10 min por agente. */
@@ -222,6 +224,11 @@ class NameSet extends Set<string> {
 }
 
 const byStart = (a: ShellJob, b: ShellJob) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
+
+/** Resposta final deste turno no histórico. */
+function finalReplyOf(rec: AgentRecord, now: number): Activity | undefined {
+  return rec.history.findLast((a) => a.finalReply && a.at >= (rec.turnStart ?? now));
+}
 
 export class Office {
   private agents = new Map<string, AgentRecord>();
@@ -496,14 +503,24 @@ export class Office {
     }
     if (prev === 'working' && status === 'idle') {
       const cur = info.activity;
-      const interrupted = cur?.kind === 'wait' && cur.text === SPECIAL.interrupted().text;
+      // Command Code: um turno só de texto não troca a atividade; a falha do turno anterior não vale para este.
+      const stale = info.provider === 'commandcode' && !!cur && cur.at < (rec.turnStart ?? 0);
+      const interrupted = !stale && ((cur?.kind === 'wait' && cur.text === SPECIAL.interrupted().text) ||
+        (info.provider === 'commandcode' && cur?.kind === 'error' && cur.text === SPECIAL.error().text));
       if (!this.booting && cur?.kind !== 'done' && !interrupted) {
         const act: Activity = { id: `${id}#done:${++this.seq}`, at: now, ...SPECIAL.turnDone(rec.turnStart ? now - rec.turnStart : undefined) };
         if (rec.turnStart) act.durationMs = now - rec.turnStart;
         this.addActivity(id, act, true);
         rec.synthDone = { id: act.id, at: now };
       }
-      if (info.provider === 'omp' || info.provider === 'codex') {
+      if (info.provider === 'commandcode') {
+        // A resposta vem do arquivo, que pode chegar depois do evento do mod: sem ela, o aviso espera (ver tick).
+        const reply = finalReplyOf(rec, now);
+        if (!interrupted && !this.booting) {
+          if (reply) this.doneNotice(rec, eventAt ?? now, reply.detail);
+          else rec.pendingDoneAt = now;
+        }
+      } else if (info.provider === 'omp' || info.provider === 'codex') {
         if (cur?.kind === 'done' && cur.at >= (rec.turnStart ?? now)) {
           if (cur.detail) this.doneNotice(rec, eventAt ?? now, cur.detail);
         } else if (!interrupted && !this.booting) rec.pendingDoneAt = eventAt ?? now;
@@ -667,6 +684,14 @@ export class Office {
       sub.removeAt = Math.min(sub.removeAt ?? Infinity, rec.removeAt);
     }
     this.notice('leave', id, 'info', tr('🚪 {0} encerrou a sessão', [info.name]), info.roomId);
+    this.markDirty();
+  }
+
+  /** A sessão é de outra conta que não a suposta ao entrar. */
+  setAccount(id: string, account: string): void {
+    const rec = this.agents.get(id);
+    if (!rec || rec.info.account === account) return;
+    rec.info.account = account;
     this.markDirty();
   }
 
@@ -856,7 +881,8 @@ export class Office {
     const rec = this.agents.get(id);
     if (!rec) return;
     const info = rec.info;
-    if (activity.kind === 'done' && rec.pendingDoneAt !== undefined && opts.feed !== false &&
+    // O "Concluiu" do Command Code não traz texto: quem encerra a espera dele é a resposta final.
+    if ((info.provider === 'commandcode' ? activity.finalReply : activity.kind === 'done') && rec.pendingDoneAt !== undefined && opts.feed !== false &&
         activity.at >= (rec.turnStart ?? rec.pendingDoneAt) && !rec.history.some(a => a.id === activity.id)) {
       if (activity.detail) this.doneNotice(rec, rec.pendingDoneAt, activity.detail);
       delete rec.pendingDoneAt;
@@ -881,6 +907,8 @@ export class Office {
     const old = rec.history[historyIndex] ?? info.recent[recentIndex];
     if (old) {
       if (!opts.replace) return;
+      // Command Code: a chamada que o arquivo trouxe antes passa a ser a atual quando o mod a vê rodar.
+      if (current && info.provider === 'commandcode') info.activity = old;
       const replacement = { ...activity, at: old.at };
       if (historyIndex >= 0) rec.history[historyIndex] = replacement;
       if (recentIndex >= 0) info.recent = info.recent.with(recentIndex, replacement);
@@ -1134,6 +1162,12 @@ export class Office {
     }
     let removed = false;
     for (const [id, rec] of this.agents) {
+      // Turno do Command Code sem texto final: o aviso sai sem resumo, em vez de ficar pendurado.
+      if (rec.info.provider === 'commandcode' && rec.pendingDoneAt !== undefined && now - rec.pendingDoneAt >= DONE_REPLY_WAIT_MS) {
+        if (rec.info.status === 'idle') this.doneNotice(rec, rec.pendingDoneAt, finalReplyOf(rec, rec.pendingDoneAt)?.detail);
+        delete rec.pendingDoneAt;
+        this.markDirty();
+      }
       if (rec.removeAt !== undefined && now >= rec.removeAt) {
         this.agents.delete(id);
         removed = true;
