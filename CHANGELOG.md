@@ -17,6 +17,10 @@ do meio (0.**3**.0).
   ferramentas. Nas sessões abertas pelo Habblaud, parar interrompe o agente na hora.
 - **Command Code — acompanhamento:** perguntas do agente chegam ao escritório e ao Zaplaud; a resposta aparece enquanto é
   escrita; subagentes e lista de tarefas ficam visíveis.
+- **Command Code mais perto do omp:** o agente entrega arquivos e imagens pelo Zaplaud, segue as instruções do personagem e
+  aceita skills (`/` no Zaplaud); entrar no modo plano e aprovar o plano são perguntas no app, com o plano inteiro na
+  conversa; o contexto aparece desde o primeiro turno; a compactação aparece na conversa; turno que falhou ou foi
+  interrompido não entra em Entregas.
 - **Command Code na web:** retenção zero (ZDR) nas Configurações e escolha de personagem ao abrir um agente.
 - **Command Code:** `npm run commandcode:contract` confere se o `cmd` instalado ainda oferece o que o mod usa.
 - **Command Code — correções:** a sessão volta sozinha depois de queda ou reinício do servidor, sem perder a lista de
@@ -90,6 +94,7 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud 1.18.23 — Command Code:** skills, «Documentar para encerrar», fila de mensagens informada pela sessão (sobrevive a reabrir o app), atalho de nova sessão, identificação na lista e raciocínio «Padrão do modelo».
 - **Zaplaud 1.18.22 — Command Code:** todos os modelos no seletor, retomada, «Nova sessão», bate-papo paralelo, «Parar agente» na hora e motivo das recusas.
 - **Zaplaud 1.18.21 — resiliência em internet lenta/instável:** pool SSE isolado do HTTP geral, watchdog de inatividade, `retryOnConnectionFailure` com HTTP/2 ping, jitter e reset de backoff ao receber dados, estado visual "Reconectando" com toque para reconectar, monitor nativo de rede (`ConnectivityManager`/`NWPathMonitor`), cache offline da lista de sessões, compositor e ask cards estáveis durante oscilações, idempotência opcional (`clientRequestId`) em mensagens e aprovações, diagnóstico local sanitizado em Configurações e crash report de 40 frames (com `ultimo-erro.txt` no Android). No servidor: `PRESENCE_MS` de 30 s renovado em `ack()`, graça `offline` em permissões, `keepAliveTimeout` de 65 s, TCP keepalive em SSE, coalescência de backpressure, deduplicação de `readerSnapshot`, throttle respeitado em `Hub.current()` e carregamento assíncrono do transcript sem reset na troca de título OMP.
 - **Zaplaud 1.18.20 — lista de sessões:** o horário da última interação passou para o fim da linha do avatar; a primeira linha fica toda para o título.

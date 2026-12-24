@@ -237,11 +237,11 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 217 | [Command Code: perguntas pelo app, texto ao vivo, subagentes e bate-papo paralelo](217-commandcode-perguntas-texto-ao-vivo-subagentes-e-paralelo.md) | P2 | L | 211, 212 | DONE (2026-12-24, `ecb49763`) |
 | 218 | [Web e Zaplaud: bate-papo paralelo e parada imediata no Command Code](218-clientes-commandcode-paralelo-e-parada.md) | P2 | M | 214, 215, 217, 219 | DONE (2026-12-24, `8ff63829`, `a23f3ce4`); iOS não compilado |
 | 219 | [Command Code: parar na hora com um Esc enviado pelo próprio mod](219-commandcode-parada-imediata-pelo-mod.md) | P2 | S | 211 | DONE (2026-12-24, `19da832a`) |
-| 220 | [Command Code: entregas, contexto desde o início, modo plano, skills e fila pelo mod](220-commandcode-mod-entregas-contexto-plano-skills-e-fila.md) | P1 | L | — | IN PROGRESS |
-| 221 | [Command Code: falha e interrupção fora das entregas, compactação visível](221-commandcode-conversa-falhas-interrupcao-e-compactacao.md) | P1 | S | contrato do 220 | IN PROGRESS |
-| 222 | [Command Code: o personagem leva as instruções dele](222-commandcode-instrucoes-do-personagem.md) | P2 | S | contrato do 220 | IN PROGRESS |
-| 223 | [Web: raciocínio padrão e aviso com o nome certo no Command Code](223-web-commandcode-raciocinio-padrao-e-aviso.md) | P3 | S | — | IN PROGRESS |
-| 224 | [Zaplaud: skills, documentar para encerrar, fila real e ajustes no Command Code](224-zaplaud-commandcode-skills-encerrar-fila-e-ajustes.md) | P1 | L | contrato do 220 | IN PROGRESS |
+| 220 | [Command Code: entregas, contexto desde o início, modo plano, skills e fila pelo mod](220-commandcode-mod-entregas-contexto-plano-skills-e-fila.md) | P1 | L | — | DONE (2026-12-24, `0e42a375`, `babb1f88`) |
+| 221 | [Command Code: falha e interrupção fora das entregas, compactação visível](221-commandcode-conversa-falhas-interrupcao-e-compactacao.md) | P1 | S | contrato do 220 | DONE (2026-12-24, `d279bd2c`) |
+| 222 | [Command Code: o personagem leva as instruções dele](222-commandcode-instrucoes-do-personagem.md) | P2 | S | contrato do 220 | DONE (2026-12-24, `5fca3dba`) |
+| 223 | [Web: raciocínio padrão e aviso com o nome certo no Command Code](223-web-commandcode-raciocinio-padrao-e-aviso.md) | P3 | S | — | DONE (2026-12-24, `8faa2530`) |
+| 224 | [Zaplaud: skills, documentar para encerrar, fila real e ajustes no Command Code](224-zaplaud-commandcode-skills-encerrar-fila-e-ajustes.md) | P1 | L | contrato do 220 | DONE (2026-12-24, `08d60625`) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

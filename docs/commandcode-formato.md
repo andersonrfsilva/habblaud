@@ -172,6 +172,12 @@ vale; o envio de mensagens não.
 - Um `Esc` no pane interrompe o turno em ~40 ms e mata o shell filho, mesmo com rascunho no campo. Com
   `ask_user_question` aberta, só recusa a pergunta e o agente continua; ocioso, não faz nada. Medição no plano 219.
 - `beforeToolCall` pode devolver `result` e responder a ferramenta sem rodá-la.
+- `enter_plan_mode` e `exit_plan_mode` abrem um diálogo no terminal mesmo com `--yolo`, sem evento de permissão: sai
+  `tool_running` e nunca `tool_completed`. Só `beforeToolCall` os evita.
+- `getContextUsage().tokens` é nulo durante todo o primeiro turno; `model_request_end` traz `usage.inputTokens`.
+- Mensagens `follow-up` sobrevivem a um `Esc`: o `cmd` as envia no fim do turno seguinte.
+- Skill com `disable-model-invocation: true` é recusada por `activate_skill`.
+- `appendCustomEntry({customType, data})` grava na hora uma linha `custom`, fora do contexto do modelo.
 
 ## Sem resposta
 
