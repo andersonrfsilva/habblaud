@@ -1061,7 +1061,7 @@ describe('mod do Command Code: sugestões da próxima mensagem', () => {
       expect('CMD_ZDR' in env).toBe(original !== undefined);
       expect(t.predictions()[0]!.predictions).toEqual(['Roda os testes']);
       const [opts] = t.complete.mock.calls[0] as unknown as [{ model: string; maxOutputTokens: number; prompt: string }];
-      expect(opts).toMatchObject({ model: SUGGEST_MODEL, maxOutputTokens: 300 });
+      expect(opts).toMatchObject({ model: SUGGEST_MODEL, maxOutputTokens: 1_500 });
       expect(opts.prompt.length).toBeLessThan(6_100);
     }
     const t = await turn({ complete: async () => Promise.reject(new Error('rede')) });
@@ -1146,8 +1146,9 @@ describe('mod do Command Code: sugestões da próxima mensagem', () => {
 
   it('lista para escolher: só id exato da sessão, com ZDR, visível e com os dois preços', () => {
     const data = [entry({ id: 'a/ok', pricing: { inputCost: 0, outputCost: 0 } }), entry({ id: 'a/sem-zdr', zdr: false }), entry({ id: 'a/oculto', hidden: true }),
-      entry({ id: 'a/sem-preco', pricing: { inputCost: 1 } }), entry({ id: 'b/ok' }), entry({ id: 'fora/da-sessao' })];
-    expect(suggestModels(['a/ok', 'a/sem-zdr', 'a/oculto', 'a/sem-preco', 'ok', 'c/nao-ha'], { data })).toEqual([{ id: 'a/ok', input: 0, output: 0 }]);
+      entry({ id: 'a/sem-preco', pricing: { inputCost: 1 } }), entry({ id: 'b/ok' }), entry({ id: 'fora/da-sessao' }), entry({ id: 'Qwen/Maiusculo' }), entry({ id: 'd/dois' }), entry({ id: 'D/dois' }),
+      entry({ id: 'e/faixa', pricing: { inputCost: 1, outputCost: 2, contextTiers: [{ rates: { inputCost: 1.5, outputCost: 1 } }, { rates: { inputCost: 9, outputCost: 9 } }] } })];
+    expect(suggestModels(['a/ok', 'qwen/maiusculo', 'd/dois', 'e/faixa', 'a/sem-zdr', 'a/oculto', 'a/sem-preco', 'ok', 'c/nao-ha'], { data })).toEqual([{ id: 'a/ok', input: 0, output: 0 }, { id: 'Qwen/Maiusculo', input: 0.03, output: 0.13 }, { id: 'e/faixa', input: 1.5, output: 2 }]);
   });
 
   it('pedido: `true` é o padrão; fora do formato não vale', () => {
@@ -1173,6 +1174,15 @@ describe('mod do Command Code: sugestões da próxima mensagem', () => {
     t.f.fire('run_end', { result: { stopReason: 'end_turn' } });
     await new Promise((ok) => setTimeout(ok, 30));
     expect(t.timers.filter((x) => x.ms === 1_000)).toEqual([]);
+  });
+
+  it('resposta vazia ou erro do modelo vira aviso, sem outra chamada', async () => {
+    for (const answer of [{ isAnswered: true, model: SUGGEST_MODEL, text: ' \n' }, { isAnswered: false, reason: 'error', error: 'no provider serves this model anymore' }]) {
+      const t = await turn({ complete: async () => answer });
+      (await t.run()).fn();
+      await vi.waitFor(() => expect(t.predictions()).toMatchObject([{ blocked: 'failed' }]));
+      expect(t.complete).toHaveBeenCalledOnce();
+    }
   });
 
   it('manda a lista depois do session_start; servidor antigo que a recusa não vira sessão perdida nem repetição', async () => {

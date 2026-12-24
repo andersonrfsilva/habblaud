@@ -88,7 +88,8 @@ export const SUGGEST_DELAY_MS = 1_000;
 export const SUGGEST_TIMEOUT_MS = 20_000;
 export const SUGGEST_CATALOG_MS = 60 * 60_000;
 export const SUGGEST_CONTEXT_MAX = 6_000;
-export const SUGGEST_OUTPUT_TOKENS = 300;
+/** Folga para os modelos que raciocinam antes: com 300, o texto voltava vazio. */
+export const SUGGEST_OUTPUT_TOKENS = 1_500;
 const SUGGEST_TEXT_MAX = 200;
 const SUGGEST_MAX = 3;
 const SUGGEST_SYSTEM = 'Sugira até 3 mensagens curtas que o usuário mandaria em seguida, uma por linha, na língua dele, sem numeração, marcadores, aspas nem explicação. ' +
@@ -229,7 +230,16 @@ const catalogList = (catalog: unknown): Rec[] => {
   return (Array.isArray(list) ? list : []).map(rec).filter((r): r is Rec => !!r);
 };
 const hidden = (r: Rec) => r.hidden !== undefined && r.hidden !== false;
-const prices = (r: Rec) => ({ input: rec(r.pricing)?.inputCost, output: rec(r.pricing)?.outputCost });
+/** Preço por 1M tokens; com faixas por tamanho, vale também a primeira, a única que o nosso pedido usa. */
+const prices = (r: Rec) => {
+  const base = rec(r.pricing);
+  const tier = Array.isArray(base?.contextTiers) ? rec(rec(base.contextTiers[0])?.rates) : undefined;
+  const top = (key: string) => {
+    const [a, b] = [base?.[key], tier?.[key]];
+    return typeof a === 'number' && typeof b === 'number' ? Math.max(a, b) : a;
+  };
+  return { input: top('inputCost'), output: top('outputCost') };
+};
 
 /** Por que não chamar o modelo pedido, segundo o catálogo; undefined = pode. Na dúvida, bloqueia. */
 export function suggestBlock(catalog: unknown, request = DEFAULT_SUGGEST): CommandCodeSuggestBlock | undefined {
@@ -240,14 +250,17 @@ export function suggestBlock(catalog: unknown, request = DEFAULT_SUGGEST): Comma
   return cheap ? undefined : 'price';
 }
 
-/** Os modelos da sessão que podem sugerir: id exato no catálogo, retenção zero, visível e com os dois preços. */
+/** Os modelos da sessão que podem sugerir, com o id do catálogo (o `--list-models` muda as maiúsculas), retenção zero e os dois preços. */
 export function suggestModels(models: readonly string[], catalog: unknown): CommandCodeSuggestModel[] {
-  const byId = new Map<unknown, Rec[]>();
-  for (const r of catalogList(catalog)) byId.set(r.id, [...(byId.get(r.id) ?? []), r]);
-  return models.flatMap((id) => {
-    const found = byId.get(id) ?? [];
+  const byId = new Map<string, Rec[]>();
+  for (const r of catalogList(catalog)) {
+    if (typeof r.id === 'string') byId.set(r.id.toLowerCase(), [...(byId.get(r.id.toLowerCase()) ?? []), r]);
+  }
+  return models.flatMap((model) => {
+    const found = byId.get(model.toLowerCase()) ?? [];
+    const id = found[0]?.id;
     const priced = found.map(prices);
-    if (!COMMANDCODE_MODEL.test(id) || !found.length || found.some((r) => hidden(r) || r.zdr !== true)) return [];
+    if (typeof id !== 'string' || !COMMANDCODE_MODEL.test(id) || found.some((r) => r.id !== id || hidden(r) || r.zdr !== true)) return [];
     if (!priced.every((p) => isSuggestPrice(p.input) && isSuggestPrice(p.output))) return [];
     return [{ id, input: Math.max(...priced.map((p) => p.input as number)), output: Math.max(...priced.map((p) => p.output as number)) }];
   });
@@ -982,12 +995,15 @@ export function create(cmd: CmdApi, deps: Deps): void {
       }));
       if (!result || abort.signal.aborted) return;
       if (!result.isAnswered) {
-        if (/zero.data.retention|CMD_ZDR/i.test(String(result.error ?? ''))) void emit('prediction', { blocked: 'zdr' }, true, session);
+        void emit('prediction', { blocked: /zero.data.retention|CMD_ZDR/i.test(String(result.error ?? '')) ? 'zdr' : 'failed' }, true, session);
       } else if (result.model !== request.model) {
         // Outro modelo respondeu: o preço não foi conferido. Fora até o próximo catálogo.
         suggestCatalog?.distrusted.add(request.model);
         void emit('prediction', { blocked: 'price' }, true, session);
-      } else void emit('prediction', { predictions: parseSuggestions(result.text ?? '') }, true, session);
+      } else {
+        const predictions = parseSuggestions(result.text ?? '');
+        void emit('prediction', predictions.length ? { predictions } : { blocked: 'failed' }, true, session);
+      }
     } finally {
       current.timer.dispose();
       if (suggestion === current) suggestion = undefined;

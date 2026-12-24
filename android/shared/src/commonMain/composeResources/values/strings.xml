@@ -467,11 +467,12 @@
     <string name="suggestions_blocked_price">Sugestões paradas: o preço do modelo passou do limite.</string>
     <string name="suggestions_blocked_zdr">Sugestões paradas: o modelo está sem retenção zero.</string>
     <string name="suggestions_blocked_catalog">Sugestões paradas: não foi possível conferir o modelo no catálogo.</string>
+    <string name="suggestions_blocked_failed">O modelo não devolveu sugestões na última tentativa. Se continuar, escolha outro.</string>
     <string name="suggestions_blocked_limit">Sugestões paradas: o limite do dia acabou.</string>
     <string name="suggestions_model">Modelo das sugestões</string>
     <string name="suggestions_model_ceiling">%1$s · limite %2$s</string>
     <string name="suggestions_model_hint">Só modelos com retenção zero. O preço de agora vira o limite.</string>
-    <string name="suggestions_model_estimate">cerca de %1$s por 1.000 sugestões</string>
+    <string name="suggestions_model_estimate">até %1$s por 1.000 sugestões</string>
     <string name="suggestions_model_empty">A lista aparece depois de abrir um Command Code.</string>
     <string name="suggestions_price_rose">O preço subiu: agora %1$s, limite %2$s. Escolha o modelo de novo para aceitar o preço novo.</string>
     <string name="settings_model_shortcuts">Atalhos de modelo</string>

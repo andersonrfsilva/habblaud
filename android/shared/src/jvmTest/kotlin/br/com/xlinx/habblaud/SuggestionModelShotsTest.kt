@@ -59,7 +59,7 @@ class SuggestionModelShotsTest {
         // Ordem por preço: grátis, Qwen, DeepSeek.
         val prices = listOf("grátis", "$0.03 / $0.13", "$0.14 / $0.28").map(texts::indexOf)
         assertTrue(prices.first() >= 0 && prices == prices.sorted(), "$texts")
-        assertTrue("cerca de $0.073 por 1.000 sugestões" in texts, "$texts")
+        assertTrue("até $0.255 por 1.000 sugestões" in texts, "$texts")
         val dearer = settings.copy(blocked = "price", models = listOf(qwen.copy(input = 0.05)))
         assertTrue(shot("bloqueado", dearer, open = false).any { "agora $0.05 / $0.13, limite $0.03 / $0.13" in it })
         assertTrue(shot("vazio", settings.copy(models = emptyList()), open = true).any { "depois de abrir um Command Code" in it })

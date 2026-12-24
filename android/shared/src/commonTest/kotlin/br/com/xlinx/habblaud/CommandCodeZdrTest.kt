@@ -72,7 +72,7 @@ class CommandCodeZdrTest {
         assertEquals(emptyList(), empty?.models)
         val listed = commandCodeSettings(reply("x/free", 0.0))!!
         assertEquals(listOf("Qwen/Qwen3.7-Flash", "x/free"), listed.models.map { it.id })
-        assertEquals(0.073, cheap.thousandSuggestions, 1e-9)
+        assertEquals(0.255, cheap.thousandSuggestions, 1e-9)
         assertTrue(other.free)
     }
 

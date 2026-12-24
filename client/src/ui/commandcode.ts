@@ -24,7 +24,7 @@ export function parseCommandCodeSettings(raw: unknown): CommandCodeSettings | un
   const out: CommandCodeSettings = { zdr: value.zdr, models: ids(value.models), nonZdrModels: ids(value.nonZdrModels) };
   if (typeof value.suggestions === 'boolean') out.suggestions = value.suggestions;
   const blocked = value.suggestionsBlocked;
-  if (blocked === 'price' || blocked === 'zdr' || blocked === 'catalog' || blocked === 'limit') out.suggestionsBlocked = blocked;
+  if (blocked === 'price' || blocked === 'zdr' || blocked === 'catalog' || blocked === 'failed' || blocked === 'limit') out.suggestionsBlocked = blocked;
   const model = (value.suggestionsModel as { id?: unknown } | undefined)?.id;
   if (typeof model === 'string' && model) out.suggestionsModel = model;
   return out;
@@ -71,6 +71,7 @@ export function suggestionsBlockedText(reason: CommandCodeSuggestionsBlocked): s
   if (reason === 'price') return tr('Paradas: o preço do modelo passou do teto.');
   if (reason === 'zdr') return tr('Paradas: o modelo não oferece retenção zero agora.');
   if (reason === 'catalog') return tr('Paradas: não deu para conferir o modelo no catálogo.');
+  if (reason === 'failed') return tr('O modelo não devolveu sugestões na última tentativa: se continuar, escolha outro.');
   return tr('Paradas: o limite de sugestões de hoje acabou.');
 }
 

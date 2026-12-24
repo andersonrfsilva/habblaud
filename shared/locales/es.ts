@@ -3515,6 +3515,7 @@ export const ES: Readonly<Record<string, string>> = {
   "Paradas: o preço do modelo passou do teto.": "Detenidas: el precio del modelo superó el tope.",
   "Paradas: o modelo não oferece retenção zero agora.": "Detenidas: el modelo no ofrece retención cero ahora.",
   "Paradas: não deu para conferir o modelo no catálogo.": "Detenidas: no se pudo comprobar el modelo en el catálogo.",
+  "O modelo não devolveu sugestões na última tentativa: se continuar, escolha outro.": "El modelo no devolvió sugerencias en el último intento: si continúa, elige otro.",
   "Paradas: o limite de sugestões de hoje acabou.": "Detenidas: se agotó el límite de sugerencias de hoy.",
   "Sugestões no Command Code": "Sugerencias en Command Code",
   "esperado {zdr?: boolean, suggestions?: boolean, suggestionsModel?: {id, input, output}}": "se esperaba {zdr?: boolean, suggestions?: boolean, suggestionsModel?: {id, input, output}}",

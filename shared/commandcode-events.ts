@@ -67,8 +67,8 @@ export interface CommandCodeTool {
 
 /** Sugestões da próxima mensagem: teto de chamadas por dia, somando todas as sessões. */
 export const COMMANDCODE_SUGGEST_DAILY_MAX = 500;
-/** Por que o mod não pôde sugerir: preço acima do teto, sem retenção zero ou modelo não conferido no catálogo. */
-export const COMMANDCODE_SUGGEST_BLOCKS = ['price', 'zdr', 'catalog'] as const;
+/** Por que o mod não pôde sugerir: preço acima do teto, sem retenção zero, modelo não conferido no catálogo ou sem resposta. */
+export const COMMANDCODE_SUGGEST_BLOCKS = ['price', 'zdr', 'catalog', 'failed'] as const;
 export type CommandCodeSuggestBlock = (typeof COMMANDCODE_SUGGEST_BLOCKS)[number];
 /** O mesmo, mais o limite do dia (decidido pelo servidor). */
 export type CommandCodeSuggestionsBlocked = CommandCodeSuggestBlock | 'limit';

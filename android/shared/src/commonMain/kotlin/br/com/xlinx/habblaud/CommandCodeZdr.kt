@@ -32,8 +32,8 @@ internal data class CommandCodeSettings(
 /** Preços em US$ por 1M tokens. */
 internal data class SuggestionModel(val id: String, val input: Double, val output: Double) {
     val free get() = input == 0.0 && output == 0.0
-    /** 1.000 sugestões com 2.000 tokens de entrada e 100 de saída cada. */
-    val thousandSuggestions get() = 2 * input + 0.1 * output
+    /** Teto de 1.000 sugestões: até 2.000 tokens de entrada e 1.500 de saída cada (o raciocínio conta como saída). */
+    val thousandSuggestions get() = 2 * input + 1.5 * output
 }
 
 private fun suggestionModel(raw: JsonElement?): SuggestionModel? {
@@ -79,6 +79,7 @@ internal fun suggestionsBlockedReason(blocked: String?): StringResource? = when 
     "price" -> Res.string.suggestions_blocked_price
     "zdr" -> Res.string.suggestions_blocked_zdr
     "catalog" -> Res.string.suggestions_blocked_catalog
+    "failed" -> Res.string.suggestions_blocked_failed
     "limit" -> Res.string.suggestions_blocked_limit
     else -> null
 }
