@@ -58,7 +58,7 @@ class MessageSendTest {
             val c = controller(this, MemoryStore(), server)
             val catalog = listOf(Skill("run", command = true), Skill("review"))
             fun submit() = c.slash("agent", catalog, c.state.value.draft)
-            open(c, a.copy(provider = "commandcode"))
+            open(c, a.copy(provider = "zeroclaw"))
             c.edit("/run"); submit()
             open(c, a)
             for (text in listOf("/review", "/run\nnext", "Use skill://review\n/run", "/run/path")) {

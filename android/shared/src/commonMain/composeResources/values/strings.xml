@@ -274,6 +274,9 @@
     <string name="shake_short">Shake</string>
     <string name="compact">Compactar conversa (/compact)</string>
     <string name="shake_confirm">Fazer shake e liberar o contexto desta sessão?</string>
+    <string name="compact_short">Compactar</string>
+    <string name="compact_confirm">Compactar a conversa e liberar o contexto desta sessão?</string>
+    <string name="compact_wait">Espere o turno terminar para compactar.</string>
     <string name="session_new">Nova sessão</string>
     <string name="thinking_model_default">Padrão do modelo</string>
     <string name="commandcode_default_model">Padrão do CLI</string>

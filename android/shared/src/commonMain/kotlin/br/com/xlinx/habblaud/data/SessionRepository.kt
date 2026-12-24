@@ -323,6 +323,7 @@ internal fun parseSessionItem(o: JsonObject, origin: String, project: String?, s
         nonZdrModels = parseNonZdrModels(o["nonZdrModels"]),
         modelCatalog = o.string("modelCatalog"),
         stopNow = o.flag("stopNow"),
+        asideDelivery = o.flag("asideDelivery"),
         queuedMessages = if (key.provider == "commandcode") parseQueuedMessages(o["queuedMessages"]) else null,
         skillsAvailable = supportsSkills(key.provider) && o.string("kind") == "main" && o.string("parentId") == null &&
             o["skillsAvailable"] == kotlinx.serialization.json.JsonPrimitive(true),

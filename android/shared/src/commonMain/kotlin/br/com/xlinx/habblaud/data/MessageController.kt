@@ -40,6 +40,8 @@ internal fun newClientRequestId(): String {
 }
 
 internal fun supportsSessionControl(provider: String?) = provider == "omp" || provider == "zeroclaw" || provider == "commandcode"
+/** A caixa de texto completa: gestos no clipe e no Enviar e comandos `/`. */
+internal fun composerTools(provider: String?) = provider == "omp" || provider == "commandcode"
 /** «Documentar para encerrar» é uma mensagem comum que pede a skill. */
 internal fun supportsDocumentClose(provider: String?) = provider == "omp" || provider == "commandcode"
 
@@ -51,9 +53,10 @@ internal fun controlKinds(provider: String?): Set<String> = when (provider) {
     "commandcode" -> setOf("model", "thinking", "compact")
     else -> emptySet()
 }
-internal fun messageDelivery(provider: String?, preference: String): String? = when (provider) {
+internal fun messageDelivery(provider: String?, preference: String, asideDelivery: Boolean = false): String? = when (provider) {
     "omp" -> preference
-    "zeroclaw", "commandcode" -> if (preference == "steer") "steer" else "followUp"
+    "commandcode" -> if (asideDelivery) preference else if (preference == "steer") "steer" else "followUp"
+    "zeroclaw" -> if (preference == "steer") "steer" else "followUp"
     else -> null
 }
 
@@ -115,9 +118,10 @@ class MessageController(
     private val inUse: suspend (String) -> Boolean = { false },
     private val attachmentBody: ((Attachment, (Long) -> Unit) -> AttachmentBody)? = null,
     private val idempotencySupported: () -> Boolean = { false },
+    private val asideDelivery: (SessionKey) -> Boolean = { false },
 ) {
-    constructor(api: HabblaudApi, store: LocalStateStore, scope: CoroutineScope, eligible: (SessionKey, String) -> Boolean, changed: () -> Unit, unauthorized: () -> Unit, idempotencySupported: () -> Boolean = { false }) :
-        this({ path, body -> api.request(path, body?.let { wireJson.parseToJsonElement(it).jsonObject }) }, store, scope, eligible, changed, unauthorized, api.attachments, api::upload, store::usesAttachment, idempotencySupported = idempotencySupported)
+    constructor(api: HabblaudApi, store: LocalStateStore, scope: CoroutineScope, eligible: (SessionKey, String) -> Boolean, changed: () -> Unit, unauthorized: () -> Unit, idempotencySupported: () -> Boolean = { false }, asideDelivery: (SessionKey) -> Boolean = { false }) :
+        this({ path, body -> api.request(path, body?.let { wireJson.parseToJsonElement(it).jsonObject }) }, store, scope, eligible, changed, unauthorized, api.attachments, api::upload, store::usesAttachment, idempotencySupported = idempotencySupported, asideDelivery = asideDelivery)
 
     private val mutable = MutableStateFlow(ComposerState())
     val state: StateFlow<ComposerState> = mutable
@@ -292,7 +296,7 @@ class MessageController(
         val uncertain = if (documentAndClose) current.showUnknownOperation else current.needsResendConfirmation
         if (uncertain && !confirmed && !canRetryIdempotently) { mutable.value = current.copy(error = if (documentAndClose) "confirm-close" else "confirm"); return }
         val draft = if (documentAndClose) MessageDraft(DOCUMENT_CLOSE_TEXT, DOCUMENT_CLOSE_REVISION) else current.draft
-        val delivery = if (documentAndClose) "followUp" else messageDelivery(key.provider, deliverAs)
+        val delivery = if (documentAndClose) "followUp" else messageDelivery(key.provider, deliverAs, asideDelivery(key))
         sending.add(key)
         mutable.value = current.copy(sending = true, error = null, errorDetail = null)
         val queueable = if (key.provider != "commandcode" || draft.text.isBlank()) null else {
@@ -472,7 +476,7 @@ class MessageController(
     /** Pedido de controle à sessão omp, acompanhado até ela confirmar ou recusar. Sem retry automático. */
     private fun ompControl(agentId: String, kind: String, slashDraft: MessageDraft? = null, fields: JsonObjectBuilder.() -> Unit) {
         val key = state.value.key ?: return
-        val supported = if (kind == "slash") key.provider == "omp" else kind in controlKinds(key.provider)
+        val supported = if (kind == "slash") composerTools(key.provider) else kind in controlKinds(key.provider)
         if (!supported || !visible || !eligible(key, agentId) || state.value.controlPending) return
         mutable.value = state.value.copy(commandResult = CommandResult(kind, "pending"))
         scope.launch {

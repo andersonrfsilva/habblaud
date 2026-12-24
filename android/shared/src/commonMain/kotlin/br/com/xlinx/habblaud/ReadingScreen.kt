@@ -169,9 +169,10 @@ internal fun actionsAvailable(state: ReadingState, loginRequired: Boolean, selec
 internal fun ompTools(provider: String?) = provider == "omp"
 internal fun reliableContext(provider: String?, tokens: Long?, window: Long?) =
     (provider == "omp" || provider == "claude" || provider == "codex" || provider == "commandcode") && tokens != null && window != null
-internal fun deliveryModes(provider: String?): List<String> = when (provider) {
+internal fun deliveryModes(provider: String?, asideDelivery: Boolean = false): List<String> = when (provider) {
     "omp" -> listOf("aside", "followUp", "steer")
-    "zeroclaw", "commandcode" -> listOf("followUp", "steer")
+    "commandcode" -> if (asideDelivery) listOf("aside", "followUp", "steer") else listOf("followUp", "steer")
+    "zeroclaw" -> listOf("followUp", "steer")
     else -> emptyList()
 }
 internal fun thinkingLevels(provider: String?): List<String> = if (provider == "commandcode") COMMANDCODE_THINKING_LEVELS else THINKING_LEVELS

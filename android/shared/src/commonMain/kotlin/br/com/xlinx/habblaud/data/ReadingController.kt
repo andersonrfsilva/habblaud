@@ -173,7 +173,8 @@ class ReadingController internal constructor(
     private var readingVisibleKey: SessionKey? = null
     private val conversation = ConversationState()
     private val conversationEpoch = store.conversationEpoch(api.origin)
-    val messages = MessageController(api, store, scope, ::canSend, ::changed, unauthorized, idempotencySupported = { mutable.value.idempotency })
+    val messages = MessageController(api, store, scope, ::canSend, ::changed, unauthorized, idempotencySupported = { mutable.value.idempotency },
+        asideDelivery = { key -> mutable.value.selected?.let { it.key == key && it.asideDelivery } == true })
     /** Bate-papo paralelo do agente aberto; fecha junto com a conversa. */
     val asides = AsideController({ path, body -> api.request(path, body?.let { wireJson.parseToJsonElement(it).jsonObject }) }, scope, unauthorized)
     private fun canSend(key: SessionKey, agentId: String): Boolean {

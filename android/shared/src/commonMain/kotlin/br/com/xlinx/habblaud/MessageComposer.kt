@@ -89,6 +89,8 @@ import br.com.xlinx.habblaud.data.SkillAccount
 import br.com.xlinx.habblaud.data.SkillCommand
 import br.com.xlinx.habblaud.data.SkillDraft
 import br.com.xlinx.habblaud.data.SkillHistory
+import br.com.xlinx.habblaud.data.composerTools
+import br.com.xlinx.habblaud.data.controlKinds
 import br.com.xlinx.habblaud.data.controlPending
 import br.com.xlinx.habblaud.data.decodeSkillDraft
 import br.com.xlinx.habblaud.data.errorReason
@@ -134,7 +136,7 @@ internal fun MessageComposer(
             controller.messages.observe(selected.key, selected.status, state.entries)
         }
         val stopPending = composer.stopPending(selected)
-        val omp = ompTools(selected.key.provider)
+        val tools = composerTools(selected.key.provider)
         val tokens = selected.contextTokens
         val window = selected.contextWindow
         val fraction = if (reliableContext(selected.key.provider, tokens, window)) {
@@ -143,25 +145,38 @@ internal fun MessageComposer(
         val contextLabel = fraction?.let {
             stringResource(Res.string.context_usage, (it * 100).toInt(), tokens!! / 1000, window!! / 1000)
         }
-        var confirmShake by remember(selected.key) { mutableStateOf(false) }
-        val canShake = enabled && omp
-        if (confirmShake && canShake) AlertDialog(
-            onDismissRequest = { confirmShake = false },
-            title = { Text(stringResource(Res.string.shake)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(Res.string.shake_confirm))
-                    contextLabel?.let { Text(it) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmShake = false
-                    if (controller.messages.state.value.key == selected.key) controller.messages.shake(agentId!!)
-                }) { Text(stringResource(Res.string.confirm)) }
-            },
-            dismissButton = { TextButton(onClick = { confirmShake = false }) { Text(stringResource(Res.string.cancel)) } }
-        )
+        // Segurar o clipe libera contexto: shake onde o servidor o tem, /compact nos demais.
+        val compacts = "compact" in controlKinds(selected.key.provider)
+        val freeLabel = stringResource(if (compacts) Res.string.compact else Res.string.shake)
+        var confirmFree by remember(selected.key) { mutableStateOf(false) }
+        val canFree = enabled && tools
+        if (confirmFree && canFree) {
+            // O servidor recusa /compact no meio de um turno.
+            val waitTurn = compacts && selected.status != "idle"
+            AlertDialog(
+                onDismissRequest = { confirmFree = false },
+                title = { Text(freeLabel) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(if (compacts) Res.string.compact_confirm else Res.string.shake_confirm))
+                        contextLabel?.let { Text(it) }
+                        if (waitTurn) Text(stringResource(Res.string.compact_wait))
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmFree = false
+                            if (controller.messages.state.value.key == selected.key) {
+                                if (compacts) controller.messages.compact(agentId!!) else controller.messages.shake(agentId!!)
+                            }
+                        },
+                        enabled = !waitTurn && !(compacts && composer.controlPending),
+                    ) { Text(stringResource(if (compacts) Res.string.compact_short else Res.string.confirm)) }
+                },
+                dismissButton = { TextButton(onClick = { confirmFree = false }) { Text(stringResource(Res.string.cancel)) } }
+            )
+        }
         val liveEntry = key(controller, selected.key, agentId) {
             LiveControls(
                 controller, state, composer, selected,
@@ -195,7 +210,7 @@ internal fun MessageComposer(
                 text = { Text(stringResource(Res.string.stop_unknown)) },
                 confirmButton = {
                     TextButton(onClick = {
-                        if (!omp || controller.messages.state.value.key == selected.key) {
+                        if (controller.messages.state.value.key == selected.key) {
                             controller.messages.interrupt(agentId!!, confirmed = true)
                         }
                     }) { Text(stringResource(Res.string.confirm)) }
@@ -242,8 +257,8 @@ internal fun MessageComposer(
         var editingSkill by remember(selected.key, skillAgent) { mutableStateOf(false) }
         val command = if (editingSkill && inputValue.selection.collapsed)
             skillCommand(inputValue.text, inputValue.selection.end) else null
-        // Comandos de terminal e o completar argumento são só do omp; no Command Code `/` oferece skills.
-    val candidate = if (skillAgent != null && omp) slashName(draft.body) else null
+        // Sem `commands` na resposta (servidor ou mod antigo), `/` segue oferecendo só skills.
+        val candidate = if (skillAgent != null && tools) slashName(draft.body) else null
         val loaded = if (skillAgent != null && (command != null || candidate != null)) {
             key(selected.key, skillAgent) {
                 rememberSkillCatalog(api, selected, skillAgent, store, onUnauthorized)
@@ -368,8 +383,8 @@ internal fun MessageComposer(
                 composer.control?.status !in setOf("queued", "sent") && !stopPending
             val canAttach = agentId != null && state.connection == "connected" && !slash && !composer.loading && composer.draft.attachments.size < MAX_ATTACHMENTS
             fun currentSession() = controller.messages.state.value.key == selected.key
-            fun attach() { if (!omp || currentSession()) onAttach() }
-            fun stop() { val targetAgent = agentId ?: return; if (!omp || currentSession()) controller.messages.interrupt(targetAgent) }
+            fun attach() { if (currentSession()) onAttach() }
+            fun stop() { val targetAgent = agentId ?: return; if (currentSession()) controller.messages.interrupt(targetAgent) }
             val canSend = enabled && !resolving && (if (slash) validCommand && !composer.controlPending else skillKey == null) &&
                 !composer.loading && !composer.sending && composer.unavailable.isEmpty() &&
                 (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
@@ -432,11 +447,11 @@ internal fun MessageComposer(
                     shape = RoundedCornerShape(24.dp),
                     colors = fieldColors,
                     leadingIcon = {
-                        if (omp) {
+                        if (tools) {
                             ComposerGestureButton(
-                                selected.key, attachLabel, stringResource(Res.string.shake),
+                                selected.key, attachLabel, freeLabel,
                                 onTap = if (canAttach) ::attach else null,
-                                onHold = if (fraction != null && canShake) { { if (currentSession()) confirmShake = true } } else null,
+                                onHold = if (fraction != null && canFree) { { if (currentSession()) confirmFree = true } } else null,
                                 modifier = Modifier.testTag("composer-attach"),
                                 context = contextLabel,
                             ) {
@@ -452,7 +467,7 @@ internal fun MessageComposer(
                             }
                         }
                     },
-                    trailingIcon = if (!omp && fraction != null && contextLabel != null) { {
+                    trailingIcon = if (!tools && fraction != null && contextLabel != null) { {
                         Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                             ContextRing(fraction, Modifier.size(20.dp).semantics { contentDescription = contextLabel })
                         }
@@ -464,7 +479,7 @@ internal fun MessageComposer(
                     Icon(Icons.Default.Mic, contentDescription = stringResource(Res.string.live))
                 }
             }
-            if (omp || startLive != null) {
+            if (tools || startLive != null) {
                 val colors = IconButtonDefaults.filledIconButtonColors()
                 ComposerGestureButton(
                     selected.key, sendLabel, if (canStop) stopLabel else stringResource(Res.string.live),

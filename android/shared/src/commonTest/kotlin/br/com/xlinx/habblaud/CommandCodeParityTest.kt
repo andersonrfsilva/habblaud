@@ -92,4 +92,37 @@ class CommandCodeParityTest {
         assertEquals("Command Code", commandCodeTag("commandcode"))
         assertNull(commandCodeTag("omp"))
     }
+
+    @Test fun asideFollowsTheServerCapability() = runTest {
+        val old = item()
+        val new = item(extra = ""","asideDelivery":true""")
+        assertFalse(old.asideDelivery)
+        assertTrue(new.asideDelivery)
+        assertEquals(listOf("followUp", "steer"), deliveryModes("commandcode", old.asideDelivery))
+        assertEquals(deliveryModes("omp"), deliveryModes("commandcode", new.asideDelivery))
+        for ((supported, expected) in listOf(false to "followUp", true to "aside")) {
+            val bodies = mutableListOf<String>()
+            val controller = MessageController(
+                { _, body -> body?.let(bodies::add); """{"id":"m1","status":"delivered"}""" },
+                Memory(), this, { _, _ -> true }, {}, {}, asideDelivery = { supported },
+            )
+            controller.start(); controller.open(old.key); controller.state.first { !it.loading }
+            controller.edit("oi"); controller.send("agent"); runCurrent()
+            assertTrue(""""deliverAs":"$expected"""" in bodies.single(), bodies.single())
+            controller.stop()
+        }
+    }
+
+    @Test fun terminalCommandsRunBySlashOnlyWhenTheServerListsThem() = runTest {
+        val without = parseSkills("""{"sessionId":"s","skills":[{"name":"test"}]}""", "s")
+        val with = parseSkills("""{"sessionId":"s","skills":[],"commands":[{"name":"clear"}]}""", "s")
+        for ((catalog, posts) in listOf(without to 0, with to 1)) {
+            val bodies = mutableListOf<String>()
+            val controller = controller(item().key, Memory()) { _, body -> body?.let(bodies::add); """{"id":"c1","status":"delivered"}""" }
+            controller.edit("/clear"); controller.slash("agent", catalog, controller.state.value.draft); runCurrent()
+            assertEquals(posts, bodies.size)
+            if (posts == 1) assertTrue(""""slash":"/clear"""" in bodies.single(), bodies.single())
+            controller.stop()
+        }
+    }
 }

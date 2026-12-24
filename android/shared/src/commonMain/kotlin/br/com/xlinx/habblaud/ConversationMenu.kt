@@ -129,7 +129,7 @@ internal fun ConversationMenuContent(
         )
     val viewLabels = listOf("all" to Res.string.view_all, "prompts" to Res.string.view_prompts, "no_tools" to Res.string.view_no_tools)
     val deliverLabels = listOf("aside" to Res.string.deliver_aside, "followUp" to Res.string.deliver_follow_up, "steer" to Res.string.deliver_steer)
-        .filter { it.first in deliveryModes(selected?.key?.provider) }
+        .filter { it.first in deliveryModes(selected?.key?.provider, selected?.asideDelivery == true) }
     // O modelo da sessão pode vir sem o provedor: o da lista que bate com ele, com o provedor.
     val commandCode = selected?.key?.provider == "commandcode"
     val currentModel = selected?.let { menuCurrentModel(it.model, availableModels) }
@@ -146,7 +146,7 @@ internal fun ConversationMenuContent(
         "deliver" -> {
             Back()
             deliverLabels.forEach { (mode, label) ->
-                Choice(stringResource(label), messageDelivery(selected?.key?.provider, deliverMode) == mode) {
+                Choice(stringResource(label), messageDelivery(selected?.key?.provider, deliverMode, selected?.asideDelivery == true) == mode) {
                     selected?.key?.let { key -> onDeliverModeChange(key, mode); scope.launch { store.setSessionDeliverAs(key, mode) } }
                     close()
                 }
@@ -239,7 +239,7 @@ internal fun ConversationMenuContent(
             )
             Group(Res.string.view_menu, viewLabels.firstOrNull { it.first == view }?.let { stringResource(it.second) }, "view", loaded)
             if (sessionControls) {
-                Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, deliverMode) }?.let { stringResource(it.second) }, "deliver", loaded)
+                Group(Res.string.deliver_mode, deliverLabels.firstOrNull { it.first == messageDelivery(selected?.key?.provider, deliverMode, selected?.asideDelivery == true) }?.let { stringResource(it.second) }, "deliver", loaded)
                 if (offersNewSession(selected)) DropdownMenuItem(
                     modifier = Modifier.testTag("session-new"),
                     text = { Text(stringResource(Res.string.session_new)) },

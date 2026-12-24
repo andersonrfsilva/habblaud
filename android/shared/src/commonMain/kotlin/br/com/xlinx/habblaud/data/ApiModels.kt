@@ -47,6 +47,8 @@ data class SessionItem(val key: SessionKey, val agentId: String?, val title: Str
     val skillsAvailable: Boolean = false,
     /** Command Code: a parada interrompe na hora, sem esperar o fim da etapa. */
     val stopNow: Boolean = false,
+    /** Command Code: este servidor aceita `aside`. */
+    val asideDelivery: Boolean = false,
     val queuedMessages: List<ServerQueuedMessage>? = null,
 )
 
