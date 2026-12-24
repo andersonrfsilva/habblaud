@@ -219,6 +219,7 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
+- 2026-12-24: servidor e auxiliar `v2026.12.24.5` (`807965b6`, sem o alerta de segurança que veio depois no `main`) no homex (`/api/health` OK); APK 1.18.25 (`versionCode 45`, sugestões do Command Code — Plano 227) instalado no M35 por ADB sobre a 1.18.24, SHA-256 conferido no aparelho; enviado ao M54 por Taildrop, instalação não confirmada; telas não conferidas em aparelho.
 - 2026-12-24: servidor e auxiliar `v2026.12.24.4` no homex (`/api/health` OK); APK 1.18.24 (`versionCode 44`, caixa de texto única — Planos 225–226) instalado no M35 por ADB sobre a 1.18.23, SHA-256 conferido no aparelho; enviado ao M54 por Taildrop, instalação não confirmada; caixa conferida por imagem renderizada, não em aparelho.
 - 2026-12-24: servidor e auxiliar `v2026.12.24.3` no homex (`/api/health` OK); APK 1.18.23 (`versionCode 43`, Command Code — Planos 220–224) instalado no M35 por ADB sobre a 1.18.22, SHA-256 conferido no aparelho; enviado ao M54 por Taildrop, instalação não confirmada; telas não conferidas em aparelho.
 - 2026-12-24: servidor e auxiliar `v2026.12.24.2` no homex (`/api/health` OK); APK 1.18.22 (`versionCode 42`, Command Code — Planos 211–219) instalado no M35 por ADB sobre a 1.18.21, SHA-256 conferido no aparelho; enviado ao M54 por Taildrop, instalação não confirmada; telas do Command Code não conferidas em aparelho.
