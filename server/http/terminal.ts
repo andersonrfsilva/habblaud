@@ -12,6 +12,7 @@
 // leitor sobre o transcript já validado pela rota, com polling mais espaçado (~2 s).
 import { lstatSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { setImmediate as yieldImmediate } from 'node:timers/promises';
 import { demoTerminalEntries } from '../../shared/demo/terminal';
 import type { Activity, AgentInfo, TerminalEntry, TerminalInit, TerminalLiveText } from '../../shared/types';
 import { errMsg, log } from '../log';
@@ -77,6 +78,8 @@ interface ConversationSource {
   readonly intervalMs: number;
   /** Conversa recente, para o `init`. */
   load(): TerminalInit;
+  /** Versão assíncrona de `load()` para não bloquear o event loop ao abrir transcripts grandes. */
+  loadAsync?(): Promise<TerminalInit>;
   poll(): PollResult;
 }
 
@@ -133,6 +136,31 @@ class TranscriptSource implements ConversationSource {
         dropped = true;
       }
       if (!r.more) break;
+    }
+    this.side = this.parser.companion && new FileTail(this.parser.companion.path(this.tail.path));
+    this.readSide(entries);
+    if (entries.length > keep) {
+      entries = entries.slice(-keep);
+      dropped = true;
+    }
+    return { agentId: this.agentId, entries, truncated: offset > 0 || dropped, ...(this.session && { session: this.session }) };
+  }
+
+  async loadAsync(): Promise<TerminalInit> {
+    this.parser = this.o.createParser();
+    const offset = await this.tail.seekTailAsync(this.o.initTailBytes);
+    const keep = this.o.initEntries;
+    let entries: TerminalEntry[] = [];
+    let dropped = false;
+    for (let i = 0; i < MAX_INIT_READS; i++) {
+      const r = await this.tail.readAsync();
+      parseInto(this.parser, r.lines, entries);
+      if (entries.length > keep * 2) {
+        entries = entries.slice(-keep);
+        dropped = true;
+      }
+      if (!r.more) break;
+      await yieldImmediate();
     }
     this.side = this.parser.companion && new FileTail(this.parser.companion.path(this.tail.path));
     this.readSide(entries);
@@ -219,6 +247,8 @@ interface Stream {
 
 export class TerminalStreams {
   private streams = new Set<Stream>();
+  /** Leituras `loadAsync()` em andamento, contabilizadas no limite `maxStreams`. */
+  private loading = 0;
   private pinger: ReturnType<typeof setInterval> | null = null;
   private readonly createParser: () => TerminalParser;
   private readonly demoEntries: NonNullable<TerminalOptions['demoEntries']>;
@@ -313,9 +343,34 @@ export class TerminalStreams {
 
   /** Limite de terminais, `init` e o stream SSE de uma fonte já escolhida. */
   private serve(req: IncomingMessage, res: ServerResponse, id: string, source: ConversationSource, live = false): void {
-    if (this.streams.size >= this.maxStreams) {
+    if (this.streams.size + this.loading >= this.maxStreams) {
       log.warnOnce('terminal-max-streams', tr('Terminal SSE: limite de {0} streams atingido (429).', [this.maxStreams]));
       return sendJson(res, 429, { error: tr('terminais abertos demais (máximo de {0}); feche algum e tente de novo', [this.maxStreams]) });
+    }
+    if (source.loadAsync) {
+      this.loading++;
+      let closed = false;
+      const onClose = () => {
+        closed = true;
+      };
+      // Só `res` 'close': em HTTP/1.1 no Node, `req` emite 'close' ao fim do corpo do GET.
+      res.once('close', onClose);
+      void source.loadAsync().then(
+        (init) => {
+          this.loading--;
+          res.off('close', onClose);
+          if (closed || res.destroyed || res.writableEnded || req.destroyed) return;
+          this.openStream(req, res, id, source, init, live);
+        },
+        (err) => {
+          this.loading--;
+          res.off('close', onClose);
+          if (closed || res.destroyed || res.writableEnded || req.destroyed) return;
+          log.warnOnce(`terminal-load:${id}:${errMsg(err)}`, tr('Terminal de {0}: não foi possível ler o transcript ({1}).', [id, errMsg(err)]));
+          sendJson(res, 500, { error: tr('não foi possível ler o transcript') });
+        },
+      );
+      return;
     }
     let init: TerminalInit;
     try {
@@ -324,6 +379,10 @@ export class TerminalStreams {
       log.warnOnce(`terminal-load:${id}:${errMsg(err)}`, tr('Terminal de {0}: não foi possível ler o transcript ({1}).', [id, errMsg(err)]));
       return sendJson(res, 500, { error: tr('não foi possível ler o transcript') });
     }
+    this.openStream(req, res, id, source, init, live);
+  }
+
+  private openStream(req: IncomingMessage, res: ServerResponse, id: string, source: ConversationSource, init: TerminalInit, live: boolean): void {
     req.socket?.setTimeout?.(0);
     req.socket?.setNoDelay?.(true);
     req.socket?.setKeepAlive?.(true, 15_000);

@@ -1,6 +1,7 @@
 // Leitura incremental de arquivos append-only (JSONL): devolve só as linhas completas novas,
 // guarda a linha parcial para o próximo ciclo (até MAX_LINE_BYTES) e detecta truncamento/rotação.
 import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 import { log } from '../log';
 import { tr } from '../../shared/i18n';
 
@@ -17,6 +18,9 @@ export interface TailRead {
 const NL = 0x0a;
 /** Quanto do começo do arquivo guardar para confirmar uma troca que só o birthtime aponta (ver `replaced`). */
 const HEAD_BYTES = 256;
+/** Amostra logo após o primeiro `\n`, para validar reescrita in-place só do slot de título do OMP (linha 1 de 256 B). */
+const AFTER_NL_BYTES = 64;
+const OMP_TITLE_PREFIX = Buffer.from('{"type":"title"');
 /**
  * Teto de uma linha JSONL. Em conversas reais do Claude Code e do Codex a maior linha ficou
  * em 5,8 MiB (tool_result grande, que precisa ser lido inteiro para virar atividade). 8 MiB
@@ -100,10 +104,40 @@ export class LineBuffer {
   }
 }
 
-/** Os primeiros `max` bytes do arquivo, numa leitura posicional (não mexe no offset da leitura incremental). */
-function readHead(fd: number, max: number): Buffer {
+/** Leitura posicional sem alterar o offset da leitura incremental. */
+function readAt(fd: number, pos: number, max: number): Buffer {
+  if (max <= 0) return Buffer.alloc(0);
   const buf = Buffer.alloc(max);
-  return max > 0 ? buf.subarray(0, readSync(fd, buf, 0, max, 0)) : buf;
+  return buf.subarray(0, readSync(fd, buf, 0, max, pos));
+}
+
+async function readAtAsync(fh: FileHandle, pos: number, max: number): Promise<Buffer> {
+  if (max <= 0) return Buffer.alloc(0);
+  const buf = Buffer.alloc(max);
+  const { bytesRead } = await fh.read(buf, 0, max, pos);
+  return buf.subarray(0, bytesRead);
+}
+
+/**
+ * Evita reenvio de 500 entradas `init` quando o OMP reescreve apenas o título da sessão na linha 1:
+ * exige mesmo inode (verificado antes), sem truncamento, prefixo do slot `title`, mesma posição do `\n`
+ * e amostra idêntica byte-a-byte logo após a linha 1.
+ */
+function isTitleOnlyRewriteMatch(
+  oldHead: Buffer,
+  oldNl: number,
+  oldAfterNl: Buffer | null,
+  curHead: Buffer,
+  curAfterNl: Buffer | null,
+  size: number,
+  offset: number,
+): boolean {
+  if (size < offset || oldNl < 0 || !oldAfterNl || oldAfterNl.length === 0) return false;
+  const p = OMP_TITLE_PREFIX;
+  if (oldHead.length < p.length || curHead.length < p.length) return false;
+  if (!oldHead.subarray(0, p.length).equals(p) || !curHead.subarray(0, p.length).equals(p)) return false;
+  if (curHead.indexOf(NL) !== oldNl) return false;
+  return curAfterNl !== null && curAfterNl.equals(oldAfterNl);
 }
 
 export class FileTail {
@@ -118,6 +152,10 @@ export class FileTail {
   private birthtimeMs = 0;
   /** Começo do arquivo (até HEAD_BYTES); null = ainda não lido. */
   private head: Buffer | null = null;
+  /** Índice do primeiro `\n` em `head` (-1 se não há quebra em `head`). */
+  private headNl = -1;
+  /** Primeiros bytes logo após o primeiro `\n` (até AFTER_NL_BYTES). */
+  private afterNl: Buffer | null = null;
   private readonly maxChunk: number;
 
   constructor(
@@ -158,7 +196,7 @@ export class FileTail {
       this.birthtimeMs = st.birthtimeMs;
       this.size = st.size;
       this.mtimeMs = st.mtimeMs;
-      this.head = readHead(fd, Math.min(st.size, HEAD_BYTES));
+      this.captureHead(fd, st.size);
       if (st.size <= maxBytes) {
         this.offset = 0;
         return 0;
@@ -183,10 +221,50 @@ export class FileTail {
     }
   }
 
+  /** Versão assíncrona de `seekTail` (evita bloquear o event loop ao abrir transcripts grandes). */
+  async seekTailAsync(maxBytes: number): Promise<number> {
+    this.pending.reset();
+    let fh: FileHandle;
+    try {
+      fh = await open(this.path, 'r');
+    } catch {
+      this.offset = 0;
+      return 0;
+    }
+    try {
+      const st = await fh.stat();
+      this.ino = st.ino;
+      this.birthtimeMs = st.birthtimeMs;
+      this.size = st.size;
+      this.mtimeMs = st.mtimeMs;
+      await this.captureHeadAsync(fh, st.size);
+      if (st.size <= maxBytes) {
+        this.offset = 0;
+        return 0;
+      }
+      let pos = st.size - maxBytes - 1;
+      const buf = Buffer.allocUnsafe(64 * 1024);
+      while (pos < st.size) {
+        const { bytesRead: n } = await fh.read(buf, 0, buf.length, pos);
+        if (n <= 0) break;
+        const i = buf.subarray(0, n).indexOf(NL);
+        if (i !== -1) {
+          this.offset = pos + i + 1;
+          return this.offset;
+        }
+        pos += n;
+      }
+      this.offset = st.size;
+      return this.offset;
+    } finally {
+      await fh.close();
+    }
+  }
+
   /** Posiciona no fim do arquivo (só o que for escrito daqui em diante será lido). */
   seekEnd(): void {
     this.pending.reset();
-    this.head = null;
+    this.resetHead();
     try {
       const st = statSync(this.path);
       this.ino = st.ino;
@@ -199,6 +277,60 @@ export class FileTail {
     }
   }
 
+  private resetHead(): void {
+    this.head = null;
+    this.headNl = -1;
+    this.afterNl = null;
+  }
+
+  private needAfterNl(size: number): boolean {
+    if (this.headNl < 0) return false;
+    return Math.min(size - (this.headNl + 1), AFTER_NL_BYTES) > (this.afterNl?.length ?? 0);
+  }
+
+  private captureHead(fd: number, size: number): void {
+    const head = readAt(fd, 0, Math.min(size, HEAD_BYTES));
+    const nl = head.indexOf(NL);
+    this.head = head;
+    this.headNl = nl;
+    this.afterNl = nl >= 0 ? this.readAfterNl(fd, size, head, nl, AFTER_NL_BYTES) : null;
+  }
+
+  private async captureHeadAsync(fh: FileHandle, size: number): Promise<void> {
+    const head = await readAtAsync(fh, 0, Math.min(size, HEAD_BYTES));
+    const nl = head.indexOf(NL);
+    this.head = head;
+    this.headNl = nl;
+    this.afterNl = nl >= 0 ? await this.readAfterNlAsync(fh, size, head, nl, AFTER_NL_BYTES) : null;
+  }
+
+  private readAfterNl(fd: number, size: number, head: Buffer, nl: number, max: number): Buffer | null {
+    const start = nl + 1;
+    const len = Math.min(size - start, max);
+    if (len <= 0) return null;
+    if (head.length >= start + len) return head.subarray(start, start + len);
+    return readAt(fd, start, len);
+  }
+
+  private async readAfterNlAsync(fh: FileHandle, size: number, head: Buffer, nl: number, max: number): Promise<Buffer | null> {
+    const start = nl + 1;
+    const len = Math.min(size - start, max);
+    if (len <= 0) return null;
+    if (head.length >= start + len) return head.subarray(start, start + len);
+    return readAtAsync(fh, start, len);
+  }
+
+  private consumeChunk(chunk: Buffer): string[] {
+    const fed = this.pending.push(chunk);
+    if (fed.discarded) warnOversizedLine(this.path);
+    const lines: string[] = [];
+    for (const buf of fed.lines) {
+      const line = buf.toString('utf8').replace(/\r$/, '');
+      if (line.trim()) lines.push(line);
+    }
+    return lines;
+  }
+
   /**
    * O arquivo foi trocado por outro? O inode diferente basta, mas o sistema de arquivos pode reaproveitar o
    * número de um arquivo apagado (ext4): por isso, quando os dois lados informam o momento de criação, ele também
@@ -207,15 +339,41 @@ export class FileTail {
    * os mesmos bytes passa como o mesmo, como antes de o birthtime contar.
    * O mesmo vale para o mtime: reescrever o arquivo no mesmo inode (`writeFileSync` sobre ele) não muda o inode nem o
    * birthtime, e com o mesmo tamanho (ou maior) o `size < offset` também não pega. Acrescentar linhas muda o mtime
-   * sem mexer no começo, então só uma mudança no começo conta como troca.
+   * sem mexer no começo, então só uma mudança no começo conta como troca — exceto reescrita in-place apenas do slot
+   * de título na linha 1 do OMP (ver `isTitleOnlyRewriteMatch`).
    */
-  private replaced(fd: number, st: { ino: number; birthtimeMs: number; mtimeMs: number }): boolean {
+  private replaced(fd: number, st: { ino: number; birthtimeMs: number; mtimeMs: number; size: number }): boolean {
     if (this.ino === undefined) return false;
     if (st.ino !== this.ino) return true;
     const born = this.birthtimeMs > 0 && st.birthtimeMs > 0 && st.birthtimeMs !== this.birthtimeMs;
     const written = st.mtimeMs !== this.mtimeMs;
     if (!born && !written) return false;
-    return !!this.head && !readHead(fd, this.head.length).equals(this.head);
+    if (!this.head) return false;
+    const curHead = readAt(fd, 0, this.head.length);
+    if (curHead.equals(this.head)) return false;
+    const curAfter = this.afterNl ? this.readAfterNl(fd, st.size, curHead, this.headNl, this.afterNl.length) : null;
+    if (isTitleOnlyRewriteMatch(this.head, this.headNl, this.afterNl, curHead, curAfter, st.size, this.offset)) {
+      this.head = curHead;
+      return false;
+    }
+    return true;
+  }
+
+  private async replacedAsync(fh: FileHandle, st: { ino: number; birthtimeMs: number; mtimeMs: number; size: number }): Promise<boolean> {
+    if (this.ino === undefined) return false;
+    if (st.ino !== this.ino) return true;
+    const born = this.birthtimeMs > 0 && st.birthtimeMs > 0 && st.birthtimeMs !== this.birthtimeMs;
+    const written = st.mtimeMs !== this.mtimeMs;
+    if (!born && !written) return false;
+    if (!this.head) return false;
+    const curHead = await readAtAsync(fh, 0, this.head.length);
+    if (curHead.equals(this.head)) return false;
+    const curAfter = this.afterNl ? await this.readAfterNlAsync(fh, st.size, curHead, this.headNl, this.afterNl.length) : null;
+    if (isTitleOnlyRewriteMatch(this.head, this.headNl, this.afterNl, curHead, curAfter, st.size, this.offset)) {
+      this.head = curHead;
+      return false;
+    }
+    return true;
   }
 
   read(): TailRead {
@@ -232,32 +390,63 @@ export class FileTail {
       if (this.replaced(fd, st) || st.size < this.offset) {
         this.offset = 0;
         this.pending.reset();
-        this.head = null;
+        this.resetHead();
         reset = true;
       }
       this.ino = st.ino;
       this.birthtimeMs = st.birthtimeMs;
       this.size = st.size;
       this.mtimeMs = st.mtimeMs;
-      // O começo só é relido enquanto o arquivo ainda não chegou a HEAD_BYTES.
+      // O começo só é relido enquanto o arquivo ainda não chegou a HEAD_BYTES (ou falta amostra pós-linha 1).
       const headLen = Math.min(st.size, HEAD_BYTES);
-      if (!this.head || this.head.length < headLen) this.head = readHead(fd, headLen);
+      if (!this.head || this.head.length < headLen || this.needAfterNl(st.size)) this.captureHead(fd, st.size);
       const avail = st.size - this.offset;
       if (avail <= 0) return { lines: [], reset, missing: false, more: false };
       const len = Math.min(avail, this.maxChunk);
       const chunk = Buffer.allocUnsafe(len);
       const n = readSync(fd, chunk, 0, len, this.offset);
       this.offset += n;
-      const fed = this.pending.push(chunk.subarray(0, n));
-      if (fed.discarded) warnOversizedLine(this.path);
-      const lines: string[] = [];
-      for (const buf of fed.lines) {
-        const line = buf.toString('utf8').replace(/\r$/, '');
-        if (line.trim()) lines.push(line);
-      }
+      const lines = this.consumeChunk(chunk.subarray(0, n));
       return { lines, reset, missing: false, more: avail > len };
     } finally {
       closeSync(fd);
+    }
+  }
+
+  /** Versão assíncrona de `read()` (reutiliza o mesmo LineBuffer e detecção de troca). */
+  async readAsync(): Promise<TailRead> {
+    let fh: FileHandle;
+    try {
+      fh = await open(this.path, 'r');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { lines: [], reset: false, missing: true, more: false };
+      throw err;
+    }
+    try {
+      const st = await fh.stat();
+      let reset = false;
+      if ((await this.replacedAsync(fh, st)) || st.size < this.offset) {
+        this.offset = 0;
+        this.pending.reset();
+        this.resetHead();
+        reset = true;
+      }
+      this.ino = st.ino;
+      this.birthtimeMs = st.birthtimeMs;
+      this.size = st.size;
+      this.mtimeMs = st.mtimeMs;
+      const headLen = Math.min(st.size, HEAD_BYTES);
+      if (!this.head || this.head.length < headLen || this.needAfterNl(st.size)) await this.captureHeadAsync(fh, st.size);
+      const avail = st.size - this.offset;
+      if (avail <= 0) return { lines: [], reset, missing: false, more: false };
+      const len = Math.min(avail, this.maxChunk);
+      const chunk = Buffer.allocUnsafe(len);
+      const { bytesRead: n } = await fh.read(chunk, 0, len, this.offset);
+      this.offset += n;
+      const lines = this.consumeChunk(chunk.subarray(0, n));
+      return { lines, reset, missing: false, more: avail > len };
+    } finally {
+      await fh.close();
     }
   }
 }

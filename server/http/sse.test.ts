@@ -200,6 +200,7 @@ it('reader recebe marcas e versões de catálogo sem alterar full nem alertas', 
   const agent = { ...base.agents[0], models: ['a'], nonZdrModels: ['a'], modelPrices: { a: { input: 1, output: 2 } } };
   let snapshot = { ...base, agents: [agent] };
   vi.spyOn(office, 'commit').mockImplementation(() => ({ changed: true, snapshot, feed: [], notices: [] }));
+  hub.flush();
   const chunks: Record<string, string[]> = { full: [], reader: [], desktop: [], alerts: [] };
   const connections: EventEmitter[] = [];
   for (const view of ['full', 'reader', 'desktop', 'alerts'] as const) {
@@ -445,5 +446,56 @@ describe('resiliência SSE', () => {
     expect(chunks[0]).toContain('"status":"idle"');
     req.emit('close');
     vi.restoreAllMocks();
+  });
+
+  it('current() respeita throttleMs sem cancelar o timer pendente nem disparar transmissões extras', () => {
+    vi.useFakeTimers();
+    try {
+      const { office, flag, now } = setup();
+      flag.broken = false;
+      const throttled = new Hub(office, { throttleMs: 200, retryMs: 20 });
+      hub = throttled;
+      const chunks: string[] = [];
+      const req = Object.assign(new EventEmitter(), {
+        headers: {},
+        socket: { setTimeout() {}, setNoDelay() {}, setKeepAlive() {} },
+      }) as unknown as IncomingMessage;
+      const res = Object.assign(new EventEmitter(), {
+        destroyed: false, writableEnded: false, writableLength: 0,
+        setHeader() {}, writeHead() {}, write(chunk: string) { chunks.push(chunk); return true; }, end() {},
+      }) as unknown as ServerResponse;
+      throttled.start();
+      throttled.attach(req, res, 'full');
+      chunks.length = 0;
+
+      const rev0 = throttled.current().rev;
+      office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p', role: 'principal', startedAt: now, status: 'working' });
+      vi.advanceTimersByTime(50);
+      expect(throttled.current().rev).toBe(rev0);
+      vi.advanceTimersByTime(50);
+      expect(throttled.current().rev).toBe(rev0);
+      vi.advanceTimersByTime(50);
+      expect(throttled.current().rev).toBe(rev0);
+      expect(chunks).toHaveLength(0);
+
+      // Faltam só 50 ms para fechar os 200 ms originais: o timer não foi cancelado nem adiado.
+      vi.advanceTimersByTime(50);
+      const sent = chunks.filter((c) => c.startsWith('event: snapshot'));
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toContain('"acc:1"');
+
+      // Chamadas repetidas depois do flush dentro da nova janela não disparam novas transmissões.
+      office.addActivity('acc:1', { id: 'a1', at: now, kind: 'read', icon: '📖', text: 'Lendo' }, true);
+      vi.advanceTimersByTime(50);
+      throttled.current();
+      throttled.current();
+      expect(chunks.filter((c) => c.startsWith('event: snapshot'))).toHaveLength(1);
+      vi.advanceTimersByTime(150);
+      expect(chunks.filter((c) => c.startsWith('event: snapshot'))).toHaveLength(2);
+      req.emit('close');
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 });

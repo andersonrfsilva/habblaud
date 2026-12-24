@@ -4,7 +4,7 @@
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { appendFileSync, mkdirSync, renameSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { TerminalEntry, TerminalInit } from '../../shared/types';
@@ -14,6 +14,7 @@ import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
 import { Office } from '../model/office';
 import { HistorySet } from '../sources/source';
+import { FileTail } from '../sources/tail';
 import type { TerminalParser } from '../sources/terminal';
 import { ClaudeWatcher, encodeCwd } from '../sources/watcher';
 import { appendLines, L, tempDir, writeLines } from '../test/fixtures';
@@ -804,7 +805,7 @@ describe('TerminalStreams: resiliência SSE', () => {
     return { req, res, written };
   }
 
-  it('ativa TCP keepalive, rejeita 429 ao atingir MAX_STREAMS e evicta por MAX_BUFFERED', () => {
+  it('ativa TCP keepalive, rejeita 429 ao atingir MAX_STREAMS e evicta por MAX_BUFFERED', async () => {
     const tmp = tempDir();
     try {
       const file = join(tmp.dir, 's.jsonl');
@@ -816,6 +817,12 @@ describe('TerminalStreams: resiliência SSE', () => {
       try {
         const first = mockReqRes();
         streams.attach(first.req, first.res, id);
+        // Enquanto loadAsync() está pendente, a vaga já está reservada (rejeita 429 imediatamente).
+        const concurrent = mockReqRes();
+        streams.attach(concurrent.req, concurrent.res, id);
+        expect(concurrent.res.statusCode).toBe(429);
+
+        await waitFor(() => expect(streams.size).toBe(1));
         expect(first.req.socket.setKeepAlive).toHaveBeenCalledWith(true, 15_000);
         expect(streams.size).toBe(1);
 
@@ -836,8 +843,8 @@ describe('TerminalStreams: resiliência SSE', () => {
     }
   });
 
-  it('coalesce live_text durante backpressure e desconecta stream travado em drenagem após 45 s', () => {
-    vi.useFakeTimers();
+  it('coalesce live_text durante backpressure e desconecta stream travado em drenagem após 45 s', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     const tmp = tempDir();
     try {
       const file = join(tmp.dir, 's.jsonl');
@@ -854,6 +861,8 @@ describe('TerminalStreams: resiliência SSE', () => {
           return !backpressure;
         };
         streams.attach(a.req, a.res, id);
+        for (let i = 0; i < 200 && streams.size === 0; i++) await new Promise<void>((r) => setImmediate(r));
+        expect(streams.size).toBe(1);
         a.written.length = 0;
 
         backpressure = true;
@@ -882,6 +891,103 @@ describe('TerminalStreams: resiliência SSE', () => {
       }
     } finally {
       vi.useRealTimers();
+      tmp.cleanup();
+    }
+  });
+
+  it('reescrever apenas o título OMP na linha 1 (inclusive slot de 256 B) não dispara novo init; mudar linha 2 ou truncar dispara', async () => {
+    const env = await serve();
+    try {
+      const file = join(env.dir, 'omp.jsonl');
+      const slot = (title: string) => {
+        const base = JSON.stringify({ type: 'title', v: 1, title, updatedAt: '2026-10-12T00:58:56.948Z', pad: '' });
+        // 255 bytes UTF-8 + '\n' = 256 bytes (HEAD_BYTES), igual ao slot de largura fixa das sessões reais do OMP.
+        return base.slice(0, -2) + ' '.repeat(255 - Buffer.byteLength(base, 'utf8')) + '"}';
+      };
+      const sessionLine = JSON.stringify({ type: 'session', version: 3, id: 's1', cwd: '/p' });
+      writeLines(file, [slot(''), sessionLine, line('a'), line('b')]);
+      env.paths.set(MAIN, file);
+      const s = await open(env.base, route(MAIN));
+      await waitFor(() => expect(inits(s)).toHaveLength(1));
+      expect(view(s)).toEqual(['s1', 'a', 'b']);
+
+      await sleep(20);
+      const rewritten = readFileSync(file, 'utf8').split('\n');
+      rewritten[0] = slot('Título novo');
+      expect(Buffer.byteLength(rewritten[0], 'utf8')).toBe(255);
+      writeFileSync(file, rewritten.join('\n'));
+      appendLines(file, [line('c')]);
+      await waitFor(() => expect(appendIds(s)).toEqual(['c']));
+      expect(inits(s)).toHaveLength(1);
+      expect(view(s)).toEqual(['s1', 'a', 'b', 'c']);
+
+      // Trocar conteúdo após a linha 1 (mesmo inode, mesmo tamanho, mesmo prefixo title) dispara reset + init.
+      await sleep(20);
+      const changedBody = readFileSync(file, 'utf8').split('\n');
+      changedBody[0] = slot('Outro títul');
+      changedBody[1] = JSON.stringify({ type: 'session', version: 3, id: 's9', cwd: '/p' });
+      writeFileSync(file, changedBody.join('\n'));
+      await waitFor(() => expect(inits(s)).toHaveLength(2));
+
+      // Truncar também continua disparando reset + init.
+      await sleep(20);
+      truncateSync(file, 0);
+      appendLines(file, [line('x')]);
+      await waitFor(() => expect(view(s)).toEqual(['x']));
+      expect(inits(s)).toHaveLength(3);
+      s.close();
+    } finally {
+      await env.close();
+    }
+  });
+
+  it('FileTail assíncrono produz o mesmo init que o síncrono acima de initTailBytes e aborto durante loadAsync não registra stream', async () => {
+    const tmp = tempDir();
+    try {
+      const file = join(tmp.dir, 'big.jsonl');
+      const lines = Array.from({ length: 40 }, (_, i) => line(`m${String(i).padStart(2, '0')}`));
+      writeLines(file, lines);
+
+      const syncTail = new FileTail(file);
+      const asyncTail = new FileTail(file);
+      const syncOffset = syncTail.seekTail(120);
+      const asyncOffset = await asyncTail.seekTailAsync(120);
+      expect(asyncOffset).toBe(syncOffset);
+      expect(asyncOffset).toBeGreaterThan(0);
+      const syncRead = syncTail.read();
+      const asyncRead = await asyncTail.readAsync();
+      expect(asyncRead).toEqual(syncRead);
+
+      const sid = '01a20000-0000-7000-8000-000000000001';
+      const id = `omp:${sid}`;
+      const office = mockOffice();
+      const streams = new TerminalStreams({ office, transcriptPathOf: () => file, createParser: fakeParser, initTailBytes: 120, maxStreams: 2, pollMs: 60_000 });
+      try {
+        // Abortar imediatamente enquanto loadAsync() ainda está pendente não registra o stream nem envia headers.
+        const aborted = mockReqRes();
+        streams.attach(aborted.req, aborted.res, id);
+        aborted.res.destroy();
+        await sleep(30);
+        expect(streams.size).toBe(0);
+        expect(aborted.res.statusCode).toBe(0);
+        expect(aborted.written).toHaveLength(0);
+
+        // Vagas continuam livres: 2 conexões simultâneas funcionam e 3ª recebe 429 imediatamente.
+        const s1 = mockReqRes();
+        const s2 = mockReqRes();
+        const s3 = mockReqRes();
+        streams.attach(s1.req, s1.res, id);
+        streams.attach(s2.req, s2.res, id);
+        streams.attach(s3.req, s3.res, id);
+        expect(s3.res.statusCode).toBe(429);
+        await waitFor(() => expect(streams.size).toBe(2));
+        expect(s1.written.join('')).toContain('event: init');
+        expect(s1.written.join('')).toContain('"truncated":true');
+        expect(s1.written.join('')).toContain('"id":"m39"');
+      } finally {
+        streams.stop();
+      }
+    } finally {
       tmp.cleanup();
     }
   });

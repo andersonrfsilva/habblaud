@@ -94,6 +94,7 @@ export class Hub {
   private desktops = new Set<ServerResponse>();
   private lastAlertSnapshot: string | null = null;
   private lastReaderSnapshot = '';
+  private lastSnapshot: OfficeSnapshot | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pinger: ReturnType<typeof setInterval> | null = null;
   private lastFlush = 0;
@@ -260,12 +261,17 @@ export class Hub {
       this.writeAll(notice, 'desktop');
       if (n.kind === 'wait' || n.kind === 'done') this.writeAll(notice, 'alerts');
     }
+    this.lastSnapshot = r.snapshot;
     return r.snapshot;
   }
 
-  /** Snapshot atual (depois de transmitir o que estiver pendente), com `serverTime` de agora. */
+  /** Snapshot atual (respeita o throttle antes de transmitir o que estiver pendente), com `serverTime` de agora. */
   current(): OfficeSnapshot {
-    return { ...this.flush(), serverTime: Date.now() };
+    if (!this.lastSnapshot || Date.now() - this.lastFlush >= this.throttleMs) {
+      return { ...this.flush(), serverTime: Date.now() };
+    }
+    this.schedule();
+    return { ...this.lastSnapshot, serverTime: Date.now() };
   }
 
   private schedule(wait?: number): void {
