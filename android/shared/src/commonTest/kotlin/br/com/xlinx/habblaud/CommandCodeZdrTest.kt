@@ -59,4 +59,47 @@ class CommandCodeZdrTest {
             server.calls.map { it.second },
         )
     }
+
+    private val cheap = SuggestionModel("Qwen/Qwen3.7-Flash", 0.03, 0.13)
+    private val other = SuggestionModel("x/free", 0.0, 0.0)
+    private fun reply(model: String, price: Double = 0.03, blocked: String = "") =
+        """{"zdr":true,"suggestions":true$blocked,"suggestionsModel":{"id":"$model","input":$price,"output":0.13},"suggestionsModels":[{"id":"Qwen/Qwen3.7-Flash","input":0.05,"output":0.13},{"id":"x/free","input":0,"output":0},{"id":"sem-preco"}]}"""
+
+    @Test fun modelChoiceIsAbsentOnOldServersAndCanBeAnEmptyList() {
+        assertNull(commandCodeSettings("""{"zdr":true,"suggestions":true}""")?.model)
+        val empty = commandCodeSettings("""{"zdr":true,"suggestions":true,"suggestionsModel":{"id":"m","input":0.03,"output":0.13},"suggestionsModels":[]}""")
+        assertEquals("m", empty?.model?.id)
+        assertEquals(emptyList(), empty?.models)
+        val listed = commandCodeSettings(reply("x/free", 0.0))!!
+        assertEquals(listOf("Qwen/Qwen3.7-Flash", "x/free"), listed.models.map { it.id })
+        assertEquals(0.073, cheap.thousandSuggestions, 1e-9)
+        assertTrue(other.free)
+    }
+
+    @Test fun choosingAgainAcceptsTheNewPriceAndKeepsTheSwitches() = runTest {
+        var state = commandCodeSettings(reply(cheap.id, blocked = ""","suggestionsBlocked":"price""""))!!.copy(zdr = false)
+        val server = Server({ reply(cheap.id, 0.05) })
+        saveCommandCodeModel(server.request, state.models.first(), { state }) { state = it }
+        assertEquals(0.05, state.model?.input)
+        assertNull(state.blocked)
+        assertFalse(state.zdr)
+        assertEquals("""{"suggestionsModel":{"id":"Qwen/Qwen3.7-Flash","input":0.05,"output":0.13}}""", server.calls.single().second)
+    }
+
+    @Test fun refusedChoiceReloadsTheListAndFailedSaveRollsBack() = runTest {
+        var state = commandCodeSettings(reply(cheap.id))!!.copy(models = emptyList())
+        val server = Server(
+            { throw apiError(409, null, """{"error":"o preço mudou"}""") },
+            { reply(cheap.id) },
+            { throw apiError(500, null, """{"error":"falhou"}""") },
+        )
+        val choose = suspend { saveCommandCodeModel(server.request, other, { state }) { state = it } }
+        assertEquals("o preço mudou", assertFailsWith<ApiException> { choose() }.detail)
+        assertEquals(cheap, state.model)
+        assertEquals(2, state.models.size)
+        assertNull(server.calls[1].second)
+        assertEquals("falhou", assertFailsWith<ApiException> { choose() }.detail)
+        assertEquals(cheap, state.model)
+        assertEquals(3, server.calls.size)
+    }
 }

@@ -133,7 +133,7 @@ fun parseModelPrices(raw: kotlinx.serialization.json.JsonElement?): Map<String, 
         if (input == null || output == null || !input.isFinite() || !output.isFinite() || input < 0 || output < 0) null else id to ModelPrice(input, output)
     }?.toMap().orEmpty()
 
-private fun usd(value: Double): String {
+internal fun usd(value: Double): String {
     val milli = kotlin.math.round(value * 1000).toLong()
     val frac = (milli % 1000).toString().padStart(3, '0').trimEnd('0')
     return "$" + (milli / 1000) + if (frac.isEmpty()) "" else ".$frac"

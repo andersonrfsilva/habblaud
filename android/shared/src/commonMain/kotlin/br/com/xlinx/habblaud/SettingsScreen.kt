@@ -1,5 +1,9 @@
 package br.com.xlinx.habblaud
 
+import br.com.xlinx.habblaud.data.roleModelGroups
+import br.com.xlinx.habblaud.data.modelsByPrice
+import br.com.xlinx.habblaud.data.usd
+import br.com.xlinx.habblaud.data.ModelPrice
 import br.com.xlinx.habblaud.resources.*
 import org.jetbrains.compose.resources.*
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -310,19 +314,25 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
             }
         }
     }
-    fun toggleCommandCode(option: CommandCodeOption, on: Boolean) {
+    fun saveCommandCode(option: CommandCodeOption, save: suspend () -> Unit) {
         if (option in commandcodeSaving || commandcode == null) return
         commandcodeErrors = commandcodeErrors - option
         commandcodeSaving = commandcodeSaving + option
         scope.launch {
             try {
-                saveCommandCodeOption(api::request, option, on, { commandcode }) { commandcode = it }
+                save()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 commandcodeErrors = commandcodeErrors + (option to (e as? ApiException)?.detail.orEmpty())
                 if (e is ApiException && e.status == 401) authenticated = false
             } finally { commandcodeSaving = commandcodeSaving - option }
         }
+    }
+    fun toggleCommandCode(option: CommandCodeOption, on: Boolean) = saveCommandCode(option) {
+        saveCommandCodeOption(api::request, option, on, { commandcode }) { commandcode = it }
+    }
+    fun chooseSuggestionModel(model: SuggestionModel) = saveCommandCode(CommandCodeOption.Model) {
+        saveCommandCodeModel(api::request, model, { commandcode }) { commandcode = it }
     }
     var shortcutError by remember { mutableStateOf(false) }
     var editingShortcut by remember { mutableStateOf<Int?>(null) }
@@ -473,24 +483,7 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
             }
 
             commandcode?.let { settings ->
-                Section(Res.string.settings_commandcode)
-                @Composable
-                fun Failure(option: CommandCodeOption, fallback: StringResource) {
-                    commandcodeErrors[option]?.let { Hint(it.ifBlank { stringResource(fallback) }) }
-                }
-                SwitchRow(stringResource(Res.string.settings_commandcode_zdr), settings.zdr, enabled = CommandCodeOption.Zdr !in commandcodeSaving) {
-                    toggleCommandCode(CommandCodeOption.Zdr, !settings.zdr)
-                }
-                Hint(Res.string.settings_commandcode_zdr_hint)
-                Failure(CommandCodeOption.Zdr, Res.string.settings_commandcode_zdr_error)
-                settings.suggestions?.let { on ->
-                    SwitchRow(stringResource(Res.string.settings_commandcode_suggestions), on, enabled = CommandCodeOption.Suggestions !in commandcodeSaving) {
-                        toggleCommandCode(CommandCodeOption.Suggestions, !on)
-                    }
-                    Hint(Res.string.settings_commandcode_suggestions_hint)
-                    suggestionsBlockedReason(settings.blocked)?.let { Hint(it) }
-                    Failure(CommandCodeOption.Suggestions, Res.string.settings_commandcode_suggestions_error)
-                }
+                CommandCodeBlock(settings, commandcodeSaving, commandcodeErrors, ::toggleCommandCode, ::chooseSuggestionModel)
             }
 
             Section(Res.string.settings_model_shortcuts)
@@ -598,6 +591,117 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
             diagnosticsNotice?.let { Hint(it) }
         }
     }
+}
+
+/** Bloco do Command Code: retenção zero, sugestões e o modelo delas. */
+@Composable
+internal fun CommandCodeBlock(
+    settings: CommandCodeSettings,
+    saving: Set<CommandCodeOption>,
+    errors: Map<CommandCodeOption, String>,
+    onToggle: (CommandCodeOption, Boolean) -> Unit,
+    onChooseModel: (SuggestionModel) -> Unit,
+) = Column(Modifier.fillMaxWidth()) {
+    @Composable
+    fun Failure(option: CommandCodeOption, fallback: StringResource) {
+        errors[option]?.let { Hint(it.ifBlank { stringResource(fallback) }) }
+    }
+    Section(Res.string.settings_commandcode)
+    SwitchRow(stringResource(Res.string.settings_commandcode_zdr), settings.zdr, enabled = CommandCodeOption.Zdr !in saving) {
+        onToggle(CommandCodeOption.Zdr, !settings.zdr)
+    }
+    Hint(Res.string.settings_commandcode_zdr_hint)
+    Failure(CommandCodeOption.Zdr, Res.string.settings_commandcode_zdr_error)
+    val on = settings.suggestions ?: return@Column
+    SwitchRow(stringResource(Res.string.settings_commandcode_suggestions), on, enabled = CommandCodeOption.Suggestions !in saving) {
+        onToggle(CommandCodeOption.Suggestions, !on)
+    }
+    Hint(Res.string.settings_commandcode_suggestions_hint)
+    Failure(CommandCodeOption.Suggestions, Res.string.settings_commandcode_suggestions_error)
+    val model = settings.model
+    val now = settings.models.firstOrNull { it.id == model?.id }
+    // O aviso de preço com os valores fica junto da linha do modelo.
+    val priceDetail = settings.blocked == "price" && model != null
+    if (!priceDetail) suggestionsBlockedReason(settings.blocked)?.let { Hint(it) }
+    if (model == null) return@Column
+    var picking by remember { mutableStateOf(false) }
+    val enabled = CommandCodeOption.Model !in saving
+    Column(
+        Modifier.fillMaxWidth().testTag("suggestion-model").clickable(enabled = enabled, role = Role.Button) { picking = true }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Text(stringResource(Res.string.suggestions_model), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            stringResource(Res.string.suggestions_model_ceiling, modelLabel(model.id), priceText(model)),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (priceDetail) Text(
+            if (now != null) stringResource(Res.string.suggestions_price_rose, priceText(now), priceText(model))
+            else stringResource(Res.string.suggestions_blocked_price),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+        )
+    }
+    Failure(CommandCodeOption.Model, Res.string.settings_commandcode_suggestions_error)
+    if (picking) SuggestionModelDialog(model.id, settings.models, onDismiss = { picking = false }) {
+        picking = false
+        onChooseModel(it)
+    }
+}
+
+/** «$0.03 / $0.13», ou «grátis». */
+@Composable
+private fun priceText(model: SuggestionModel) =
+    if (model.free) stringResource(Res.string.price_free) else "${usd(model.input)} / ${usd(model.output)}"
+
+@Composable
+private fun SuggestionModelDialog(
+    current: String, models: List<SuggestionModel>, onDismiss: () -> Unit, onChoose: (SuggestionModel) -> Unit,
+) {
+    var filter by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.suggestions_model)) },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                if (models.isEmpty()) {
+                    Text(stringResource(Res.string.suggestions_model_empty), style = MaterialTheme.typography.bodyMedium)
+                    return@Column
+                }
+                Text(stringResource(Res.string.suggestions_model_hint), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(Res.string.price_per_million_hint), style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    filter, { filter = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                    label = { Text(stringResource(Res.string.filter_models)) }, singleLine = true,
+                )
+                val byId = models.associateBy { it.id }
+                // O mesmo recorte e a mesma ordem por preço do seletor de modelo da sessão.
+                val keep = current.takeIf { it in byId }
+                val shown = modelsByPrice(
+                    roleModelGroups(byId.keys.toList(), keep, filter, bare = true).flatMap { it.second },
+                    byId.mapValues { ModelPrice(it.value.input, it.value.output) },
+                )
+                if (shown.isEmpty()) Text(stringResource(Res.string.models_no_results), style = MaterialTheme.typography.bodySmall)
+                shown.mapNotNull(byId::get).forEach { model ->
+                    val selected = model.id == current
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) { onChoose(model) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(selected = selected, onClick = null)
+                        Column {
+                            Text(modelLabel(model.id), style = MaterialTheme.typography.bodyLarge)
+                            val detail = MaterialTheme.typography.bodySmall
+                            val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                            Text(priceText(model), style = detail, color = muted)
+                            if (!model.free) Text(stringResource(Res.string.suggestions_model_estimate, usd(model.thousandSuggestions)), style = detail, color = muted)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.cancel)) } },
+    )
 }
 
 @Composable
