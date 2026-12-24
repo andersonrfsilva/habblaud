@@ -101,6 +101,8 @@ const SAFETY_TERMINAL = 'Decidir no terminal';
 const DIALOG_READY = /^\s*❯ 1\. .*\n(?:.*\n)*?\s*2\. /m;
 const DIALOG_POLL_MS = 100;
 const DIALOG_TRIES = 50;
+/** Folga para o `cmd` ler a tecla antes de poder abrir outro diálogo. */
+const KEY_SETTLE_MS = 1_000;
 /** Folga para o título e a cerca de código caberem no aviso da conversa. */
 const SAFETY_TEXT_MAX = COMMANDCODE_PLAN_MAX - 500;
 const PLAN_YES = 'Sim';
@@ -439,8 +441,10 @@ export function create(cmd: CmdApi, deps: Deps): void {
   let asking = 0;
   /** Número do último pedido: uma aprovação nunca vale para o seguinte. */
   let requests = 0;
-  /** O `cmd` está com o diálogo de permissão dele aberto. */
-  let dialogOpen = false;
+  /** Pedido cujo alerta de segurança está aberto no terminal. */
+  let dialogOf: number | undefined;
+  /** O `1` da aprovação está a caminho do pane: os hooks esperam, e nenhum outro diálogo abre para recebê-lo. */
+  let keyInFlight: Promise<void> | undefined;
   let inboxStarted = false;
   const inputs = new Map<string, unknown>();
   const prompt = systemPrompt(env, home);
@@ -1084,6 +1088,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
 
   /** Alerta de segurança. 'allow' = o usuário aprovou aqui; o `cmd` ignora isso no hook, ver `approveDialog`. */
   async function askSafety(toolName: string, input: unknown, live: () => boolean): Promise<Outcome> {
+    if (!live()) return undefined;
     const command = rec(input)?.command;
     const full = maskSecrets(typeof command === 'string' ? command : (JSON.stringify(input, null, 2) ?? ''));
     const cut = full.length > SAFETY_TEXT_MAX;
@@ -1114,18 +1119,25 @@ export function create(cmd: CmdApi, deps: Deps): void {
    * Aperta `1` (sim) no diálogo do próprio `cmd`, uma vez, para o pedido que o usuário aprovou. Nunca `Enter`: se o
    * diálogo já saiu, o `1` só entra no campo de texto. false = o diálogo segue esperando no terminal.
    */
-  async function approveDialog(live: () => boolean): Promise<boolean> {
+  async function approveDialog(request: number, live: () => boolean): Promise<boolean> {
     if (!tmuxPane) return false;
     for (let i = 0; i < DIALOG_TRIES; i++) {
       await sleep(DIALOG_POLL_MS);
       if (!live() || stopping) return false;
-      if (!dialogOpen || !(await paneIsMine(tmuxPane))) continue;
+      if (dialogOf !== request || !(await paneIsMine(tmuxPane))) continue;
       const { stdout } = await deps.execFile('tmux', ['capture-pane', '-p', '-t', tmuxPane], { timeout: TMUX_TIMEOUT_MS });
       if (!DIALOG_READY.test(stdout.trimEnd().split('\n').slice(-8).join('\n'))) continue;
-      if (!live() || stopping || !dialogOpen) return false;
-      await deps.execFile('tmux', ['send-keys', '-t', tmuxPane, '1'], { timeout: TMUX_TIMEOUT_MS });
-      await sleep(DIALOG_POLL_MS * 10);
-      return !dialogOpen;
+      if (!live() || stopping || dialogOf !== request) return false;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      keyInFlight = promise;
+      try {
+        await deps.execFile('tmux', ['send-keys', '-t', tmuxPane, '1'], { timeout: TMUX_TIMEOUT_MS });
+      } finally {
+        await sleep(KEY_SETTLE_MS);
+        keyInFlight = undefined;
+        resolve();
+      }
+      return dialogOf !== request;
     }
     return false;
   }
@@ -1240,6 +1252,16 @@ export function create(cmd: CmdApi, deps: Deps): void {
 
   const blocked = () => ({ block: true, terminate: true, additionalContext: STOP_CONTEXT });
 
+  function beforeTool(p: Rec, ctx?: Rec): Rec | undefined | Promise<Rec | undefined> {
+    if (stopping) return blocked();
+    if (typeof p?.toolName !== 'string' || typeof p.toolCallId !== 'string' || !sessionId) return undefined;
+    if (PLAN_TOOLS.includes(p.toolName)) return planTool(p.toolName, p.toolCallId, p.input, ctx?.signal);
+    if (p.toolName !== ASK_TOOL) return undefined;
+    askCalls.add(p.toolCallId);
+    void emit('permission_requested', { tool: { id: p.toolCallId, name: ASK_TOOL, input: {} } });
+    return lost ? undefined : askHabblaud(p.input, ctx?.signal, (d) => (d.behavior === 'deny' ? ASK_SKIPPED : answersText(p.input, d.answers)));
+  }
+
   const onPermissionRequest = safe(async (p: Rec): Promise<Outcome> => {
     const toolName = typeof p.toolName === 'string' ? p.toolName : 'ferramenta';
     asking++;
@@ -1247,16 +1269,17 @@ export function create(cmd: CmdApi, deps: Deps): void {
     const requested = (name: string) => emit('permission_requested', { tool: { id: `perm-${deps.now()}`, name, input: toolInput(p.input) } });
     const safety = p.isSafetyPrompt === true && !lost;
     void requested(safety ? ASK_TOOL : toolName);
-    if (!safety && (!decisionMode || p.isSafetyPrompt === true)) return undefined;
     const session = sessionId;
     const current = turn;
+    if (keyInFlight) await keyInFlight;
+    if (!safety && (!decisionMode || p.isSafetyPrompt === true)) return undefined;
     // `asking` zerado = o turno acabou (Esc no terminal); outro turno ou sessão pode ter pedidos próprios.
     const live = () => asking > 0 && request === requests && turn === current && sessionId === session;
     const outcome = safety ? await askSafety(toolName, p.input, live) : await decide(toolName, p.input);
     if (safety && !live()) return undefined;
     if (safety && outcome === 'allow') {
       // Só depois deste retorno o `cmd` abre o diálogo.
-      void approveDialog(live)
+      void approveDialog(request, live)
         .catch((err: unknown) => (warn(err), false))
         .then((approved) => {
           if (!approved && live()) void requested(toolName);
@@ -1311,15 +1334,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
     // Os dois vêm antes de uma chamada ao modelo que não é nossa; não mudam nada.
     beforeModelRequest: safe(() => void cancelSuggestion()),
     transformInput: safe(() => void cancelSuggestion()),
-    beforeToolCall: safe((p: Rec, ctx?: Rec) => {
-      if (stopping) return blocked();
-      if (typeof p?.toolName !== 'string' || typeof p.toolCallId !== 'string' || !sessionId) return undefined;
-      if (PLAN_TOOLS.includes(p.toolName)) return planTool(p.toolName, p.toolCallId, p.input, ctx?.signal);
-      if (p.toolName !== ASK_TOOL) return undefined;
-      askCalls.add(p.toolCallId);
-      void emit('permission_requested', { tool: { id: p.toolCallId, name: ASK_TOOL, input: {} } });
-      return lost ? undefined : askHabblaud(p.input, ctx?.signal, (d) => (d.behavior === 'deny' ? ASK_SKIPPED : answersText(p.input, d.answers)));
-    }),
+    beforeToolCall: safe((p: Rec, ctx?: Rec) => (keyInFlight ? keyInFlight.then(() => beforeTool(p, ctx)) : beforeTool(p, ctx))),
     // O `cmd` troca o estado do agente pelo retorno deste hook: sem devolvê-lo, o turno cai.
     onTurnEnd: (p: Rec) => {
       safe(() => {
@@ -1415,7 +1430,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
   }));
   for (const ev of ['interaction_requested', 'interaction_resolved']) {
     cmd.on(ev, safe((p: Rec) => {
-      if (p.kind === 'permission') dialogOpen = ev === 'interaction_requested';
+      if (p.kind === 'permission') dialogOf = ev === 'interaction_requested' && p.risk !== undefined ? requests : undefined;
     }));
   }
   cmd.on('tool_denied', safe((p: Rec) => resolved(typeof p.toolName === 'string' ? p.toolName : 'ferramenta')));

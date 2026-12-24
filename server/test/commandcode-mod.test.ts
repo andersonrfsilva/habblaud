@@ -350,7 +350,7 @@ describe('mod do Command Code', () => {
         expect(await ask(f, true)).toBeUndefined();
         expect(calls.find(([p]) => p === 'POST /api/permissions')?.[1]).toMatchObject({ tool_input: { questions: [{ options: [{ label: 'Aprovar' }, { label: 'Recusar' }, { label: 'Decidir no terminal' }] }] } });
         expect(tmux.slice(before)).not.toContain('capture-pane');
-        f.fire('interaction_requested', { kind: 'permission' });
+        f.fire('interaction_requested', { kind: 'permission', toolName: 'shell_command', risk: { kind: 'destructive-command' } });
         await looks(2);
         expect(keys).toEqual([]);
         screen = MENU;
@@ -364,17 +364,34 @@ describe('mod do Command Code', () => {
       it('cursor fora do sim: nenhuma tecla', async () => {
         const { f, keys, looks } = approving(() => MENU.replace('❯ 1.', '  1.').replace('  2.', '❯ 2.'));
         await ask(f, true);
-        f.fire('interaction_requested', { kind: 'permission' });
+        f.fire('interaction_requested', { kind: 'permission', toolName: 'shell_command', risk: { kind: 'destructive-command' } });
         await looks(3);
         expect(keys).toEqual([]);
         f.fire('run_end', {});
+      });
+
+      it('com a tecla a caminho, nenhum outro diálogo abre: permissão e ferramenta seguintes esperam', async () => {
+        const { f, keys } = approving(() => MENU);
+        await ask(f, true);
+        f.fire('interaction_requested', { kind: 'permission', toolName: 'shell_command', risk: { kind: 'destructive-command' } });
+        await vi.waitFor(() => expect(keys).toEqual(['1']));
+        // Respondido no terminal no mesmo instante: o `cmd` já quer abrir o próximo.
+        f.fire('interaction_resolved', { kind: 'permission' });
+        const released: string[] = [];
+        const next = f.hook<Promise<unknown>>('onPermissionRequest', { toolName: 'write_file', input: {}, isSafetyPrompt: false }).then(() => released.push('permissão'));
+        const tool = Promise.resolve(f.hook('beforeToolCall', { toolCallId: 'c2', toolName: 'read_file', input: {} }, {})).then(() => released.push('ferramenta'));
+        // Várias idas à rede depois, os dois seguem presos.
+        for (let i = 0; i < 5; i++) await fetch(`http://127.0.0.1:${port}/ping`, { method: 'POST' });
+        expect(released).toEqual([]);
+        await Promise.all([next, tool]);
+        expect(keys).toEqual(['1']);
       });
 
       it('a aprovação de um pedido não vale para o seguinte', async () => {
         const { f, keys } = approving(() => MENU);
         await ask(f, true);
         await ask(f, true);
-        f.fire('interaction_requested', { kind: 'permission' });
+        f.fire('interaction_requested', { kind: 'permission', toolName: 'shell_command', risk: { kind: 'destructive-command' } });
         // O diálogo não fecha: o aviso só sai 1 s depois da tecla, tempo de sobra para a aprovação velha agir.
         await vi.waitFor(() => expect(requestedTools()).toEqual(['ask_user_question', 'ask_user_question', 'shell_command']), { timeout: 3_000 });
         expect(keys).toEqual(['1']);
@@ -383,7 +400,7 @@ describe('mod do Command Code', () => {
       it('a tecla não fechou o diálogo: o app volta a dizer que espera no terminal', async () => {
         const { f, keys } = approving(() => MENU);
         await ask(f, true);
-        f.fire('interaction_requested', { kind: 'permission' });
+        f.fire('interaction_requested', { kind: 'permission', toolName: 'shell_command', risk: { kind: 'destructive-command' } });
         await vi.waitFor(() => expect(requestedTools()).toEqual(['ask_user_question', 'shell_command']), { timeout: 3_000 });
         expect(keys).toEqual(['1']);
       });
