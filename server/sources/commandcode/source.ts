@@ -18,6 +18,7 @@ import { createCommandCodeTerminalParser } from './terminal';
 
 export const SCAN_MS = 3_000;
 const READ_ROUNDS = 8;
+import type { CommandCodeSettings } from './settings';
 /** Pasta que nunca existe: caminho do transcript de uma sessão do mod antes do primeiro .jsonl. */
 const PENDING_DIR = '.habblaud-sem-arquivo';
 
@@ -28,6 +29,8 @@ interface Options {
   now?: () => number;
   /** Chamada quando o mod manda a lista de modelos. */
   onCatalog?: (catalog: { models: string[]; nonZdrModels: string[] }) => void;
+  /** Opção, limite do dia e bloqueio das sugestões; ausente = nunca pede sugestão. */
+  suggestions?: Pick<CommandCodeSettings, 'suggestions' | 'takeSuggestion' | 'suggestionResult'>;
 }
 
 interface Tracker {
@@ -56,6 +59,8 @@ interface ModSession {
   stopNow?: true;
   skills?: OmpSkill[];
   commands?: OmpSkill[];
+  /** Sugestões da próxima mensagem; somem quando um turno começa. */
+  prediction?: string[];
   /** Ausente = mod antigo, que não informa a fila. */
   queue?: CommandCodeQueued[];
   /** Conta escolhida sem arquivo da sessão: cede para a pasta em que ele aparecer. */
@@ -195,12 +200,21 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     return this.mods.get(agentId)?.skills;
   }
 
+  /** A opção foi desligada. */
+  clearPredictions(): void {
+    for (const [id, mod] of this.mods) {
+      if (!mod.prediction) continue;
+      delete mod.prediction;
+      this.applySummary(id);
+    }
+  }
+
   commandsOf(agentId: string): readonly OmpSkill[] | undefined {
     if ((this.opts.office.get(agentId)?.status ?? 'offline') === 'offline') return undefined;
     return this.mods.get(agentId)?.commands;
   }
 
-  applyModEvent(ev: CommandCodeEvent): { ok: boolean; needsStart?: true } {
+  applyModEvent(ev: CommandCodeEvent): { ok: boolean; needsStart?: true; suggest?: true } {
     const sid = ev.sessionId;
     const id = `commandcode:${sid}`;
     const office = this.opts.office;
@@ -271,6 +285,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     if (ev.event === 'session_start' || ev.event === 'heartbeat') mod.stopNow = ev.stopNow;
     const tool = ev.tool;
     let readNow = false;
+    let suggest = false;
     switch (ev.event) {
       case 'session_start':
       case 'heartbeat':
@@ -296,6 +311,14 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
         else readNow = true;
         for (const sub of mod.subs.values()) office.completeSub(sub, { notify: false });
         mod.subs.clear();
+        suggest = ev.stopReason === 'end_turn' && !mod.queue?.length && !!this.opts.suggestions?.takeSuggestion();
+        break;
+      }
+      case 'prediction': {
+        const settings = this.opts.suggestions;
+        if (!settings?.suggestions) break;
+        settings.suggestionResult(ev.blocked);
+        mod.prediction = ev.predictions?.length ? ev.predictions.map((p) => maskSecrets(p)) : undefined;
         break;
       }
       case 'compaction': {
@@ -346,10 +369,12 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
         delete mod.waiting;
         break;
     }
+    if (mod.working) delete mod.prediction;
     office.setStatus(id, mod.waiting ? 'waiting' : mod.working ? 'working' : 'idle', mod.waiting);
     this.applySummary(id);
     if (readNow) this.readTail(id, sid, now);
-    return mod.models || ev.event === 'session_start' ? { ok: true } : { ok: true, needsStart: true };
+    const result = suggest ? { ok: true, suggest: true as const } : { ok: true };
+    return mod.models || ev.event === 'session_start' ? result : { ...result, needsStart: true };
   }
 
   /** Lê já o fim do turno, sem esperar a próxima varredura: é dele que sai o resumo do "concluiu". */
@@ -444,6 +469,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       stopNow: mod?.stopNow,
       skillsAvailable: mod?.skills ? true : undefined,
       queuedMessages: mod?.queue,
+      prediction: mod?.prediction,
       context: mod?.context,
       stats: withSubagents(current?.stats ?? this.opts.office.get(id)?.stats ?? { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 }, mod?.started ?? 0),
       tasks: current?.tasks ?? [],

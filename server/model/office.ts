@@ -676,6 +676,7 @@ export class Office {
     delete info.waitingFor;
     delete info.skillsAvailable;
     delete info.queuedMessages;
+    delete info.prediction;
     // Os shells morrem com a sessão.
     delete info.shells;
     delete rec.shellWait;

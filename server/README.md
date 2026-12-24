@@ -59,6 +59,12 @@ seguinte. O mod também:
   `.commandcode/commands` do usuário e do projeto). `POST /api/messages/control {agentId, expectedSessionId, slash}`
   só com o agente parado: `/compact`, `/model <id>` e `/effort <nível>` usam os controles abaixo, o resto vai como
   mensagem. `/api/messages/completions` sugere modelos e níveis;
+- **sugere a próxima mensagem** (`AgentInfo.prediction`): a resposta ao `run_end` leva `suggest: true` com a opção
+  ligada (padrão), turno acabado em `end_turn`, fila vazia e menos de 500 chamadas no dia (contadas em
+  `commandcode.json`). O mod só chama `Qwen/Qwen3.7-Flash` (pago), com `CMD_ZDR=1`, se o catálogo de no máximo 1 h
+  disser retenção zero e preço até US$ 0,03 / 0,13 por 1M tokens; senão manda o motivo. `GET/POST
+  /api/cast/commandcode` traz e grava `suggestions` e mostra `suggestionsBlocked` (`price`, `zdr`, `catalog`,
+  `limit`);
 - troca de modelo (só os da lista de `command-code --list-models`, mandada no início) e de raciocínio
   (`off`, `low`, `medium`, `high`, `xhigh`, `max`, conforme o modelo), recusando a troca que não pegou, e roda
   `/compact` com o agente parado; as mensagens esperam a compactação acabar;

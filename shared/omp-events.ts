@@ -85,8 +85,8 @@ const MODELS_MAX = 1_000;
 export const OMP_MODEL_ID_MAX = ID_MAX;
 export const OMP_MODELS_MAX = MODELS_MAX;
 /** O omp oferece até 4 sugestões, de uma linha e no máximo 500 caracteres cada. */
-const PREDICTIONS_MAX = 4;
-const PREDICTION_MAX = 500;
+export const PREDICTIONS_MAX = 4;
+export const PREDICTION_MAX = 500;
 
 export interface OmpSkill {
   name: string;

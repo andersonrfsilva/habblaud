@@ -258,7 +258,7 @@ if (zeroclawConnector && zeroclawMirror) {
   zeroclaw = new ZeroClawSource({ accounts, office, connector: zeroclawConnector, mirror: zeroclawMirror });
   agents.add(zeroclaw);
 }
-const commandcode = config.commandcodeDirs.length ? new CommandCodeSource({ accounts, office, dirs: config.commandcodeDirs, onCatalog: (c) => commandcodeSettings.setCatalog(c) }) : undefined;
+const commandcode = config.commandcodeDirs.length ? new CommandCodeSource({ accounts, office, dirs: config.commandcodeDirs, onCatalog: (c) => commandcodeSettings.setCatalog(c), suggestions: commandcodeSettings }) : undefined;
 if (commandcode) agents.add(commandcode);
 late.office = office;
 if (config.artificialAnalysisKey) office.setModelIntelligence((models) => intelligence.lookup(models));
@@ -551,7 +551,14 @@ const api = createApiHandler({
   spawn,
   castLauncher,
   commandcodeZdr: config.commandcodeDirs.length
-    ? { get: () => commandcodeSettings.zdr, set: (on) => { commandcodeSettings.setZdr(on); return commandcodeSettings.zdr; }, catalog: () => ({ models: commandcodeSettings.models, nonZdrModels: commandcodeSettings.nonZdrModels }) }
+    ? { get: () => commandcodeSettings.zdr, set: (on) => { commandcodeSettings.setZdr(on); return commandcodeSettings.zdr; }, catalog: () => ({ models: commandcodeSettings.models, nonZdrModels: commandcodeSettings.nonZdrModels }),
+        suggestions: {
+          get: () => ({ suggestions: commandcodeSettings.suggestions, ...(commandcodeSettings.suggestionsBlocked ? { suggestionsBlocked: commandcodeSettings.suggestionsBlocked } : {}) }),
+          set: (on) => {
+            commandcodeSettings.setSuggestions(on);
+            if (!on) commandcode?.clearPredictions();
+          },
+        } }
     : undefined,
   castNamed: zeroclawConnector ? new NamedAgentSettings(config.dataDir, zeroclawConnector) : undefined,
   attachments,

@@ -7,6 +7,7 @@ import { Office } from '../../model/office';
 import { normalizeCwd } from '../../model/rooms';
 import { tempDir } from '../../test/fixtures';
 import { PRESENT_MS } from './files';
+import { CommandCodeSettings } from './settings';
 import { CommandCodeSource } from './source';
 import type { CommandCodeEvent } from '../../../shared/commandcode-events';
 
@@ -75,7 +76,7 @@ it('descobre a retomada de um transcript antigo em um projeto sem arquivos novos
   }
 });
 
-function setup(options: { dirs?: string[]; onCatalog?: (c: unknown) => void } = {}) {
+function setup(options: { dirs?: string[]; suggestions?: CommandCodeSettings; onCatalog?: (c: unknown) => void } = {}) {
   const tmp = tempDir();
   const dir = join(tmp.dir, '.commandcode');
   const projects = join(dir, 'projects');
@@ -87,11 +88,50 @@ function setup(options: { dirs?: string[]; onCatalog?: (c: unknown) => void } = 
   const accounts = new AccountsService({ dirs: [], home: tmp.dir, env: {}, now, onChange: () => {} });
   const office = new Office({ names: new NameStore(null), version: 'teste', startedAt: clock.now, now,
     accounts: (s) => accounts.list(s), sources: () => [], accountName: (id) => accounts.find(id)?.detected.name });
-  const source = new CommandCodeSource({ accounts, office, dirs: [dir, ...(options.dirs ?? []).map((d) => join(tmp.dir, d))], now, onCatalog: options.onCatalog });
+  const source = new CommandCodeSource({ accounts, office, dirs: [dir, ...(options.dirs ?? []).map((d) => join(tmp.dir, d))], now, onCatalog: options.onCatalog, suggestions: options.suggestions });
   for (const d of options.dirs ?? []) mkdirSync(join(tmp.dir, d), { recursive: true });
   const ev = (event: CommandCodeEvent['event'], extra: Partial<CommandCodeEvent> = {}): CommandCodeEvent => ({ event, sessionId: SID, at: clock.now, ...extra });
   return { tmp, projects, project, path, clock, office, source, ev };
 }
+
+it('sugestões: pede só em end_turn com fila vazia e opção ligada; guarda, limpa no turno e ao desligar', () => {
+  const suggestions = new CommandCodeSettings(null);
+  const { tmp, office, source, ev } = setup({ suggestions });
+  try {
+    source.applyModEvent(ev('session_start', { cwd: '/tmp/cc-spike', models: ['a/b'] }));
+    const end = (stopReason: string) => {
+      source.applyModEvent(ev('run_start'));
+      return source.applyModEvent(ev('run_end', { stopReason }));
+    };
+    for (const reason of ['interrupted', 'run_error', 'max_turns']) expect(end(reason)).toEqual({ ok: true });
+    source.applyModEvent(ev('queue', { queue: [{ id: 'm', text: 'x' }] }));
+    expect(end('end_turn')).toEqual({ ok: true });
+    source.applyModEvent(ev('queue', { queue: [] }));
+    expect(end('end_turn')).toEqual({ ok: true, suggest: true });
+    const agent = () => office.list()[0]!;
+    source.applyModEvent(ev('prediction', { predictions: ['Roda os testes'] }));
+    expect(agent().prediction).toEqual(['Roda os testes']);
+    source.applyModEvent(ev('run_start'));
+    expect(agent().prediction).toBeUndefined();
+    // Atrasada, com o turno novo em andamento: fica de fora.
+    source.applyModEvent(ev('prediction', { predictions: ['velha'] }));
+    expect(agent().prediction).toBeUndefined();
+    source.applyModEvent(ev('run_end', { stopReason: 'end_turn' }));
+    source.applyModEvent(ev('prediction', { blocked: 'price' }));
+    expect(suggestions.suggestionsBlocked).toBe('price');
+    source.applyModEvent(ev('prediction', { predictions: ['b'] }));
+    expect(suggestions.suggestionsBlocked).toBeUndefined();
+    suggestions.setSuggestions(false);
+    source.clearPredictions();
+    expect(agent().prediction).toBeUndefined();
+    source.applyModEvent(ev('prediction', { predictions: ['c'] }));
+    expect(agent().prediction).toBeUndefined();
+    expect(end('end_turn')).toEqual({ ok: true });
+  } finally {
+    source.stop();
+    tmp.cleanup();
+  }
+});
 
 it('aplica a aparência do personagem pedido à sessão do Command Code', () => {
   const { tmp, office, source, ev } = setup();

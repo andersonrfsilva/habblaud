@@ -15,12 +15,12 @@ export const METHODS = [
   'cwd', 'hooks', 'on', 'sendUserMessage', 'isIdle', 'setModel', 'setEffort', 'getModel', 'getEffort', 'getContextUsage', 'exec',
   'sessions.compact', 'clock.every', 'clock.after', 'model.complete',
 ];
-export const HOOKS = ['onSessionStart', 'onSessionEnd', 'shouldStopAfterTurn', 'beforeToolCall', 'onTurnEnd', 'onPermissionRequest', 'appendSystemPrompt'];
+export const HOOKS = ['onSessionStart', 'onSessionEnd', 'shouldStopAfterTurn', 'beforeToolCall', 'onTurnEnd', 'onPermissionRequest', 'appendSystemPrompt', 'beforeModelRequest', 'transformInput'];
 export const EVENTS = [
   'run_start', 'run_end', 'run_error', 'interrupted', 'tool_queued', 'tool_running', 'tool_completed', 'tool_errored', 'tool_denied',
   'tool_hook_blocked', 'text_delta', 'subagent_start', 'subagent_progress', 'subagent_stop', 'compaction_start', 'compaction_done',
   'message_end', 'stream_restart',
-  'model_request_end',
+  'model_request_end', 'model_request_start',
 ];
 
 /** Ferramentas que o mod responde pelo app (modo plano). */

@@ -1,5 +1,6 @@
 // Contrato HTTP do Command Code no elenco: retomar, abrir, "Nova conversa" e ZDR. Sem DOM (testado em commandcode.test.ts).
 import type { AgentInfo, CastJobInfo, CastMember, ReserveInfo } from '../../../shared/types';
+import type { CommandCodeSuggestionsBlocked } from '../../../shared/commandcode-events';
 import { tr } from '../../../shared/i18n';
 
 const SETTINGS_URL = '/api/cast/commandcode';
@@ -9,13 +10,20 @@ export interface CommandCodeSettings {
   zdr: boolean;
   models: string[];
   nonZdrModels: string[];
+  /** Ausente = servidor antigo: a opção não aparece. */
+  suggestions?: boolean;
+  suggestionsBlocked?: CommandCodeSuggestionsBlocked;
 }
 
 export function parseCommandCodeSettings(raw: unknown): CommandCodeSettings | undefined {
   const value = raw as Partial<Record<keyof CommandCodeSettings, unknown>> | null | undefined;
   if (typeof value?.zdr !== 'boolean') return undefined;
   const ids = (list: unknown): string[] => (Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string' && !!id) : []);
-  return { zdr: value.zdr, models: ids(value.models), nonZdrModels: ids(value.nonZdrModels) };
+  const out: CommandCodeSettings = { zdr: value.zdr, models: ids(value.models), nonZdrModels: ids(value.nonZdrModels) };
+  if (typeof value.suggestions === 'boolean') out.suggestions = value.suggestions;
+  const blocked = value.suggestionsBlocked;
+  if (blocked === 'price' || blocked === 'zdr' || blocked === 'catalog' || blocked === 'limit') out.suggestionsBlocked = blocked;
+  return out;
 }
 
 /** undefined = fonte desligada (404), sem permissão ou sem servidor. */
@@ -44,6 +52,22 @@ export async function saveCommandCodeZdr(zdr: boolean): Promise<{ zdr: boolean }
   if ('error' in result) return result;
   const saved = parseCommandCodeSettings(result.data);
   return saved ? { zdr: saved.zdr } : { error: tr('Não foi possível falar com o servidor.') };
+}
+
+export async function saveCommandCodeSuggestions(suggestions: boolean): Promise<{ suggestions: boolean; suggestionsBlocked?: CommandCodeSuggestionsBlocked } | { error: string }> {
+  const result = await post(SETTINGS_URL, { suggestions });
+  if ('error' in result) return result;
+  const saved = parseCommandCodeSettings(result.data);
+  return saved?.suggestions === undefined
+    ? { error: tr('Não foi possível falar com o servidor.') }
+    : { suggestions: saved.suggestions, suggestionsBlocked: saved.suggestionsBlocked };
+}
+
+export function suggestionsBlockedText(reason: CommandCodeSuggestionsBlocked): string {
+  if (reason === 'price') return tr('Paradas: o preço do modelo passou do teto.');
+  if (reason === 'zdr') return tr('Paradas: o modelo não oferece retenção zero agora.');
+  if (reason === 'catalog') return tr('Paradas: não deu para conferir o modelo no catálogo.');
+  return tr('Paradas: o limite de sugestões de hoje acabou.');
 }
 
 export type CommandCodeOpen =

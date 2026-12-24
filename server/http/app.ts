@@ -104,7 +104,8 @@ export interface ApiDeps {
   spawn?: SpawnService;
   castLauncher?: CastLauncher;
   /** Configurações › Retenção zero do Command Code: GET/POST /api/cast/commandcode. Ausente = fonte desligada (404). */
-  commandcodeZdr?: { get(): boolean; set(on: boolean): boolean; catalog(): { models: string[]; nonZdrModels: string[] } };
+  commandcodeZdr?: { get(): boolean; set(on: boolean): boolean; catalog(): { models: string[]; nonZdrModels: string[] };
+    suggestions?: { get(): { suggestions: boolean; suggestionsBlocked?: string }; set(on: boolean): void } };
   castNamed?: NamedAgentSettings;
   /** Pastas sugeridas no "Novo agente" (GET /api/spawn/folders; spawn/folders.ts): projetos recentes. */
   spawnFolders?: () => Promise<SpawnFolder[]>;
@@ -697,12 +698,18 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       if (!zdr) sendJson(res, 404, { error: tr('desligado') });
       else if (method !== 'GET' && method !== 'POST') methodNotAllowed(res, 'GET, POST');
       else if (!deps.terminal || !trusted(req, 'terminal')) sendJson(res, 403, { error: denied(req, tr('o elenco só pode ser editado pelo próprio computador')) });
-      else if (method === 'GET') sendJson(res, 200, { zdr: zdr.get(), ...zdr.catalog() });
+      else if (method === 'GET') sendJson(res, 200, { zdr: zdr.get(), ...zdr.catalog(), ...zdr.suggestions?.get() });
       else {
         readJson(req).then((body) => {
-          const on = (body as { zdr?: unknown } | null)?.zdr;
-          if (typeof on !== 'boolean') sendJson(res, 400, { error: tr('esperado {zdr: boolean}') });
-          else sendJson(res, 200, { zdr: zdr.set(on), ...zdr.catalog() });
+          const fields = Object.entries(body && typeof body === 'object' && !Array.isArray(body) ? body : {});
+          const valid = fields.length > 0 && fields.every(([k, v]) => typeof v === 'boolean' && (k === 'zdr' || (k === 'suggestions' && !!zdr.suggestions)));
+          if (!valid) sendJson(res, 400, { error: tr('esperado {zdr?: boolean, suggestions?: boolean}') });
+          else {
+            const change = body as { zdr?: boolean; suggestions?: boolean };
+            if (change.suggestions !== undefined) zdr.suggestions!.set(change.suggestions);
+            const on = change.zdr === undefined ? zdr.get() : zdr.set(change.zdr);
+            sendJson(res, 200, { zdr: on, ...zdr.catalog(), ...zdr.suggestions?.get() });
+          }
         }).catch((err) => fail(res, err));
       }
       return true;

@@ -6,7 +6,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ASK_SKIPPED, create, PLAN_APPROVED, PLAN_DECLINED, PLAN_ENTERED, PLAN_REFUSED, SESSION_CHANGED, SKILL_HINT, STOP_CONTEXT, toolInput, parseInbox, type CmdApi } from '../../mod/habblaud-commandcode/habblaud';
+import { suggestBlock, parseSuggestions, SUGGEST_CATALOG_MS, SUGGEST_MODEL, ASK_SKIPPED, create, PLAN_APPROVED, PLAN_DECLINED, PLAN_ENTERED, PLAN_REFUSED, SESSION_CHANGED, SKILL_HINT, STOP_CONTEXT, toolInput, parseInbox, type CmdApi } from '../../mod/habblaud-commandcode/habblaud';
 import { COMMANDCODE_CATALOG_URL, parseCommandCodeEvent } from '../../shared/commandcode-events';
 import { tempDir } from './fixtures';
 
@@ -53,6 +53,8 @@ afterEach(async () => {
   await new Promise<void>((ok) => server.close(() => ok()));
 });
 
+const envOf = new WeakMap<CmdApi, Rec>();
+
 function fake(env: Rec = {}, execFile: (file: string, args: string[]) => Promise<{ stdout: string }> = async () => ({ stdout: '' }), home = '/nao-existe') {
   const hooks: Rec = {};
   const handlers = new Map<string, Array<(p: Rec) => void>>();
@@ -80,7 +82,9 @@ function fake(env: Rec = {}, execFile: (file: string, args: string[]) => Promise
     session: { appendCustomEntry: vi.fn() },
     clock: { every: (_ms, fn) => (ticks.push(fn), disposable), after: (ms, fn) => (later.push(fn), delays.push(ms), disposable) },
   };
-  create(cmd, { env: { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv, home, fetch: fakeFetch, now: () => clock.now, execFile });
+  const live = { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv;
+  envOf.set(cmd, live as Rec);
+  create(cmd, { env: live, home, fetch: fakeFetch, now: () => clock.now, execFile });
   const fire = (event: string, p: Rec = {}) => handlers.get(event)?.forEach((fn) => fn(p));
   const hook = <T,>(name: string, ...args: unknown[]) => (hooks[name] as (...a: unknown[]) => T)(...args);
   /** Roda a próxima rodada agendada da caixa de entrada. */
@@ -837,5 +841,152 @@ describe('mod do Command Code: prompt, contexto, plano, skills, fila e interrup�
     f.fire('run_start', { sessionId: SID });
     f.fire('run_end', { result: { stopReason: 'end_turn' } });
     expect(f.cmd.session!.appendCustomEntry).toHaveBeenCalledExactlyOnceWith({ customType: 'habblaud-notice', data: { kind: 'interrupted' } });
+  });
+});
+
+describe('mod do Command Code: sugestões da próxima mensagem', () => {
+  const entry = (over: Rec = {}) => ({ id: SUGGEST_MODEL, zdr: true, pricing: { inputCost: 0.03, outputCost: 0.13 }, ...over });
+
+  it('trava de preço e ZDR: só o id exato, visível, com retenção zero e até o teto', () => {
+    expect(suggestBlock({ data: [entry()] })).toBeUndefined();
+    expect(suggestBlock([entry({ pricing: { inputCost: 0, outputCost: 0 } })])).toBeUndefined();
+    for (const [inputCost, outputCost] of [[0.0301, 0.13], [0.03, 0.1301], [undefined, 0.13], ['0.01', 0.13], [Number.NaN, 0.13], [-1, 0.13]]) {
+      expect(suggestBlock({ data: [entry({ pricing: { inputCost, outputCost } })] })).toBe('price');
+    }
+    expect(suggestBlock({ data: [entry({ pricing: undefined })] })).toBe('price');
+    for (const zdr of [false, undefined, 'true']) expect(suggestBlock({ data: [entry({ zdr })] })).toBe('zdr');
+    for (const bad of [undefined, {}, { data: 'x' }, { data: [] }, { data: [entry({ hidden: true })] }, { data: [entry({ id: 'qwen/qwen3.7-flash' })] }, { data: [entry({ id: 'x/Qwen3.7-Flash' })] }]) {
+      expect(suggestBlock(bad)).toBe('catalog');
+    }
+    expect(suggestBlock({ data: [entry(), entry({ pricing: { inputCost: 9, outputCost: 9 } })] })).toBe('price');
+  });
+
+  it('texto: sem marcadores, aspas, repetidas nem linhas grandes; no máximo três', () => {
+    expect(parseSuggestions(`1. "Roda os testes"\n\n- Roda os testes\n* ${'x'.repeat(201)}\n2) Faz o commit\nAbre o PR\nQuarta`)).toEqual(['Roda os testes', 'Faz o commit', 'Abre o PR']);
+  });
+
+  type Result = { isAnswered: boolean; text?: string; model?: string; reason?: string; error?: string };
+  /** Turno encerrado com `suggest: true`; `clock.after` das sugestões fica em `timers`. */
+  async function turn(opts: { env?: Rec; complete?: (o: { signal?: AbortSignal }) => Promise<Result>; price?: Rec } = {}) {
+    calls.length = 0;
+    catalog = { data: [entry(opts.price)] };
+    route = (p, b) => (p === 'POST /api/commandcode/events' ? [200, { ok: true, ...(b?.event === 'run_end' ? { suggest: true } : {}) }] : undefined);
+    const env: Rec = { ...opts.env };
+    const f = fake(env);
+      const complete = vi.fn(async (o: { signal?: AbortSignal }) => (opts.complete ?? (async () => ({ isAnswered: true, model: SUGGEST_MODEL, text: 'Roda os testes' })))(o));
+    f.cmd.model = { complete };
+    const timers: Array<{ ms: number; fn: () => void; off: boolean }> = [];
+    f.cmd.clock.after = (ms, fn) => {
+      const t = { ms, fn, off: false };
+      timers.push(t);
+      return { dispose: () => void (t.off = true) };
+    };
+    const run = async () => {
+      const before = timers.filter((t) => t.ms === 1_000).length;
+      f.fire('run_start', { sessionId: SID });
+      f.hook('onTurnEnd', { state: { messages: [{ role: 'user', content: `${'a'.repeat(9_000)} oi` }] } });
+      f.fire('run_end', { result: { stopReason: 'end_turn' } });
+      await vi.waitFor(() => expect(timers.filter((t) => t.ms === 1_000).length).toBe(before + 1));
+      return timers.filter((t) => t.ms === 1_000).at(-1)!;
+    };
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    const predictions = () => events().filter((e) => e.event === 'prediction');
+    return { f, complete, timers, run, predictions };
+  }
+
+  it('uma chamada travada em ZDR, curta e no modelo fixo; a variável volta ao original em sucesso e erro', async () => {
+    for (const original of [undefined, '0', '1']) {
+      let env!: Rec;
+      let during: unknown;
+      const t = await turn({ env: original === undefined ? {} : { CMD_ZDR: original }, complete: async () => ((during = env.CMD_ZDR), { isAnswered: true, model: SUGGEST_MODEL, text: 'Roda os testes' }) });
+      env = envOf.get(t.f.cmd)!;
+      (await t.run()).fn();
+      await vi.waitFor(() => expect(t.predictions()).toHaveLength(1));
+      expect(during).toBe('1');
+      expect(env.CMD_ZDR).toBe(original);
+      expect('CMD_ZDR' in env).toBe(original !== undefined);
+      expect(t.predictions()[0]!.predictions).toEqual(['Roda os testes']);
+      const [opts] = t.complete.mock.calls[0] as unknown as [{ model: string; maxOutputTokens: number; prompt: string }];
+      expect(opts).toMatchObject({ model: SUGGEST_MODEL, maxOutputTokens: 300 });
+      expect(opts.prompt.length).toBeLessThan(6_100);
+    }
+    const t = await turn({ complete: async () => Promise.reject(new Error('rede')) });
+    (await t.run()).fn();
+    await vi.waitFor(() => expect(t.complete).toHaveBeenCalled());
+    await vi.waitFor(() => expect('CMD_ZDR' in envOf.get(t.f.cmd)!).toBe(false));
+    expect(t.predictions()).toEqual([]);
+  });
+
+  it('cada gatilho, e o prazo, aborta e devolve a variável na mesma hora', async () => {
+    const triggers: Array<(t: Awaited<ReturnType<typeof turn>>) => void> = [
+      (t) => t.f.fire('run_start', { sessionId: SID }),
+      (t) => void t.f.hook('beforeModelRequest', {}),
+      (t) => void t.f.hook('transformInput', { text: 'x' }),
+      (t) => t.f.fire('compaction_start'),
+      (t) => t.f.fire('model_request_start'),
+      (t) => t.f.fire('subagent_start', { toolCallId: 's' }),
+      (t) => void t.f.hook('onSessionEnd', { reason: 'exit' }),
+      (t) => void t.f.hook('onSessionStart', { source: 'startup', sessionId: OTHER }),
+      (t) => t.timers.find((x) => x.ms === 20_000)!.fn(),
+    ];
+    for (const trigger of triggers) {
+      let signal: AbortSignal | undefined;
+      const t = await turn({ env: { CMD_ZDR: '0' }, complete: (o) => ((signal = o.signal), new Promise<Result>(() => {})) });
+      (await t.run()).fn();
+      await vi.waitFor(() => expect(t.complete).toHaveBeenCalled());
+      const env = envOf.get(t.f.cmd)!;
+      expect(env.CMD_ZDR).toBe('1');
+      trigger(t);
+      expect([signal!.aborted, env.CMD_ZDR]).toEqual([true, '0']);
+      expect(t.predictions()).toEqual([]);
+    }
+  });
+
+  it('mensagem do app cancela antes de ir ao modelo', async () => {
+    let env!: Rec;
+    const t = await turn({ complete: () => new Promise<Result>(() => {}) });
+    env = envOf.get(t.f.cmd)!;
+    (await t.run()).fn();
+    await vi.waitFor(() => expect(env.CMD_ZDR).toBe('1'));
+    let atSend: unknown = 'não enviou';
+    t.f.cmd.sendUserMessage = () => void (atSend = env.CMD_ZDR);
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: [{ id: 'm', text: 'oi' }] }] : undefined);
+    t.timers.filter((x) => x.ms < 1_000 || x.ms === 2_000 || x.ms === 5_000).at(-1)!.fn();
+    await vi.waitFor(() => expect(atSend).toBeUndefined());
+  });
+
+  it('bloqueio: não chama, manda o motivo; catálogo vencido é relido; outro modelo descarta o texto', async () => {
+    const t = await turn({ price: { pricing: { inputCost: 0.04, outputCost: 0.13 } } });
+    (await t.run()).fn();
+    await vi.waitFor(() => expect(t.predictions()).toMatchObject([{ blocked: 'price' }]));
+    catalog = { data: [entry()] };
+    (await t.run()).fn();
+    await vi.waitFor(() => expect(t.predictions()).toHaveLength(2));
+    expect(t.complete).not.toHaveBeenCalled();
+    t.f.clock.now += SUGGEST_CATALOG_MS;
+    catalog = undefined;
+    (await t.run()).fn();
+    await vi.waitFor(() => expect(t.predictions().at(-1)).toMatchObject({ blocked: 'catalog' }));
+    catalog = { data: [entry()] };
+    t.complete.mockResolvedValue({ isAnswered: true, model: 'outro/caro', text: 'x' });
+    (await t.run()).fn();
+    await vi.waitFor(() => expect(t.predictions()).toHaveLength(4));
+    (await t.run()).fn();
+    await vi.waitFor(() => expect(t.predictions()).toHaveLength(5));
+    expect(t.complete).toHaveBeenCalledTimes(1);
+    expect(t.predictions().slice(3)).toMatchObject([{ blocked: 'price' }, { blocked: 'price' }]);
+  });
+
+  it('cancelada na espera de 1 s ou ocupado: nenhuma chamada', async () => {
+    const t = await turn();
+    const timer = await t.run();
+    t.f.fire('run_start', { sessionId: SID });
+    expect(timer.off).toBe(true);
+    timer.fn();
+    const next = await t.run();
+    t.f.state.idle = false;
+    next.fn();
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(t.complete).not.toHaveBeenCalled();
   });
 });

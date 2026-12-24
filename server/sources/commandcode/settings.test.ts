@@ -54,4 +54,30 @@ describe('CommandCodeSettings (Configurações › Retenção zero do Command Co
     c.load();
     expect(c.nonZdrModels).toEqual(['a/b']);
   });
+
+  it('sugestões: ligadas por padrão, teto de 500 por dia que sobrevive ao reinício e vira com o dia', () => {
+    const f = file();
+    let now = new Date(2026, 0, 1, 23).getTime();
+    const open = () => {
+      const s = new CommandCodeSettings(f, () => now);
+      s.load();
+      return s;
+    };
+    const a = open();
+    expect([a.suggestions, a.suggestionsBlocked]).toEqual([true, undefined]);
+    for (let i = 0; i < 500; i++) expect(a.takeSuggestion()).toBe(true);
+    expect([a.takeSuggestion(), a.suggestionsBlocked]).toEqual([false, 'limit']);
+    expect([open().takeSuggestion(), open().suggestionsBlocked]).toEqual([false, 'limit']);
+    now += 2 * 3_600_000;
+    expect([open().suggestionsBlocked, open().takeSuggestion()]).toEqual([undefined, true]);
+    const b = open();
+    b.suggestionResult('zdr');
+    expect(b.suggestionsBlocked).toBe('zdr');
+    b.suggestionResult();
+    expect(b.suggestionsBlocked).toBeUndefined();
+    b.setSuggestions(false);
+    expect([open().suggestions, open().takeSuggestion()]).toEqual([false, false]);
+    writeFileSync(f, '{ quebrado');
+    expect(open().takeSuggestion()).toBe(false);
+  });
 });

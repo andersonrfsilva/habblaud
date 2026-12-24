@@ -195,6 +195,19 @@ describe('rotas do auxiliar do elenco', () => {
       await env.close();
       env.cleanup();
     }
+    let suggestions = true;
+    const both = await start({ terminal: true, commandcodeZdr: { ...commandcodeZdr, suggestions: { get: () => ({ suggestions }), set: (on) => void (suggestions = on) } } }, {}, false);
+    try {
+      const send = (body: unknown) => fetch(`${both.base}/api/cast/commandcode`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
+      for (const body of [{}, { suggestions: 'false' }, { suggestions: false, zdr: 1 }, { outro: true }]) expect((await send(body)).status).toBe(400);
+      expect(suggestions).toBe(true);
+      expect(await (await send({ suggestions: false })).json()).toEqual({ zdr: true, ...catalog, suggestions: false });
+      expect(await (await send({ zdr: false })).json()).toEqual({ zdr: false, ...catalog, suggestions: false });
+      expect(await (await send({ zdr: true, suggestions: true })).json()).toEqual({ zdr: true, ...catalog, suggestions: true });
+    } finally {
+      await both.close();
+      both.cleanup();
+    }
   });
   it('publica catálogo OMP vazio sem auxiliar nem sessões', async () => {
     const launcher = new CastLauncher({ dataDir: '/tmp', member: () => undefined, agents: () => [], account: () => undefined, changed: () => {} });
