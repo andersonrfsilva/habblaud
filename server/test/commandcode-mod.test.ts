@@ -300,6 +300,28 @@ describe('mod do Command Code', () => {
       expect(events().filter((e) => e.event === 'permission_requested')).toHaveLength(1);
     });
 
+    it.each(['mesma sessão', 'outra sessão'])('alerta de segurança: Esc enquanto o comando é gravado na conversa não abre pergunta depois (%s)', async (next) => {
+      const f = fake();
+      f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+      f.fire('run_start', { sessionId: SID });
+      const written = Promise.withResolvers<void>();
+      const append = vi.mocked(f.cmd.session!.appendCustomEntry);
+      append.mockReturnValueOnce(written.promise);
+      decided({ status: 'decided', behavior: 'answer', answers: [{ question: 0, other: 'atrasada' }] });
+      const old = ask(f, true);
+      await vi.waitFor(() => expect(append).toHaveBeenCalledTimes(1));
+      f.fire('interrupted');
+      f.fire('run_end', { result: { stopReason: 'interrupted' } });
+      f.fire('run_start', { sessionId: next === 'mesma sessão' ? SID : '11111111-2222-4333-8444-555555555555' });
+      // O turno novo tem o próprio pedido aberto: `asking` sozinho não distingue os dois.
+      void f.hook('onPermissionRequest', { toolName: 'write_file', input: {}, isSafetyPrompt: false });
+      written.resolve();
+      expect(await old).toBeUndefined();
+      await vi.waitFor(() => expect(events().filter((e) => e.event === 'permission_requested').map((e) => (e.tool as Rec).name)).toEqual(['ask_user_question', 'write_file']));
+      expect(paths()).not.toContain('POST /api/permissions');
+      expect(f.sent).toEqual([]);
+    });
+
     it('modo desligado: o terminal decide, sem registrar', async () => {
       decided({ status: 'decided', behavior: 'allow' });
       const off = fake();

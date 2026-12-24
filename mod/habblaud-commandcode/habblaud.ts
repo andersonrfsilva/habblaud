@@ -1074,11 +1074,12 @@ export function create(cmd: CmdApi, deps: Deps): void {
   }
 
   /** Alerta de segurança: o `cmd` só aceita recusa de um mod, então aprovar continua no terminal. */
-  async function askSafety(toolName: string, input: unknown): Promise<Outcome> {
+  async function askSafety(toolName: string, input: unknown, live: () => boolean): Promise<Outcome> {
     const command = rec(input)?.command;
     const full = maskSecrets(typeof command === 'string' ? command : (JSON.stringify(input, null, 2) ?? ''));
     const cut = full.length > SAFETY_TEXT_MAX;
     const shown = await showPlan(`**Alerta de segurança: ${toolName}**${cut ? ' (cortado: veja inteiro no terminal)' : ''}\n\n\`\`\`\`\n${full.slice(0, SAFETY_TEXT_MAX)}\n\`\`\`\``);
+    if (!live()) return undefined;
     if (stopping) return 'deny';
     const text = `Alerta de segurança em ${toolName}. ${shown ? 'O pedido está na conversa.' : `Veja inteiro no terminal: ${full}`}`;
     let denied = false;
@@ -1089,6 +1090,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
       denied = decision.behavior === 'deny' || answer.first || !!comment;
       return undefined;
     });
+    if (!live()) return undefined;
     if (stopping) return 'deny';
     // A recusa de um mod não leva motivo: o texto livre entra como mensagem na próxima etapa.
     if (comment) cmd.sendUserMessage(comment, { deliverAs: 'steer' });
@@ -1212,9 +1214,13 @@ export function create(cmd: CmdApi, deps: Deps): void {
     const safety = p.isSafetyPrompt === true && !lost;
     void requested(safety ? ASK_TOOL : toolName);
     if (!safety && (!decisionMode || p.isSafetyPrompt === true)) return undefined;
-    const outcome = safety ? await askSafety(toolName, p.input) : await decide(toolName, p.input);
-    // Com `asking` zerado o turno já acabou (Esc no terminal): não há diálogo a esperar.
-    if (safety && !outcome && asking > 0) void requested(toolName);
+    const session = sessionId;
+    const current = turn;
+    // `asking` zerado = o turno acabou (Esc no terminal); outro turno ou sessão pode ter pedidos próprios.
+    const live = () => asking > 0 && turn === current && sessionId === session;
+    const outcome = safety ? await askSafety(toolName, p.input, live) : await decide(toolName, p.input);
+    if (safety && !live()) return undefined;
+    if (safety && !outcome) void requested(toolName);
     if (outcome) resolved(toolName);
     return outcome;
   }, undefined);
