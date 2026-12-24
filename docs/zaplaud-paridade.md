@@ -218,6 +218,7 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
+- 2026-12-24: servidor e auxiliar `v2026.12.24.2` no homex (`/api/health` OK); APK 1.18.22 (`versionCode 42`, Command Code — Planos 211–219) instalado no M35 por ADB sobre a 1.18.21, SHA-256 conferido no aparelho; enviado ao M54 por Taildrop, instalação não confirmada; telas do Command Code não conferidas em aparelho.
 - 2026-12-24: servidor `v2026.12.24.1` no homex (`habblaud.service` e `habblaud-bridge.service` ativos, `/api/health` OK; extensões OMP não mudaram desde `v2026.12.24`); APK 1.18.21 (`v2026.12.24.1`, `versionCode 41`, resiliência em internet lenta — Planos 203–210) instalado no M35 por ADB via Tailscale sobre a 1.18.20, SHA-256 conferido no aparelho; uso em rede lenta não conferido na tela.
 - 2026-12-21: APK 1.18.20 (`v2026.12.21`, horário da sessão na linha do avatar, título com a primeira linha inteira) instalado no M35 por ADB sobre a 1.18.19, SHA-256 conferido no aparelho; lista não conferida na tela.
 - 2026-12-20: APK 1.18.19 (`v2026.12.20.4`, um só tempo na linha da sessão em trabalho) instalado no M35 por ADB sobre a 1.18.18, SHA-256 conferido no aparelho; lista não conferida na tela.
