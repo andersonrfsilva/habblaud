@@ -169,6 +169,15 @@ vale; o envio de mensagens não.
 - Alerta de segurança (`isSafetyPrompt`): `onPermissionRequest` só vale para recusar. O menu aceita `1`-`9` sem `Enter`, e
   `interaction_requested`/`interaction_resolved` (`kind: "permission"`) marcam o diálogo aberto e fechado. É a única tecla
   além do `Esc` que o mod manda, e só depois de o usuário aprovar aquele pedido.
+- Decisão do dono (2026-12-24): aprovar o alerta pelo app apertando `1`, com o risco aceito de ser uma tecla, não uma
+  resposta com id do pedido (o `cmd` não oferece isso com o TUI; `command-code acp` ofereceria, sem o TUI). Não tire a espera
+  por `keyInFlight` dos hooks `onPermissionRequest` e `beforeToolCall`: sem ela, quem responde no terminal no mesmo instante
+  abre o diálogo seguinte, e ele recebe o `1`.
+- Testar o TUI de verdade a partir de um agente: tire `CI` e `NO_COLOR` do ambiente do `tmux`. Com `CI=true`, o `cmd` não
+  desenha o campo nem o diálogo, e a aprovação parece quebrada. Alerta inofensivo para o teste: `rm -f <arquivo em /tmp>`
+  e, na linha seguinte, `echo "a / b"` (o detector do `cmd` lê a `/` do texto como alvo do `rm`).
+- Um pedido que já estava aberto quando o Habblaud reinicia aparece como "trabalhando" (visto com o mod anterior à
+  `v2026.12.24.6`): confira o pane antes de concluir que o agente travou. Sessão aberta só recebe o mod novo ao ser reaberta.
 - `tool_result` não traz `is_error`: shell com falha começa com `Exit code: N`; ferramenta bloqueada, com `Blocked: `.
 - Erros do CLI (400/403/404) são gravados como `role: "user"`, sem `meta.source`, começando por `Error: `.
 - `run_end` sempre sai, inclusive após `run_error` e `interrupted`; o motivo está em `result.stopReason`.
