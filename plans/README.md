@@ -228,6 +228,15 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 208 | [Chaves de idempotência (`clientRequestId`) em `/api/messages` e `/api/permissions/:id/decision`](208-idempotencia-mensagens-e-ask-cards.md) | P2 | M | 203, 206 | DONE (2026-12-24) |
 | 209 | [Diagnóstico sanitizado de rede (ring buffer no app) e crash report de 40 frames nas três plataformas](209-zaplaud-diagnostico-rede-e-crashes.md) | P2 | M | 205 | DONE (2026-12-24) |
 | 210 | [Decompor `ReadingScreen.kt` e remover estado global `recentLoad` / `mutableStateListOf`](210-zaplaud-decompor-reading-screen-e-limpar-estado-global.md) | P3 | L | 206, 207 | DONE (2026-12-24) |
+| 211 | [Command Code: a sessão volta depois de queda e os controles dizem a verdade](211-commandcode-estado-confiavel-e-controles.md) | P1 | L | — | IN PROGRESS |
+| 212 | [Command Code: falhas, erros, ferramentas e tarefas aparecem como são](212-commandcode-conversa-fiel.md) | P1 | M | — | IN PROGRESS |
+| 213 | [Command Code no elenco: retomar pelo CLI certo, modelo na abertura, troca segura de sessão](213-commandcode-elenco-retomar-modelo-e-identidade.md) | P1 | L | — | IN PROGRESS |
+| 214 | [Zaplaud: Command Code com todos os modelos, retomada, conversa nova e motivos de recusa](214-zaplaud-commandcode-seletor-retomar-e-motivos.md) | P1 | L | contrato do 213 | IN PROGRESS |
+| 215 | [Web: Command Code com retomada, ZDR, personagem, modelo e textos certos](215-web-commandcode-retomar-zdr-e-textos.md) | P1 | M | contrato do 213 | IN PROGRESS |
+| 216 | [Command Code: verificação do contrato com o CLI instalado](216-commandcode-contrato-com-o-cli-instalado.md) | P1 | M | — | IN PROGRESS |
+| 217 | [Command Code: perguntas pelo app, texto ao vivo, subagentes e bate-papo paralelo](217-commandcode-perguntas-texto-ao-vivo-subagentes-e-paralelo.md) | P2 | L | 211, 212 | TODO |
+| 218 | [Web e Zaplaud: bate-papo paralelo e parada imediata no Command Code](218-clientes-commandcode-paralelo-e-parada.md) | P2 | M | 214, 215, 217, 219 | TODO |
+| 219 | [Command Code: parar na hora com um Esc enviado pelo próprio mod](219-commandcode-parada-imediata-pelo-mod.md) | P2 | S | 211 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -237,4 +246,5 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - 156–169 não mesclados (registro de 2026-11-26). Ordem de merge: `advisor/164-…` (leva 161, 162, 157, 160, 164 e o 163 sem a emenda), `advisor/163-…` (emenda), `advisor/159-…` (leva 158), `advisor/165-…` (leva 166), depois 156, 167, 168, 169. Único conflito de código visto: `server/http/app.ts` (manter os dois `import`). O 160 só vale a partir do segundo reinício depois de publicado. Branches removidos; commits só pelos hashes da tabela, sem ref (risco de `git gc`): recriar as refs antes de mesclar.
 - 201 e 200: passos restantes exigem autorização. 202 depende de emulador autorizado.
 - Resiliência de rede (auditoria 2026-12-24, base `e5dc8fad`): ordem `203 → (204, 205) → 206 → (207, 208, 209) → 210`. Todos os 19 achados e 4 direções cobertos.
+- Command Code (auditoria 2026-12-24, base `d161ac37`): 211, 212, 213, 214, 215 e 216 em paralelo, separados por arquivo; depois 217 e 219 (mesmo executor, mesmo mod); por fim 218. Rejeitados: ACP agora (perde o tmux, exige serviço próprio; reavaliar se a API de mods quebrar a cada versão); catálogo de comandos `/` (a API só lista os dos mods); uso do plano (exigiria a credencial do `cmd`).
 - Backlog sem plano (Command Code; lançamento comercial: backup, licenças e atribuições, LGPD, marca, HTTP no Zaplaud, versão mínima de cliente): seção "Achados anotados para depois" nas notas.
