@@ -101,6 +101,8 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud 1.18.26 — modelo das sugestões:** escolha em Configurações entre os modelos com retenção zero do Command Code, com preço e custo máximo por 1.000 sugestões. O preço visto na escolha vira o limite: se subir, as sugestões param até você aceitar o novo.
+- **Zaplaud 1.18.26 no Android — teclado:** abrir o teclado não empurra mais a conversa para fora da tela nem deixa um vão acima dele.
 - **Zaplaud 1.18.25 — Command Code:** sugestões da próxima mensagem e o interruptor delas em Configurações.
 - **Zaplaud 1.18.24 — Command Code:** a caixa de texto é a mesma do omp: contexto em volta do clipe (segure para compactar), segurar Enviar para o agente, comandos `/` e os três modos de envio.
 - **Zaplaud 1.18.23 — Command Code:** skills, «Documentar para encerrar», fila de mensagens informada pela sessão (sobrevive a reabrir o app), atalho de nova sessão, identificação na lista e raciocínio «Padrão do modelo».
