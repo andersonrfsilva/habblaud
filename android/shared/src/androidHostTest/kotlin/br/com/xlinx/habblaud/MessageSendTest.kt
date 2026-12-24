@@ -440,4 +440,63 @@ class MessageSendTest {
             c.stop()
         } finally { server.shutdown() }
     }
+
+    @Test fun eligibleOscillatingDuringUploadSetsSendErrorNotAttachment() = runBlocking {
+        val server = MockWebServer(); server.start()
+        val store = MemoryStore()
+        var isEligible = true
+        val uploadCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val c = MessageController(
+            request = { _, _ -> """{"id":"m1","status":"queued"}""" },
+            store = store,
+            scope = this,
+            eligible = { _, _ -> isEligible },
+            changed = {},
+            unauthorized = {},
+            upload = { _, _, _ ->
+                if (uploadCalls.incrementAndGet() == 1) {
+                    isEligible = false
+                    """{"id":"u1"}"""
+                } else """{"id":"u2"}"""
+            },
+            attachmentBody = { _, _ ->
+                AttachmentBody(1L, {
+                    object : AttachmentSource {
+                        private var sent = false
+                        override fun read(buffer: ByteArray): Int = if (sent) -1 else { sent = true; buffer[0] = 1; 1 }
+                        override fun close() {}
+                    }
+                })
+            },
+        )
+        try {
+            open(c, a)
+            val files = listOf(
+                Attachment("content://test/1", "one.txt", "text/plain", 1L, true),
+                Attachment("content://test/2", "two.txt", "text/plain", 1L, true),
+            )
+            c.edit(text = "com anexo", files = files)
+            c.send("agent")
+            waitFor { !c.state.value.sending }
+            assertEquals("send", c.state.value.error)
+            assertEquals(1, uploadCalls.get())
+            assertEquals(0, server.requestCount)
+            c.stop()
+        } finally { server.shutdown() }
+    }
+
+    @Test fun ompControlToleratesTransient503DuringPoll() = runBlocking {
+        val server = MockWebServer(); server.start()
+        val c = controller(this, MemoryStore(), server)
+        try {
+            server.enqueue(MockResponse().setBody("""{"id":"cmd1","status":"queued"}"""))
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setBody("""{"id":"cmd1","status":"delivered"}"""))
+            open(c, a)
+            c.shake("agent")
+            waitFor { c.state.value.commandResult?.status == "sent" }
+            assertEquals(3, server.requestCount)
+            c.stop()
+        } finally { server.shutdown() }
+    }
 }

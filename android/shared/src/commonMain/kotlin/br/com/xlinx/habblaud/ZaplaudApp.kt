@@ -204,38 +204,54 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                     )
                 }
                 // No iOS, manter a tela na raiz preserva o foco e os toques no diálogo de HTTP.
+                val onLoginDone: (String, HabblaudApi) -> Unit = { origin, api ->
+                    apis.put(origin, api)?.close()
+                    if (origin !in servers) servers = servers + origin
+                    needsLogin = needsLogin - origin
+                    showLogin = false
+                    loginOrigin = null
+                    message = ""
+                    scope.launch {
+                        if (notificationsEnabled()) notificationsPlatform.restart()
+                    }
+                }
                 when {
                     !loaded -> Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { CircularProgressIndicator() }
-                    servers.isEmpty() || showLogin -> key(loginOrigin) {
+                    servers.isEmpty() -> key(loginOrigin) {
                         LoginForm(
                             initialUrl = loginOrigin.orEmpty(),
                             store = store,
-                            onDone = { origin, api ->
-                                apis.put(origin, api)?.close()
-                                if (origin !in servers) servers = servers + origin
-                                needsLogin = needsLogin - origin
-                                showLogin = false
-                                loginOrigin = null
-                                message = ""
-                                scope.launch {
-                                    if (notificationsEnabled()) notificationsPlatform.restart()
-                                }
-                            },
-                            onCancel = if (servers.isEmpty()) null else ({
-                                showLogin = false
-                                loginOrigin = null
-                            })
+                            onDone = onLoginDone,
+                            onCancel = null
                         )
                     }
-                    else -> ReadingScreen(
-                        downloadCenter = downloadRegistry::center,
-                        apis = servers.mapNotNull { origin -> apis[origin]?.let { origin to it } }.toMap(),
-                        needsLogin = needsLogin,
-                        store = store,
-                        onUnauthorized = { origin -> needsLogin = needsLogin + origin },
-                        onLogin = { origin -> loginOrigin = origin; showLogin = true },
-                        onLogout = { origin -> if (!busy) confirmLogout = origin }
-                    )
+                    else -> Box(Modifier.fillMaxSize()) {
+                        ReadingScreen(
+                            downloadCenter = downloadRegistry::center,
+                            apis = servers.mapNotNull { origin -> apis[origin]?.let { origin to it } }.toMap(),
+                            needsLogin = needsLogin,
+                            store = store,
+                            onUnauthorized = { origin -> needsLogin = needsLogin + origin },
+                            onLogin = { origin -> loginOrigin = origin; showLogin = true },
+                            onLogout = { origin -> if (!busy) confirmLogout = origin }
+                        )
+                        if (showLogin) Surface(
+                            Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.background,
+                        ) {
+                            key(loginOrigin) {
+                                LoginForm(
+                                    initialUrl = loginOrigin.orEmpty(),
+                                    store = store,
+                                    onDone = onLoginDone,
+                                    onCancel = {
+                                        showLogin = false
+                                        loginOrigin = null
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
                 if (askNotifications && message.isEmpty()) AlertDialog(
                     onDismissRequest = { answerNotifications(false) },

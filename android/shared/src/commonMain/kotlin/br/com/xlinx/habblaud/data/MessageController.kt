@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.jsonObject
@@ -116,7 +117,11 @@ class MessageController(
         val token = generation
         poll?.cancel()
         controlPoll?.cancel()
-        mutable.value = ComposerState(key = key, draft = drafts[key] ?: MessageDraft(), loading = true, sending = key in sending)
+        mutable.value = if (mutable.value.key == key && drafts.containsKey(key)) {
+            mutable.value.copy(draft = drafts.getValue(key), loading = false, sending = key in sending)
+        } else {
+            ComposerState(key = key, draft = drafts[key] ?: MessageDraft(), loading = true, sending = key in sending)
+        }
         scope.launch {
             try {
                 var cleared = emptyList<Attachment>()
@@ -220,11 +225,15 @@ class MessageController(
             var marked = false
             var previous = current.operation
             var preparing = draft.attachments.isNotEmpty()
+            var recipientChanged = false
             draft.attachments.forEach { activeUploads[it.uri] = (activeUploads[it.uri] ?: 0) + 1 }
             try {
                 val ids = mutableListOf<String>()
                 for ((index, item) in draft.attachments.withIndex()) {
-                    if (!visible || !eligible(key, agentId)) throw CancellationException("Recipient changed")
+                    if (!visible || !eligible(key, agentId)) {
+                        recipientChanged = true
+                        throw CancellationException("Recipient changed")
+                    }
                     val makeBody = attachmentBody ?: requireNotNull(attachments)::body
                     val sender = requireNotNull(upload)
                     if (state.value.key == key) mutable.value = state.value.copy(progress = "${index + 1}/${draft.attachments.size}")
@@ -238,7 +247,10 @@ class MessageController(
                     ids.add(requireNotNull(result.string("id")))
                 }
                 preparing = false
-                if (!visible || !eligible(key, agentId)) return@launch
+                if (!visible || !eligible(key, agentId)) {
+                    recipientChanged = true
+                    throw CancellationException("Recipient changed")
+                }
                 store.updateMessage(key) { local ->
                     val latest = if (!documentAndClose && local.draft.revision < draft.revision) draft else local.draft
                     previous = local.operation
@@ -246,8 +258,8 @@ class MessageController(
                 }
                 marked = true
                 if (!visible || !eligible(key, agentId)) {
-                    store.updateMessage(key) { it.copy(operation = previous) }
-                    return@launch
+                    recipientChanged = true
+                    throw CancellationException("Recipient changed")
                 }
                 val body = buildJsonObject {
                     put("agentId", agentId); put("text", draft.text); put("expectedSessionId", key.sessionId)
@@ -283,6 +295,7 @@ class MessageController(
                     operation = if (dispatched && !definite) MessageOperation(status = "unknown", revision = draft.revision) else previous,
                     error = when {
                         dispatched && !definite -> null // A própria operação mostra o aviso no rascunho enviado.
+                        recipientChanged -> if (documentAndClose) "send-close" else "send"
                         preparing -> "attachment"
                         e is ApiException && e.attachmentsExpired -> "attachments_expired"
                         else -> if (documentAndClose) "send-close" else "send"
@@ -384,7 +397,18 @@ class MessageController(
                     delay(2000)
                     status = try {
                         wireJson.parseToJsonElement(request("/api/messages/${id.encodeURLPathPart()}", null)).jsonObject.string("status")
-                    } catch (e: ApiException) { if (e.status == 404) "unknown" else throw e }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: ApiException) {
+                        when {
+                            e.status == 404 -> "unknown"
+                            e.status == 401 -> throw e
+                            e.status >= 500 || e.status == 408 || e.status == 429 -> status
+                            else -> throw e
+                        }
+                    } catch (_: IOException) {
+                        status
+                    }
                     if (status == "unknown") break
                 }
                 when (status) { "delivered" -> "sent"; "failed" -> "failed"; else -> "unknown" }

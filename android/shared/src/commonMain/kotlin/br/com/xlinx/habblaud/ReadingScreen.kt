@@ -321,11 +321,21 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
     }
     val permissionState = permissionSession?.let { states[it.key.origin] } ?: state
     val permissionLive = permissionSession?.let { requested -> permissionState.sessions.find { it.key == requested.key && it.permissionId == requested.permissionId } }
-    LaunchedEffect(permissionSession, permissionLive, permissionState.connection) {
-        if (permissionSession != null && permissionLive == null && permissionState.connection == "connected") permissionSession = null
+    var permissionHasDraft by remember(permissionSession?.permissionId) { mutableStateOf(false) }
+    LaunchedEffect(permissionSession, permissionLive, permissionState.connection, permissionState.snapshotReady, permissionHasDraft) {
+        if (permissionSession != null && permissionLive == null && permissionState.connection == "connected" && permissionState.snapshotReady && !permissionHasDraft) {
+            permissionSession = null
+        }
     }
     permissionSession?.let { requested ->
-        PermissionSheet(apis.getValue(requested.key.origin), permissionLive ?: requested, permissionState.permissionsAllowed, permissionState.connection == "connected", { onUnauthorized(requested.key.origin) }) { permissionSession = null }
+        PermissionSheet(
+            apis.getValue(requested.key.origin),
+            permissionLive ?: requested,
+            permissionState.permissionsAllowed,
+            permissionState.connection == "connected",
+            { onUnauthorized(requested.key.origin) },
+            onDraftAnswersChanged = { permissionHasDraft = it },
+        ) { permissionSession = null }
     }
     var pickerKey by remember { mutableStateOf<SessionKey?>(null) }
     val picker = rememberAttachmentPicker { uris ->
@@ -1234,7 +1244,12 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             }
             val progress = remember(selected.tasks) { taskProgress(selected.tasks) }
             if (progress != null && progress.done < progress.total) TaskProgressLine(progress) { tasksPanel = !tasksPanel }
-            if (composer.key == selected.key && selected.agentId != null && !selected.sub) {
+            var everLive by remember(selected.key) { mutableStateOf(selected.agentId != null) }
+            if (selected.agentId != null && !everLive) everLive = true
+            val showComposer = composer.key == selected.key && !selected.sub && (
+                selected.agentId != null || (everLive && (state.connection != "connected" || !state.snapshotReady))
+            )
+            if (showComposer) {
                 val agentId = selected.agentId
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) composerArea@{
                 val enabled = agentId != null && selected.canMessage && state.messagesAllowed && state.messageGuard && state.connection == "connected"
@@ -1266,13 +1281,15 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                 )
                 val liveEntry = key(controller, selected.key, agentId) {
                     LiveControls(controller, state, composer, selected,
-                        conversationVisible && !findOpen && selected.key.origin !in needsLogin && pickerKey == null,
+                        agentId != null && conversationVisible && !findOpen && selected.key.origin !in needsLogin && pickerKey == null,
                         scope, ::stickToEnd)
                 }
                 if (liveEntry?.active == true) return@composerArea
                 val startLive = liveEntry?.start
                 composer.progress?.let { Text(stringResource(Res.string.attachment_progress, it), style = MaterialTheme.typography.bodySmall) }
-                if (!state.messagesAllowed) ChatBanner(stringResource(Res.string.messages_blocked))
+                if (!state.accessReady) {
+                    if (state.connection != "connected") ChatBanner(stringResource(Res.string.reading_offline))
+                } else if (!state.messagesAllowed) ChatBanner(stringResource(Res.string.messages_blocked))
                 else if (!state.messageGuard) ChatBanner(stringResource(Res.string.message_guard_required))
                 else if (agentId != null && !selected.canMessage) ChatBanner(stringResource(Res.string.message_unavailable))
                 if (supportsSessionControl(selected.key.provider)) {
@@ -1348,16 +1365,17 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                     SkillCommand(0, candidate) else null
                 val token = (command ?: nested)?.takeUnless { slash && it.start != 0 }
                 fun sendDraft(confirmed: Boolean = false) {
+                    val targetAgent = agentId ?: return
                     val live = controller.messages.state.value
                     if (live.key != selected.key || live.draft != composer.draft || resolving ||
                         controller.state.value.skillAgent(selected) != skillAgent) return
                     stickToEnd()
-                    if (slash) controller.messages.slash(agentId, catalog, composer.draft)
-                    else controller.messages.send(agentId, confirmed)
+                    if (slash) controller.messages.slash(targetAgent, catalog, composer.draft)
+                    else controller.messages.send(targetAgent, confirmed)
                 }
                 composer.error?.let { error -> if (error != "confirm" && error != "confirm-close") {
                     Text(stringResource(when (error) { "storage" -> Res.string.storage_error; "attachment" -> Res.string.attachment_error; "attachments_expired" -> Res.string.attachments_expired; else -> Res.string.message_send_error }), color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { if (error == "send-close") { stickToEnd(); controller.messages.documentAndClose(agentId) } else sendDraft() },
+                    TextButton(onClick = { if (error == "send-close") { agentId?.let { stickToEnd(); controller.messages.documentAndClose(it) } } else sendDraft() },
                         enabled = enabled && !composer.loading && !composer.sending && (error == "send-close" || (composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())))) {
                         Text(stringResource(Res.string.confirm))
                     }
@@ -1446,10 +1464,10 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
                         (selected.status in setOf("working", "busy", "shell") || selected.permission)
                     val canStop = showStop && enabled && !composer.loading && !composer.sending &&
                         composer.control?.status !in setOf("queued", "sent")
-                    val canAttach = !slash && !composer.loading && composer.draft.attachments.size < MAX_ATTACHMENTS
+                    val canAttach = agentId != null && state.connection == "connected" && !slash && !composer.loading && composer.draft.attachments.size < MAX_ATTACHMENTS
                     fun currentSession() = controller.messages.state.value.key == selected.key
                     fun attach() { if (!omp || currentSession()) { pickerKey = selected.key; picker() } }
-                    fun stop() { if (!omp || currentSession()) controller.messages.interrupt(agentId) }
+                    fun stop() { val targetAgent = agentId ?: return; if (!omp || currentSession()) controller.messages.interrupt(targetAgent) }
                     val canSend = enabled && !resolving && (if (slash) validCommand && !composer.controlPending else skillKey == null) &&
                         !composer.loading && !composer.sending && composer.unavailable.isEmpty() &&
                         (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
@@ -1677,8 +1695,8 @@ internal fun ComposerGestureButton(
         if (onHold != null) onLongClick(label = holdLabel) { onHold(); true }
         if (context != null) stateDescription = context
     }) {
-        // Changing the session or availability cancels an in-flight press.
-        key(session, onTap != null, onHold != null, holdLabel) {
+        // Changing the session cancels an in-flight press.
+        key(session) {
             Box(Modifier.fillMaxSize().clip(CircleShape).combinedClickable(
                 enabled = enabled,
                 role = Role.Button,

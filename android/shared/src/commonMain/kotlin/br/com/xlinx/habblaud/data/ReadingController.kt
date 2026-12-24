@@ -76,6 +76,7 @@ internal class ConversationCacheSchedule(private val scope: CoroutineScope, priv
     val readingLoaded: Boolean = false,
     val accounts: List<AccountQuota> = emptyList(),
     val snapshotReady: Boolean = false,
+    val accessReady: Boolean = false,
     val recentWindow: RecentWindow? = null,
     val recentRefreshFailed: Boolean = false,
     /** Revisão das anotações no servidor (evento `notes`); mudou = outro cliente gravou, a tela recarrega. */
@@ -133,11 +134,13 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     val state: StateFlow<ReadingState> = mutable
     private var stateJob: Job? = null
     private var recentJob: Job? = null
+    private var castJob: Job? = null
     private val recentLock = Mutex()
     private var snapshotRevision = 0L
     private var conversationJob: Job? = null
     private var generation = 0
     private var active = false
+    private var firstSnapshotHandled = false
     private var liveItem: SessionItem? = null
     private val terminalReady = MutableStateFlow(false)
     internal val liveReady: StateFlow<Boolean> = terminalReady
@@ -266,6 +269,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         if (active) return
         active = true
         accessReady = false
+        firstSnapshotHandled = false
         messages.start()
         if (liveItem == null) {
             asides.resume()
@@ -274,32 +278,61 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                 catch (e: Exception) { marksFailed(e) }
             }
         }
+        startStateJob()
+    }
+
+    private fun startStateJob() {
+        stateJob?.cancel()
         stateJob = scope.launch {
             try {
                 var retry = 2000L
                 while (true) {
                     try {
-                        if (liveItem == null) {
-                            recentLock.withLock { repository.refresh(recentLoad.value.step) }
-                            mutable.update {
-                                it.copy(terminalAllowed = repository.terminalAllowed, messagesAllowed = repository.messagesAllowed,
-                                    messageGuard = repository.messageGuard, permissionsAllowed = repository.permissionsAllowed,
-                                    recentWindow = repository.recentWindow, recentRefreshFailed = false)
-                            }
-                        } else {
-                            // A ligação só precisa do agente ativo no snapshot, não do histórico nem do elenco.
-                            val access = wireJson.parseToJsonElement(api.access()).jsonObject
-                            mutable.update {
-                                it.copy(terminalAllowed = access.flag("terminal"), messagesAllowed = access.flag("messages"),
-                                    messageGuard = access.flag("messageSessionGuard"))
-                            }
+                        repository.refreshAccess()
+                        accessReady = repository.accessLoaded
+                        mutable.update {
+                            it.copy(
+                                terminalAllowed = repository.terminalAllowed,
+                                messagesAllowed = repository.messagesAllowed,
+                                messageGuard = repository.messageGuard,
+                                permissionsAllowed = repository.permissionsAllowed,
+                                accessReady = repository.accessLoaded,
+                                recentWindow = repository.recentWindow,
+                                recentRefreshFailed = false,
+                            )
                         }
                         break
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
-                        if (e is ApiException && e.status in listOf(401, 403, 404)) throw e
+                        if (e is ApiException && e.status == 401) throw e
+                        if (e is ApiException && e.status in listOf(403, 404)) {
+                            mutable.update {
+                                it.copy(connection = "offline", error = if (e.status == 403) "forbidden" else "missing")
+                            }
+                            return@launch
+                        }
                         mutable.update { it.copy(connection = "offline", error = "network") }
                         delay(maxOf(retry, retryAfterMillis((e as? ApiException)?.retryAfter))); retry = (retry * 2).coerceAtMost(30000)
+                    }
+                }
+                if (liveItem == null) {
+                    if (!recentLoad.value.loading && recentJob?.isActive != true) {
+                        recentJob = scope.launch { refreshRecent(manual = false) }
+                    }
+                    if (castJob?.isActive != true) {
+                        castJob = scope.launch {
+                            val loaded = try {
+                                repository.refreshCast()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: ApiException) {
+                                if (e.status == 401) unauthorized()
+                                false
+                            } catch (_: Exception) {
+                                false
+                            }
+                            if (loaded && active) reconcileSessions(repository.sessions())
+                        }
                     }
                 }
                 if (!restoreLoaded) {
@@ -311,10 +344,16 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                     }
                 }
                 if (liveItem == null && seen == null) seen = store.seenReplies(api.origin)
+                var connectionCount = 0
+                var needsRecentOnSnapshot = false
                 streams.stream("/api/stream?view=reader").collect { event ->
                     when (event) {
-                        is StreamEvent.Connected -> mutable.update {
-                            it.copy(connection = "connected", error = it.error.takeUnless { error -> error == "network" }, snapshotReady = false)
+                        is StreamEvent.Connected -> {
+                            connectionCount++
+                            needsRecentOnSnapshot = connectionCount > 1
+                            mutable.update {
+                                it.copy(connection = "connected", error = it.error.takeUnless { error -> error == "network" }, snapshotReady = false)
+                            }
                         }
                         is StreamEvent.Failure -> failure(event, conversation = false)
                         is StreamEvent.Data -> when (event.type) {
@@ -322,7 +361,8 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                                 val snapshot = try { parseReaderSnapshot(event.data) }
                                 catch (_: IllegalArgumentException) { return@collect }
                                 applySnapshot(snapshot)
-                                if (liveItem == null && repository.recentStale && !recentLoad.value.loading && recentJob?.isActive != true) {
+                                if (liveItem == null && (repository.recentStale || needsRecentOnSnapshot) && !recentLoad.value.loading && recentJob?.isActive != true) {
+                                    needsRecentOnSnapshot = false
                                     recentJob = scope.launch { refreshRecent(manual = false) }
                                 }
                             }
@@ -331,12 +371,18 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                         }
                     }
                 }
-            } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; if (e is ApiException && e.status == 401) unauthorized() else mutable.update { it.copy(connection = "offline", error = "network") } }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (e is ApiException && e.status == 401) unauthorized()
+                else if (e is ApiException && e.status in listOf(403, 404)) {
+                    mutable.update { it.copy(connection = "offline", error = if (e.status == 403) "forbidden" else "missing") }
+                } else mutable.update { it.copy(connection = "offline", error = "network") }
+            }
         }
     }
 
     internal suspend fun refreshRecent(manual: Boolean): Boolean = recentLock.withLock {
-        if (!active || (!manual && recentLoad.value.loading)) return@withLock false
+        if (!active || !repository.accessLoaded || (!manual && recentLoad.value.loading)) return@withLock false
         val loaded = try {
             repository.refreshRecent(recentLoad.value.step)
         } catch (e: Exception) {
@@ -354,6 +400,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
 
     internal suspend fun reloadSessions() {
         if (!active) return
+        if (stateJob?.isActive != true) startStateJob()
         val job = stateJob
         refreshRecent(manual = true)
         if (!active || stateJob != job) return
@@ -371,7 +418,8 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     }
 
     private fun parseReaderSnapshot(data: String): JsonObject = wireJson.parseToJsonElement(data).jsonObject.also { root ->
-        for (field in listOf("agents", "rooms", "accounts")) root[field]?.jsonArray?.forEach { it.jsonObject }
+        requireNotNull(root["agents"]) { "missing agents" }.jsonArray.forEach { it.jsonObject }
+        for (field in listOf("rooms", "accounts")) root[field]?.jsonArray?.forEach { it.jsonObject }
     }
 
     private fun applySnapshot(snapshot: JsonObject) {
@@ -381,7 +429,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
     }
 
     private fun reconcileSessions(sessions: List<SessionItem>, accounts: List<AccountQuota>? = null) {
-        val firstSnapshot = accounts != null && !accessReady
+        val firstSnapshot = accounts != null && !firstSnapshotHandled
         val previous = mutable.value
         val selected = previous.selected
         val target = liveItem
@@ -392,21 +440,27 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         else if (selected?.agentId != null && sessions.any { it.agentId == selected.agentId && it.key != selected.key }) changed()
         // A conversa de um subagente não está na lista: segue aberta como está até o leitor fechar.
         mutable.update { state ->
+            val ready = accounts != null || state.snapshotReady
+            val loadedAccess = repository.accessLoaded
             state.copy(
                 sessions = sessions, accounts = accounts ?: state.accounts, terminalAllowed = terminalAllowed,
                 recentWindow = repository.recentWindow,
-                snapshotReady = accounts != null || state.snapshotReady,
+                snapshotReady = ready,
+                accessReady = loadedAccess,
                 selected = state.selected?.let { selectedItem ->
                     if (target != null) liveSession
                     else if (selectedItem.sub) sessions.firstNotNullOfOrNull { parent ->
                         parent.subagents.find { it.id == selectedItem.agentId }?.let { subSession(parent, it) }
                     } ?: selectedItem.copy(status = "done")
-                    else sessions.find { it.key == selectedItem.key } ?: selectedItem.copy(agentId = null, canMessage = false)
+                    else sessions.find { it.key == selectedItem.key }
+                        ?: if (selectedItem.agentId != null && (!ready || repository.recentStale)) selectedItem
+                        else selectedItem.copy(agentId = null, canMessage = false)
                 },
             )
         }
         if (target == null) publishMarks()
-        if (accounts != null) accessReady = true
+        accessReady = repository.accessLoaded
+        if (accounts != null) firstSnapshotHandled = true
         resolveRestore(sessions)
         if (firstSnapshot && conversationJob?.isActive != true) mutable.value.selected?.let(::open)
         refreshUnread()
@@ -423,13 +477,13 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         cacheSave.flush(force = active)
         if (!active) return
         terminalReady.value = false
-        saveSeen(0); active = false; accessReady = false; generation++
+        saveSeen(0); active = false; accessReady = false; firstSnapshotHandled = false; generation++
         readingVisibleKey = null
-        stateJob?.cancel(); conversationJob?.cancel(); recentJob?.cancel()
+        stateJob?.cancel(); conversationJob?.cancel(); recentJob?.cancel(); castJob?.cancel()
         pendingSummaries.values.toList().forEach { it.cancel() }; pendingSummaries.clear()
         messages.stop(); asides.pause(); api.cancelCalls()
         mutable.update {
-            it.copy(connection = "offline", snapshotReady = false, readingError = if (it.selected != null && it.readingError == null) "network" else it.readingError)
+            it.copy(connection = "offline", snapshotReady = false, accessReady = false, readingError = if (it.selected != null && it.readingError == null) "network" else it.readingError)
         }
     }
     fun close() {
@@ -556,34 +610,42 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
         terminalReady.value = false
         val cacheable = target == null && !item.sub
         val sameSession = mutable.value.selected?.key == item.key
+        val resuming = sameSession && cachedKey == item.key && mutable.value.entries.isNotEmpty()
         if (!sameSession) readingVisibleKey = null
-        cacheSave.flush(); cachedKey = null; dropSummaries()
-        val emptyReading = ConversationReading()
-        reading = emptyReading
         generation++; val token = generation
         conversationJob?.cancel()
-        mutable.update { it.copy(selected = item, entries = emptyList(), truncated = false, reduced = false, error = null, readingError = null, reading = emptyReading, readingLoaded = false) }
+        if (resuming) {
+            mutable.update { it.copy(selected = item, error = null) }
+        } else {
+            cacheSave.flush(); cachedKey = null; dropSummaries()
+            val emptyReading = ConversationReading()
+            reading = emptyReading
+            mutable.update { it.copy(selected = item, entries = emptyList(), truncated = false, reduced = false, error = null, readingError = null, reading = emptyReading, readingLoaded = false) }
+        }
         refreshUnread()
-        messages.open(item.key); if (!sameSession) asides.close()
+        if (!resuming || messages.state.value.key != item.key) messages.open(item.key)
+        if (!sameSession) asides.close()
         if (!active || !accessReady || !mutable.value.terminalAllowed) return
         val base = if (item.agentId != null) "/api/agents/${encode(item.agentId)}/terminal" else "/api/sessions/${encode(item.key.account)}/${encode(item.key.sessionId)}/terminal"
         if (cacheable) { val write = store.conversationWrite(api.origin, conversationEpoch); launchPersist(scope) { store.setLastSession(item.key, write) } }
         conversationJob = scope.launch {
-            // O que já foi lido aparece na hora; o servidor manda só o que veio depois da última entrada guardada.
-            // Subagentes não ficam guardados: são conversas curtas, e cada uma viraria um arquivo a mais no aparelho.
-            // Voltar imediatamente não pode ler o arquivo anterior à gravação feita no fechamento.
-            cacheSave.awaitWrite()
-            if (token != generation) return@launch
-            val cached = if (cacheable) store.conversation(item.key) else null
-            if (token != generation) return@launch
-            val loadedReading = cached?.reading ?: ConversationReading()
-            reading = loadedReading
-            mutable.update { it.copy(reading = loadedReading, readingLoaded = true) }
-            if (cached != null && cached.entries.isNotEmpty()) {
-                conversation.init(cached.entries, cached.truncated)
-                summaries.putAll(cached.summaries)
-                cachedKey = item.key
-                publishConversation()
+            if (!resuming) {
+                // O que já foi lido aparece na hora; o servidor manda só o que veio depois da última entrada guardada.
+                // Subagentes não ficam guardados: são conversas curtas, e cada uma viraria um arquivo a mais no aparelho.
+                // Voltar imediatamente não pode ler o arquivo anterior à gravação feita no fechamento.
+                cacheSave.awaitWrite()
+                if (token != generation) return@launch
+                val cached = if (cacheable) store.conversation(item.key) else null
+                if (token != generation) return@launch
+                val loadedReading = cached?.reading ?: ConversationReading()
+                reading = loadedReading
+                mutable.update { it.copy(reading = loadedReading, readingLoaded = true) }
+                if (cached != null && cached.entries.isNotEmpty()) {
+                    conversation.init(cached.entries, cached.truncated)
+                    summaries.putAll(cached.summaries)
+                    cachedKey = item.key
+                    publishConversation()
+                }
             }
             var initialized = false
             streams.stream(path = {
@@ -628,7 +690,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                                         if (e is ApiException && e.status == 401) { unauthorized(); return@collect }
                                         val transient = if (e is ApiException) e.status >= 500 || e.status == 408 || e.status == 429 else e is IOException
                                         if (!transient || ++attempt >= FAILURES_BEFORE_NOTICE) {
-                                            close(); mutable.update { it.copy(error = "network") }
+                                            mutable.update { it.copy(readingError = "network") }
                                             return@collect
                                         }
                                         delay(maxOf(1000L * attempt, retryAfterMillis((e as? ApiException)?.retryAfter)))
@@ -658,8 +720,12 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         terminalReady.value = false
-                        mutable.update { it.copy(readingError = "oversize") }
-                        conversationJob?.cancel()
+                        if (e is SseLimitException || e.message == "event-too-large") {
+                            mutable.update { it.copy(readingError = "oversize") }
+                            conversationJob?.cancel()
+                        } else {
+                            mutable.update { it.copy(readingError = "network") }
+                        }
                     }
                 }
             }

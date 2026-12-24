@@ -1,6 +1,9 @@
 package br.com.xlinx.habblaud.data
 
 import io.ktor.http.encodeURLPathPart
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -84,76 +87,132 @@ internal fun activeSubagents(agents: List<JsonObject>, serverTime: Long = 0): Ma
     .groupBy({ it.first }, { it.second })
 
 class SessionRepository(private val api: HabblaudApi) {
-    private var recent = emptyList<SessionItem>()
-    private var open = emptyList<SessionItem>()
-    private var cast = emptyList<JsonObject>()
-    var recentStale = false
-        private set
-    var recentWindow: RecentWindow? = null
-        private set
-    var terminalAllowed = false
-        private set
-    var messagesAllowed = false
-        private set
-    var messageGuard = false
-        private set
-    var permissionsAllowed = false
-        private set
+    private data class RepoData(
+        val recent: List<SessionItem> = emptyList(),
+        val open: List<SessionItem> = emptyList(),
+        val cast: List<JsonObject> = emptyList(),
+        val recentGeneration: Long = 0L,
+        val appliedRecentGeneration: Long = 0L,
+        val recentWindow: RecentWindow? = null,
+        val terminalAllowed: Boolean = false,
+        val messagesAllowed: Boolean = false,
+        val messageGuard: Boolean = false,
+        val permissionsAllowed: Boolean = false,
+        val serverTime: Long = 0L,
+        val accessLoaded: Boolean = false,
+    )
+
+    private val state = MutableStateFlow(RepoData())
+    val recentStale: Boolean get() = state.value.let { it.recentGeneration > it.appliedRecentGeneration }
+    val recentWindow: RecentWindow? get() = state.value.recentWindow
+    val terminalAllowed: Boolean get() = state.value.terminalAllowed
+    val messagesAllowed: Boolean get() = state.value.messagesAllowed
+    val messageGuard: Boolean get() = state.value.messageGuard
+    val permissionsAllowed: Boolean get() = state.value.permissionsAllowed
     /** Relógio do servidor no último snapshot: as marcas de "lido" usam ele, não o do celular (as respostas também). */
-    var serverTime = 0L
-        private set
+    val serverTime: Long get() = state.value.serverTime
+    val accessLoaded: Boolean get() = state.value.accessLoaded
 
     suspend fun refresh(step: Int = 1) {
-        val access = wireJson.parseToJsonElement(api.access()).jsonObject
-        terminalAllowed = access.flag("terminal")
-        messagesAllowed = access.flag("messages")
-        messageGuard = access.flag("messageSessionGuard")
-        permissionsAllowed = access.flag("permissions")
+        refreshAccess()
         refreshRecent(step)
-        cast = if (terminalAllowed) try {
-            wireJson.parseToJsonElement(api.request("/api/cast")).jsonObject.objects("members")
-        } catch (e: ApiException) { if (e.status == 403 || e.status == 404) emptyList() else throw e } else emptyList()
+        refreshCast()
+    }
+
+    suspend fun refreshAccess() {
+        val access = wireJson.parseToJsonElement(api.access()).jsonObject
+        state.update {
+            it.copy(
+                terminalAllowed = access.flag("terminal"),
+                messagesAllowed = access.flag("messages"),
+                messageGuard = access.flag("messageSessionGuard"),
+                permissionsAllowed = access.flag("permissions"),
+                accessLoaded = true,
+            )
+        }
+    }
+
+    suspend fun refreshCast(): Boolean {
+        if (!state.value.terminalAllowed) {
+            state.update { it.copy(cast = emptyList()) }
+            return false
+        }
+        return try {
+            val members = wireJson.parseToJsonElement(api.request("/api/cast")).jsonObject.objects("members")
+            state.update { it.copy(cast = members) }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            if (e.status == 401) throw e
+            if (e.status == 403 || e.status == 404) {
+                state.update { it.copy(cast = emptyList()) }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
     }
 
     suspend fun refreshRecent(step: Int = 1): Boolean {
-        val response = if (terminalAllowed) {
+        val before = state.value
+        if (!before.accessLoaded) return false
+        val requestGeneration = before.recentGeneration
+        val response = if (before.terminalAllowed) {
             val path = "/api/sessions/recent" + if (step == 1) "" else "?step=$step"
             try {
                 wireJson.parseToJsonElement(api.request(path)).jsonObject
             } catch (e: ApiException) {
                 if (e.status != 403) throw e
-                terminalAllowed = false
+                state.update { it.copy(terminalAllowed = false) }
                 null
             }
         } else null
-        recent = response?.objects("sessions").orEmpty().mapNotNull { parseSessionItem(it, api.origin, null, serverTime) }
-        recentWindow = response?.let { root ->
+        val parsedRecent = response?.objects("sessions").orEmpty().mapNotNull { parseSessionItem(it, api.origin, null, state.value.serverTime) }
+        val window = response?.let { root ->
             RecentWindow(step, root.string("days")?.toIntOrNull() ?: 7, root.string("maxStep")?.toIntOrNull() ?: 1)
         }
-        recentStale = false
+        state.update { data ->
+            data.copy(
+                recent = parsedRecent,
+                recentWindow = window,
+                appliedRecentGeneration = maxOf(data.appliedRecentGeneration, requestGeneration),
+            )
+        }
         return response != null
     }
 
     fun snapshot(data: String): List<SessionItem> = snapshot(wireJson.parseToJsonElement(data).jsonObject)
 
     internal fun snapshot(root: JsonObject): List<SessionItem> {
-        serverTime = root.string("serverTime")?.toLongOrNull() ?: serverTime
+        val parsedTime = root.string("serverTime")?.toLongOrNull()
+        val effectiveTime = maxOf(state.value.serverTime, parsedTime ?: 0L)
         val rooms = root.objects("rooms").associate { it.string("id") to (it.string("path") ?: it.string("name")) }
         val agents = root.objects("agents")
-        val subs = activeSubagents(agents, serverTime)
+        val subs = activeSubagents(agents, effectiveTime)
         val next = agents.filter { it.string("kind") == "main" && it.string("parentId") == null }.mapNotNull { agent ->
-            parseSessionItem(agent, api.origin, rooms[agent.string("roomId")], serverTime)
+            parseSessionItem(agent, api.origin, rooms[agent.string("roomId")], effectiveTime)
                 ?.let { it.copy(subagents = it.agentId?.let(subs::get).orEmpty(), resumeProject = if (it.key.provider == "omp") agent.string("cwd") else it.resumeProject) }?.let(::liveOrClosed)
         }
-        if (recentIsStale(open, next, recent)) recentStale = true
-        open = next
-        return sessions()
+        var updated: RepoData? = null
+        state.update { current ->
+            val nextTime = if (parsedTime != null && parsedTime > current.serverTime) parsedTime else current.serverTime
+            val stale = recentIsStale(current.open, next, current.recent)
+            current.copy(
+                serverTime = nextTime,
+                open = next,
+                recentGeneration = if (stale) current.recentGeneration + 1 else current.recentGeneration,
+            ).also { updated = it }
+        }
+        return mergeSessions(updated!!)
     }
 
-    fun sessions(): List<SessionItem> {
-        val live = open.associateBy { it.key }
-        val historical = recent.associateBy { it.key }
-        return open.map { item ->
+    fun sessions(): List<SessionItem> = mergeSessions(state.value)
+
+    private fun mergeSessions(data: RepoData): List<SessionItem> {
+        val live = data.open.associateBy { it.key }
+        val historical = data.recent.associateBy { it.key }
+        return data.open.map { item ->
             val previous = historical[item.key]
             val closed = item.agentId == null
             item.copy(
@@ -164,8 +223,8 @@ class SessionRepository(private val api: HabblaudApi) {
                 startedAt = if (closed) previous?.startedAt ?: item.startedAt else item.startedAt,
                 transcriptSize = if (closed) previous?.transcriptSize ?: item.transcriptSize else item.transcriptSize,
             )
-        } + recent.filterNot { live.containsKey(it.key) }.map { item ->
-            val match = castOwner(cast, item.key)
+        } + data.recent.filterNot { live.containsKey(it.key) }.map { item ->
+            val match = castOwner(data.cast, item.key)
             item.copy(agentId = null, avatar = match?.let(::parseAvatar), cast = match?.string("id"), characterName = match?.string("name"))
         }
     }

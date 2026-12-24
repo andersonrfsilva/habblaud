@@ -67,27 +67,51 @@ internal fun permissionDecision(provider: String, behavior: String, questions: L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PermissionSheet(api: HabblaudApi, session: SessionItem, allowed: Boolean, connected: Boolean, onUnauthorized: () -> Unit, onClose: () -> Unit) {
+internal fun PermissionSheet(
+    api: HabblaudApi,
+    session: SessionItem,
+    allowed: Boolean,
+    connected: Boolean,
+    onUnauthorized: () -> Unit,
+    onDraftAnswersChanged: (Boolean) -> Unit = {},
+    onClose: () -> Unit,
+) {
     val id = session.permissionId ?: return
     val scope = rememberCoroutineScope()
     var detail by remember(id) { mutableStateOf<JsonObject?>(null) }
     var error by remember(id) { mutableStateOf<String?>(null) }
     var busy by remember(id) { mutableStateOf(false) }
+    var checking by remember(id) { mutableStateOf(false) }
     var expired by remember(id) { mutableStateOf(false) }
     var ambiguous by remember(id) { mutableStateOf(false) }
+    var fetchRetry by remember(id) { mutableIntStateOf(0) }
     val selections = remember(id) { mutableStateMapOf<Int, Set<Int>>() }
     val others = remember(id) { mutableStateMapOf<Int, String>() }
     var suggestion by remember(id) { mutableStateOf<Int?>(null) }
     var interrupt by remember(id) { mutableStateOf(false) }
     var message by remember(id) { mutableStateOf("") }
     var showDeny by remember(id) { mutableStateOf(false) }
+    val hasDraftAnswers = selections.values.any { it.isNotEmpty() } ||
+        others.values.any { it.isNotBlank() } ||
+        message.isNotBlank()
+    LaunchedEffect(hasDraftAnswers) { onDraftAnswersChanged(hasDraftAnswers) }
     val path = "/api/permissions/${id.encodeURLPathPart()}"
-    LaunchedEffect(id, connected, allowed) {
-        detail = null
+    LaunchedEffect(id, connected, allowed, fetchRetry) {
+        val loaded = detail
+        if (loaded != null) {
+            if (!expired) {
+                val deadline = loaded["expiresAt"]?.jsonPrimitive?.longOrNull ?: 0L
+                delay((deadline - uiNowMillis()).coerceAtLeast(0L))
+                expired = true
+            }
+            return@LaunchedEffect
+        }
         if (!connected || !allowed) return@LaunchedEffect
+        error = null
         try {
-            detail = wireJson.parseToJsonElement(api.request(path)).jsonObject
-            val deadline = detail?.get("expiresAt")?.jsonPrimitive?.longOrNull ?: 0L
+            val fetched = wireJson.parseToJsonElement(api.request(path)).jsonObject
+            detail = fetched
+            val deadline = fetched["expiresAt"]?.jsonPrimitive?.longOrNull ?: 0L
             delay((deadline - uiNowMillis()).coerceAtLeast(0L))
             expired = true
         } catch (e: Exception) {
@@ -100,8 +124,31 @@ internal fun PermissionSheet(api: HabblaudApi, session: SessionItem, allowed: Bo
     val item = detail
     val provider = item?.string("provider") ?: "claude"
     val questions = item?.objects("questions").orEmpty()
+    fun checkStatus() {
+        if (!allowed || !connected || busy || checking || !ambiguous) return
+        checking = true
+        scope.launch {
+            try {
+                val refreshed = wireJson.parseToJsonElement(api.request(path)).jsonObject
+                detail = refreshed
+                val deadline = refreshed["expiresAt"]?.jsonPrimitive?.longOrNull ?: 0L
+                if (permissionExpired(deadline, uiNowMillis())) {
+                    expired = true
+                } else {
+                    expired = false
+                    ambiguous = false
+                    error = null
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (e is ApiException && e.status == 401) onUnauthorized()
+                else if (e is ApiException && permissionClosed(e.status)) onClose()
+                else error = "network"
+            } finally { checking = false }
+        }
+    }
     fun decide(behavior: String) {
-        if (!allowed || !connected || busy || expired || ambiguous || item == null || permissionExpired(item["expiresAt"]?.jsonPrimitive?.longOrNull ?: 0L, uiNowMillis())) return
+        if (!allowed || !connected || busy || checking || expired || ambiguous || item == null || permissionExpired(item["expiresAt"]?.jsonPrimitive?.longOrNull ?: 0L, uiNowMillis())) return
         val body = try { permissionDecision(provider, behavior, questions, selections, others, if (behavior == "allow") suggestion else null, behavior == "deny" && interrupt, message) } catch (_: IllegalArgumentException) { error = "answers"; return }
         busy = true
         scope.launch {
@@ -117,7 +164,7 @@ internal fun PermissionSheet(api: HabblaudApi, session: SessionItem, allowed: Bo
     }
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { it != SheetValue.Hidden || !busy },
+        confirmValueChange = { it != SheetValue.Hidden || (!busy && !checking) },
     )
     LaunchedEffect(id, item) {
         if (item != null) {
@@ -125,7 +172,7 @@ internal fun PermissionSheet(api: HabblaudApi, session: SessionItem, allowed: Bo
             sheetState.expand()
         }
     }
-    ModalBottomSheet(onDismissRequest = { if (!busy) onClose() }, sheetState = sheetState) {
+    ModalBottomSheet(onDismissRequest = { if (!busy && !checking) onClose() }, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CharacterAvatar(api, session, 48.dp)
@@ -188,7 +235,17 @@ internal fun PermissionSheet(api: HabblaudApi, session: SessionItem, allowed: Bo
             }
             if (expired) Text(stringResource(Res.string.permission_expired))
             error?.let { Text(stringResource(when (it) { "answers" -> Res.string.permission_answers; "unknown" -> Res.string.permission_unknown; else -> Res.string.network_error }), color = MaterialTheme.colorScheme.error) }
-            val enabled = allowed && connected && item != null && !expired && !busy && !ambiguous
+            if (error == "network" && !ambiguous && item == null) {
+                TextButton(onClick = { fetchRetry++ }, enabled = allowed && connected && !busy && !checking) {
+                    Text(stringResource(Res.string.files_retry))
+                }
+            }
+            if (ambiguous) {
+                OutlinedButton(onClick = ::checkStatus, enabled = allowed && connected && !busy && !checking) {
+                    Text(stringResource(Res.string.permission_check_status))
+                }
+            }
+            val enabled = allowed && connected && item != null && !expired && !busy && !checking && !ambiguous
         Row {
             if (questions.isNotEmpty()) TextButton(onClick = { decide("answer") }, enabled = enabled) { Text(stringResource(Res.string.permission_answer)) }
             else {
@@ -197,7 +254,7 @@ internal fun PermissionSheet(api: HabblaudApi, session: SessionItem, allowed: Bo
             }
             TextButton(onClick = { decide("terminal") }, enabled = enabled) { Text(stringResource(Res.string.permission_terminal)) }
         }
-        TextButton(onClick = onClose, enabled = !busy) { Text(stringResource(Res.string.cancel)) }
+        TextButton(onClick = onClose, enabled = !busy && !checking) { Text(stringResource(Res.string.cancel)) }
         }
     }
 }
