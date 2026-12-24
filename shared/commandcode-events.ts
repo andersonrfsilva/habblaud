@@ -70,6 +70,8 @@ export interface CommandCodeEvent {
   /** session_start e heartbeat: processo do `cmd` e pane do tmux onde ele roda. */
   pid?: number;
   pane?: string;
+  /** session_start e heartbeat: o mod conferiu o terminal e pode parar o turno na hora (Esc pelo tmux). */
+  stopNow?: true;
   /** compaction: andamento do /compact pedido pelo Habblaud. subagent: início, ferramenta e fim. */
   phase?: 'start' | 'done' | 'failed' | 'tool' | 'stop';
   /** subagent: id da chamada que o criou, o tipo e (fase `tool`, em `tool`) a ferramenta que ele pediu. */
@@ -95,7 +97,7 @@ export const COMMANDCODE_TOOL_TEXT_MAX = 2_000;
 
 type Rec = Record<string, unknown>;
 
-const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, id: true, type: true, streamId: true, text: true, at: true };
+const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, id: true, type: true, streamId: true, text: true, stopNow: true, at: true };
 
 function rec(v: unknown): Rec | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
@@ -189,6 +191,10 @@ export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefine
   if (r.pane !== undefined) {
     if (!presence || typeof r.pane !== 'string' || !COMMANDCODE_PANE.test(r.pane)) return undefined;
     out.pane = r.pane;
+  }
+  if (r.stopNow !== undefined) {
+    if (!presence || r.stopNow !== true) return undefined;
+    out.stopNow = true;
   }
   if (r.event === 'compaction') {
     if (r.phase !== 'start' && r.phase !== 'done' && r.phase !== 'failed') return undefined;

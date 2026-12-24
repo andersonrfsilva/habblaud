@@ -112,6 +112,7 @@ export interface TranscriptSummary {
   skillsAvailable?: true;
   modelPrices?: AgentInfo['modelPrices'];
   nonZdrModels?: string[];
+  stopNow?: true;
   /** omp: contexto em uso e janela do modelo (extensão). */
   context?: AgentInfo['context'];
   /** omp: sugestões da próxima mensagem (extensão); só no principal. */
@@ -855,7 +856,10 @@ export class Office {
     if (info.kind === 'main') {
       set('models', t.models);
       set('modelPrices', t.modelPrices);
-      if (info.provider === 'commandcode') set('nonZdrModels', t.nonZdrModels);
+      if (info.provider === 'commandcode') {
+        set('nonZdrModels', t.nonZdrModels);
+        set('stopNow', t.stopNow);
+      }
       set('modelIntelligence', this.intelligence?.(t.models));
     }
     set('context', t.context);

@@ -14,7 +14,8 @@
 //    com o Habblaud fora do ar ou sem as mensagens ligadas (403). Com o agente parado a mensagem inicia um turno
 //    (cmd.sendUserMessage); ocupado, entra como 'follow-up' (padrão) ou 'steer'. Um pedido de aprovação aberto no
 //    terminal não é tocado: a mensagem espera na fila do `cmd`.
-// 3. Controles: `stop` para DEPOIS da etapa atual (a API não tem abort): shouldStopAfterTurn devolve true e
+// 3. Controles: `stop` para DEPOIS da etapa atual (a API não tem abort) e, no tmux, também manda um Esc (só Esc)
+//    ao próprio pane: shouldStopAfterTurn devolve true e
 //    beforeToolCall bloqueia as ferramentas que faltam, até o run_end. `model` (cmd.setModel), `thinking`
 //    (cmd.setEffort) e o comando `compact` (cmd.sessions.compact). Nova conversa e retomar não existem pela API.
 // 4. Permissões, só com HABBLAUD_COMMANDCODE_PERMISSOES=1 no ambiente do `cmd`: onPermissionRequest registra o pedido
@@ -27,9 +28,11 @@
 // Regras: o `cmd` recarrega o mod a cada arquivo gravado na pasta dele, então este mod NUNCA grava em disco; nenhum
 // erro chega ao `cmd` (com HABBLAUD_HOOK_DEBUG=1, vai ao stderr). Textos que vão ao modelo ou ao terminal são em
 // português fixo: o mod roda fora do Habblaud, sem o tr().
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { maskSecrets } from '../../shared/activity';
 import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, clipAnswer, type AsideRequest } from '../../shared/asides';
 import {
@@ -56,6 +59,7 @@ export const INBOX_BACKOFF_MS: readonly number[] = [2_000, 5_000, 10_000, INBOX_
 /** Intervalo mínimo entre buscas da lista de modelos pedidas pelo servidor. */
 export const MODELS_RETRY_MS = 60_000;
 /** Espera de uma resposta ao `ask_user_question` dada no Habblaud. */
+const TMUX_TIMEOUT_MS = 2_000;
 export const ASK_WAIT_MS = 24 * 60 * 60_000;
 export const LIVE_TEXT_MS = 150;
 export const LIVE_PROBE_MS = 2_000;
@@ -105,6 +109,8 @@ export interface Deps {
   home: string;
   fetch: typeof fetch;
   now: () => number;
+  /** Só para o `tmux` da parada imediata. */
+  execFile(file: string, args: string[], opts: { timeout: number }): Promise<{ stdout: string }>;
 }
 
 export interface InboxItem {
@@ -282,7 +288,7 @@ function jsonOf(r: Reply | undefined): Rec | undefined {
 }
 
 function defaultDeps(): Deps {
-  return { env: process.env, home: homedir(), fetch: globalThis.fetch.bind(globalThis), now: Date.now };
+  return { env: process.env, home: homedir(), fetch: globalThis.fetch.bind(globalThis), now: Date.now, execFile: promisify(execFile) };
 }
 
 /** Monta o mod sobre a API `cmd`. Exportada para os testes (o `cmd` usa o `export default`). */
@@ -316,7 +322,11 @@ export function create(cmd: CmdApi, deps: Deps): void {
   let failures = 0;
   let runError: string | undefined;
   const pane = env.TMUX_PANE;
-  const terminal = { pid: process.pid, ...(pane && COMMANDCODE_PANE.test(pane) ? { pane } : {}) };
+  const terminal: { pid: number; pane?: string; stopNow?: true } = { pid: process.pid, ...(pane && COMMANDCODE_PANE.test(pane) ? { pane } : {}) };
+  /** Pane para o Esc; fora do tmux não há parada imediata. */
+  const tmuxPane = env.TMUX ? terminal.pane : undefined;
+  let turn = 0;
+  let escTurn = -1;
   /** STOP pedido: para depois da etapa atual e bloqueia as ferramentas que faltam, até o run_end. */
   let stopping = false;
   /** Pedidos de permissão em aberto (o terminal pode estar mostrando o diálogo). */
@@ -505,7 +515,9 @@ export function create(cmd: CmdApi, deps: Deps): void {
       if (control.stop) {
         if (cmd.isIdle()) return { id, ok: false, error: 'o agente já está parado' };
         stopping = true;
-        question?.abort();
+        // Pergunta interceptada: o mod a encerra; o Esc não a interrompe.
+        if (question) question.abort();
+        else void interruptNow().catch(warn);
         return { id, ok: true };
       }
       if (control.resume || control.command === 'new') return { id, ok: false, error: 'o Command Code não abre nem retoma conversas pelo mod' };
@@ -563,6 +575,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
 
   /** A conversa trocou: nada do que estava em andamento passa para a nova. */
   function leaveSession(): void {
+    turn++;
     const failed = held.splice(0);
     if (failed.length) void sendAck(failed[0]!.session, failed.map((h) => ({ id: h.item.id, ok: false, error: SESSION_CHANGED }))).catch(warn);
     compaction = undefined;
@@ -571,6 +584,27 @@ export function create(cmd: CmdApi, deps: Deps): void {
     askCalls.clear();
     conversation = '';
     stopLive();
+  }
+
+  // ---- parada imediata ----------------------------------------------------------------------------
+
+  /** O pane ainda é o deste processo, vivo e fora do modo de cópia. */
+  async function paneIsMine(target: string): Promise<boolean> {
+    const { stdout } = await deps.execFile('tmux', ['display-message', '-p', '-t', target, '#{pane_pid} #{pane_in_mode} #{pane_dead}'], { timeout: TMUX_TIMEOUT_MS });
+    return stdout.trim() === `${process.pid} 0 0`;
+  }
+
+  /**
+   * Esc no próprio terminal, uma vez por turno. Só `Escape`: texto ou Enter poderiam aprovar um comando. Sem pergunta
+   * nem permissão na tela (o Esc as recusaria em vez de parar) e nunca na compactação.
+   */
+  async function interruptNow(): Promise<void> {
+    const current = turn;
+    const safeNow = () => turn === current && escTurn !== current && !!sessionId && !cmd.isIdle() && !compaction && asking <= 0 && askCalls.size === 0;
+    if (!tmuxPane || !safeNow()) return;
+    if (!(await paneIsMine(tmuxPane)) || !safeNow()) return;
+    escTurn = current;
+    await deps.execFile('tmux', ['send-keys', '-t', tmuxPane, 'Escape'], { timeout: TMUX_TIMEOUT_MS });
   }
 
   // ---- bate-papo paralelo -------------------------------------------------------------------------
@@ -806,6 +840,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
       startInbox();
     }
     runError = undefined;
+    turn++;
     void emit('run_start', state());
   }));
   cmd.on('interrupted', safe(() => question?.abort()));
@@ -860,6 +895,13 @@ export function create(cmd: CmdApi, deps: Deps): void {
     }));
   }
   cmd.clock.every(COMMANDCODE_HEARTBEAT_MS, heartbeat);
+  if (tmuxPane) {
+    void paneIsMine(tmuxPane).then((mine) => {
+      if (!mine) return;
+      terminal.stopNow = true;
+      if (sessionId) beat();
+    }).catch(warn);
+  }
 }
 
 export default function habblaud(cmd: CmdApi): void {

@@ -80,3 +80,9 @@ describe('parseCommandCodeEvent: subagente e texto ao vivo', () => {
       ev('live_text', { streamId: 'x', text: 'oi' }), ev('live_text', { streamId: '1:2', text: 'x'.repeat(32_001) }), ev('live_probe', { text: 'oi' })]) expect(bad).toBeUndefined();
   });
 });
+
+it('parseCommandCodeEvent: stopNow só verdadeiro e só no evento de sessão', () => {
+  const ev = (event: string, stopNow: unknown) => parseCommandCodeEvent({ event, sessionId: SID, at: 1, stopNow });
+  expect(ev('heartbeat', true)).toMatchObject({ stopNow: true });
+  for (const bad of [ev('heartbeat', false), ev('run_end', true)]) expect(bad).toBeUndefined();
+});

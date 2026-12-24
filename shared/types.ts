@@ -281,6 +281,8 @@ export interface AgentInfo {
   modelPrices?: Record<string, { input: number; output: number }>;
   /** IDs de `models` que o Command Code identifica como não-ZDR. */
   nonZdrModels?: string[];
+  /** Command Code: o STOP interrompe o turno na hora (o mod conferiu o terminal no tmux); ausente = só depois da etapa atual. */
+  stopNow?: true;
   /** Índice de inteligência (Artificial Analysis, 0 a 100) de modelos de `models`; só com ARTIFICIAL_ANALYSIS_API_KEY no servidor. */
   modelIntelligence?: Record<string, number>;
   /** Contexto da sessão omp, informado pela extensão. */

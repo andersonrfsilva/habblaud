@@ -52,6 +52,7 @@ interface ModSession {
   nonZdrModels?: string[];
   pid?: number;
   pane?: string;
+  stopNow?: true;
   /** Conta escolhida sem arquivo da sessão: cede para a pasta em que ele aparecer. */
   provisional?: boolean;
   /** Subagentes abertos (id da chamada → id no escritório) e quantos começaram. */
@@ -239,6 +240,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     }
     if (ev.pid) mod.pid = ev.pid;
     if (ev.pane) mod.pane = ev.pane;
+    if (ev.event === 'session_start' || ev.event === 'heartbeat') mod.stopNow = ev.stopNow;
     const tool = ev.tool;
     let readNow = false;
     switch (ev.event) {
@@ -411,6 +413,7 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       models: mod?.models,
       modelPrices: mod?.modelPrices,
       nonZdrModels: mod?.nonZdrModels,
+      stopNow: mod?.stopNow,
       context: mod?.context,
       stats: withSubagents(current?.stats ?? this.opts.office.get(id)?.stats ?? { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 }, mod?.started ?? 0),
       tasks: current?.tasks ?? [],

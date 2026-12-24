@@ -50,7 +50,7 @@ afterEach(async () => {
   await new Promise<void>((ok) => server.close(() => ok()));
 });
 
-function fake(env: Rec = {}) {
+function fake(env: Rec = {}, execFile: (file: string, args: string[]) => Promise<{ stdout: string }> = async () => ({ stdout: '' })) {
   const hooks: Rec = {};
   const handlers = new Map<string, Array<(p: Rec) => void>>();
   const later: Array<() => void> = [];
@@ -76,7 +76,7 @@ function fake(env: Rec = {}) {
     sessions: { compact },
     clock: { every: (_ms, fn) => (ticks.push(fn), disposable), after: (ms, fn) => (later.push(fn), delays.push(ms), disposable) },
   };
-  create(cmd, { env: { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv, home: '/nao-existe', fetch: fakeFetch, now: () => clock.now });
+  create(cmd, { env: { HABBLAUD_PORT: String(port), ...env } as NodeJS.ProcessEnv, home: '/nao-existe', fetch: fakeFetch, now: () => clock.now, execFile });
   const fire = (event: string, p: Rec = {}) => handlers.get(event)?.forEach((fn) => fn(p));
   const hook = <T,>(name: string, ...args: unknown[]) => (hooks[name] as (...a: unknown[]) => T)(...args);
   /** Roda a próxima rodada agendada da caixa de entrada. */
@@ -464,5 +464,57 @@ describe('mod do Command Code: perguntas, parciais, subagentes e paralelo', () =
       await new Promise((ok) => setTimeout(ok, 20));
       expect(f.sent.map(([text]) => text)).toEqual(['nova']);
     }
+  });
+});
+
+describe('mod do Command Code: parada imediata', () => {
+  const TMUX = { TMUX: '/tmp/tmux-1/default,1,0', TMUX_PANE: '%4' };
+  const mine = `${process.pid} 0 0\n`;
+
+  /** STOP(s) pela caixa de entrada com um `tmux` falso; devolve as teclas enviadas. */
+  async function stop(opts: { env?: Rec; pane?: string; stops?: number; before?: (f: ReturnType<typeof fake>) => void; during?: (f: ReturnType<typeof fake>) => void } = {}) {
+    calls.length = 0;
+    const tmux: string[][] = [];
+    let ready = false;
+    const f: ReturnType<typeof fake> = fake(opts.env ?? TMUX, async (file, args) => {
+      tmux.push([file, ...args]);
+      if (args[0] !== 'display-message') return { stdout: '' };
+      if (ready) opts.during?.(f);
+      return { stdout: `${opts.pane ?? mine.trim()}\n` };
+    });
+    let inbox: unknown[] = [];
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    f.state.idle = false;
+    f.fire('run_start', { sessionId: SID });
+    opts.before?.(f);
+    ready = true;
+    inbox = Array.from({ length: opts.stops ?? 1 }, (_, i) => ({ id: `s${i}`, text: '', control: { stop: true } }));
+    await f.round();
+    await new Promise((ok) => setTimeout(ok, 10));
+    expect(f.hook('shouldStopAfterTurn')).toBe(true);
+    return { f, keys: tmux.filter((a) => a[1] === 'send-keys') };
+  }
+
+  it('manda um só `Escape` ao próprio pane, e anuncia `stopNow`', async () => {
+    const { keys } = await stop({ stops: 2 });
+    expect(keys).toEqual([['tmux', 'send-keys', '-t', '%4', 'Escape']]);
+    await vi.waitFor(() => expect(events().some((e) => e.stopNow === true)).toBe(true));
+  });
+
+  it('sem condição, nenhuma tecla: fica a parada depois da etapa', async () => {
+    const cases: Parameters<typeof stop>[0][] = [
+      { pane: '1 0 0' },
+      { pane: `${process.pid} 1 0` },
+      { pane: `${process.pid} 0 1` },
+      { env: { TMUX_PANE: '%4' } },
+      { env: { TMUX: 'x', TMUX_PANE: 'x' } },
+      { before: (f) => void f.hook('onPermissionRequest', { toolName: 'shell_command', input: {} }) },
+      { before: (f) => void f.hook('beforeToolCall', { toolCallId: 'q', toolName: 'ask_user_question', input: {} }) },
+      { during: (f) => void (f.state.idle = true) },
+      { during: (f) => f.fire('run_start', { sessionId: SID }) },
+    ];
+    for (const c of cases) expect((await stop(c)).keys).toEqual([]);
   });
 });

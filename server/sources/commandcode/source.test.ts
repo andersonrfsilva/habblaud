@@ -377,3 +377,17 @@ it('subagentes: criam, mostram a ferramenta, contam e os que sobram saem no fim 
     tmp.cleanup();
   }
 });
+
+it('publica `stopNow` só quando o mod conferiu o terminal', () => {
+  const { tmp, office, source, ev } = setup();
+  try {
+    source.applyModEvent(ev('session_start', { cwd: CWD }));
+    expect(office.get(ID)).not.toHaveProperty('stopNow');
+    source.applyModEvent(ev('heartbeat', { stopNow: true }));
+    expect(office.get(ID)!.stopNow).toBe(true);
+    source.applyModEvent(ev('heartbeat'));
+    expect(office.get(ID)).not.toHaveProperty('stopNow');
+  } finally {
+    tmp.cleanup();
+  }
+});
