@@ -41,6 +41,7 @@ import { ASIDE_ANSWER_MAX, ASIDE_HEARTBEAT_MS, clipAnswer, type AsideRequest } f
 import {
   COMMANDCODE_CATALOG_URL,
   COMMANDCODE_PANE,
+  COMMANDCODE_PLAN_MAX,
   COMMANDCODE_HEARTBEAT_MS,
   COMMANDCODE_LIVE_TEXT_MAX,
   COMMANDCODE_TOOL_TEXT_MAX,
@@ -386,6 +387,8 @@ export function create(cmd: CmdApi, deps: Deps): void {
   /** Modo plano por instrução, aprovado no Habblaud (o mod não troca o modo do `cmd`). */
   let planning = false;
   let planFile: string | undefined;
+  /** Último plano gravado na conversa neste turno. */
+  let planShown: string | undefined;
   /** Mensagens entregues com o agente ocupado que o `cmd` ainda não leu. */
   let waiting: CommandCodeQueued[] = [];
   let skillsSent = '';
@@ -688,6 +691,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
     beatDue = true;
     planning = false;
     planFile = undefined;
+    planShown = undefined;
   }
 
   // ---- parada imediata ----------------------------------------------------------------------------
@@ -896,6 +900,23 @@ export function create(cmd: CmdApi, deps: Deps): void {
     }
   }
 
+  /** Grava o plano inteiro na conversa, para ser lido no app; false = o `cmd` não deixou. */
+  async function showPlan(plan: string): Promise<boolean> {
+    let text = maskSecrets(plan.trim());
+    if (!text || !cmd.session) return false;
+    const cut = '\n\n(plano cortado aqui: o resto está no arquivo)';
+    if (text.length > COMMANDCODE_PLAN_MAX) text = `${text.slice(0, COMMANDCODE_PLAN_MAX - cut.length)}${cut}`;
+    if (text === planShown) return true;
+    try {
+      await cmd.session.appendCustomEntry({ customType: 'habblaud-notice', data: { kind: 'plan', text } });
+    } catch (err) {
+      warn(err);
+      return false;
+    }
+    planShown = text;
+    return true;
+  }
+
   /** O texto da pergunta cabe no limite do registro; o aviso do corte vem antes, para não sumir com ele. */
   function planQuestion(plan: string): string {
     const text = maskSecrets(plan.trim()) || '(o agente não enviou o texto do plano)';
@@ -913,12 +934,22 @@ export function create(cmd: CmdApi, deps: Deps): void {
   const withComment = (text: string, comment: string) => (comment ? `${text}\nComentário do usuário: ${comment}` : text);
   const oneQuestion = (question: string, header: string, labels: string[]) => ({ questions: [{ question, header, options: labels.map((label) => ({ label })) }] });
 
-  function planTool(name: string, callId: string, input: unknown, signal: unknown): Promise<Rec | undefined> | undefined {
+  async function planTool(name: string, callId: string, input: unknown, signal: unknown): Promise<Rec | undefined> {
     askCalls.add(callId);
     // exit_plan_mode sem o nosso modo plano é o modo real do terminal: o diálogo é do `cmd`.
     const here = name !== 'exit_plan_mode' || planning;
     void emit('permission_requested', { tool: { id: callId, name: here && !lost ? ASK_TOOL : name, input: {} } });
-    if (!here || lost) return undefined;
+    const sent = rec(input)?.plan;
+    const written = typeof sent === 'string' && sent.trim() ? sent : '';
+    if (!here) {
+      // Modo plano do terminal: o app mostra o que está pendente.
+      if (written) await showPlan(written);
+      return undefined;
+    }
+    const plan = name === 'enter_plan_mode' ? '' : written || lastPlan();
+    const shown = !!plan && (await showPlan(plan));
+    if (stopping) return blocked();
+    if (lost) return undefined;
     if (name === 'enter_plan_mode') {
       return askHabblaud(oneQuestion('Entrar no modo plano?', 'Plano', [PLAN_YES, 'Não']), signal, (decision) => {
         const { first, comment } = planAnswer(decision);
@@ -926,11 +957,10 @@ export function create(cmd: CmdApi, deps: Deps): void {
         return withComment(first ? PLAN_ENTERED : PLAN_DECLINED, comment);
       });
     }
-    const sent = rec(input)?.plan;
-    const plan = typeof sent === 'string' && sent.trim() ? sent : lastPlan();
     // Sem plano escrito, o plan_review do `cmd` só devolve o erro.
     if (name === 'plan_review' && !plan) return undefined;
-    return askHabblaud(oneQuestion(planQuestion(plan), 'Plano', [PLAN_APPROVE, 'Continuar planejando']), signal, (decision) => {
+    const text = shown ? 'Aprovar o plano? O texto está na conversa.' : planQuestion(plan);
+    return askHabblaud(oneQuestion(text, 'Plano', [PLAN_APPROVE, 'Continuar planejando']), signal, (decision) => {
       const { first, comment } = planAnswer(decision);
       if (first) planning = false;
       return withComment(first ? PLAN_APPROVED : PLAN_REFUSED, comment);
@@ -1015,6 +1045,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
     runError = undefined;
     turn++;
     beatDue = true;
+    planShown = undefined;
     void emit('run_start', state());
   }));
   cmd.on('model_request_end', safe((p: Rec) => {

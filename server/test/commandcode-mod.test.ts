@@ -579,6 +579,8 @@ describe('mod do Command Code: prompt, contexto, plano, skills, fila e interrup�
     const f = fake();
     let decision: Rec = pick(1);
     route = decide(() => decision);
+    // Sem a gravação na conversa, o plano vai cortado na própria pergunta.
+    vi.mocked(f.cmd.session!.appendCustomEntry).mockImplementation(() => { throw new Error('sem sessão'); });
     start(f);
     expect(await tool(f, 'enter_plan_mode')).toEqual(result(PLAN_DECLINED));
     expect(asked()[0]).toMatchObject({ question: 'Entrar no modo plano?', options: [{ label: 'Sim' }, { label: 'Não' }] });
@@ -593,9 +595,38 @@ describe('mod do Command Code: prompt, contexto, plano, skills, fila e interrup�
     expect(asked().at(-1)!.question).toBe('Aprovar o plano?\n\ncurto');
     // Aprovado: fora do modo plano do Habblaud, o diálogo volta a ser do terminal.
     const before = asked().length;
-    expect(tool(f, 'exit_plan_mode', { plan: 'outro' })).toBeUndefined();
+    expect(await tool(f, 'exit_plan_mode', { plan: 'outro' })).toBeUndefined();
     expect(asked()).toHaveLength(before);
     await vi.waitFor(() => expect(of('permission_requested').at(-1)!.tool).toMatchObject({ name: 'exit_plan_mode' }));
+  });
+
+  it('o plano inteiro vai para a conversa antes da pergunta, mascarado, sem repetir no turno', async () => {
+    const f = fake();
+    route = decide(() => pick(1));
+    start(f);
+    f.fire('run_start', { sessionId: SID });
+    const append = vi.mocked(f.cmd.session!.appendCustomEntry);
+    const written = () => append.mock.calls.map(([e]) => (e.data as { kind: string; text: string }).text);
+    // Modo plano do terminal: grava o que está pendente, sem perguntar.
+    expect(await tool(f, 'exit_plan_mode', { plan: 'do terminal' })).toBeUndefined();
+    expect(written()).toEqual(['do terminal']);
+    expect(asked()).toHaveLength(0);
+    route = decide(() => pick(0));
+    await tool(f, 'enter_plan_mode');
+    route = decide(() => pick(1));
+    const plan = `chave sk-ant-api03-${'a'.repeat(40)}\n${'passo\n'.repeat(100)}`;
+    await tool(f, 'exit_plan_mode', { plan });
+    await tool(f, 'exit_plan_mode', { plan });
+    expect(written()).toHaveLength(2);
+    expect(written()[1]).not.toContain('a'.repeat(40));
+    expect(written()[1]!.length).toBeGreaterThan(500);
+    expect(asked().slice(-2).map((q) => q.question)).toEqual(Array(2).fill('Aprovar o plano? O texto está na conversa.'));
+    f.fire('run_start', { sessionId: SID });
+    await tool(f, 'exit_plan_mode', { plan });
+    expect(written()).toHaveLength(3);
+    await tool(f, 'exit_plan_mode', { plan: 'x '.repeat(30_000) });
+    expect(written()[3]!.length).toBe(40_000);
+    expect(written()[3]).toContain('plano cortado');
   });
 
   it('plan_review lê o último plano escrito; sem plano, deixa o `cmd` responder', async () => {
@@ -607,11 +638,12 @@ describe('mod do Command Code: prompt, contexto, plano, skills, fila e interrup�
       const f = fake({}, undefined, tmp.dir);
       route = decide(() => pick(0));
       start(f);
-      expect(tool(f, 'plan_review')).toBeUndefined();
+      expect(await tool(f, 'plan_review')).toBeUndefined();
       f.fire('tool_queued', { toolCallId: 'w', toolName: 'write_file', input: { file_path: join(plans, 'a.md') } });
       f.fire('tool_completed', { toolCallId: 'w', toolName: 'write_file' });
       expect(await tool(f, 'plan_review')).toEqual(result(PLAN_APPROVED));
-      expect(asked()[0]!.question).toBe('Aprovar o plano?\n\npasso 1');
+      expect(asked()[0]!.question).toBe('Aprovar o plano? O texto está na conversa.');
+      expect(f.cmd.session!.appendCustomEntry).toHaveBeenCalledExactlyOnceWith({ customType: 'habblaud-notice', data: { kind: 'plan', text: 'passo 1' } });
     } finally {
       tmp.cleanup();
     }

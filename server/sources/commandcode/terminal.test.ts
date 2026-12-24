@@ -65,6 +65,10 @@ it('mostra interrupção e compactação como entradas de sistema e o plano nas 
     .toEqual([{ kind: 'system', id: 'abc00001:c', at, text: 'Conversa compactada', level: 'info' }]);
   expect(row({ type: 'custom', id: 'abc00002', customType: 'habblaud-notice', data: { kind: 'interrupted' } }))
     .toEqual([{ kind: 'system', id: 'abc00002:int', at, text: 'Interrompido pelo usuário', level: 'warn' }]);
+  const plan = `# Plano\n${'passo\n'.repeat(5_000)}fim`;
+  expect(row({ type: 'custom', id: 'abc00005', customType: 'habblaud-notice', data: { kind: 'plan', text: plan } }))
+    .toEqual([{ kind: 'assistant', id: 'abc00005:plan', at, text: plan }]);
+  expect(row({ type: 'custom', id: 'abc00006', customType: 'habblaud-notice', data: { kind: 'plan' } })).toEqual([]);
   expect(row({ type: 'custom', id: 'abc00003', customType: 'outro', data: { kind: 'interrupted' } })).toEqual([]);
   const tools = row({ type: 'message', id: 'abc00004', message: { role: 'assistant', content: [
     { type: 'tool_use', id: 'p1', name: 'enter_plan_mode', input: {} },

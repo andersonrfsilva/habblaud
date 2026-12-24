@@ -50,6 +50,9 @@ export interface CommandCodeQueued {
   text: string;
 }
 
+/** Teto do plano gravado na conversa (linha `habblaud-notice`, kind `plan`). */
+export const COMMANDCODE_PLAN_MAX = 40_000;
+
 /** Id de pane do tmux (`$TMUX_PANE`). */
 export const COMMANDCODE_PANE = /^%\d{1,9}$/;
 

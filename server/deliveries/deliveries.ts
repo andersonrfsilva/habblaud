@@ -246,7 +246,8 @@ export function parseTurns(lines: Iterable<string>, parser: TerminalParser): { t
         if (cur) turns.push(cur);
         cur = newTurn(e);
       } else if (!cur) continue;
-      else if (e.kind === 'assistant') {
+      // `:plan` é o plano à espera de aprovação (Command Code): aparece na conversa, mas não é resposta.
+      else if (e.kind === 'assistant' && !e.id.endsWith(':plan')) {
         // Blocos seguidos de texto (sem ferramenta no meio) formam a resposta; o id repetido troca o bloco, não soma.
         if (cur.afterTool) cur.parts.clear();
         cur.afterTool = false;

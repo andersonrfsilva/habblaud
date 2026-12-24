@@ -1,5 +1,6 @@
 import type { TerminalEntry } from '../../../shared/types';
 import { maskSecrets } from '../../../shared/activity';
+import { COMMANDCODE_PLAN_MAX } from '../../../shared/commandcode-events';
 import { tr } from '../../../shared/i18n';
 import { marked, oneLine, prepare, RESULT_MAX, RESULT_MAX_LINES, TEXT_MAX, THINKING_MAX, toolView, type TerminalParser } from '../terminal';
 import { commandCodeCliError, commandCodeInput, commandCodeMessage, commandCodeResultError, commandCodeResultText, commandCodeTool, decode, recordOf, stringOf, timeOf } from './parser';
@@ -22,7 +23,12 @@ export function createCommandCodeTerminalParser(): TerminalParser {
         const at = timeOf(row?.timestamp) ?? 0;
         if (!id) return [];
         if (row?.type === 'compaction') return [{ kind: 'system', id: `${id}:c`, at, text: tr('Conversa compactada'), level: 'info' }];
-        if (row?.type === 'custom' && row.customType === 'habblaud-notice' && recordOf(row.data)?.kind === 'interrupted') {
+        const notice = row?.type === 'custom' && row.customType === 'habblaud-notice' ? recordOf(row.data) : undefined;
+        if (notice?.kind === 'plan' && typeof notice.text === 'string') {
+          const text = marked(prepare(notice.text, COMMANDCODE_PLAN_MAX));
+          return text ? [{ kind: 'assistant', id: `${id}:plan`, at, text }] : [];
+        }
+        if (notice?.kind === 'interrupted') {
           return [{ kind: 'system', id: `${id}:int`, at, text: tr('Interrompido pelo usuário'), level: 'warn' }];
         }
         return [];

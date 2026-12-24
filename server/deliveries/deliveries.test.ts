@@ -280,6 +280,26 @@ describe('entregas: por sessão, blocos e anexos', () => {
     }
   });
 
+  it('Command Code: o plano gravado na conversa não entra na resposta nem vira entrega', () => {
+    const row = (id: string, fields: object) => JSON.stringify({ id, parentId: null, timestamp: '2026-01-01T00:00:00Z', ...fields });
+    const message = (id: string, role: string, content: object[]) => row(id, { type: 'message', message: { role, content } });
+    const plan = row('abc00003', { type: 'custom', customType: 'habblaud-notice', data: { kind: 'plan', text: '# Plano\n\nPasso um, com bastante texto.' } });
+    const before = [
+      message('abc00001', 'user', [{ type: 'text', text: 'planeje' }]),
+      message('abc00002', 'assistant', [{ type: 'tool_use', id: 't1', name: 'exit_plan_mode', input: {} }]),
+      plan,
+    ];
+    const done = message('abc00005', 'assistant', [{ type: 'text', text: 'Implementei o que o plano pedia.' }]);
+    const result = message('abc00004', 'user', [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }]);
+    const tool = message('abc00004', 'assistant', [{ type: 'tool_use', id: 't2', name: 'shell_command', input: { command: 'ls' } }]);
+    for (const middle of [result, tool]) {
+      expect(parseTurns([...before, middle, done], createCommandCodeTerminalParser()).last).toMatchObject({ text: 'Implementei o que o plano pedia.' });
+    }
+    expect(parseTurns(before, createCommandCodeTerminalParser()).last).toMatchObject({ text: '' });
+    const stopped = row('abc00006', { type: 'custom', customType: 'habblaud-notice', data: { kind: 'interrupted' } });
+    expect(parseTurns([...before, stopped], createCommandCodeTerminalParser()).last).toMatchObject({ failed: true, text: '' });
+  });
+
   it('resposta curta sem arquivo não depende de capturas; erro do omp descarta o texto parcial', () => {
     const p = {
       push: (line: string) => {
