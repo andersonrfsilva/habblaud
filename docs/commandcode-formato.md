@@ -178,6 +178,8 @@ vale; o envio de mensagens não.
 - Mensagens `follow-up` sobrevivem a um `Esc`: o `cmd` as envia no fim do turno seguinte.
 - `sendUserMessage` com `steer` entra depois da ferramenta atual, sem parar o turno. Texto que começa com `/`: skill roda nativa; comando
   do CLI passa pela ferramenta `run_command` do modelo e roda no fim do turno.
+- `cmd.model.complete` lê `process.env.CMD_ZDR` depois de um `await`: a variável só vale se ficar em `1` até a chamada terminar, e
+  enquanto isso afeta toda chamada do processo.
 - Skill com `disable-model-invocation: true` é recusada por `activate_skill`.
 - `appendCustomEntry({customType, data})` grava na hora uma linha `custom`, fora do contexto do modelo.
 

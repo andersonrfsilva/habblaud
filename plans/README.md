@@ -244,7 +244,7 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 224 | [Zaplaud: skills, documentar para encerrar, fila real e ajustes no Command Code](224-zaplaud-commandcode-skills-encerrar-fila-e-ajustes.md) | P1 | L | contrato do 220 | DONE (2026-12-24, `08d60625`) |
 | 225 | [Command Code: os mesmos modos de envio e comandos `/` do omp](225-commandcode-modos-de-envio-e-comandos-do-omp.md) | P1 | M | — | DONE (2026-12-24, `5b9b9e7f`) |
 | 226 | [Zaplaud: uma só caixa de texto para omp e Command Code](226-zaplaud-caixa-de-texto-unica-omp-e-commandcode.md) | P1 | M | contrato do 225 | DONE (2026-12-24, `a60fe4ec`) |
-| 227 | [Command Code: sugestões da próxima mensagem, com ZDR forçado e trava de preço](227-commandcode-sugestoes-com-zdr-e-trava-de-preco.md) | P1 | M | 225, 226 | IN PROGRESS |
+| 227 | [Command Code: sugestões da próxima mensagem, com ZDR forçado e trava de preço](227-commandcode-sugestoes-com-zdr-e-trava-de-preco.md) | P1 | M | 225, 226 | DONE (2026-12-24, `807965b6`, `c202b164`) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

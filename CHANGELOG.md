@@ -25,6 +25,9 @@ do meio (0.**3**.0).
   Zaplaud, com o comando na conversa. Dá para recusar e dizer o que fazer; aprovar continua só no terminal.
 - **Command Code com a mesma caixa de texto do omp:** «Acrescentar agora» entra na próxima etapa sem parar o turno, «Mudar direção»
   interrompe e envia, e `/` oferece comandos (`/model`, `/effort`, `/compact`, `/rename`…) além das skills.
+- **Command Code — sugestões da próxima mensagem:** até 3 opções depois de cada resposta, geradas pelo Qwen3.7-Flash com retenção
+  zero. Param sozinhas se o modelo passar de US$ 0,03 / 0,13 por 1M tokens, perder a retenção zero ou sair do catálogo; no
+  máximo 500 por dia. Dá para desligar em Configurações.
 - **Command Code na web:** retenção zero (ZDR) nas Configurações e escolha de personagem ao abrir um agente.
 - **Command Code:** `npm run commandcode:contract` confere se o `cmd` instalado ainda oferece o que o mod usa.
 - **Command Code — correções:** a sessão volta sozinha depois de queda ou reinício do servidor, sem perder a lista de
@@ -98,6 +101,7 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud 1.18.25 — Command Code:** sugestões da próxima mensagem e o interruptor delas em Configurações.
 - **Zaplaud 1.18.24 — Command Code:** a caixa de texto é a mesma do omp: contexto em volta do clipe (segure para compactar), segurar Enviar para o agente, comandos `/` e os três modos de envio.
 - **Zaplaud 1.18.23 — Command Code:** skills, «Documentar para encerrar», fila de mensagens informada pela sessão (sobrevive a reabrir o app), atalho de nova sessão, identificação na lista e raciocínio «Padrão do modelo».
 - **Zaplaud 1.18.22 — Command Code:** todos os modelos no seletor, retomada, «Nova sessão», bate-papo paralelo, «Parar agente» na hora e motivo das recusas.
