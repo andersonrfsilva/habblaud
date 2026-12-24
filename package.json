@@ -45,6 +45,7 @@
     "commandcode:install": "tsx scripts/commandcode-install.ts install",
     "commandcode:uninstall": "tsx scripts/commandcode-install.ts uninstall",
     "commandcode:status": "tsx scripts/commandcode-install.ts status",
+    "commandcode:contract": "tsx scripts/commandcode-contract.ts",
     "omp:install": "tsx scripts/omp-install.ts install",
     "omp:uninstall": "tsx scripts/omp-install.ts uninstall",
     "omp:status": "tsx scripts/omp-install.ts status",
