@@ -95,6 +95,9 @@ export class Hub {
   private lastAlertSnapshot: string | null = null;
   private lastReaderSnapshot = '';
   private lastSnapshot: OfficeSnapshot | null = null;
+  private pendingChanged = false;
+  private pendingFeed: CommitResult['feed'] = [];
+  private pendingNotices: CommitResult['notices'] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pinger: ReturnType<typeof setInterval> | null = null;
   private lastFlush = 0;
@@ -217,11 +220,12 @@ export class Hub {
     this.writeAll(frame('notes', ++this.notesRevision), 'reader');
   }
 
-  /** Fecha a revisão agora e transmite o que houver. Devolve o snapshot atual. */
-  flush(): OfficeSnapshot {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    this.lastFlush = Date.now();
+  /** Fecha a revisão agora e transmite o que houver (respeitando o throttle quando `broadcast = false`). Devolve o snapshot atual. */
+  flush(broadcast = true): OfficeSnapshot {
+    if (broadcast && this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
     let r: CommitResult;
     try {
       r = this.office.commit();
@@ -230,48 +234,63 @@ export class Hub {
       this.schedule(this.retryMs);
       throw err;
     }
-    if (r.changed) {
-      if (this.clients.size > this.alerts.size + this.readers.size) this.writeAll(frame('snapshot', r.snapshot), 'full');
-      if (this.readers.size) {
-        const reader = readerSnapshot(r.snapshot);
-        if (reader.key !== this.lastReaderSnapshot) {
-          this.lastReaderSnapshot = reader.key;
-          this.writeAll(reader.chunk, 'reader');
-        }
-      }
-      if (this.alerts.size) {
-        const alerts = alertSnapshot(r.snapshot);
-        if (alerts !== this.lastAlertSnapshot) {
-          this.lastAlertSnapshot = alerts;
-          this.writeAll(alerts, 'alerts');
-        }
-      }
-      for (const cb of this.snapshotCbs) {
-        try {
-          cb(r.snapshot);
-        } catch {
-          // quem escuta não atrapalha a transmissão
-        }
-      }
-    }
-    if (r.feed.length) this.writeAll(frame('feed', r.feed), 'full');
-    for (const n of r.notices) {
-      const notice = frame('notice', n);
-      this.writeAll(notice, 'full');
-      this.writeAll(notice, 'desktop');
-      if (n.kind === 'wait' || n.kind === 'done') this.writeAll(notice, 'alerts');
-    }
     this.lastSnapshot = r.snapshot;
+    const due = broadcast || !this.lastFlush || Date.now() - this.lastFlush >= this.throttleMs;
+    if (due) {
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      this.lastFlush = Date.now();
+      const changed = r.changed || this.pendingChanged;
+      const feed = this.pendingFeed.length ? [...this.pendingFeed, ...r.feed] : r.feed;
+      const notices = this.pendingNotices.length ? [...this.pendingNotices, ...r.notices] : r.notices;
+      this.pendingChanged = false;
+      this.pendingFeed = [];
+      this.pendingNotices = [];
+      if (changed) {
+        if (this.clients.size > this.alerts.size + this.readers.size) this.writeAll(frame('snapshot', r.snapshot), 'full');
+        if (this.readers.size) {
+          const reader = readerSnapshot(r.snapshot);
+          if (reader.key !== this.lastReaderSnapshot) {
+            this.lastReaderSnapshot = reader.key;
+            this.writeAll(reader.chunk, 'reader');
+          }
+        }
+        if (this.alerts.size) {
+          const alerts = alertSnapshot(r.snapshot);
+          if (alerts !== this.lastAlertSnapshot) {
+            this.lastAlertSnapshot = alerts;
+            this.writeAll(alerts, 'alerts');
+          }
+        }
+        for (const cb of this.snapshotCbs) {
+          try {
+            cb(r.snapshot);
+          } catch {
+            // quem escuta não atrapalha a transmissão
+          }
+        }
+      }
+      if (feed.length) this.writeAll(frame('feed', feed), 'full');
+      for (const n of notices) {
+        const notice = frame('notice', n);
+        this.writeAll(notice, 'full');
+        this.writeAll(notice, 'desktop');
+        if (n.kind === 'wait' || n.kind === 'done') this.writeAll(notice, 'alerts');
+      }
+    } else {
+      if (r.changed) this.pendingChanged = true;
+      if (r.feed.length) this.pendingFeed.push(...r.feed);
+      if (r.notices.length) this.pendingNotices.push(...r.notices);
+      if (this.pendingChanged || this.pendingFeed.length || this.pendingNotices.length) this.schedule();
+    }
     return r.snapshot;
   }
 
-  /** Snapshot atual (respeita o throttle antes de transmitir o que estiver pendente), com `serverTime` de agora. */
+  /** Snapshot atual atualizado do escritório, respeitando o throttle antes de transmitir aos streams SSE. */
   current(): OfficeSnapshot {
-    if (!this.lastSnapshot || Date.now() - this.lastFlush >= this.throttleMs) {
-      return { ...this.flush(), serverTime: Date.now() };
-    }
-    this.schedule();
-    return { ...this.lastSnapshot, serverTime: Date.now() };
+    return { ...this.flush(false), serverTime: Date.now() };
   }
 
   private schedule(wait?: number): void {

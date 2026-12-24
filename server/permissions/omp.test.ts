@@ -172,6 +172,10 @@ describe('PermissionRegistry: pedidos do omp', () => {
     office.closeMain(MAIN);
     clock.advance(500);
     registry.tick();
+    expect(registry.size).toBe(1);
+    clock.advance(20_000);
+    office.tick();
+    registry.tick();
     expect(await w.result).toEqual({ status: 'released', reason: 'gone' });
   });
 });

@@ -471,11 +471,11 @@ describe('resiliência SSE', () => {
       const rev0 = throttled.current().rev;
       office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p', role: 'principal', startedAt: now, status: 'working' });
       vi.advanceTimersByTime(50);
-      expect(throttled.current().rev).toBe(rev0);
+      expect(throttled.current().rev).toBe(rev0 + 1);
       vi.advanceTimersByTime(50);
-      expect(throttled.current().rev).toBe(rev0);
+      expect(throttled.current().rev).toBe(rev0 + 1);
       vi.advanceTimersByTime(50);
-      expect(throttled.current().rev).toBe(rev0);
+      expect(throttled.current().rev).toBe(rev0 + 1);
       expect(chunks).toHaveLength(0);
 
       // Faltam só 50 ms para fechar os 200 ms originais: o timer não foi cancelado nem adiado.

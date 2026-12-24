@@ -359,13 +359,13 @@ export class TerminalStreams {
         (init) => {
           this.loading--;
           res.off('close', onClose);
-          if (closed || res.destroyed || res.writableEnded || req.destroyed) return;
+          if (closed || res.destroyed || res.writableEnded) return;
           this.openStream(req, res, id, source, init, live);
         },
         (err) => {
           this.loading--;
           res.off('close', onClose);
-          if (closed || res.destroyed || res.writableEnded || req.destroyed) return;
+          if (closed || res.destroyed || res.writableEnded) return;
           log.warnOnce(`terminal-load:${id}:${errMsg(err)}`, tr('Terminal de {0}: não foi possível ler o transcript ({1}).', [id, errMsg(err)]));
           sendJson(res, 500, { error: tr('não foi possível ler o transcript') });
         },
