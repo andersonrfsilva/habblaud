@@ -291,33 +291,37 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
         }
     }
     // Retenção zero do Command Code (servidor): a opção só aparece quando GET /api/cast/commandcode responde 200.
-    var commandcodeZdr by remember(api) { mutableStateOf<Boolean?>(null) }
-    var commandcodeZdrSaving by remember(api) { mutableStateOf(false) }
-    var commandcodeZdrError by remember(api) { mutableStateOf<String?>(null) }
+    var commandcode by remember(api) { mutableStateOf<CommandCodeSettings?>(null) }
+    var commandcodeSaving by remember(api) { mutableStateOf(emptySet<CommandCodeOption>()) }
+    var commandcodeErrors by remember(api) { mutableStateOf(emptyMap<CommandCodeOption, String>()) }
     LaunchedEffect(api, authenticated, lifecycleOwner) {
-        if (!authenticated) { commandcodeZdr = null; return@LaunchedEffect }
+        if (!authenticated) { commandcode = null; return@LaunchedEffect }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if (commandcodeZdrSaving) return@repeatOnLifecycle
-            try { commandcodeZdr = loadCommandCodeZdr(api::request) }
+            if (commandcodeSaving.isNotEmpty()) return@repeatOnLifecycle
+            try {
+                val loaded = loadCommandCodeSettings(api::request)
+                // Uma gravação iniciada durante a leitura é mais nova que ela.
+                if (commandcodeSaving.isEmpty()) commandcode = loaded
+            }
             catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (e is ApiException && e.status == 401) { authenticated = false; commandcodeZdr = null }
+                if (e is ApiException && e.status == 401) { authenticated = false; commandcode = null }
                 // Falha de transporte: mantém o que já estava na tela.
             }
         }
     }
-    fun toggleCommandCodeZdr(on: Boolean) {
-        if (commandcodeZdrSaving || commandcodeZdr == null) return
-        val previous = commandcodeZdr
-        commandcodeZdr = on; commandcodeZdrError = null; commandcodeZdrSaving = true
+    fun toggleCommandCode(option: CommandCodeOption, on: Boolean) {
+        if (option in commandcodeSaving || commandcode == null) return
+        commandcodeErrors = commandcodeErrors - option
+        commandcodeSaving = commandcodeSaving + option
         scope.launch {
-            try { commandcodeZdr = saveCommandCodeZdr(api::request, on) }
-            catch (e: Exception) {
+            try {
+                saveCommandCodeOption(api::request, option, on, { commandcode }) { commandcode = it }
+            } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                commandcodeZdr = previous
-                commandcodeZdrError = (e as? ApiException)?.detail.orEmpty()
+                commandcodeErrors = commandcodeErrors + (option to (e as? ApiException)?.detail.orEmpty())
                 if (e is ApiException && e.status == 401) authenticated = false
-            } finally { commandcodeZdrSaving = false }
+            } finally { commandcodeSaving = commandcodeSaving - option }
         }
     }
     var shortcutError by remember { mutableStateOf(false) }
@@ -468,11 +472,25 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
             }
             }
 
-            commandcodeZdr?.let { on ->
+            commandcode?.let { settings ->
                 Section(Res.string.settings_commandcode)
-                SwitchRow(stringResource(Res.string.settings_commandcode_zdr), on, enabled = !commandcodeZdrSaving) { toggleCommandCodeZdr(!on) }
+                @Composable
+                fun Failure(option: CommandCodeOption, fallback: StringResource) {
+                    commandcodeErrors[option]?.let { Hint(it.ifBlank { stringResource(fallback) }) }
+                }
+                SwitchRow(stringResource(Res.string.settings_commandcode_zdr), settings.zdr, enabled = CommandCodeOption.Zdr !in commandcodeSaving) {
+                    toggleCommandCode(CommandCodeOption.Zdr, !settings.zdr)
+                }
                 Hint(Res.string.settings_commandcode_zdr_hint)
-                commandcodeZdrError?.let { Hint(it.ifBlank { stringResource(Res.string.settings_commandcode_zdr_error) }) }
+                Failure(CommandCodeOption.Zdr, Res.string.settings_commandcode_zdr_error)
+                settings.suggestions?.let { on ->
+                    SwitchRow(stringResource(Res.string.settings_commandcode_suggestions), on, enabled = CommandCodeOption.Suggestions !in commandcodeSaving) {
+                        toggleCommandCode(CommandCodeOption.Suggestions, !on)
+                    }
+                    Hint(Res.string.settings_commandcode_suggestions_hint)
+                    suggestionsBlockedReason(settings.blocked)?.let { Hint(it) }
+                    Failure(CommandCodeOption.Suggestions, Res.string.settings_commandcode_suggestions_error)
+                }
             }
 
             Section(Res.string.settings_model_shortcuts)

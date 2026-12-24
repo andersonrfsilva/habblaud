@@ -125,4 +125,8 @@ class CommandCodeParityTest {
             controller.stop()
         }
     }
+
+    @Test fun commandCodePredictionsReachTheComposer() {
+        assertEquals(listOf("rode os testes"), item(extra = ""","prediction":["rode os testes"]""").predictions)
+    }
 }

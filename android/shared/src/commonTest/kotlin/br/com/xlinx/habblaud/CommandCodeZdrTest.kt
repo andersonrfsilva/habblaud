@@ -19,17 +19,44 @@ class CommandCodeZdrTest {
             { throw apiError(403, null, """{"error":"o elenco só pode ser editado pelo próprio computador"}""") },
             { throw apiError(401, null, "") },
         )
-        assertEquals(true, loadCommandCodeZdr(server.request))
-        assertNull(loadCommandCodeZdr(server.request))
-        assertNull(loadCommandCodeZdr(server.request))
-        assertEquals(401, assertFailsWith<ApiException> { loadCommandCodeZdr(server.request) }.status)
+        assertEquals(true, loadCommandCodeSettings(server.request)?.zdr)
+        assertNull(loadCommandCodeSettings(server.request)?.zdr)
+        assertNull(loadCommandCodeSettings(server.request)?.zdr)
+        assertEquals(401, assertFailsWith<ApiException> { loadCommandCodeSettings(server.request)?.zdr }.status)
         assertEquals<List<Pair<String, String?>>>(List(4) { COMMANDCODE_ZDR_PATH to null }, server.calls)
     }
 
-    @Test fun postsTheChosenValueAndSurfacesTheServerError() = runTest {
-        val server = Server({ """{"zdr":true}""" }, { throw apiError(400, null, """{"error":"esperado {zdr: boolean}"}""") })
-        assertTrue(saveCommandCodeZdr(server.request, true))
-        assertEquals("esperado {zdr: boolean}", assertFailsWith<ApiException> { saveCommandCodeZdr(server.request, false) }.detail)
-        assertEquals<List<Pair<String, String?>>>(listOf(COMMANDCODE_ZDR_PATH to """{"zdr":true}""", COMMANDCODE_ZDR_PATH to """{"zdr":false}"""), server.calls)
+    @Test fun suggestionsAreHiddenOnOldServersAndCarryTheBlockReason() = runTest {
+        val server = Server(
+            { """{"zdr":false}""" },
+            { """{"zdr":false,"suggestions":true}""" },
+            { """{"zdr":false,"suggestions":true,"suggestionsBlocked":"price"}""" },
+        )
+        assertNull(loadCommandCodeSettings(server.request)?.suggestions)
+        assertEquals(CommandCodeSettings(false, true), loadCommandCodeSettings(server.request))
+        assertEquals("price", loadCommandCodeSettings(server.request)?.blocked)
+        for (reason in listOf("price", "zdr", "catalog", "limit")) assertNotNull(suggestionsBlockedReason(reason))
+        assertNull(suggestionsBlockedReason(null))
+    }
+
+    @Test fun eachSwitchPostsAndAppliesOnlyItsOwnField() = runTest {
+        var state = CommandCodeSettings(zdr = false, suggestions = false)
+        val server = Server(
+            // Respostas com o outro campo velho: não podem desfazer a outra escolha.
+            { """{"zdr":true,"suggestions":false}""" },
+            { """{"zdr":false,"suggestions":true,"suggestionsBlocked":"limit"}""" },
+            { throw apiError(400, null, """{"error":"recusado"}""") },
+        )
+        suspend fun save(option: CommandCodeOption, on: Boolean) =
+            saveCommandCodeOption(server.request, option, on, { state }) { state = it }
+        save(CommandCodeOption.Zdr, true)
+        save(CommandCodeOption.Suggestions, true)
+        assertEquals(CommandCodeSettings(true, true, "limit"), state)
+        assertEquals("recusado", assertFailsWith<ApiException> { save(CommandCodeOption.Suggestions, false) }.detail)
+        assertEquals(CommandCodeSettings(true, true, "limit"), state)
+        assertEquals(
+            listOf("""{"zdr":true}""", """{"suggestions":true}""", """{"suggestions":false}"""),
+            server.calls.map { it.second },
+        )
     }
 }
