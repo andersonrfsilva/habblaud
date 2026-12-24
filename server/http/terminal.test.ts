@@ -861,7 +861,7 @@ describe('TerminalStreams: resiliência SSE', () => {
           return !backpressure;
         };
         streams.attach(a.req, a.res, id);
-        for (let i = 0; i < 200 && streams.size === 0; i++) await new Promise<void>((r) => setImmediate(r));
+        for (let i = 0; i < 200 && streams.size === 0; i++) await new Promise<void>((r) => setTimeout(r, 10));
         expect(streams.size).toBe(1);
         a.written.length = 0;
 
