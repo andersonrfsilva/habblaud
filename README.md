@@ -9,7 +9,7 @@
   Each project becomes a room, and each agent becomes a pixel-art character that shows, in real time, what it's doing.
 </p>
 
-Command Code (`cmd`) sessions appear in the office with a read-only terminal and session history.
+Command Code (`cmd`) sessions appear in the office with their terminal and history; with the Habblaud mod installed, they also take messages and controls.
 See [server configuration](server/README.md#command-code-cmd).
 
 <p align="center"><b>English</b> · <a href="README.pt-BR.md">Português</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a></p>

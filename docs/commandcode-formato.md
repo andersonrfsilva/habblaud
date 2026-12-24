@@ -163,6 +163,16 @@ vale; o envio de mensagens não.
   cliente: manda prompts por protocolo, recebe pedidos de aprovação como mensagens e responde a eles, sem digitar em
   terminal. Exige rodar o agente sob o Habblaud (sem o TUI do `tmux`). Precisa de plano próprio.
 
+## Atualização de 2026-12-24 (`cmd` 1.96.2)
+
+- Mensagens vão pelo mod (plano 175); a proibição de `send-keys` continua para texto e `Enter`.
+- `tool_result` não traz `is_error`: shell com falha começa com `Exit code: N`; ferramenta bloqueada, com `Blocked: `.
+- Erros do CLI (400/403/404) são gravados como `role: "user"`, sem `meta.source`, começando por `Error: `.
+- `run_end` sempre sai, inclusive após `run_error` e `interrupted`; o motivo está em `result.stopReason`.
+- Um `Esc` no pane interrompe o turno em ~40 ms e mata o shell filho, mesmo com rascunho no campo. Com
+  `ask_user_question` aberta, só recusa a pergunta e o agente continua; ocioso, não faz nada. Medição no plano 219.
+- `beforeToolCall` pode devolver `result` e responder a ferramenta sem rodá-la.
+
 ## Sem resposta
 
 - Subagentes (há `/agents`; não testado: o modelo grátis entrou em laço de ferramentas e foi interrompido).

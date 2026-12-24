@@ -36,35 +36,41 @@ Sem o mod, o escritório considera aberta uma sessão cujo transcript mudou nos 
 varredura a cada 3 segundos. A sessão só aparece após o primeiro bloco gravado.
 
 Rode `npm run commandcode:install` no computador do Command Code para ligar o mod do Habblaud
-(`mod/habblaud-commandcode/habblaud.ts`, API de mods do Command Code, testada com a versão **1.93.6**; a API é
-marcada como experimental, então refaça a prova real do plano 175 a cada atualização grande do `cmd`). O
+(`mod/habblaud-commandcode/habblaud.ts`, API de mods do Command Code, conferida com a versão **1.96.2**; a API é
+experimental e o `cmd` se atualiza sozinho: rode `npm run commandcode:contract` depois de cada atualização). O
 instalador grava `~/.commandcode/mods/habblaud.ts`, que reexporta o mod deste repositório, e a porta em
 `~/.habblaud/commandcode-mod.json`; o Command Code carrega os mods do usuário em toda sessão nova. O mod envia
 eventos a `POST /api/commandcode/events` (ver `shared/commandcode-events.ts`) e um batimento a cada 10 s. A rota
 não funciona pela porta remota: exige Host local e, fora do Docker, conexão pelo loopback.
 
-Atualize o servidor antes de abrir sessões com o mod novo: servidores antigos rejeitam `session_start` com
-`nonZdrModels`. A marca «não-ZDR» indica `zdr: false` no catálogo do Command Code, não o estado de `CMD_ZDR`
+Atualize o servidor antes de abrir sessões com o mod novo: servidores antigos rejeitam eventos com campos que não
+conhecem. A marca «não-ZDR» indica `zdr: false` no catálogo do Command Code, não o estado de `CMD_ZDR`
 da sessão. Sem marca, a retenção pode ser desconhecida.
 
 Com o mod, a sessão entra no início (mesmo antes do primeiro bloco gravado), fica trabalhando de `run_start` a
-`run_end` e sai na hora com o fim da sessão (`/exit`, `/clear`); sem evento por 30 s, ela sai. O mod também:
+`run_end` e sai na hora com o fim da sessão (`/exit`, `/clear`); sem evento por 30 s, ela sai e volta no evento
+seguinte. O mod também:
 
 - entrega as mensagens da gaveta pela caixa de entrada (`POST /api/mod/inbox`): com o agente parado, a mensagem
   inicia um turno; ocupado, entra como próximo pedido (`followUp`, padrão) ou depois da etapa atual (`steer`). Um
   pedido de aprovação aberto no terminal não é tocado: a mensagem espera;
 - troca de modelo (só os da lista de `command-code --list-models`, mandada no início) e de raciocínio
-  (`off`, `low`, `medium`, `high`, `xhigh`, `max`, conforme o modelo) e roda `/compact` com o agente parado;
-- **para depois da etapa atual**: a API de mods não tem um Esc; o STOP faz o turno acabar no fim da rodada e
-  bloqueia as ferramentas que faltam;
+  (`off`, `low`, `medium`, `high`, `xhigh`, `max`, conforme o modelo), recusando a troca que não pegou, e roda
+  `/compact` com o agente parado; as mensagens esperam a compactação acabar;
+- **para na hora** quando o `cmd` roda direto num pane do tmux, como nas sessões do elenco: o mod confere o próprio
+  pane e manda um único `Esc`. Fora disso, ou com um diálogo aberto, o turno acaba no fim da etapa atual e as
+  ferramentas que faltam são bloqueadas;
+- leva as perguntas do agente (`ask_user_question`) ao escritório; sem resposta possível lá, abre o diálogo do terminal;
+- manda o texto da resposta ao vivo e os subagentes;
+- responde ao bate-papo paralelo com um trecho recente da conversa, sem ferramentas; é uma chamada de modelo à parte,
+  cobrada como a sessão;
 - com `HABBLAUD_COMMANDCODE_PERMISSOES=1` no ambiente do `command-code`, responde pelo escritório os pedidos de
   permissão (aprovar ou recusar, sem motivo para o agente). Enquanto espera, o terminal não mostra o diálogo; sem
   resposta em `HABBLAUD_COMMANDCODE_PERMISSAO_MS` (120 000 por padrão), Habblaud fora do ar ou "responder no
   terminal", o pedido volta ao terminal. Pedidos de segurança do `cmd` são sempre decididos no terminal.
 
-Ficam de fora o bate-papo paralelo (aside), a ferramenta de perguntas (`ask`), abrir uma conversa nova e retomar
-outra pela gaveta: a API de mods não oferece esses caminhos (`cmd.prompt.submit('/clear')` vira texto para o
-modelo).
+A API de mods não abre nem retoma conversas. Nas sessões abertas pelo Habblaud, «Nova conversa» encerra o terminal,
+depois de conferir pane e PID, e abre outro com o mesmo personagem; conversas encerradas são retomadas pelo histórico.
 
 Em caso de bifurcação, o terminal intercala os ramos na ordem em que o arquivo foi gravado; o resumo segue o
 ramo do último registro. Terminal e histórico são somente leitura.
@@ -289,7 +295,7 @@ O auxiliar no host (`npm run codex:bridge`) abre sessões omp em `tmux` como `hb
 | `POST /api/cast/:id/start` | `{mode: 'new' \| 'resume', prompt?, model?}`: enfileira uma chamada. Nova sessão do OMP ou ZeroClaw abre em `HABBLAUD_CAST_FOLDER` (caminho absoluto), ou na pasta pessoal quando ausente. `resume` sem `session` retoma a conversa mais recente do personagem; com `{session, room, account}`, retoma a conversa do histórico na pasta dela. OMP usa o modelo salvo do personagem e recusa `model` no corpo. ZeroClaw, em conversa nova sem agente fixo, aceita um alias ou identificador exato do catálogo em `model` para substituir o modelo salvo só nesta conversa. Retomar mantém o modelo original. Personagem com agente fixo usa o campo `agent` do perfil, não `model` nem `instructions`. 202, 409 (ocupado ou limite de `HABBLAUD_CAST_MAX`), 422 ou 503; mesma trava do terminal |
 | `POST /api/agents/:id/dismiss` | Enfileira a dispensa de uma sessão aberta pelo Habblaud; mesma trava do terminal |
 | `GET /api/cast/jobs` | `{jobs, available}`: estado das chamadas e disponibilidade do runtime (auxiliar no OMP, conector no ZeroClaw); mesma trava do terminal |
-| `POST /api/cast/new` | `{prompt?, model?}`: enfileira uma chamada fora do elenco na mesma pasta padrão de `start`; `{room, session, account}` retoma a conversa do histórico na pasta dela. `model` só é aceito em conversa nova ZeroClaw e deve ser um alias ou identificador exato do catálogo. Para uma nova conversa Command Code, `{runtime: 'commandcode', cast?}` aceita o ID de um personagem principal livre. Mesmas respostas e trava do terminal de `start` |
+| `POST /api/cast/new` | `{prompt?, model?}`: enfileira uma chamada fora do elenco na mesma pasta padrão de `start`; `{room, session, account}` retoma a conversa do histórico na pasta dela. `model` só é aceito em conversa nova ZeroClaw e deve ser um alias ou identificador exato do catálogo. Command Code: `{runtime: 'commandcode', cast?, model?, prompt?}` abre, `{runtime, session, room, cast?}` retoma e `{runtime, replace: agentId, model?}` troca a conversa de um agente ocioso aberto pelo Habblaud; `cast` é o ID de um personagem principal livre. Mesmas respostas e trava do terminal de `start` |
 | `POST /api/host/cast/poll`, `/api/host/cast/ack` | Auxiliar busca e confirma chamadas e dispensas; somente acesso local |
 | `GET /api/sessions/recent` | `RecentSessionsResponse`: sessões dos últimos 7 dias de todas as contas (até 150); mesma trava do terminal |
 | `GET /api/sessions/:conta/:sessionId/terminal` | SSE da conversa de uma sessão do histórico (mesmo protocolo do terminal); mesma trava |

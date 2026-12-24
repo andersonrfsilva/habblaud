@@ -9,7 +9,7 @@
   Chaque projet devient une salle, chaque agent un personnage en pixel art qui montre, en temps réel, ce qu'il est en train de faire.
 </p>
 
-Les sessions de Command Code (`cmd`) s’affichent dans le bureau avec un terminal et un historique en lecture seule.
+Les sessions de Command Code (`cmd`) s’affichent dans le bureau avec leur terminal et leur historique ; avec le mod Habblaud installé, elles reçoivent aussi messages et commandes.
 Voir la [configuration du serveur](server/README.md#command-code-cmd).
 
 <p align="center"><a href="README.md">English</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.es.md">Español</a> · <b>Français</b></p>

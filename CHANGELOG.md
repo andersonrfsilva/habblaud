@@ -12,6 +12,19 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Command Code — controles (web, Android, iPad e desktop):** «Nova conversa» no mesmo personagem, retomar conversas
+  encerradas, escolher o modelo ao abrir e bate-papo paralelo, respondido com um trecho recente da conversa e sem
+  ferramentas. Nas sessões abertas pelo Habblaud, parar interrompe o agente na hora.
+- **Command Code — acompanhamento:** perguntas do agente chegam ao escritório e ao Zaplaud; a resposta aparece enquanto é
+  escrita; subagentes e lista de tarefas ficam visíveis.
+- **Command Code na web:** retenção zero (ZDR) nas Configurações e escolha de personagem ao abrir um agente.
+- **Command Code:** `npm run commandcode:contract` confere se o `cmd` instalado ainda oferece o que o mod usa.
+- **Command Code — correções:** a sessão volta sozinha depois de queda ou reinício do servidor, sem perder a lista de
+  modelos; comandos que falham aparecem como falha; erros do CLI não aparecem mais como mensagem sua; turno com erro ou
+  interrompido não avisa «concluiu»; `/compact` longo não trava as mensagens; troca de modelo que não pegou é recusada;
+  «Continuar» reabre no Command Code quando a conversa era dele, no último modelo usado.
+- **Zaplaud:** o seletor do Command Code mostra também os modelos Claude e GPT, e as recusas dizem o motivo.
+
 - **Zaplaud no iPad/Mac — contagem no ícone:** avisos chegados com o app em segundo plano aparecem como número no ícone e zeram ao voltar ao app; no Mac, o ícone também pula no Dock até o app ser ativado.
 - **Zaplaud 1.18.16 — subagentes que já terminaram (omp):** a seção «Contexto dos subagentes» também lista, como «terminou», os subagentes que a sessão já chamou, com o contexto final e o modelo de cada um; vale também para sessões encerradas. O resumo da sessão (`GET /api/sessions/:conta/:id/summary`) passa a trazer `sessionId` e `subagents`.
 - **Zaplaud 1.18.15 — contexto dos subagentes:** as informações da sessão principal mostram o contexto usado por cada subagente e advisor em atividade, com a barra de ocupação quando a janela do modelo é conhecida.

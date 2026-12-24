@@ -134,7 +134,7 @@ gravavam, preservando os de terceiros. Os mods do usuário carregam em toda sess
 `npm run commandcode:uninstall` apaga só esse arquivo. Para testar sem instalar:
 `command-code --mod mod/habblaud-commandcode/habblaud.ts`.
 
-O mod roda no Node do `cmd` (API de mods 1.93, experimental) e faz pelo Command Code o que a extensão do omp faz:
+O mod roda no Node do `cmd` (API de mods 1.96, experimental) e faz pelo Command Code o que a extensão do omp faz:
 eventos com batimento de 10 s para `POST /api/commandcode/events`, caixa de entrada (`POST /api/mod/inbox` →
 `cmd.sendUserMessage` → `POST /api/mod/inbox/ack`), troca de modelo e raciocínio, `/compact` e permissões. Tudo
 por `127.0.0.1`, com prazo de 2 s por pedido; nenhum erro chega ao `cmd`. A porta vem de `HABBLAUD_PORT` no
@@ -143,12 +143,15 @@ ambiente do `cmd`, de `~/.habblaud/commandcode-mod.json` ou de 4747.
 - **Recarga automática:** o `cmd` recarrega o mod a cada arquivo gravado na pasta dele. Por isso o mod nunca grava
   em disco (a porta fica fora da pasta de mods).
 - **Parar:** a API não tem um Esc. O STOP do escritório faz o turno acabar depois da etapa atual
-  (`shouldStopAfterTurn`) e bloqueia as ferramentas que faltam (`beforeToolCall`) até o fim do turno.
+  (`shouldStopAfterTurn`), bloqueia as ferramentas que faltam (`beforeToolCall`) e, se o `cmd` for o processo do próprio
+  pane do tmux, manda um `Esc` a esse pane para parar na hora. Nunca manda texto nem `Enter`.
 - **Variáveis** (no ambiente do `command-code`): `HABBLAUD_PORT`; `HABBLAUD_CAST` (membro do elenco, posto pelo
   `npm run codex:bridge`); `HABBLAUD_COMMANDCODE_PERMISSOES=1` liga as permissões pelo escritório;
   `HABBLAUD_COMMANDCODE_PERMISSAO_MS` (padrão 120 000) é a espera pela decisão antes de devolver o pedido ao
   terminal; `HABBLAUD_HOOK_DEBUG=1` escreve os erros no stderr.
-- **Fora:** bate-papo paralelo (aside), a ferramenta de perguntas (`ask`), conversa nova e retomar outra conversa.
+- **Contrato:** `npm run commandcode:contract` confere, sem conta nem inferência, se o `cmd` instalado ainda tem o que o
+  mod usa.
+- **Fora:** conversa nova e retomar outra conversa na mesma sessão; o elenco faz isso reabrindo o terminal.
 
 ## Desenvolver
 
