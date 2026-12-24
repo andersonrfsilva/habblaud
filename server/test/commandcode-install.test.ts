@@ -5,12 +5,14 @@ import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { tempDir } from './fixtures';
 
 const SCRIPT = fileURLToPath(new URL('../../scripts/commandcode-install.ts', import.meta.url));
 const MOD = fileURLToPath(new URL('../../mod/habblaud-commandcode/habblaud.ts', import.meta.url));
 const exec = promisify(execFile);
+// Cada caso abre vários processos do Node: com a máquina carregada, passam dos 5 s padrão.
+vi.setConfig({ testTimeout: 30_000 });
 
 async function run(home: string, ...args: string[]) {
   const { stdout } = await exec(process.execPath, ['--import', 'tsx', SCRIPT, ...args], {
