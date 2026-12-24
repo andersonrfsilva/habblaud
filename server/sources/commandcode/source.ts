@@ -10,7 +10,7 @@ import type { Office } from '../../model/office';
 import type { AgentSource } from '../source';
 import { FileTail } from '../tail';
 import { COMMANDCODE_PROJECTS, detectCommandCodeAccounts } from './accounts';
-import { discoverCommandCodeFiles, isCommandCodeFile, PRESENT_MS, readCommandCodeHead, readCommandCodeTitle, type CommandCodeFile } from './files';
+import { discoverCommandCodeFiles, isCommandCodeFile, PRESENT_MS, readCommandCodeHead, readCommandCodeModel, readCommandCodeTitle, scanCommandCodeFiles, type CommandCodeFile } from './files';
 import type { CommandCodeLive } from './live';
 import { commandCodeMessage, commandCodeTool, createCommandCodeState, decode, stringOf, parseCommandCodeLine, type CommandCodeState } from './parser';
 import { createCommandCodeTerminalParser } from './terminal';
@@ -169,6 +169,14 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     return this.trackers.has(id) || this.mods.has(id) ? createCommandCodeTerminalParser() : undefined;
   }
 
+  /** Último modelo de uma conversa gravada, para retomá-la nele. */
+  lastModelOf(sessionId: string): string | undefined {
+    for (const { dir } of this.entries) {
+      try {
+        for (const file of scanCommandCodeFiles(dir, sessionId)) return readCommandCodeModel(file.path);
+      } catch { /* Conta removida ou sem leitura. */ }
+    }
+  }
   /** Terminal de uma sessão com o mod, para agir nela pelo tmux. */
   terminalOf(agentId: string): { sessionId: string; pid: number; pane: string } | undefined {
     const mod = this.mods.get(agentId);
@@ -452,6 +460,8 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
           if (feed && !mod && result.status) office.setStatus(id, result.status, undefined, t.state.current.lastAt);
           const calls = toolCallIds(id, line);
           for (const found of result.activities) {
+            // Com o mod, o fim do turno já saiu pelo evento.
+            if (feed && mod?.turnAt !== undefined && found.kind === 'done' && !found.error && found.at >= mod.turnAt) continue;
             const callId = calls.get(found.id);
             let activity = callId ? { ...found, id: callId } : found;
             if (mod?.turnAt !== undefined && found.kind === 'done' && found.error && found.at >= mod.turnAt) activity = { ...found, id: failureId(id, mod) };

@@ -202,7 +202,8 @@ describe('mod do Command Code', () => {
     expect(calls.filter(([p]) => p === 'POST /api/mod/inbox/ack').at(-1)?.[1]).toMatchObject({ results: [{ id: 's2', ok: true }, { id: 'x', ok: false }] });
     expect(f.hook('shouldStopAfterTurn')).toBe(true);
     expect(f.hook('beforeToolCall', { toolName: 'shell_command' })).toEqual({ block: true, terminate: true, additionalContext: STOP_CONTEXT });
-    f.fire('run_end', {});
+    f.fire('run_end', { result: { stopReason: 'stop_hook' } });
+    await vi.waitFor(() => expect(calls.find(([, b]) => b?.event === 'run_end')?.[1]).toMatchObject({ stopReason: 'interrupted' }));
     expect(f.hook('shouldStopAfterTurn')).toBe(false);
     expect(f.hook('beforeToolCall', { toolName: 'shell_command' })).toBeUndefined();
   });
@@ -425,7 +426,9 @@ describe('mod do Command Code: perguntas, parciais, subagentes e paralelo', () =
 
     const complete = vi.fn(async (_o: Rec) => ({ isAnswered: true, text: 'resposta' }));
     f.cmd.model = { complete };
-    f.hook('onTurnEnd', { state: { messages: [{ role: 'user', content: 'oi' }, { role: 'assistant', content: [{ type: 'text', text: 'olá' }, { type: 'tool_use' }] }, { role: 'tool', content: 'segredo' }] } });
+    // O `cmd` usa o retorno como estado do agente: undefined derruba o turno.
+    const state = { messages: [{ role: 'user', content: 'oi' }, { role: 'assistant', content: [{ type: 'text', text: 'olá' }, { type: 'tool_use' }] }, { role: 'tool', content: 'segredo' }] };
+    expect(f.hook('onTurnEnd', { state })).toBe(state);
     inbox = [item('a')];
     await f.round();
     await vi.waitFor(() => expect(progress().at(-1)).toMatchObject({ turnId: 't-a', state: 'complete', text: 'resposta' }));

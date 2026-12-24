@@ -493,7 +493,6 @@ export async function castRound(post: Post, run: CastRun, log: (line: string) =>
         if (commandcode && (job.agentDir !== undefined || job.instructionsFile !== undefined || typeof job.zdr !== 'boolean' || typeof job.trust !== 'boolean')) throw new Error(tr('pedido inválido'));
         if (commandcode && (!opts.commandcode || !isAbsolute(opts.commandcode))) throw new Error(tr('Command Code não encontrado no host'));
         if (job.model !== undefined && (typeof job.model !== 'string' || job.model.startsWith('-') || !(commandcode ? COMMANDCODE_MODEL : /^[^\s\x00-\x1f\x7f]{1,200}$/).test(job.model))) throw new Error(tr('pedido inválido'));
-        if (commandcode && job.model !== undefined && job.resume !== undefined) throw new Error(tr('pedido inválido'));
         if (job.resume !== undefined && (typeof job.resume !== 'string' || !(commandcode ? COMMANDCODE_SESSION_ID : /^[0-9a-f][0-9a-f-]{7,199}$/i).test(job.resume))) throw new Error(tr('pedido inválido'));
         if (job.prompt !== undefined && (typeof job.prompt !== 'string' || job.prompt.length > 8000 || /^\s*-/.test(job.prompt))) throw new Error(tr('pedido inválido'));
       }

@@ -189,7 +189,8 @@ export interface CommitResult {
  * para o lançador acompanhar a chamada, dispensar e encerrar por ociosidade.
  */
 function keepNewCast(info: AgentInfo, cast: string | undefined): void {
-  if (!info.cast && cast?.startsWith(NEW_CAST_PREFIX)) info.cast = cast;
+  // Conversa retomada em outro terminal: vale o id da chamada nova, senão o lançador a dá por perdida e a encerra.
+  if (cast?.startsWith(NEW_CAST_PREFIX) && (!info.cast || info.cast.startsWith(NEW_CAST_PREFIX))) info.cast = cast;
 }
 
 /** Pergunta ainda sem resposta (o balão dela já diz que o agente espera você). */

@@ -319,12 +319,24 @@ describe('CastLauncher', () => {
     expect(launcher.startNew({ runtime, cast: 'bia', session, room: '/a' })).toHaveProperty('job');
   });
 
+  it('Command Code: retoma no último modelo da conversa, menos o que a ZDR recusa', () => {
+    let zdr = false;
+    const launcher = new CastLauncher({ dataDir: '/tmp', member: () => member, agents: () => [], account: () => '/tmp', changed: () => {}, commandcode: true, commandcodeZdr: () => zdr, commandcodeNonZdr: () => ['x/free'], commandcodeModelOf: () => 'x/free' });
+    const resume = { runtime: 'commandcode', session: '7e254e8f-d04e-2405-4252-ec5722147de3', room: '/a' };
+    launcher.poll();
+    launcher.startNew(resume);
+    expect(launcher.poll()).toEqual([expect.objectContaining({ resume: resume.session, model: 'x/free' })]);
+    zdr = true;
+    launcher.startNew(resume);
+    expect(launcher.poll()[0]).not.toHaveProperty('model');
+  });
+
   it('Command Code: conversa nova no mesmo contato só com terminal conhecido e agente ocioso', () => {
     const agents: AgentInfo[] = [];
     const replaced: string[] = [];
     let terminal: { pid: number; pane: string } | undefined;
     const launcher = new CastLauncher({ dataDir: '/tmp', member: () => ({ ...member, idleMinutes: 0 }), agents: () => agents, account: () => '/tmp', changed: () => {}, commandcode: true, terminalOf: () => terminal, replaced: (id) => replaced.push(id) });
-    const old = { ...agent, id: 'commandcode:a', provider: 'commandcode', cwd: '/a' } as AgentInfo;
+    const old = { ...agent, id: 'commandcode:a', provider: 'commandcode', cwd: undefined, roomId: '/a' } as AgentInfo;
     const request = { runtime: 'commandcode', replace: old.id };
     agents.push(old);
     launcher.poll({ open: [] });

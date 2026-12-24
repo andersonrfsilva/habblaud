@@ -218,6 +218,20 @@ it('/clear (fim + início com id novo) troca a sessão do agente sem duplicar', 
   }
 });
 
+it('acha o último modelo da conversa, inclusive o trocado sem resposta', () => {
+  const { tmp, project, path, clock, source } = setup();
+  try {
+    mkdirSync(project, { recursive: true });
+    const line = (type: string, model: string) => `${JSON.stringify({ type, id: '00000001', parentId: null, model })}\n`;
+    appendFileSync(path, head(clock.now) + line('message', 'a/velho') + line('model_change', 'b/novo') + row('00000002', null, 'user', [{ type: 'text', text: 'oi' }], clock.now));
+    const sid = path.split('/').at(-1)!.replace('.jsonl', '');
+    expect(source.lastModelOf(sid)).toBe('b/novo');
+    expect(source.lastModelOf('00000000-0000-4000-8000-000000000000')).toBeUndefined();
+  } finally {
+    tmp.cleanup();
+  }
+});
+
 it('leva as tarefas do transcript ao agente', async () => {
   const { tmp, project, path, office, source } = setup();
   try {
@@ -313,9 +327,11 @@ it('fim de turno: resume a resposta, não diz "concluiu" em erro/interrupção e
       expect(done()).toEqual([]);
     }
     source.applyModEvent(ev('run_start'));
-    appendFileSync(path, row('00000001', null, 'assistant', [{ type: 'text', text: 'Pronto, feito.' }], clock.now));
+    appendFileSync(path, row('00000001', null, 'user', [{ type: 'text', text: 'Faça.' }], clock.now)
+      + row('00000002', '00000001', 'assistant', [{ type: 'text', text: 'Pronto, feito.' }], clock.now));
     source.applyModEvent(ev('run_end', { stopReason: 'end_turn' }));
     expect(done()).toMatchObject([{ excerpt: 'Pronto, feito.' }]);
+    expect(office.list()[0]!.recent.filter((a) => a.kind === 'done')).toHaveLength(1);
 
     clock.now += 1_000;
     source.applyModEvent(ev('run_start'));

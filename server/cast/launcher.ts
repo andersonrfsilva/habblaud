@@ -34,6 +34,8 @@ interface Options {
   commandcodeNonZdr?: () => readonly string[];
   /** Terminal tmux de um agente do Command Code, informado pelo mod. */
   terminalOf?(agentId: string): CommandCodeTerminal | undefined;
+  /** Último modelo de uma conversa do Command Code, para retomá-la nele. */
+  commandcodeModelOf?(session: string): string | undefined;
   /** O terminal do agente foi encerrado numa substituição: libera o personagem. */
   replaced?(agentId: string): void;
 }
@@ -94,7 +96,7 @@ export class CastLauncher {
     if (commandcode) {
       if (!this.opts.commandcode || this.opts.zeroclaw || member.agent !== undefined || !COMMANDCODE_SESSION_ID.test(resume!)) return { status: 422, error: tr('pedido inválido') };
       if (!this.hostAvailable()) return { status: 503, error: tr('auxiliar do host desligado (npm run codex:bridge)') };
-      return { job: this.enqueue({ id: randomUUID(), op: 'start', cast: id, folder: room!, resume, ...(body.prompt ? { prompt: body.prompt as string } : {}), ...this.commandcodeOpening(room!) }) };
+      return { job: this.enqueue({ id: randomUUID(), op: 'start', cast: id, folder: room!, resume, ...(body.prompt ? { prompt: body.prompt as string } : {}), ...this.commandcodeOpening(room!, resume) }) };
     }
     if (body.mode === 'resume' && !/^[0-9a-f][0-9a-f-]{7,199}$/i.test(resume!)) return { status: 422, error: tr('pedido inválido') };
     // ZeroClaw: `model` do pedido vale só nesta conversa nova; retomar segue o modelo em que a conversa começou.
@@ -153,7 +155,7 @@ export class CastLauncher {
     const cast = chosen ?? `${NEW_CAST_PREFIX}${randomUUID().slice(0, 8)}`;
     const folder = room ?? this.opts.folder;
     const job = { id: randomUUID(), op: 'start' as const, cast, ...(folder ? { folder } : {}), ...(body.session ? { resume: body.session as string } : {}), ...(body.prompt ? { prompt: body.prompt as string } : {}) };
-    if (commandcode) return { job: this.enqueue({ ...job, ...this.commandcodeOpening(folder), ...(body.model ? { model: body.model as string } : {}) }) };
+    if (commandcode) return { job: this.enqueue({ ...job, ...this.commandcodeOpening(folder, body.session as string | undefined), ...(body.model ? { model: body.model as string } : {}) }) };
     const agentDir = this.opts.account(body.account as string | undefined);
     if (!agentDir) return { status: 422, error: tr('conta não encontrada') };
     return { job: this.enqueue({ ...job, agentDir }) };
@@ -161,8 +163,11 @@ export class CastLauncher {
   /** Parte do pedido de abertura que é só do Command Code. `trust`: o cmd só pula a pergunta de confiança dentro da
    * pasta do elenco (HABBLAUD_CAST_FOLDER, escolhida por quem administra o host); fora dela, a pasta precisa ter sido
    * confiada antes, no terminal. */
-  private commandcodeOpening(folder: string | undefined): { runtime: 'commandcode'; zdr: boolean; trust: boolean } {
-    return { runtime: 'commandcode', zdr: this.opts.commandcodeZdr?.() ?? false, trust: insideFolder(folder, this.opts.folder) };
+  private commandcodeOpening(folder: string | undefined, resume?: string): { runtime: 'commandcode'; zdr: boolean; trust: boolean; model?: string } {
+    const zdr = this.opts.commandcodeZdr?.() ?? false;
+    const last = resume && this.opts.commandcodeModelOf?.(resume);
+    const model = last && COMMANDCODE_MODEL.test(last) && !(zdr && this.opts.commandcodeNonZdr?.().includes(last)) ? last : undefined;
+    return { runtime: 'commandcode', zdr, trust: insideFolder(folder, this.opts.folder), ...(model ? { model } : {}) };
   }
 
   /** Conversa nova no mesmo contato: o auxiliar confere o terminal, encerra e abre outro com o mesmo cast e pasta. */
@@ -174,7 +179,8 @@ export class CastLauncher {
     if (agent.status !== 'idle' || this.state(cast)) return { status: 409, error: tr('personagem ocupado') };
     const terminal = this.opts.terminalOf?.(agentId);
     if (!terminal) return { status: 409, error: tr('terminal do agente desconhecido (rode npm run commandcode:install e abra a conversa de novo)') };
-    const folder = resumeRoom(agent.cwd);
+    // A fonte do Command Code não preenche `cwd`: a sala é a pasta da sessão.
+    const folder = resumeRoom(agent.cwd ?? agent.roomId);
     if (!folder) return { status: 409, error: tr('pasta do projeto desconhecida') };
     if (!this.hostAvailable()) return { status: 503, error: tr('auxiliar do host desligado (npm run codex:bridge)') };
     return { job: this.enqueue({

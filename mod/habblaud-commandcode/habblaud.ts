@@ -827,9 +827,13 @@ export function create(cmd: CmdApi, deps: Deps): void {
       void emit('permission_requested', { tool: { id: p.toolCallId, name: ASK_TOOL, input: {} } });
       return lost ? undefined : askHabblaud(p.input, ctx?.signal);
     }),
-    onTurnEnd: safe((p: Rec) => {
-      conversation = conversationText(rec(p.state)?.messages);
-    }),
+    // O `cmd` troca o estado do agente pelo retorno deste hook: sem devolvê-lo, o turno cai.
+    onTurnEnd: (p: Rec) => {
+      safe(() => {
+        conversation = conversationText(rec(p.state)?.messages);
+      })();
+      return p.state;
+    },
     onPermissionRequest,
   });
 
@@ -861,6 +865,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
     runError = errorLine(rec(p.error)?.message ?? p.error, 'falha no turno');
   }));
   cmd.on('run_end', safe((p: Rec) => {
+    const stopped = stopping;
     stopping = false;
     asking = 0;
     inputs.clear();
@@ -869,7 +874,9 @@ export function create(cmd: CmdApi, deps: Deps): void {
     stopLive();
     liveReady = false;
     const result = rec(p.result);
-    const stopReason = typeof result?.stopReason === 'string' ? result.stopReason.slice(0, 40) : '';
+    let stopReason = typeof result?.stopReason === 'string' ? result.stopReason.slice(0, 40) : '';
+    // STOP do usuário: o `cmd` culpa o nosso hook ou o bloqueio da ferramenta, mesmo quando o Esc a abortou.
+    if (stopped && (stopReason === 'stop_hook' || stopReason === 'terminate')) stopReason = 'interrupted';
     void emit('run_end', { ...state(), ...(stopReason ? { stopReason } : {}), ...(stopReason === 'run_error' && runError ? { error: runError } : {}) });
     runError = undefined;
   }));

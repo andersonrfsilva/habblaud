@@ -195,6 +195,7 @@ const castLauncher: CastLauncher | undefined = config.terminal ? new CastLaunche
   commandcodeZdr: () => commandcodeSettings.zdr,
   commandcodeNonZdr: () => commandcodeSettings.nonZdrModels,
   terminalOf: (id) => commandcode?.terminalOf(id),
+  commandcodeModelOf: (session) => commandcode?.lastModelOf(session),
   replaced: (id) => office.closeMain(id),
   zeroclaw: config.zeroclawCatalog ? new ZeroClawCast({
     catalog: config.zeroclawCatalog,

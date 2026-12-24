@@ -2,9 +2,30 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdir
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { COMMANDCODE_PROJECTS } from './accounts';
-import { COMMANDCODE_SESSION_ID, commandCodeTitle, decode, parseCommandCodeHead, type CommandCodeHead } from './parser';
+import { COMMANDCODE_SESSION_ID, commandCodeTitle, decode, parseCommandCodeHead, stringOf, type CommandCodeHead } from './parser';
 
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+const MODEL_TAIL = 256 * 1024;
+
+/** Último modelo gravado na conversa: retomada sem `-m`, o `cmd` volta ao modelo padrão dele. */
+export function readCommandCodeModel(path: string): string | undefined {
+  try {
+    const fd = openSync(path, READ_FLAGS);
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile()) return;
+      const buf = Buffer.allocUnsafe(Math.min(st.size, MODEL_TAIL));
+      const bytes = readSync(fd, buf, 0, buf.length, st.size - buf.length);
+      for (const line of buf.toString('utf8', 0, bytes).split('\n').reverse()) {
+        const model = stringOf(decode(line)?.model);
+        if (model) return model;
+      }
+    } finally {
+      closeSync(fd);
+    }
+  } catch { /* Conversa removida ou sem leitura. */ }
+}
 
 /** Lê só arquivos regulares, sem seguir links nem bloquear numa FIFO. */
 function readPrefix(path: string, max: number, firstLine = false): string | undefined {
