@@ -77,6 +77,7 @@ do meio (0.**3**.0).
 
 ### Alterado
 
+- **Zaplaud 1.18.21 — resiliência em internet lenta/instável:** pool SSE isolado do HTTP geral, watchdog de inatividade, `retryOnConnectionFailure` com HTTP/2 ping, jitter e reset de backoff ao receber dados, estado visual "Reconectando" com toque para reconectar, monitor nativo de rede (`ConnectivityManager`/`NWPathMonitor`), cache offline da lista de sessões, compositor e ask cards estáveis durante oscilações, idempotência opcional (`clientRequestId`) em mensagens e aprovações, diagnóstico local sanitizado em Configurações e crash report de 40 frames (com `ultimo-erro.txt` no Android). No servidor: `PRESENCE_MS` de 30 s renovado em `ack()`, graça `offline` em permissões, `keepAliveTimeout` de 65 s, TCP keepalive em SSE, coalescência de backpressure, deduplicação de `readerSnapshot`, throttle respeitado em `Hub.current()` e carregamento assíncrono do transcript sem reset na troca de título OMP.
 - **Zaplaud 1.18.20 — lista de sessões:** o horário da última interação passou para o fim da linha do avatar; a primeira linha fica toda para o título.
 - **Zaplaud 1.18.19 — lista de sessões:** enquanto o agente trabalha, o tempo aparece só na linha de estado; o horário da última interação no canto volta quando ele para.
 - **Zaplaud no macOS:** ⌘W e o botão vermelho escondem a janela sem encerrar o app; clique no ícone do Dock ou em "Abrir" na barra de menus para voltar à conversa como estava. ⌘Q encerra.
