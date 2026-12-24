@@ -93,6 +93,8 @@ export function createMessageRoutes(registry: MessageRegistry) {
     const valid = () => registry.canComplete(agentId, sessionId) && !!commandsOf?.(agentId)?.some(c => c.name === command);
     if (res.destroyed) return;
     if (!valid()) return sendJson(res, 409, { error: tr('comando inválido') });
+    // Command Code: o servidor já tem as listas, responde na hora.
+    if (agentId.startsWith('commandcode:')) return sendJson(res, 200, { sessionId, ...suggestions({ items: registry.commandCodeCompletions(agentId, slash!) }, slash!) });
     pending.get(sessionId)?.finish();
     if (pending.size >= 64) return sendJson(res, 200, { sessionId, items: [] });
     const id = randomUUID();

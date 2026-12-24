@@ -7,7 +7,6 @@ import { setQuiet } from '../log';
 import { NameStore } from '../model/names';
 import { Office } from '../model/office';
 import {
-  ERR_COMMANDCODE_ASIDE,
   ERR_COMMANDCODE_CONTROL,
   ERR_COMMANDCODE_MODEL,
   ERR_COMMANDCODE_UNAVAILABLE,
@@ -661,7 +660,7 @@ describe('MessageRegistry: agentes do Command Code', () => {
     expect(snapAgent(office, CC)?.canMessage).toBe(true);
     const a = sent(registry.send({ agentId: CC, text: 'primeira' }));
     const b = sent(registry.send({ agentId: CC, text: 'segunda', deliverAs: 'steer' }));
-    expect(registry.inbox({ session: CC_SESSION })).toEqual([{ id: a, text: 'primeira', deliverAs: 'followUp' }, { id: b, text: 'segunda', deliverAs: 'steer' }]);
+    expect(registry.inbox({ session: CC_SESSION })).toEqual([{ id: a, text: 'primeira', deliverAs: 'followUp' }, { id: b, text: 'segunda', deliverAs: 'steer', interrupt: true }]);
     registry.ack({ session: CC_SESSION, results: [{ id: a, ok: true }, { id: b, ok: true }] });
     expect(registry.get(a)?.status).toBe('delivered');
   });
@@ -682,10 +681,47 @@ describe('MessageRegistry: agentes do Command Code', () => {
     expect(registry.inbox({ session: CC_SESSION }).map((m) => m.id)).toEqual([text]);
   });
 
-  it('aside para o Command Code: 400 com texto claro', () => {
-    const { registry } = setupCc();
+  it('os três modos: `aside` e `steer` saem como `steer`, só `steer` para o turno; o registro guarda o pedido', () => {
+    const { office, registry } = setupCc();
     registry.inbox({ session: CC_SESSION });
-    expect(() => registry.send({ agentId: CC, text: 'oi', deliverAs: 'aside' })).toThrow(ERR_COMMANDCODE_ASIDE);
+    expect(snapAgent(office, CC)?.asideDelivery).toBe(true);
+    const request = (deliverAs: string, id: string) => registry.send({ agentId: CC, text: deliverAs, deliverAs, clientRequestId: id });
+    const [aside, steer, follow] = [sent(request('aside', '1')), sent(request('steer', '2')), sent(request('followUp', '3'))];
+    expect(sent(request('steer', '2'))).toBe(steer);
+    expect(registry.get(aside)?.deliverAs).toBe('aside');
+    expect(registry.inbox({ session: CC_SESSION })).toEqual([
+      { id: aside, text: 'aside', deliverAs: 'steer' },
+      { id: steer, text: 'steer', deliverAs: 'steer', interrupt: true },
+      { id: follow, text: 'followUp', deliverAs: 'followUp' },
+    ]);
+  });
+
+  it('slash: controles próprios para compact, model e effort; o resto segue como comando, só parado', () => {
+    const { registry, office } = setupCc(['a/b']);
+    registry.inbox({ session: CC_SESSION });
+    const commands = () => [{ name: 'compact' }, { name: 'model' }, { name: 'effort' }, { name: 'init' }];
+    const run = (slash: string) => registry.control({ agentId: CC, expectedSessionId: CC_SESSION, slash }, commands);
+    const ids = ['/compact', '/model a/b', '/effort high', '/init', '/compact já'].map((slash) => sent(run(slash)));
+    expect(registry.inbox({ session: CC_SESSION }).map((m) => [m.id, m.control])).toEqual([
+      [ids[0], { command: 'compact' }], [ids[1], { model: 'a/b' }], [ids[2], { thinking: 'high' }], [ids[3], { slash: '/init' }], [ids[4], { slash: '/compact já' }],
+    ]);
+    registry.ack({ session: CC_SESSION, results: ids.map((id) => ({ id, ok: true })) });
+    for (const slash of ['/model', '/effort', '/effort minimal', '/share']) expect(run(slash)).toMatchObject({ error: 'unavailable', reason: expect.any(String) });
+    expect(run('/model x/y')).toEqual({ error: 'unavailable', reason: ERR_COMMANDCODE_MODEL });
+    office.setStatus(CC, 'working');
+    expect(run('/init')).toMatchObject({ error: 'unavailable' });
+  });
+
+  it('completar: modelos com preço e níveis, filtrados pelo digitado', () => {
+    const { registry, office } = setupCc(['a/b', 'c/d']);
+    office.applyTranscript(CC, { tasks: [], stats: { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 }, models: ['a/b', 'c/d'], modelPrices: { 'a/b': { input: 3, output: 15 } } });
+    expect(registry.commandCodeCompletions(CC, '/model ')).toEqual([
+      { label: 'a/b', text: '/model a/b', description: expect.stringContaining('15') },
+      { label: 'c/d', text: '/model c/d' },
+    ]);
+    expect(registry.commandCodeCompletions(CC, '/model C/')).toHaveLength(1);
+    expect(registry.commandCodeCompletions(CC, '/effort hi').map((i) => i.label)).toEqual(['high', 'xhigh']);
+    expect(registry.commandCodeCompletions(CC, '/init ')).toEqual([]);
   });
 
   it('controles aceitos: stop, model da lista, thinking do Command Code e compact', () => {

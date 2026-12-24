@@ -55,7 +55,7 @@ import {
   type CommandCodeQueued,
 } from '../../shared/commandcode-events';
 import { ASK_QUESTION_MAX } from '../../shared/ask-limits';
-import { readSkills } from './skills';
+import { readCommands, readSkills } from './skills';
 
 export const DEFAULT_PORT = 4747;
 export const FETCH_TIMEOUT_MS = 2_000;
@@ -69,6 +69,8 @@ export const INBOX_BACKOFF_MS: readonly number[] = [2_000, 5_000, 10_000, INBOX_
 export const MODELS_RETRY_MS = 60_000;
 /** Espera de uma resposta ao `ask_user_question` dada no Habblaud. */
 const TMUX_TIMEOUT_MS = 2_000;
+/** Prazo para o turno acabar depois do Esc de "Mudar direção"; passado, a mensagem entra por `steer`. */
+export const INTERRUPT_WAIT_MS = 3_000;
 export const ASK_WAIT_MS = 24 * 60 * 60_000;
 export const LIVE_TEXT_MS = 150;
 export const LIVE_PROBE_MS = 2_000;
@@ -138,8 +140,10 @@ export interface InboxItem {
   id: string;
   text: string;
   deliverAs?: unknown;
+  /** `steer` com a parada do turno em andamento (o mod antigo ignora). */
+  interrupt?: true;
   aside?: Pick<AsideRequest, 'turnId' | 'question' | 'history'>;
-  control?: { model?: string; thinking?: string; command?: string; stop?: boolean; resume?: string };
+  control?: { model?: string; thinking?: string; command?: string; stop?: boolean; resume?: string; slash?: string };
 }
 
 export interface AckResult {
@@ -214,6 +218,7 @@ export function parseInbox(text: string): InboxItem[] | undefined {
     if (!m || typeof m.id !== 'string' || !m.id) continue;
     const msg: InboxItem = { id: m.id, text: typeof m.text === 'string' ? m.text : '' };
     if ('deliverAs' in m) msg.deliverAs = m.deliverAs;
+    if (m.interrupt === true) msg.interrupt = true;
     const c = rec(m.control);
     if (c) {
       msg.control = {};
@@ -222,6 +227,7 @@ export function parseInbox(text: string): InboxItem[] | undefined {
       if (typeof c.command === 'string' && c.command) msg.control.command = c.command;
       if (c.stop === true) msg.control.stop = true;
       if (typeof c.resume === 'string' && c.resume) msg.control.resume = c.resume;
+      if (typeof c.slash === 'string' && c.slash.startsWith('/')) msg.control.slash = c.slash;
     }
     const a = rec(m.aside);
     if (a && typeof a.turnId === 'string' && typeof a.question === 'string') {
@@ -393,6 +399,10 @@ export function create(cmd: CmdApi, deps: Deps): void {
   /** Mensagens entregues com o agente ocupado que o `cmd` ainda não leu. */
   let waiting: CommandCodeQueued[] = [];
   let skillsSent = '';
+  /** O servidor recusou `commands`: é antigo, o catálogo vai só com as skills. */
+  let noCommands = false;
+  /** Entrega à espera do fim do turno que ela mesma interrompeu. */
+  let runEnded: (() => void) | undefined;
   let noticeTurn = -1;
 
   function warn(err: unknown): void {
@@ -464,7 +474,10 @@ export function create(cmd: CmdApi, deps: Deps): void {
       .then((r) => {
         const reply = jsonOf(r);
         // Só o session_start aceito desfaz a perda: é ele que refaz a sessão no servidor.
-        if (!ok(r)) lost = true;
+        if (r?.status === 400 && extra.commands) {
+          noCommands = true;
+          if (id === sessionId) sendSkills(true);
+        } else if (!ok(r)) lost = true;
         else if (event === 'session_start') {
           lost = reply?.ok === false;
           if (!lost && id === sessionId) sendSkills(true);
@@ -480,10 +493,11 @@ export function create(cmd: CmdApi, deps: Deps): void {
   function sendSkills(force = false): void {
     try {
       const skills = readSkills(home, cmd.cwd);
-      const text = JSON.stringify(skills);
+      const commands = noCommands ? undefined : readCommands(home, cmd.cwd);
+      const text = JSON.stringify([skills, commands]);
       if (!force && text === skillsSent) return;
       skillsSent = text;
-      void emit('skills_catalog', { cwd: cmd.cwd, skills }, true);
+      void emit('skills_catalog', { cwd: cmd.cwd, skills, ...(commands ? { commands } : {}) }, true);
     } catch (err) {
       warn(err);
     }
@@ -564,6 +578,8 @@ export function create(cmd: CmdApi, deps: Deps): void {
 
   async function deliver(session: string, items: readonly InboxItem[]): Promise<AckResult[]> {
     let idle = cmd.isIdle();
+    /** Um Esc por lote: o seguinte entra no turno que o primeiro acabou de abrir. */
+    let interrupted = false;
     const out: AckResult[] = [];
     for (const m of items) {
       if (sessionId !== session) {
@@ -571,7 +587,9 @@ export function create(cmd: CmdApi, deps: Deps): void {
         continue;
       }
       if (m.control) {
-        out.push(await applyControl(m.id, m.control));
+        const result = await applyControl(m.id, m.control);
+        if (m.control.slash && result.ok) idle = false;
+        out.push(result);
         continue;
       }
       if (m.aside) {
@@ -589,6 +607,16 @@ export function create(cmd: CmdApi, deps: Deps): void {
       if (m.deliverAs !== undefined && m.deliverAs !== 'followUp' && m.deliverAs !== 'steer') {
         out.push({ id: m.id, ok: false, error: 'modo de entrega inválido' });
         continue;
+      }
+      if (m.interrupt && !idle && !interrupted) {
+        interrupted = true;
+        if (await stopForSteer()) {
+          if (sessionId !== session) {
+            out.push({ id: m.id, ok: false, error: SESSION_CHANGED });
+            continue;
+          }
+          idle = cmd.isIdle();
+        }
       }
       let item: CommandCodeQueued | undefined;
       try {
@@ -630,6 +658,11 @@ export function create(cmd: CmdApi, deps: Deps): void {
         if (!sessionId) return { id, ok: false, error: SESSION_CHANGED };
         compaction = { session: sessionId };
         void compact(compaction).catch(warn);
+        return { id, ok: true };
+      }
+      if (control.slash) {
+        if (compaction || !cmd.isIdle()) return { id, ok: false, error: 'o agente está trabalhando: espere o turno acabar' };
+        cmd.sendUserMessage(control.slash);
         return { id, ok: true };
       }
       if (!control.model && !control.thinking) return { id, ok: true };
@@ -679,6 +712,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
   /** A conversa trocou: nada do que estava em andamento passa para a nova. */
   function leaveSession(): void {
     turn++;
+    runEnded?.();
     const failed = held.splice(0);
     if (failed.length) void sendAck(failed[0]!.session, failed.map((h) => ({ id: h.item.id, ok: false, error: SESSION_CHANGED }))).catch(warn);
     compaction = undefined;
@@ -707,13 +741,36 @@ export function create(cmd: CmdApi, deps: Deps): void {
    * Esc no próprio terminal, uma vez por turno. Só `Escape`: texto ou Enter poderiam aprovar um comando. Sem pergunta
    * nem permissão na tela (o Esc as recusaria em vez de parar) e nunca na compactação.
    */
-  async function interruptNow(): Promise<void> {
+  async function interruptNow(): Promise<boolean> {
     const current = turn;
     const safeNow = () => turn === current && escTurn !== current && !!sessionId && !cmd.isIdle() && !compaction && asking <= 0 && askCalls.size === 0;
-    if (!tmuxPane || !safeNow()) return;
-    if (!(await paneIsMine(tmuxPane)) || !safeNow()) return;
+    if (!tmuxPane || !safeNow()) return false;
+    if (!(await paneIsMine(tmuxPane)) || !safeNow()) return false;
     escTurn = current;
     await deps.execFile('tmux', ['send-keys', '-t', tmuxPane, 'Escape'], { timeout: TMUX_TIMEOUT_MS });
+    return true;
+  }
+
+  /** Para o turno e espera o run_end, sem marcar `stopping` (o turno novo nasceria bloqueado). false = não parou. */
+  async function stopForSteer(): Promise<boolean> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    // Antes do Esc: o run_end pode chegar enquanto o tmux ainda não respondeu.
+    runEnded = resolve;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      if (!(await interruptNow())) return false;
+      timer = setTimeout(resolve, INTERRUPT_WAIT_MS);
+      await promise;
+      // Depois dos outros tratadores do run_end.
+      await sleep(0);
+      return true;
+    } catch (err) {
+      warn(err);
+      return false;
+    } finally {
+      clearTimeout(timer);
+      runEnded = undefined;
+    }
   }
 
   // ---- bate-papo paralelo -------------------------------------------------------------------------
@@ -1076,6 +1133,7 @@ export function create(cmd: CmdApi, deps: Deps): void {
     runError = errorLine(rec(p.error)?.message ?? p.error, 'falha no turno');
   }));
   cmd.on('run_end', safe((p: Rec) => {
+    runEnded?.();
     const stopped = stopping;
     stopping = false;
     asking = 0;

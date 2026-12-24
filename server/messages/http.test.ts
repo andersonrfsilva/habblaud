@@ -105,6 +105,11 @@ async function serveMessages(opts: { enabled?: boolean; demo?: boolean; zeroclaw
       skillsOf: () => [],
       commandsOf: id => office.get(id)?.provider === 'omp' ? [{ name: 'compact' }] : undefined,
     },
+    commandcodeLive: {
+      applyModEvent: () => ({ ok: true }),
+      skillsOf: () => undefined,
+      commandsOf: id => office.get(id)?.provider === 'commandcode' ? [{ name: 'effort' }] : undefined,
+    },
     messages: registry ? createMessageRoutes(registry) : undefined,
   });
   const guard = createRequestGuard({ allowedHosts: new Set(['habblaud.lan']) });
@@ -433,6 +438,18 @@ describe('rotas', () => {
     expect((await post(srv, '/api/mod/inbox', { session })).json).toEqual({
       messages: [{ id: (ok.json as OutboxMessage).id, text: '', control: { slash } }],
     });
+  });
+
+  it('Command Code: completar responde na hora e o slash sem valor é recusado', async () => {
+    srv = await serveMessages();
+    const session = '7e254e8f-d04e-2405-4252-ec5722147de3';
+    const agentId = `commandcode:${session}`;
+    srv.office.addMain({ id: agentId, provider: 'commandcode', account: '.commandcode', sessionId: session, cwd: '/p/loja', role: 'Agente principal', startedAt: 0, status: 'idle' });
+    await post(srv, '/api/mod/inbox', { session });
+    const body = { agentId, expectedSessionId: session };
+    const completed = await post(srv, '/api/messages/completions', { ...body, slash: '/effort hi' });
+    expect(completed).toMatchObject({ status: 200, json: { sessionId: session, items: [{ label: 'high', text: '/effort high' }, { label: 'xhigh', text: '/effort xhigh' }] } });
+    expect((await post(srv, '/api/messages/control', { ...body, slash: '/effort' })).status).toBe(409);
   });
 
   it('control: 400 (thinking inválido), 404, 409 (Claude) e 201 (omp) com control na caixa de entrada', async () => {

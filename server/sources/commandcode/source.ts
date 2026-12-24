@@ -55,6 +55,7 @@ interface ModSession {
   pane?: string;
   stopNow?: true;
   skills?: OmpSkill[];
+  commands?: OmpSkill[];
   /** Ausente = mod antigo, que não informa a fila. */
   queue?: CommandCodeQueued[];
   /** Conta escolhida sem arquivo da sessão: cede para a pasta em que ele aparecer. */
@@ -194,6 +195,11 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
     return this.mods.get(agentId)?.skills;
   }
 
+  commandsOf(agentId: string): readonly OmpSkill[] | undefined {
+    if ((this.opts.office.get(agentId)?.status ?? 'offline') === 'offline') return undefined;
+    return this.mods.get(agentId)?.commands;
+  }
+
   applyModEvent(ev: CommandCodeEvent): { ok: boolean; needsStart?: true } {
     const sid = ev.sessionId;
     const id = `commandcode:${sid}`;
@@ -257,6 +263,8 @@ export class CommandCodeSource implements AgentSource, CommandCodeLive {
       this.opts.onCatalog?.({ models: ev.models, nonZdrModels: ev.nonZdrModels ?? [] });
     }
     if (ev.skills) mod.skills = ev.skills;
+    // Catálogo sem `commands` = mod antigo (recarregado por cima de um novo, inclusive).
+    if (ev.skills) mod.commands = ev.commands;
     if (ev.queue) mod.queue = ev.queue.map((m) => ({ id: m.id, text: maskSecrets(m.text) }));
     if (ev.pid) mod.pid = ev.pid;
     if (ev.pane) mod.pane = ev.pane;

@@ -1065,15 +1065,15 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         const live = agent?.kind !== 'main' ? undefined : agent.provider === 'omp' ? deps.ompLive : agent.provider === 'commandcode' ? deps.commandcodeLive : undefined;
         const skills = live?.skillsOf?.(id);
         if (skills) {
-          const commands = agent?.provider === 'omp' && trusted(req, 'terminal') ? deps.ompLive?.commandsOf?.(id) : undefined;
+          const commands = (agent?.provider === 'omp' || agent?.provider === 'commandcode') && trusted(req, 'terminal') ? live?.commandsOf?.(id) : undefined;
           sendJson(res, 200, { sessionId: expected, skills, commands });
         } else sendJson(res, 404, { code: 'skills_unavailable', error: tr('catálogo de skills indisponível') });
       } else if (path === '/api/messages/completions') {
         if (!deps.terminal || !trusted(req, 'terminal')) {
           sendJson(res, 403, { error: denied(req, tr('o terminal só abre pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
-        } else deps.messages(req, res, path, id => deps.ompLive?.commandsOf?.(id));
+        } else deps.messages(req, res, path, id => deps.ompLive?.commandsOf?.(id) ?? deps.commandcodeLive?.commandsOf?.(id));
       } else if (path === '/api/messages/control' && trusted(req, 'terminal')) {
-        deps.messages(req, res, path, id => deps.ompLive?.commandsOf?.(id));
+        deps.messages(req, res, path, id => deps.ompLive?.commandsOf?.(id) ?? deps.commandcodeLive?.commandsOf?.(id));
       } else {
         deps.messages(req, res, path);
       }

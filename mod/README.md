@@ -136,10 +136,13 @@ gravavam, preservando os de terceiros. Os mods do usuário carregam em toda sess
 
 O mod roda no Node do `cmd` (API de mods 1.96, experimental) e faz pelo Command Code o que a extensão do omp faz:
 eventos com batimento de 10 s para `POST /api/commandcode/events`, caixa de entrada (`POST /api/mod/inbox` →
-`cmd.sendUserMessage` → `POST /api/mod/inbox/ack`), troca de modelo e raciocínio, `/compact` e permissões. Tudo
+`cmd.sendUserMessage` → `POST /api/mod/inbox/ack`), troca de modelo e raciocínio, `/compact`, comandos `/` e permissões. Tudo
 por `127.0.0.1`, com prazo de 2 s por pedido; nenhum erro chega ao `cmd`. A porta vem de `HABBLAUD_PORT` no
 ambiente do `cmd`, de `~/.habblaud/commandcode-mod.json` ou de 4747.
 
+- **Modos de envio** (agente ocupado): "Enfileirar" espera o turno; "Acrescentar agora" usa o `steer` do `cmd`
+  (depois da ferramenta atual); "Mudar direção" manda um `Esc`, espera o `run_end` (até 3 s) e envia já parado. Fora
+  do tmux, com pergunta, permissão ou compactação, vale o `steer`.
 - **Recarga automática:** o `cmd` recarrega o mod a cada arquivo gravado na pasta dele. Por isso o mod nunca grava
   em disco (a porta fica fora da pasta de mods).
 - **Parar:** a API não tem um Esc. O STOP do escritório faz o turno acabar depois da etapa atual

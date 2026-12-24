@@ -324,6 +324,8 @@ export interface AgentInfo {
    * e perguntou pela caixa de entrada há pouco. Ver POST /api/messages.
    */
   canMessage?: boolean;
+  /** Command Code principal: este servidor aceita `deliverAs: 'aside'`. Ausente (servidor antigo) = mande `followUp`. */
+  asideDelivery?: true;
 }
 
 export interface RoomInfo {
@@ -1071,6 +1073,8 @@ export interface InboxMessage {
   text: string;
   /** Modo de entrega para mensagem textual OMP. */
   deliverAs?: OmpDeliverAs;
+  /** Command Code, "Mudar direção": parar o turno em andamento antes de entregar. */
+  interrupt?: true;
   control?: OmpControl;
   /** Pergunta do bate-papo paralelo para a extensão do omp: sem texto e sem atividade no feed. */
   aside?: AsideRequest;

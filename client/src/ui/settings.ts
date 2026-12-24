@@ -195,7 +195,7 @@ export class SettingsPopover implements UiComponent {
       (v) => ctx.updatePrefs({ ompDeliverAs: v }),
     );
     this.ompDeliverAs.row.append(
-      h('span', { class: 'ui-set__hint', text: tr('Vale para os agentes do omp e do Command Code, quando a mensagem chega com o agente trabalhando; parado, qualquer modo começa na hora. No Command Code, "Acrescentar agora" vale como "Enfileirar". Sessões abertas antes de atualizar a extensão do Habblaud sempre enfileiram.') }),
+      h('span', { class: 'ui-set__hint', text: tr('Vale para os agentes do omp e do Command Code, quando a mensagem chega com o agente trabalhando; parado, qualquer modo começa na hora. Sessões do omp abertas antes de atualizar a extensão do Habblaud sempre enfileiram; nas do Command Code abertas antes, "Mudar direção" entra na próxima etapa sem parar o turno.') }),
     );
     this.zeroclawDeliverAs = segmented<UiPrefs['ompDeliverAs']>(
       tr('Modo de envio'),
@@ -352,8 +352,10 @@ export class SettingsPopover implements UiComponent {
 
   render(): void {
     if (!this.catalogLoading && !this.catalogLoaded && this.isOpen) void this.loadCatalog();
-    setHidden(this.messageGroup, !this.catalog);
-    setHidden(this.ompDeliverAs.row, this.catalog?.provider !== 'omp');
+    // O modo de envio vale para o omp e para o Command Code, que não depende do catálogo do elenco.
+    const commandcode = !!this.ctx.store.liveSnapshot?.accounts.some((a) => a.provider === 'commandcode');
+    setHidden(this.messageGroup, !this.catalog && !commandcode);
+    setHidden(this.ompDeliverAs.row, this.catalog?.provider !== 'omp' && !commandcode);
     setHidden(this.zeroclawDeliverAs.row, this.catalog?.provider !== 'zeroclaw');
     this.zeroclawDeliverAs.set(normalizeDeliverAs('zeroclaw', this.ctx.prefs.ompDeliverAs)!);
     const p = this.ctx.prefs;

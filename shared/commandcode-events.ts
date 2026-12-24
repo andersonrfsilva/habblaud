@@ -2,7 +2,7 @@
 // Módulo compartilhado: o mod monta o corpo com estes tipos e o servidor (server/commandcode/http.ts) o valida com
 // parseCommandCodeEvent. Sem dependências: o mod roda no Node do `cmd`, fora do projeto.
 import type { ContextUsage } from './types';
-import { OMP_SKILL_DESCRIPTION_MAX, OMP_SKILLS_MAX, parseOmpSkillName, type OmpSkill } from './omp-events';
+import { OMP_COMMANDS_MAX, OMP_SKILL_DESCRIPTION_MAX, OMP_SKILLS_MAX, parseOmpCommandName, parseOmpSkillName, type OmpSkill } from './omp-events';
 import { modelPrice, parseModelPrices, type ModelPrices } from './model-prices';
 
 export const COMMANDCODE_EVENT_KINDS = [
@@ -102,6 +102,8 @@ export interface CommandCodeEvent {
   error?: string;
   /** skills_catalog: as skills que a sessão enxerga (limites do omp). */
   skills?: OmpSkill[];
+  /** skills_catalog: os comandos `/` que o app oferece, sem a barra. Ausente = mod antigo. */
+  commands?: OmpSkill[];
   /** queue, session_start e heartbeat: a fila inteira de mensagens. Ausente = mod antigo. */
   queue?: CommandCodeQueued[];
   /** Quando aconteceu, em ms desde 1970, no relógio de quem mandou. */
@@ -117,7 +119,7 @@ export const COMMANDCODE_TOOL_TEXT_MAX = 2_000;
 
 type Rec = Record<string, unknown>;
 
-const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, id: true, type: true, streamId: true, text: true, stopNow: true, skills: true, queue: true, at: true };
+const EVENT_FIELDS: Record<keyof CommandCodeEvent, true> = { event: true, sessionId: true, sessionFile: true, cwd: true, cast: true, model: true, effort: true, context: true, tool: true, models: true, prices: true, nonZdrModels: true, idle: true, pid: true, pane: true, phase: true, stopReason: true, error: true, id: true, type: true, streamId: true, text: true, stopNow: true, skills: true, commands: true, queue: true, at: true };
 
 function rec(v: unknown): Rec | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined;
@@ -183,13 +185,13 @@ export function matchCommandCodeCatalog(models: string[], catalog: unknown): Pic
   return { ...(Object.keys(prices).length ? { prices } : {}), ...(nonZdrModels.length ? { nonZdrModels } : {}) };
 }
 
-function parseSkills(raw: unknown): OmpSkill[] | undefined {
-  if (!Array.isArray(raw) || raw.length > OMP_SKILLS_MAX) return undefined;
+function parseSkills(raw: unknown, max = OMP_SKILLS_MAX, parseName = parseOmpSkillName): OmpSkill[] | undefined {
+  if (!Array.isArray(raw) || raw.length > max) return undefined;
   const seen = new Set<string>();
   const out: OmpSkill[] = [];
   for (const item of raw) {
     const r = rec(item);
-    const name = parseOmpSkillName(r?.name);
+    const name = parseName(r?.name);
     if (!r || !name || seen.has(name) || Object.keys(r).some((k) => k !== 'name' && k !== 'description')) return undefined;
     seen.add(name);
     if (r.description === undefined) out.push({ name });
@@ -310,6 +312,12 @@ export function parseCommandCodeEvent(raw: unknown): CommandCodeEvent | undefine
     const skills = parseSkills(r.skills);
     if (!skills) return undefined;
     out.skills = skills;
+  }
+  if (r.commands !== undefined) {
+    if (r.event !== 'skills_catalog') return undefined;
+    const commands = parseSkills(r.commands, OMP_COMMANDS_MAX, parseOmpCommandName);
+    if (!commands) return undefined;
+    out.commands = commands;
   }
   if (r.queue !== undefined) {
     if (!presence && r.event !== 'queue') return undefined;

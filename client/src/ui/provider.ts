@@ -9,7 +9,7 @@ import { shortcutHint } from './model';
 import { isNeutralBrand, tr, unbrand } from '../../../shared/i18n';
 import type { OmpDeliverAs } from '../../../shared/messages';
 
-// O Command Code (commandcode) recebe mensagens, controles (sem aside) e mostra o contexto pelo mod do Habblaud.
+// O Command Code (commandcode) recebe mensagens, controles e mostra o contexto pelo mod do Habblaud.
 export function runtimeAllowsMessages(provider: unknown): boolean {
   return provider === undefined || provider === 'claude' || provider === 'codex' || provider === 'omp' || provider === 'zeroclaw' || provider === 'commandcode';
 }
@@ -37,7 +37,7 @@ export function runtimeAllowsContext(provider: unknown): boolean {
 export function normalizeDeliverAs(provider: unknown, value: unknown): OmpDeliverAs | undefined {
   if (!runtimeAllowsDeliveryModes(provider)) return undefined;
   if (value === 'steer' || value === 'followUp') return value;
-  return provider === 'omp' && value === 'aside' ? 'aside' : 'followUp';
+  return (provider === 'omp' || provider === 'commandcode') && value === 'aside' ? 'aside' : 'followUp';
 }
 
 export interface CastModelCatalog {

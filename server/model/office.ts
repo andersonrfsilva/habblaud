@@ -416,6 +416,7 @@ export class Office {
       seed: chosen?.seed ?? saved?.seed ?? hash32(p.id),
     };
     if (p.provider && p.provider !== 'claude') info.provider = p.provider;
+    if (p.provider === 'commandcode') info.asideDelivery = true;
     if (chosen) {
       info.cast = chosen.id;
       if (chosen.parts) info.parts = { ...chosen.parts };

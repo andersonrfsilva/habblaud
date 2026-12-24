@@ -65,7 +65,6 @@ export const ERR_CODEX_HOME = tr('a pasta da conta do Codex deste agente é desc
 export const ERR_CODEX_REFUSED = tr('o codex queue não aceitou a mensagem');
 export const ERR_OMP_UNAVAILABLE = tr('a sessão não está com a extensão do Habblaud no omp (npm run omp:install)');
 export const ERR_COMMANDCODE_UNAVAILABLE = tr('a sessão do Command Code não está com o mod do Habblaud conectado (npm run commandcode:install)');
-export const ERR_COMMANDCODE_ASIDE = tr('o Command Code não tem bate-papo paralelo: mande como mensagem');
 export const ERR_COMMANDCODE_CONTROL = tr('o Command Code não retoma outra conversa nem abre uma nova pela gaveta: use o terminal');
 export const ERR_COMMANDCODE_MODEL = tr('modelo fora da lista do Command Code desta sessão');
 
@@ -237,7 +236,7 @@ export function parseControl(raw: unknown, commandcode = false): { agentId: stri
   if (!r || !agentId) throw new InvalidRequest('esperado {agentId, model?, thinking?, command?}, {agentId, stop: true} ou {agentId, resume}');
   const expected = expectedSessionId(r);
   if (r.slash !== undefined) {
-    if (commandcode || !expected || typeof r.slash !== 'string' || !ompSlashName(r.slash) ||
+    if (!expected || typeof r.slash !== 'string' || !ompSlashName(r.slash) ||
         Object.keys(r).some(key => !['agentId', 'expectedSessionId', 'slash'].includes(key))) {
       throw new InvalidRequest(tr('comando inválido'));
     }
@@ -372,7 +371,19 @@ export class MessageRegistry {
 
   canComplete(agentId: string, session: string): boolean {
     const agent = this.opts.office.get(agentId);
-    return agent?.provider === 'omp' && agent.sessionId === session && this.canMessage(agentId);
+    return (agent?.provider === 'omp' || agent?.provider === 'commandcode') && agent.sessionId === session && this.canMessage(agentId);
+  }
+
+  /** Command Code: sugestões do argumento de `/model ` e `/effort `; os outros comandos não têm. */
+  commandCodeCompletions(agentId: string, slash: string): { label: string; description?: string; text: string }[] {
+    const agent = this.opts.office.get(agentId);
+    const name = ompSlashName(slash);
+    const typed = slash.slice(slash.indexOf(' ') + 1).trim().toLowerCase();
+    const values: readonly string[] = name === 'model' ? (agent?.models ?? []) : name === 'effort' ? COMMANDCODE_EFFORT_LEVELS : [];
+    return values.filter((v) => v.toLowerCase().includes(typed)).map((v) => {
+      const price = name === 'model' ? agent?.modelPrices?.[v] : undefined;
+      return { label: v, text: `/${name} ${v}`, ...(price ? { description: tr('US$ {0} / {1} por 1M tokens (entrada / saída)', [price.input, price.output]) } : {}) };
+    });
   }
 
   /** Há como entregar ao Codex: o binário no modo Node ou o auxiliar do host visto há pouco. */
@@ -394,7 +405,6 @@ export class MessageRegistry {
     if (!agent) return { error: 'not-found' };
     if (expectedSessionId !== undefined && expectedSessionId !== agent.sessionId) return { error: 'unavailable', reason: ERR_SESSION_CHANGED, code: 'session_changed' };
     if (deliverAs !== undefined && agent.provider !== 'omp' && agent.provider !== 'zeroclaw' && agent.provider !== 'commandcode') throw new InvalidRequest('deliverAs só é aceito para OMP');
-    if (agent.provider === 'commandcode' && deliverAs === 'aside') throw new InvalidRequest(ERR_COMMANDCODE_ASIDE);
     if (agent.provider === 'zeroclaw' && deliverAs === 'aside') throw new InvalidRequest(ERR_ZEROCLAW_ASIDE);
     const cacheKey = clientRequestId !== undefined ? `${agentId}\0${agent.sessionId}\0${clientRequestId}` : undefined;
     if (cacheKey !== undefined) {
@@ -483,16 +493,31 @@ export class MessageRegistry {
       if (fields.length > 0 && (fields.length !== 1 || !(input!.stop === true || input!.command === 'new'))) return { error: 'unavailable', reason: ERR_ZEROCLAW_CONTROL };
     }
     if (target?.provider === 'commandcode' && (input!.resume !== undefined || input!.command === 'new')) return { error: 'unavailable', reason: ERR_COMMANDCODE_CONTROL };
-    const { agentId, expectedSessionId: expectedTarget, ...change } = parseControl(raw, target?.provider === 'commandcode');
+    const { agentId, expectedSessionId: expectedTarget, ...parsed } = parseControl(raw, target?.provider === 'commandcode');
     const real = this.opts.office.get(agentId);
     const demo = real ? undefined : this.opts.demoAgent?.(agentId);
     const agent = real ?? demo;
     if (!agent) return { error: 'not-found' };
     if (expectedTarget !== undefined && expectedTarget !== agent.sessionId) return { error: 'unavailable', reason: ERR_SESSION_CHANGED, code: 'session_changed' };
+    let change: OmpControl = parsed;
     if (change.slash) {
       const name = ompSlashName(change.slash);
-      if (agent.provider !== 'omp' || agent.kind !== 'main' || !commandsOf?.(agentId)?.some(cmd => cmd.name === name)) {
+      if ((agent.provider !== 'omp' && agent.provider !== 'commandcode') || agent.kind !== 'main' || !commandsOf?.(agentId)?.some(cmd => cmd.name === name)) {
         return { error: 'unavailable', reason: tr('comando inválido') };
+      }
+    }
+    if (agent.provider === 'commandcode' && change.slash) {
+      if (agent.status === 'working' || agent.status === 'waiting') return { error: 'unavailable', reason: tr('o agente está trabalhando: espere o turno acabar') };
+      // Com controle próprio, o comando não gasta um turno; o resto vai como mensagem.
+      const space = change.slash.indexOf(' ');
+      const name = ompSlashName(change.slash);
+      const value = space === -1 ? '' : change.slash.slice(space + 1).trim();
+      if (name === 'compact' && !value) change = { command: 'compact' };
+      else if (name === 'model' || name === 'effort') {
+        if (!value) return { error: 'unavailable', reason: tr('/{0} sem valor abre um seletor no terminal: escreva o valor depois do comando', [name]) };
+        if (name === 'model') change = { model: value };
+        else if ((COMMANDCODE_EFFORT_LEVELS as readonly string[]).includes(value)) change = { thinking: value };
+        else return { error: 'unavailable', reason: tr('raciocínio inválido') };
       }
     }
     if (agent.provider === 'zeroclaw') {
@@ -609,7 +634,11 @@ export class MessageRegistry {
       this.setStatus(e, 'sent', now);
       e.session = session;
       e.sentAt = now;
-      out.push({ id: e.msg.id, text: e.text, ...(e.msg.deliverAs ? { deliverAs: e.msg.deliverAs } : {}), ...(e.control ? { control: e.control } : {}), ...(e.aside ? { aside: e.aside } : {}) });
+      // Command Code: o mod antigo recusa `aside`, então os dois saem como `steer`, e `interrupt` diz qual para o turno.
+      const mode = e.msg.deliverAs;
+      const cc = agent.provider === 'commandcode';
+      const deliverAs = cc && mode === 'aside' ? 'steer' : mode;
+      out.push({ id: e.msg.id, text: e.text, ...(deliverAs ? { deliverAs } : {}), ...(cc && mode === 'steer' ? { interrupt: true as const } : {}), ...(e.control ? { control: e.control } : {}), ...(e.aside ? { aside: e.aside } : {}) });
     }
     return out;
   }

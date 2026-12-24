@@ -52,8 +52,13 @@ Com o mod, a sessão entra no início (mesmo antes do primeiro bloco gravado), f
 seguinte. O mod também:
 
 - entrega as mensagens da gaveta pela caixa de entrada (`POST /api/mod/inbox`): com o agente parado, a mensagem
-  inicia um turno; ocupado, entra como próximo pedido (`followUp`, padrão) ou depois da etapa atual (`steer`). Um
-  pedido de aprovação aberto no terminal não é tocado: a mensagem espera;
+  inicia um turno; ocupado, `followUp` (padrão) espera o turno acabar, `aside` entra depois da etapa atual e `steer`
+  manda um Esc ao próprio pane do tmux e abre um turno novo com o texto (sem parada segura, ou passados 3 s, entra
+  como `aside`). Um pedido de aprovação aberto no terminal não é tocado: a mensagem espera;
+- oferece os comandos `/` (`GET /api/skills`, campo `commands`: os do CLI com forma de uma linha e os de
+  `.commandcode/commands` do usuário e do projeto). `POST /api/messages/control {agentId, expectedSessionId, slash}`
+  só com o agente parado: `/compact`, `/model <id>` e `/effort <nível>` usam os controles abaixo, o resto vai como
+  mensagem. `/api/messages/completions` sugere modelos e níveis;
 - troca de modelo (só os da lista de `command-code --list-models`, mandada no início) e de raciocínio
   (`off`, `low`, `medium`, `high`, `xhigh`, `max`, conforme o modelo), recusando a troca que não pegou, e roda
   `/compact` com o agente parado; as mensagens esperam a compactação acabar;
@@ -322,7 +327,7 @@ O auxiliar no host (`npm run codex:bridge`) abre sessões omp em `tmux` como `hb
 | `GET /api/messages/:id` | (página) situação da mensagem (`OutboxMessage`: `queued` \| `sent` \| `delivered` \| `failed`) |
 | `POST /api/mod/inbox` | (plugin `habblaud-mensagens`) `{session, account?}`: marca a presença da sessão e entrega `{messages: InboxMessage[]}` |
 | `POST /api/mod/inbox/ack` | (plugin) `{session, results: [{id, ok, error?}]}`: confirma cada mensagem entregue (ou a falha) |
-| `POST /api/messages/control` | (página) `{agentId, model?, thinking?, command?, stop?, resume?, expectedSessionId?: string}`: controles OMP; ZeroClaw aceita somente `{stop:true}` ou `{command:'new'}` isolados; mesmas respostas de `POST /api/messages` |
+| `POST /api/messages/control` | (página) `{agentId, model?, thinking?, command?, stop?, resume?, expectedSessionId?: string}`: controles OMP e Command Code (`slash` nos dois); ZeroClaw aceita somente `{stop:true}` ou `{command:'new'}` isolados; mesmas respostas de `POST /api/messages` |
 | `POST /api/codex/events` | (hook do Codex) `{account?, codexHome?, event}`: `200 {ok}`; só pelo computador (a porta remota recebe 403) |
 | `POST /api/codex/bridge/poll` e `/ack` | (auxiliar `npm run codex:bridge`) busca as mensagens para o Codex e confirma cada entrega (`{results: [{id, ok, error?}]}`: `200 {ok: true}`); só pelo computador |
 | `GET /api/codex/bridge/files/:jobId/attachments/:fileId` | bytes de anexo de mensagem ou spawn para o auxiliar; somente arquivo pertencente a um job enviado e ainda vivo, com a mesma proteção local do poll/ack; nunca pela allowlist remota de arquivos |
@@ -598,7 +603,7 @@ No caminho do plugin, `habblaud-mensagens` busca o pedido (`POST /api/mod/inbox`
 - entregue: atividade ✉️ "Mensagem pelo Habblaud" no agente (o detalhe mascarado e cortado); agentes do demo recebem
   mensagens fictícias, entregues em ~1 s, sem sessão real.
 
-No `POST /api/messages`, `deliverAs` é opcional para OMP e ZeroClaw; os demais provedores não aceitam o campo.
+No `POST /api/messages`, `deliverAs` é opcional para OMP, ZeroClaw e Command Code (`AgentInfo.asideDelivery` diz que este aceita `aside`); os demais provedores não aceitam o campo.
 Omissão preserva `followUp` para clientes antigos. Com OMP livre, qualquer modo inicia um turno; ocupado, `aside`
 entra no próximo limite de etapa sem cortar o lote comum de ferramentas, salvo esperas interruptíveis `wait`/`vibe_wait`;
 `followUp` espera o fim do turno; `steer` pode pular ferramentas pendentes, mas não desfaz alterações nem garante

@@ -1,3 +1,4 @@
+import { parseCommandCodeEvent } from '../../shared/commandcode-events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, it, vi } from 'vitest';
@@ -74,7 +75,7 @@ it('GET /api/skills atende o Command Code e responde 409 para sessão trocada', 
   const skills = vi.fn((): { name: string }[] | undefined => [{ name: 'revisar' }]);
   const api = createApiHandler({ office, hub, accounts, sources: () => [], version: 't', inDocker: false, terminal: true,
     messages: () => {},
-    commandcodeLive: { applyModEvent: () => ({ ok: true }), skillsOf: skills } });
+    commandcodeLive: { applyModEvent: () => ({ ok: true }), skillsOf: skills, commandsOf: () => [{ name: 'init' }] } });
   const server = http.createServer((req, res) => {
     if (!api(req, res, new URL(req.url ?? '/', 'http://x'))) res.writeHead(404).end();
   });
@@ -84,7 +85,11 @@ it('GET /api/skills atende o Command Code e responde 409 para sessão trocada', 
     const get = (session: string) => request(base, `/api/skills?agent=${id}&expectedSessionId=${session}`);
     const found = await get(sid);
     expect(found).toMatchObject({ status: 200 });
-    expect(found.json).toEqual({ sessionId: sid, skills: [{ name: 'revisar' }] });
+    expect(found.json).toEqual({ sessionId: sid, skills: [{ name: 'revisar' }], commands: [{ name: 'init' }] });
+    const catalog = { event: 'skills_catalog', sessionId: sid, at: 1, skills: [], commands: [{ name: 'pr-comments', description: 'x' }] };
+    expect(parseCommandCodeEvent(catalog)?.commands).toEqual(catalog.commands);
+    expect(parseCommandCodeEvent({ ...catalog, commands: [{ name: '/x' }] })).toBeUndefined();
+    expect(parseCommandCodeEvent({ ...catalog, event: 'heartbeat', skills: undefined })).toBeUndefined();
     expect(await get(other)).toMatchObject({ status: 409, json: { code: 'session_changed' } });
     skills.mockReturnValue(undefined);
     expect(await get(sid)).toMatchObject({ status: 404, json: { code: 'skills_unavailable' } });

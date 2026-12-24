@@ -504,6 +504,98 @@ describe('mod do Command Code: parada imediata', () => {
     return { f, keys: tmux.filter((a) => a[1] === 'send-keys') };
   }
 
+  /** Uma rodada com `steer` + `interrupt` e o agente ocupado. `onEsc` faz o papel do `cmd` depois do Esc. */
+  async function redirect(opts: { env?: Rec; onEsc?: (f: ReturnType<typeof fake>) => void; before?: (f: ReturnType<typeof fake>) => void; texts?: string[] } = {}) {
+    calls.length = 0;
+    const keys: string[][] = [];
+    const f: ReturnType<typeof fake> = fake(opts.env ?? TMUX, async (_file, args) => {
+      if (args[0] === 'display-message') return { stdout: mine };
+      keys.push(args);
+      setTimeout(() => opts.onEsc?.(f), 5);
+      return { stdout: '' };
+    });
+    let inbox: unknown[] = [];
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    f.state.idle = false;
+    f.fire('run_start', { sessionId: SID });
+    opts.before?.(f);
+    inbox = (opts.texts ?? ['muda']).map((text, i) => ({ id: `r${i}`, text, deliverAs: 'steer', interrupt: true }));
+    f.later.shift()!();
+    await vi.waitFor(() => expect(calls.some(([p]) => p === 'POST /api/mod/inbox/ack')).toBe(true), { timeout: 4_500 });
+    const results = calls.find(([p]) => p === 'POST /api/mod/inbox/ack')![1]!.results;
+    return { f, keys, results };
+  }
+  const ended = (f: ReturnType<typeof fake>) => {
+    f.state.idle = true;
+    f.fire('run_end', { result: { stopReason: 'interrupted' } });
+  };
+
+  it('`interrupt`: um `Escape`, espera o run_end e começa turno novo; o segundo do lote entra nele por `steer`', async () => {
+    const { f, keys, results } = await redirect({ onEsc: ended, texts: ['um', 'dois'] });
+    expect(keys).toHaveLength(1);
+    expect(f.sent).toEqual([['um', undefined], ['dois', expect.objectContaining({ deliverAs: 'steer' })]]);
+    expect(results).toEqual([{ id: 'r0', ok: true }, { id: 'r1', ok: true }]);
+    expect(f.hook('shouldStopAfterTurn')).toBe(false);
+  });
+
+  it('`interrupt` sem parada segura (fora do tmux ou com pergunta aberta): `steer` nativo, sem tecla', async () => {
+    for (const opts of [{ env: {} }, { before: (f: ReturnType<typeof fake>) => void f.hook('beforeToolCall', { toolCallId: 'q', toolName: 'ask_user_question', input: {} }) }]) {
+      const { f, keys } = await redirect(opts);
+      expect(keys).toEqual([]);
+      expect(f.sent).toEqual([['muda', expect.objectContaining({ deliverAs: 'steer' })]]);
+    }
+  });
+
+  it('`interrupt` com o prazo vencido: `steer` nativo, uma vez só', async () => {
+    const { f, keys } = await redirect();
+    expect(keys).toHaveLength(1);
+    expect(f.sent).toEqual([['muda', expect.objectContaining({ deliverAs: 'steer' })]]);
+  });
+
+  it('`interrupt` com a conversa trocada no meio: falha sem entregar', async () => {
+    const { f, results } = await redirect({ onEsc: (g) => g.hook('onSessionStart', { source: 'startup', sessionId: OTHER }) });
+    expect(f.sent).toEqual([]);
+    expect(results).toEqual([{ id: 'r0', ok: false, error: SESSION_CHANGED }]);
+  });
+
+  it('`slash` vai como mensagem com o agente parado e é recusado ocupado', async () => {
+    const f = fake();
+    let inbox: unknown[] = [{ id: 's', text: '', control: { slash: '/init' } }];
+    route = (p) => (p === 'POST /api/mod/inbox' ? [200, { messages: inbox.splice(0) }] : undefined);
+    calls.length = 0;
+    f.hook('onSessionStart', { source: 'startup', sessionId: SID });
+    await vi.waitFor(() => expect(paths()).toContain('POST /api/mod/inbox/ack'));
+    expect(f.sent).toEqual([['/init', undefined]]);
+    await vi.waitFor(() => expect(f.later.length).toBe(1));
+    f.state.idle = false;
+    inbox = [{ id: 't', text: '', control: { slash: '/init' } }];
+    await f.round();
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it('catálogo leva os comandos curados e os do usuário; servidor antigo (400) recebe só as skills', async () => {
+    const tmp = tempDir();
+    try {
+      const dir = join(tmp.dir, '.commandcode', 'commands');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'deploy.md'), '# Publicar o projeto\n');
+      writeFileSync(join(dir, 'share.md'), 'x');
+      calls.length = 0;
+      route = (p, b) => (p === 'POST /api/commandcode/events' && b?.commands ? [400, {}] : undefined);
+      fake({}, undefined, tmp.dir).hook('onSessionStart', { source: 'startup', sessionId: SID });
+      const catalogs = () => events().filter((e) => e.event === 'skills_catalog');
+      await vi.waitFor(() => expect(catalogs().some((e) => !e.commands)).toBe(true));
+      const names = (catalogs()[0]!.commands as Array<{ name: string; description?: string }>);
+      expect(names).toContainEqual({ name: 'deploy', description: 'Publicar o projeto' });
+      expect(names.map((c) => c.name)).toContain('compact');
+      expect(names.map((c) => c.name)).not.toContain('share');
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
   it('manda um só `Escape` ao próprio pane, e anuncia `stopNow`', async () => {
     const { keys } = await stop({ stops: 2 });
     expect(keys).toEqual([['tmux', 'send-keys', '-t', '%4', 'Escape']]);

@@ -1,7 +1,7 @@
 // Catálogo de skills do Command Code: o `cmd` não o expõe aos mods, então é lido das pastas que ele lê.
 import { closeSync, openSync, readdirSync, readSync, existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { OMP_SKILL_DESCRIPTION_MAX, OMP_SKILLS_MAX, parseOmpSkillName, type OmpSkill } from '../../shared/omp-events';
+import { OMP_SKILL_DESCRIPTION_MAX, OMP_SKILLS_MAX, parseOmpCommandName, parseOmpSkillName, OMP_COMMANDS_MAX, type OmpSkill } from '../../shared/omp-events';
 
 /** O frontmatter vem no começo: não lê o resto de um SKILL.md grande. */
 const HEAD_BYTES = 16 * 1024;
@@ -70,4 +70,74 @@ export function readSkills(home: string, cwd: string): OmpSkill[] {
     }
   }
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, OMP_SKILLS_MAX);
+}
+
+/** Comandos do CLI com forma de uma linha, úteis à distância (os que só abrem tela ou seletor ficam de fora). */
+const CLI_COMMANDS: readonly OmpSkill[] = [
+  { name: 'compact', description: 'Compactar o histórico da conversa' },
+  { name: 'model', description: 'Trocar o modelo: /model <id>' },
+  { name: 'effort', description: 'Definir o nível de raciocínio: /effort <nível>' },
+  { name: 'context', description: 'Mostrar o uso da janela de contexto' },
+  { name: 'init', description: 'Criar o AGENTS.md do projeto' },
+  { name: 'review', description: 'Revisar um pull request: /review [número]' },
+  { name: 'pr-comments', description: 'Buscar os comentários do PR da branch atual' },
+  { name: 'rename', description: 'Renomear a sessão: /rename <nome>' },
+  { name: 'goal', description: 'Definir um objetivo: /goal <objetivo|clear|status>' },
+];
+/** Nomes do próprio CLI: vencem um arquivo do usuário de mesmo nome (um `share.md` publicaria a conversa). */
+const CLI_NAMES = new Set(
+  ('init import exit quit reload help clear new share taste learn-taste skills resume sessions rename name fork clone memory unshare connect provider model ' +
+    'mods config effort agents design mcp plugins compact compact-mode autocompact rewind tree login logout feedback issue terminal-setup ide add-dir worktree ' +
+    'review plan plans plan-review mode context status usage theme language upgrade extra learn courses update trace session-file copy hotkeys changelog ' +
+    'todos rc statusline pr-comments goal btw').split(' '),
+);
+
+/** A primeira linha com texto, sem o frontmatter nem a marcação de título, lista ou citação. */
+function commandDescription(file: string): string {
+  const buffer = Buffer.alloc(HEAD_BYTES);
+  const fd = openSync(file, 'r');
+  let length: number;
+  try {
+    length = readSync(fd, buffer, 0, HEAD_BYTES, 0);
+  } finally {
+    closeSync(fd);
+  }
+  const text = buffer.toString('utf8', 0, length);
+  const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const described = front ? field(front[1]!.split(/\r?\n/), 'description') : '';
+  const line = described || (text.slice(front?.[0].length ?? 0).split('\n').map((l) => l.replace(/^\s*(#{1,6}|>|[-*+])\s*/, '').trim()).find(Boolean) ?? '');
+  return line.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim().slice(0, OMP_SKILL_DESCRIPTION_MAX).trim();
+}
+
+function walkCommands(dir: string, found: Map<string, OmpSkill>, depth = 0): void {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir).sort();
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    try {
+      const path = join(dir, entry);
+      const stat = statSync(path);
+      // O teto de profundidade corta link que volta para a própria pasta.
+      if (stat.isDirectory()) {
+        if (depth < 4) walkCommands(path, found, depth + 1);
+      } else if (stat.isFile() && entry.endsWith('.md')) {
+        const name = parseOmpCommandName(entry.slice(0, -3));
+        if (!name || CLI_NAMES.has(name.toLowerCase())) continue;
+        const description = commandDescription(path);
+        found.set(name, description ? { name, description } : { name });
+      }
+    } catch {
+      // comando ilegível ou link quebrado: fica de fora
+    }
+  }
+}
+
+/** Os comandos curados do CLI e os do usuário e do projeto (`.commandcode/commands`, como o `cmd` os lê). */
+export function readCommands(home: string, cwd: string): OmpSkill[] {
+  const found = new Map<string, OmpSkill>();
+  for (const base of new Set([home, cwd])) walkCommands(join(base, '.commandcode', 'commands'), found);
+  return [...CLI_COMMANDS, ...[...found.values()].sort((a, b) => a.name.localeCompare(b.name))].slice(0, OMP_COMMANDS_MAX);
 }
