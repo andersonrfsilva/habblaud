@@ -1,14 +1,15 @@
-// Bate-papo paralelo: a janela lateral do terminal de um agente do omp (server/asides/*). Perguntas sobre o que o
+// Bate-papo paralelo: a janela lateral do terminal de um agente do omp ou do Command Code (server/asides/*). Perguntas sobre o que o
 // agente está fazendo, sem entrar na conversa dele e sem esperar o turno acabar. A lógica pura fica em
 // ui/aside-model.ts; a rede, em OfficeStore (asides/askAside/cancelAside/deleteAside). A página consulta o servidor
 // (nada de evento novo no SSE: o fluxo vai a qualquer página, e a conversa só vale para quem pode ler o terminal).
 import { ASIDE_QUESTION_MAX, isFinalAside, type AsideTopic } from '../../../shared/asides';
 import { tr } from '../../../shared/i18n';
-import type { AgentInfo } from '../../../shared/types';
+import type { AgentInfo, Provider } from '../../../shared/types';
 import { enterSends } from './composer-model';
 import { asidePollMs, asideRunning, asideStatusText, currentTopic, topicLabel } from './aside-model';
 import type { UiContext } from './context';
 import { h, iconButton, setAttr, setHidden, setText } from './dom';
+import { runtimeAllowsAsides } from './provider';
 import { ICONS } from './icons';
 import { renderMarkdown } from './markdown';
 
@@ -24,6 +25,12 @@ interface TurnRefs {
 const AT_END_PX = 24;
 /** Nova tentativa depois de uma consulta que falhou, com pergunta em andamento. */
 const RETRY_MS = 2_000;
+
+export function asideHint(provider: Provider | undefined): string {
+  return provider === 'commandcode'
+    ? tr('Responde com um resumo recente da conversa, sem ferramentas')
+    : tr('Não entra na conversa do agente nem espera ele terminar');
+}
 
 export class AsideChat {
   readonly el: HTMLElement;
@@ -44,6 +51,7 @@ export class AsideChat {
   private seq = 0;
   private sending = false;
 
+  private readonly hint: HTMLElement;
   private readonly picker: HTMLSelectElement;
   private readonly newBtn: HTMLButtonElement;
   private readonly delBtn: HTMLButtonElement;
@@ -59,6 +67,7 @@ export class AsideChat {
   private pickerSig = '';
 
   constructor(private readonly ctx: UiContext) {
+    this.hint = h('span', { class: 'ui-chat__hint' });
     this.picker = h('select', { class: 'ui-chat__picker', attrs: { 'aria-label': tr('Conversas') } });
     this.picker.addEventListener('change', () => this.pick(this.picker.value));
     this.newBtn = h('button', { class: 'ui-btn ui-btn--sm', type: 'button', text: tr('Nova conversa'), on: { click: () => this.startFresh() } });
@@ -99,7 +108,7 @@ export class AsideChat {
           'div',
           { class: 'ui-chat__title' },
           h('strong', { text: tr('Bate-papo paralelo') }),
-          h('span', { class: 'ui-chat__hint', text: tr('Não entra na conversa do agente nem espera ele terminar') }),
+          this.hint,
         ),
         closeBtn,
       ),
@@ -125,6 +134,7 @@ export class AsideChat {
   toggle(agentId: string): void {
     if (this.isOpen && this.agentId === agentId) return this.dismiss();
     this.agentId = agentId;
+    setText(this.hint, asideHint(this.ctx.agent(agentId)?.provider));
     this.topics = [];
     this.resetView();
     this.el.hidden = false;
@@ -155,7 +165,7 @@ export class AsideChat {
   /** O terminal chama a cada quadro: a janela só vale para o agente do omp ao vivo e pronto para receber mensagens. */
   render(agent: AgentInfo | undefined, ready: boolean): void {
     if (!this.isOpen) return;
-    if (!agent || agent.id !== this.agentId || agent.kind !== 'main' || agent.provider !== 'omp' || !ready) this.close();
+    if (!agent || agent.id !== this.agentId || agent.kind !== 'main' || !runtimeAllowsAsides(agent.provider) || !ready) this.close();
   }
 
   // ---------------------------------------------------------------- dados

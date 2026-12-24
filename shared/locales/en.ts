@@ -3798,4 +3798,8 @@ export const EN: Readonly<Record<string, string>> = {
   "o auxiliar não confirmou a sessão; o cmd pode estar esperando a confiança na pasta (abra o cmd nela uma vez e confie)": "the helper did not confirm the session; cmd may be waiting for you to trust the folder (open cmd there once and trust it)",
   "a sessão mudou": "the session changed",
   "mod do Habblaud não instalado (npm run commandcode:install)": "Habblaud mod not installed (npm run commandcode:install)",
+  "Responde com um resumo recente da conversa, sem ferramentas": "Answers from a recent summary of the conversation, without tools",
+  "Parar agente": "Stop agent",
+  "Interrompe agora o que o Command Code está fazendo": "Interrupts what Command Code is doing now",
+  "Não responder: o agente segue sem a resposta": "Do not answer: the agent carries on without the answer",
 };

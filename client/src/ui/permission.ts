@@ -80,6 +80,7 @@ export function permissionOptions(
 ): PermissionOptions {
   if (p.provider === 'codex') return { always: false, interrupt: false, reasonRequired: true, seconds: true, note: CODEX_PERMISSION_NOTE };
   // Pergunta do omp: como a do Claude Code, só sem interromper (a extensão não interrompe o agente).
+  if (p.provider === 'commandcode' && p.tool === ASK_TOOL && !!p.questions?.length) return { always: false, interrupt: false, reasonRequired: false, noReason: true, seconds: false, note: '' };
   if (p.provider === 'omp' && p.tool === ASK_TOOL && !!p.questions?.length) return { always: false, interrupt: false, reasonRequired: false, seconds: false, note: '' };
   if (p.provider === 'omp') return { always: false, interrupt: false, reasonRequired: true, seconds: true, note: OMP_PERMISSION_NOTE };
   if (p.provider === 'commandcode') return { always: false, interrupt: false, reasonRequired: false, noReason: true, seconds: true, note: COMMANDCODE_PERMISSION_NOTE };
@@ -410,7 +411,7 @@ export class PermissionCard {
     if (ask) this.syncAnswer();
     setTitle(
       this.denyBtn,
-      ask ? tr('Não responder: o agente segue sem a resposta (com o motivo, se você escrever um)') : codex ? tr('Recusar com um motivo (o Codex pede um)') : omp ? tr('Recusar com um motivo (o omp pede um)') : '',
+      ask ? (opts.noReason ? tr('Não responder: o agente segue sem a resposta') : tr('Não responder: o agente segue sem a resposta (com o motivo, se você escrever um)')) : codex ? tr('Recusar com um motivo (o Codex pede um)') : omp ? tr('Recusar com um motivo (o omp pede um)') : '',
     );
     setTitle(
       this.terminalBtn,

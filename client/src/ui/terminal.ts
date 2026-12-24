@@ -23,7 +23,7 @@ import { TermActions } from './termactions';
 import { TermTabs } from './termtabs';
 import { renderMarkdown } from './markdown';
 import { roleLabel, shellWaitIn } from './model';
-import { providerOf } from './provider';
+import { providerOf, runtimeAllowsAsides } from './provider';
 import { favorites, pins } from './favorites';
 import { createFavStar, favoriteSessionOf, updateFavStar } from './favstar';
 import {
@@ -908,8 +908,8 @@ export class TerminalPanel implements UiComponent, TerminalControl {
     // Mensagens só para a sessão ao vivo (no histórico, a caixa diz que a sessão foi encerrada).
     const kind = this.composer.render(live ?? undefined, this.id);
     this.ompBar.render(live ?? undefined, kind === 'ready');
-    // Bate-papo paralelo: só o agente principal do omp ao vivo, com a extensão conectada, fora do demo.
-    const chatOk = !!live && live.kind === 'main' && live.provider === 'omp' && kind === 'ready' && !this.ctx.store.mock;
+    // Bate-papo paralelo: só o agente principal do omp ou do Command Code ao vivo, com a extensão conectada, fora do demo.
+    const chatOk = !!live && live.kind === 'main' && runtimeAllowsAsides(live.provider) && kind === 'ready' && !this.ctx.store.mock;
     setHidden(this.chatBtn, !chatOk);
     this.chat.render(chatOk ? live : undefined, chatOk);
     // Arquivos: só com o agente ao vivo (no histórico não há sala certa).
@@ -920,7 +920,7 @@ export class TerminalPanel implements UiComponent, TerminalControl {
 
   private toggleChat(): void {
     const live = this.session || this.id === null ? undefined : this.ctx.agent(this.id);
-    if (!live || live.kind !== 'main' || live.provider !== 'omp' || this.chatBtn.hidden) return;
+    if (!live || live.kind !== 'main' || !runtimeAllowsAsides(live.provider) || this.chatBtn.hidden) return;
     this.chat.toggle(live.id);
   }
 

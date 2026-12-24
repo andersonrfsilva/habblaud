@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInfo, CastJobInfo, CastMember, Provider, RecentSession, ReserveInfo } from '../../../shared/types';
-import { dismissConfirmText } from './cast-screen';
+import { asideHint } from './aside';
+import { dismissConfirmText, openingText, resumeRuntime } from './cast-screen';
 import { commandCodeModelLabel, freeMainCast, loadCommandCodeSettings, openCommandCode, saveCommandCodeZdr } from './commandcode';
 import { sendStatusText, timeoutError } from './composer-model';
 import { canResumeViaCast, castResumeTargets, resumeHistoryCast } from './history';
-import { emptyOfficeHint } from './provider';
+import { permissionOptions } from './permission';
+import { emptyOfficeHint, runtimeAllowsAsides } from './provider';
 import { terminalFooter } from './terminal';
 import { commandCodeUsageNote, usageMessage } from './usage';
 
@@ -86,5 +88,24 @@ describe('contrato HTTP do Command Code', () => {
     const agents = [{ cast: 'ocupado', status: 'idle' }] as AgentInfo[];
     expect(freeMainCast(members, agents, [{ cast: 'reserva', state: 'working' } as unknown as ReserveInfo], [{ cast: 'chamando', status: 'queued' } as CastJobInfo]).map((m) => m.id)).toEqual(['livre']);
     expect(castResumeTargets(session, [members[0]!], []).map((m) => m.id)).toEqual(['livre']);
+  });
+});
+
+describe('paralelo, perguntas e abertura', () => {
+  it.each(PROVIDERS)('%s: bate-papo paralelo só no omp e no Command Code', (provider) => {
+    expect(runtimeAllowsAsides(provider)).toBe(provider === 'omp' || provider === 'commandcode');
+    expect(asideHint(provider).includes('sem ferramentas')).toBe(provider === 'commandcode');
+  });
+
+  it('pergunta do Command Code não tem prazo de minutos, motivo nem aviso de recusa', () => {
+    const questions = [{ question: 'q', options: [] }] as never;
+    expect(permissionOptions({ provider: 'commandcode', tool: 'AskUserQuestion', questions }, { kind: 'main' })).toEqual({ always: false, interrupt: false, reasonRequired: false, noReason: true, seconds: false, note: '' });
+  });
+
+  it('abrindo: vale o CLI da última sala, mesmo com catálogo do omp', () => {
+    expect(resumeRuntime({ last: { '/a': '1', '/b': '2' }, lastRuntime: { '/b': 'commandcode' } })).toBe('commandcode');
+    expect(resumeRuntime({ last: { '/b': '2', '/a': '1' }, lastRuntime: { '/b': 'commandcode' } })).toBeUndefined();
+    expect(openingText('omp', 'commandcode')).toContain('Command Code');
+    expect(openingText('omp', undefined)).toContain('omp');
   });
 });

@@ -91,6 +91,16 @@ export function contextView(c: AgentInfo['context']): { pct: number; level: Retu
   return { pct, level: usageLevel(pct), text: `${formatTokens(c.tokens)} / ${formatTokens(c.window)} · ${pct}%` };
 }
 
+/** Com `stopNow` o mod interrompe na hora; sem ele (ou servidor antigo), o Command Code termina a etapa antes. */
+export function stopText(agent: Pick<AgentInfo, 'provider' | 'stopNow'> | undefined): { label: string; title: string } {
+  if (agent?.provider === 'commandcode') {
+    return agent.stopNow
+      ? { label: tr('Parar agente'), title: tr('Interrompe agora o que o Command Code está fazendo') }
+      : { label: tr('Parar depois da etapa atual'), title: tr('O Command Code termina a etapa em andamento e para; as ferramentas que faltam não rodam') };
+  }
+  return { label: STOP, title: agent?.provider === 'zeroclaw' ? tr('Interrompe o turno atual no ZeroClaw') : tr('Interrompe o que o agente está fazendo agora (como o Esc no omp)') };
+}
+
 export class OmpBar {
   readonly el: HTMLElement;
   private meter: HTMLElement;
@@ -183,10 +193,9 @@ export class OmpBar {
     const commandcode = agent?.provider === 'commandcode';
     setText(this.commandButtons.get('new')!, commandcode ? tr('Nova conversa') : '/new');
     setTitle(this.commandButtons.get('new')!, commandcode ? tr('Começa uma conversa nova no Command Code (a atual fica no histórico)') : agent?.provider === 'zeroclaw' ? tr('Começa uma conversa nova no ZeroClaw (a atual fica no histórico)') : BUTTONS[0][1]);
-    setText(this.stopBtn, commandcode ? tr('Parar depois da etapa atual') : STOP);
-    setTitle(this.stopBtn, agent?.provider === 'zeroclaw' ? tr('Interrompe o turno atual no ZeroClaw') : commandcode
-      ? tr('O Command Code termina a etapa em andamento e para; as ferramentas que faltam não rodam')
-      : tr('Interrompe o que o agente está fazendo agora (como o Esc no omp)'));
+    const stop = stopText(agent);
+    setText(this.stopBtn, stop.label);
+    setTitle(this.stopBtn, stop.title);
     setAttr(this.buttons, 'aria-label', agent?.provider === 'zeroclaw' ? tr('Comandos do ZeroClaw') : commandcode ? tr('Comandos do Command Code') : tr('Comandos do omp'));
     for (const b of this.buttons.querySelectorAll('button')) b.disabled = this.busy;
     setHidden(this.eyeBtn, !actions.advisor);
@@ -240,7 +249,7 @@ export class OmpBar {
       return;
     }
     if (command === 'new' && !window.confirm(agent?.provider === 'zeroclaw' ? tr('Começar uma conversa nova no ZeroClaw? A atual continua no histórico.') : tr('Começar uma conversa nova no omp? A atual continua no histórico (/resume).'))) return;
-    void this.send(command === 'stop' ? { stop: true } : { command }, command === 'stop' ? (agent?.provider === 'commandcode' ? tr('Parar depois da etapa atual') : STOP) : `/${command}`);
+    void this.send(command === 'stop' ? { stop: true } : { command }, command === 'stop' ? stopText(agent).label : `/${command}`);
   }
 
   /** Command Code: "Nova conversa" fecha a sessão e abre outra pelo auxiliar do host; a nova chega pelo snapshot. */

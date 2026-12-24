@@ -23,6 +23,18 @@ export function dismissConfirmText(provider: Provider, name: string): string {
   return tr('Dispensar {0}? A sessão do {1} fecha; a conversa fica guardada para Continuar.', [name, PROVIDER_NAME[provider]]);
 }
 
+/** Aviso enquanto o host abre a sessão: vale o CLI usado de fato, não o do catálogo. */
+export function openingText(catalog: CastModelCatalog['provider'] | undefined, runtime: CastJobInfo['runtime']): string {
+  if (runtime === 'commandcode') return tr('Abrindo o Command Code no host…');
+  return catalog === 'omp' ? tr('Abrindo o omp no host…') : tr('chamando…');
+}
+
+/** CLI em que "Continuar" volta: o da última sala do personagem. */
+export function resumeRuntime(member: Pick<CastMember, 'last' | 'lastRuntime'>): CastJobInfo['runtime'] {
+  const room = Object.keys(member.last ?? {}).at(-1);
+  return room ? member.lastRuntime?.[room] : undefined;
+}
+
 export class CastScreen {
   readonly el: HTMLDialogElement;
   private readonly content: HTMLElement;
@@ -192,7 +204,7 @@ export class CastScreen {
       if (failure) { status.textContent = failure; start.disabled = false; return; }
       sent = true;
       start.textContent = tr('chamando…');
-      status.textContent = this.catalog?.provider === 'omp' ? tr('Abrindo o omp no host…') : tr('chamando…');
+      status.textContent = openingText(this.catalog?.provider, mode === 'resume' ? resumeRuntime(member) : undefined);
     })() } });
     const back = h('button', { class: 'ui-btn', type: 'button', text: tr('Voltar'), on: { click: () => void this.open() } });
     let available = jobs.available;
@@ -224,7 +236,7 @@ export class CastScreen {
       // Chegou: o personagem já está andando para a sala, a janela sai da frente.
       if (sent && !calling && latest.jobs.some((job) => job.cast === id && job.op === 'start' && job.status === 'done')) { this.el.close(); return; }
       start.textContent = calling ? tr('chamando…') : tr('Chamar');
-      status.textContent = !available ? (this.catalog?.provider === 'omp' ? HOST_OFF() : tr('Sem conexão com o Habblaud.')) : calling ? (this.catalog?.provider === 'omp' ? tr('Abrindo o omp no host…') : tr('chamando…')) : failed?.error ?? '';
+      status.textContent = !available ? (this.catalog?.provider === 'omp' ? HOST_OFF() : tr('Sem conexão com o Habblaud.')) : calling ? openingText(this.catalog?.provider, active(latest.jobs, id)?.runtime) : failed?.error ?? '';
       sync();
       setTimeout(() => void watch(), 2000);
     };

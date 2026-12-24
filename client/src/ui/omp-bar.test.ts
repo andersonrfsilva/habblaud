@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advisorNext, barActions, contextView, newSessionAgent } from './omp-bar';
+import { advisorNext, barActions, contextView, newSessionAgent, stopText } from './omp-bar';
 import type { AgentInfo } from '../../../shared/types';
 import { spawn } from 'node:child_process';
 import { access, constants, realpath } from 'node:fs/promises';
@@ -70,6 +70,12 @@ describe('controles por recurso', () => {
     for (const status of ['working', 'waiting', 'shell'] as const) expect(cc({ status, castOpened: true })).toMatchObject({ new: false, compact: false });
     expect(cc({}).context?.pct).toBe(0.4);
     expect(barActions(agent({ provider: 'omp', status: 'idle' }), true, false).compact).toBe(false);
+  });
+
+  it('parada: "Parar agente" só com stopNow no Command Code; os outros seguem com STOP', () => {
+    expect(stopText({ provider: 'commandcode', stopNow: true }).label).toBe('Parar agente');
+    expect(stopText({ provider: 'commandcode' }).label).toBe('Parar depois da etapa atual');
+    for (const provider of ['omp', 'zeroclaw'] as const) expect(stopText({ provider, stopNow: true }).label).toBe('STOP');
   });
 
   it('subagente, sessão encerrada, demo e caixa sem acesso não ganham controles', () => {

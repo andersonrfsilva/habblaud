@@ -26,6 +26,10 @@ export function runtimeAllowsOmpTools(provider: unknown): boolean {
   return provider === 'omp';
 }
 
+/** Bate-papo paralelo: pergunta ao lado, sem entrar na conversa (só o agente principal). */
+export function runtimeAllowsAsides(provider: unknown): boolean {
+  return provider === 'omp' || provider === 'commandcode';
+}
 export function runtimeAllowsContext(provider: unknown): boolean {
   return provider === 'omp' || provider === 'commandcode';
 }
