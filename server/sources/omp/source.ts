@@ -23,7 +23,7 @@
 // Uso do plano (opts.usage, config.ompUsage): com uma sessão principal aberta, roda `omp usage --json` (bin.ts) na
 // agent dir da conta a cada USAGE_EVERY_MS e empurra ao AccountsService as janelas do provedor do modelo em uso
 // (usage.ts). Uma consulta em voo por vez; troca de provedor lê na hora; falha tenta de novo em USAGE_RETRY_MS.
-import { existsSync, watch, type FSWatcher } from 'node:fs';
+import { createReadStream, existsSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Activity, AgentStatus, SourceInfo } from '../../../shared/types';
@@ -36,7 +36,7 @@ import type { AccountEntry, AccountsService } from '../../accounts/service';
 import { errMsg, log } from '../../log';
 import type { Office, TranscriptSummary } from '../../model/office';
 import type { AgentSource } from '../source';
-import { FileTail } from '../tail';
+import { FileTail, LineBuffer, warnOversizedLine } from '../tail';
 import type { TerminalParser } from '../terminal';
 import { detectOmpAccounts, OMP_SESSIONS_DIR } from './accounts';
 import { LivenessCache, OmpIndex, parseSessionName, readOmpHead, statFile, subagentsOf, type OmpFile } from './files';
@@ -59,6 +59,10 @@ const SUB_QUIET_MS = 2 * 60 * 60_000;
 const BACKLOG_MAX = 400;
 /** Cada leitura do FileTail traz até 8 MiB; este teto protege o boot de um arquivo gigante. */
 const READ_ROUNDS = 64;
+/** Teto de entradas no cache de subagentes encerrados e no cache de liveness de subagentes. */
+const SUB_CACHE_MAX = 4_000;
+/** Atividades recuperadas do começo de um transcript grande para a linha do tempo longa. */
+const PREFIX_HISTORY = 120;
 const MAIN_ROLE = tr('Agente principal (omp)');
 const SUB_ROLE = tr('Subagente (omp)');
 /** Intervalo entre leituras do `omp usage` de uma conta com sessão aberta (o omp tem cache próprio). */
@@ -77,6 +81,8 @@ export interface OmpSourceOptions {
   pollMs?: number;
   /** Desliga o fs.watch (testes). */
   watch?: boolean;
+  /** Quanto do fim de cada transcript é lido ao abrir a sessão (padrão 1 MiB; o prefixo é lido em segundo plano). */
+  tailBytes?: number;
   /** Uso do plano por `omp usage --json` (config.ompUsage): desligado = nunca roda o omp. */
   usage?: boolean;
   /** Sala segue o projeto quando o cwd não é repositório git (OmpSettings, Configurações); lida a cada ciclo. Ausente = sala do cwd. */
@@ -97,6 +103,7 @@ interface OmpAccount {
   configDir: string;
   index: OmpIndex;
   liveness: LivenessCache;
+  subLiveness: LivenessCache;
   scanAt: number;
   error?: string;
   /** Última leitura do `omp usage` iniciada (0 = nunca) e o provedor lido nela. */
@@ -167,7 +174,10 @@ export class OmpSource implements AgentSource, OmpLive {
   private kick: NodeJS.Timeout | null = null;
   private lastPollAt = 0;
   private forceScan = true;
+  private settledSubs = new Map<string, { size: number; mtimeMs: number }>();
+  private prefixChain: Promise<void> = Promise.resolve();
   private readonly now: () => number;
+  private readonly tailBytes: number;
   private readonly useWatch: boolean;
   private stopped = false;
   /** Executável do omp para o uso do plano (null = não encontrado; undefined = ainda não procurado). */
@@ -175,6 +185,7 @@ export class OmpSource implements AgentSource, OmpLive {
 
   constructor(private readonly opts: OmpSourceOptions) {
     this.now = opts.now ?? Date.now;
+    this.tailBytes = opts.tailBytes ?? 1024 * 1024;
     this.useWatch = opts.watch ?? true;
     const other = opts.accounts.entries();
     this.detected = detectOmpAccounts(opts.dirs, {
@@ -192,11 +203,17 @@ export class OmpSource implements AgentSource, OmpLive {
       configDir: e.detected.configDir,
       index: new OmpIndex(e.dir),
       liveness: new LivenessCache(),
+      subLiveness: new LivenessCache(),
       scanAt: -Infinity,
       usageAt: 0,
       usageBusy: false,
       usageFailed: false,
     }));
+  }
+
+  /** Espera as leituras assíncronas de prefixo pendentes (testes). */
+  idle(): Promise<void> {
+    return this.prefixChain;
   }
 
   /** Contas do omp (ids finais, no AccountsService). */
@@ -290,9 +307,9 @@ export class OmpSource implements AgentSource, OmpLive {
     }
   }
 
-  /** Um evento do fs.watch antecipa o próximo ciclo (a varredura completa também). */
-  private schedule(): void {
-    this.forceScan = true;
+  /** Um evento do fs.watch antecipa o próximo ciclo; varredura completa só na raiz ou fora de 'change'. */
+  private schedule(scan = false): void {
+    if (scan) this.forceScan = true;
     if (this.kick || this.stopped) return;
     const wait = Math.max(60, 150 - (this.now() - this.lastPollAt));
     this.kick = setTimeout(() => {
@@ -302,10 +319,10 @@ export class OmpSource implements AgentSource, OmpLive {
     this.kick.unref?.();
   }
 
-  private watchDir(dir: string): void {
+  private watchDir(dir: string, isRoot = false): void {
     if (!this.useWatch || this.dirWatchers.has(dir) || this.stopped) return;
     try {
-      const w = watch(dir, () => this.schedule());
+      const w = watch(dir, (eventType) => this.schedule(isRoot || eventType !== 'change'));
       w.on('error', () => {
         w.close();
         this.dirWatchers.delete(dir);
@@ -392,8 +409,8 @@ export class OmpSource implements AgentSource, OmpLive {
     acc.scanAt = now;
     const files = acc.index.scan();
     acc.liveness.retain(new Set(files.map((f) => f.path)));
-    this.watchDir(join(acc.dir, OMP_SESSIONS_DIR));
-    for (const dir of acc.index.dirs()) this.watchDir(dir);
+    this.watchDir(join(acc.dir, OMP_SESSIONS_DIR), true);
+    for (const dir of acc.index.dirs()) this.watchDir(dir, false);
     for (const f of files) {
       const key = mainKey(f.sessionId);
       if (this.trackers.has(key) || !acc.liveness.isLive(f, now)) continue;
@@ -466,17 +483,23 @@ export class OmpSource implements AgentSource, OmpLive {
       for (const t of this.trackers.values()) if (t.kind === 'sub' && t.parentKey === parent.key && t.inOffice) this.reconcile(t, now);
       return;
     }
+    if (parent.acc.subLiveness.size > SUB_CACHE_MAX) parent.acc.subLiveness.clear();
     const seen = new Set<string>();
     for (const f of subagentsOf(parent.path)) {
       const key = `${parent.key}:${f.name}`;
       seen.add(key);
       let t = this.trackers.get(key);
-      const live = parent.acc.liveness.isLive(f, now);
+      const live = parent.acc.subLiveness.isLive(f, now);
       // Subagente parado numa ferramenta longa (`wait`, bash de 1 h) não escreve no arquivo: passa do PRESENT_MS sem
       // ter saído. Com o pai vivo (batimento), ele fica enquanto a última ferramenta seguir sem resultado.
-      const quiet = !live && this.beatRecent(parent, now) && now - f.mtimeMs <= SUB_QUIET_MS;
+      const quiet = !live && this.beatRecent(parent, now) && now - f.mtimeMs <= SUB_QUIET_MS && !parent.acc.subLiveness.isExited(f);
       if (!t) {
         if (!live && !quiet) continue;
+        if (!live) {
+          const settled = this.settledSubs.get(f.path);
+          if (settled && settled.size === f.size && settled.mtimeMs === f.mtimeMs) continue;
+          this.settledSubs.delete(f.path);
+        }
         t = this.newTracker(parent.acc, 'sub', parent.sessionId, f.name, parent.key);
         t.path = f.path;
         this.trackers.set(key, t);
@@ -485,6 +508,11 @@ export class OmpSource implements AgentSource, OmpLive {
         t.fileLive = live || quiet;
         this.pump(t, now, boot);
         if (quiet) t.fileLive = !t.state.exited && t.state.turnOpen === true && t.state.pending.size > 0;
+        if (t.fileLive) {
+          this.settledSubs.delete(f.path);
+        } else if (!t.inOffice) {
+          this.rememberSettledSub(f.path, f.size, f.mtimeMs);
+        }
         this.reconcile(t, now);
       } catch (err) {
         log.warnOnce(`omp-sub:${key}:${errMsg(err)}`, tr('omp: subagente {0}: {1}', [key, errMsg(err)]));
@@ -495,6 +523,15 @@ export class OmpSource implements AgentSource, OmpLive {
         t.fileLive = false;
         this.reconcile(t, now);
       }
+    }
+  }
+
+  private rememberSettledSub(path: string, size: number, mtimeMs: number): void {
+    this.settledSubs.delete(path);
+    this.settledSubs.set(path, { size, mtimeMs });
+    if (this.settledSubs.size > SUB_CACHE_MAX) {
+      const oldest = this.settledSubs.keys().next().value;
+      if (oldest !== undefined) this.settledSubs.delete(oldest);
     }
   }
 
@@ -634,22 +671,25 @@ export class OmpSource implements AgentSource, OmpLive {
     this.readNew(t);
   }
 
-  /** Lê o cabeçalho e o arquivo inteiro (da linha 3) como histórico. Sem as duas primeiras linhas ainda: tenta depois. */
+  /** Lê o cabeçalho e o fim do arquivo (`tailBytes`); se houver prefixo anterior, lê em segundo plano. */
   private load(t: Tracker, path: string): void {
     const head = readOmpHead(path);
     if (!head.header) return;
     t.head = head;
     t.path = path;
     this.updateBinding(t, head.header.projectBinding);
-    t.state = createOmpState(head);
+    const state = createOmpState(head);
+    t.state = state;
     t.backlog = [];
     const tail = new FileTail(path);
-    tail.offset = head.bytes;
+    const start = tail.seekTail(this.tailBytes);
+    const hasPrefix = start >= head.bytes;
+    if (!hasPrefix) tail.offset = head.bytes;
     t.tail = tail;
     for (let i = 0; i < READ_ROUNDS; i++) {
       const r = tail.read();
       if (r.missing) break;
-      for (const line of r.lines) this.apply(t, parseOmpLine(t.state, line, { idPrefix: t.key, now: this.now() }), false);
+      for (const line of r.lines) this.apply(t, parseOmpLine(state, line, { idPrefix: t.key, now: this.now() }), false);
       if (!r.more) break;
     }
     t.lastWriteAt = tail.mtimeMs;
@@ -659,6 +699,25 @@ export class OmpSource implements AgentSource, OmpLive {
       this.statusToOffice(t);
     }
     this.applySummary(t);
+    if (hasPrefix && start > head.bytes) this.queuePrefix(t, path, head.bytes, start, state);
+  }
+
+  private queuePrefix(t: Tracker, path: string, from: number, end: number, state: OmpState): void {
+    this.prefixChain = this.prefixChain
+      .then(async () => {
+        if (this.stopped || this.trackers.get(t.key) !== t || t.state !== state) return;
+        const prefix = await scanOmpPrefix(path, from, end, t.key, this.now());
+        if (this.stopped || this.trackers.get(t.key) !== t || t.state !== state) return;
+        const hadTurnOpen = state.turnOpen !== undefined;
+        mergeOmpPrefix(state, prefix.state);
+        if (!hadTurnOpen && state.turnOpen !== undefined) {
+          this.settleStatus(t);
+          if (t.inOffice) this.statusToOffice(t);
+        }
+        this.applySummary(t);
+        if (prefix.activities.length) this.opts.office.mergeHistory(t.key, prefix.activities);
+      })
+      .catch((err) => log.warnOnce(`omp-prefix:${path}`, tr('omp: não foi possível ler o início de um transcript ({0}).', [errMsg(err)])));
   }
 
   private readNew(t: Tracker): void {
@@ -680,9 +739,24 @@ export class OmpSource implements AgentSource, OmpLive {
       }
       t.lastWriteAt = tail.mtimeMs;
       if (r.reset) {
-        // O slot do título (linha 1) foi reescrito, ou o arquivo foi trocado: relê como histórico.
+        // Arquivo trocado ou truncado: relê como histórico.
         this.load(t, tail.path);
         return;
+      }
+      if (r.headChanged) {
+        const nextHead = readOmpHead(tail.path);
+        if (nextHead.header && nextHead.header.id === t.head?.header?.id && nextHead.bytes === t.head?.bytes) {
+          t.head = nextHead;
+          if (nextHead.title) {
+            t.state.title = nextHead.title;
+            t.state.titleExplicit = true;
+          }
+          this.updateBinding(t, nextHead.header.projectBinding);
+          this.applySummary(t);
+        } else {
+          this.load(t, tail.path);
+          return;
+        }
       }
       for (const line of r.lines) this.apply(t, parseOmpLine(t.state, line, { idPrefix: t.key, now: this.now() }), true);
       if (r.lines.length) this.applySummary(t);
@@ -860,7 +934,6 @@ export class OmpSource implements AgentSource, OmpLive {
     if ((ev.models && JSON.stringify(ev.models) !== JSON.stringify(t.models)) || ctxChanged || pricesChanged) {
       if (ev.models) t.models = ev.models;
       if (ev.models) t.modelPrices = ev.prices;
-      this.applySummary(t);
     }
     switch (ev.event) {
       case 'session_start':
@@ -966,4 +1039,63 @@ function mainKey(sessionId: string): string {
 
 function toActivity(id: string, at: number, desc: ActivityDescription, tool: string): Activity {
   return { id, at, ...desc, tool };
+}
+
+/** Lê assincronamente `[from, end)` de um transcript omp para somar stats e completar o histórico. */
+async function scanOmpPrefix(
+  path: string,
+  from: number,
+  end: number,
+  idPrefix: string,
+  now: number,
+): Promise<{ state: OmpState; activities: Activity[] }> {
+  const state = createOmpState();
+  const activities: Activity[] = [];
+  if (end <= from) return { state, activities };
+  const buf = new LineBuffer();
+  const stream = createReadStream(path, { start: from, end: end - 1, highWaterMark: 256 * 1024 });
+  const push = (raw: Buffer) => {
+    const line = raw.toString('utf8').replace(/\r$/, '');
+    if (!line.trim()) return;
+    const r = parseOmpLine(state, line, { idPrefix, now, activities: true });
+    for (const a of r.activities) {
+      activities.push(a.activity);
+      if (activities.length > PREFIX_HISTORY) activities.shift();
+    }
+  };
+  for await (const chunk of stream) {
+    const fed = buf.push(chunk as Buffer);
+    if (fed.discarded) warnOversizedLine(path);
+    for (const raw of fed.lines) push(raw);
+  }
+  const last = buf.flush();
+  if (last) push(last);
+  return { state, activities };
+}
+
+/** Mescla os dados do prefixo no estado já carregado pelo tail (o tail vence onde definiu). */
+function mergeOmpPrefix(target: OmpState, prefix: OmpState): void {
+  target.stats.toolCalls += prefix.stats.toolCalls;
+  target.stats.tokensIn += prefix.stats.tokensIn;
+  target.stats.tokensOut += prefix.stats.tokensOut;
+  target.stats.subagents += prefix.stats.subagents;
+  if (prefix.stats.costUSD) {
+    target.stats.costUSD = Math.round(((target.stats.costUSD ?? 0) + prefix.stats.costUSD) * 1e6) / 1e6;
+  }
+  if (prefix.firstAt !== undefined && (target.firstAt === undefined || prefix.firstAt < target.firstAt)) {
+    target.firstAt = prefix.firstAt;
+  }
+  if (target.model === undefined && prefix.model !== undefined) target.model = prefix.model;
+  if (target.thinking === undefined && prefix.thinking !== undefined) target.thinking = prefix.thinking;
+  if (!target.titleExplicit && prefix.titleExplicit && prefix.title !== undefined) {
+    target.title = prefix.title;
+    target.titleExplicit = true;
+  } else if (target.title === undefined && prefix.title !== undefined) {
+    target.title = prefix.title;
+  }
+  if (!target.tasks.length && prefix.tasks.length) target.tasks = prefix.tasks;
+  for (const [name, type] of prefix.subTypes) {
+    if (!target.subTypes.has(name)) target.subTypes.set(name, type);
+  }
+  if (target.turnOpen === undefined && prefix.turnOpen !== undefined) target.turnOpen = prefix.turnOpen;
 }

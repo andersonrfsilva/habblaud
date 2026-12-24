@@ -727,7 +727,11 @@ async function main(): Promise<void> {
       spawned = await spawnRound(post, open, log, undefined, download, cli);
       if (spawned.state === 'refused') spawnRetryAt = Date.now() + REFUSED_RETRY_MS;
     }
-    const r = run ? await round(post, run, log) : spawned;
+    const r = run
+      ? await round(post, run, log)
+      : spawned.state === 'refused' && spawned.status === 403 && castResult.state !== 'refused'
+        ? castResult
+        : spawned;
     const state =
       r.state === 'down'
         ? tr('Habblaud fora do ar em http://127.0.0.1:{0}; tentando de novo a cada {1} s.', [parsed.port, POLL_MS / 1_000])

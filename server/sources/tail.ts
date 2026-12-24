@@ -13,6 +13,8 @@ export interface TailRead {
   missing: boolean;
   /** Ainda há bytes não lidos (o limite por leitura foi atingido). */
   more: boolean;
+  /** Reescrita in-place apenas do slot de título na linha 1 do OMP (sem truncar nem resetar). */
+  headChanged?: boolean;
 }
 
 const NL = 0x0a;
@@ -342,38 +344,38 @@ export class FileTail {
    * sem mexer no começo, então só uma mudança no começo conta como troca — exceto reescrita in-place apenas do slot
    * de título na linha 1 do OMP (ver `isTitleOnlyRewriteMatch`).
    */
-  private replaced(fd: number, st: { ino: number; birthtimeMs: number; mtimeMs: number; size: number }): boolean {
-    if (this.ino === undefined) return false;
-    if (st.ino !== this.ino) return true;
+  private replaced(fd: number, st: { ino: number; birthtimeMs: number; mtimeMs: number; size: number }): 'none' | 'reset' | 'head' {
+    if (this.ino === undefined) return 'none';
+    if (st.ino !== this.ino) return 'reset';
     const born = this.birthtimeMs > 0 && st.birthtimeMs > 0 && st.birthtimeMs !== this.birthtimeMs;
     const written = st.mtimeMs !== this.mtimeMs;
-    if (!born && !written) return false;
-    if (!this.head) return false;
+    if (!born && !written) return 'none';
+    if (!this.head) return 'none';
     const curHead = readAt(fd, 0, this.head.length);
-    if (curHead.equals(this.head)) return false;
+    if (curHead.equals(this.head)) return 'none';
     const curAfter = this.afterNl ? this.readAfterNl(fd, st.size, curHead, this.headNl, this.afterNl.length) : null;
     if (isTitleOnlyRewriteMatch(this.head, this.headNl, this.afterNl, curHead, curAfter, st.size, this.offset)) {
       this.head = curHead;
-      return false;
+      return 'head';
     }
-    return true;
+    return 'reset';
   }
 
-  private async replacedAsync(fh: FileHandle, st: { ino: number; birthtimeMs: number; mtimeMs: number; size: number }): Promise<boolean> {
-    if (this.ino === undefined) return false;
-    if (st.ino !== this.ino) return true;
+  private async replacedAsync(fh: FileHandle, st: { ino: number; birthtimeMs: number; mtimeMs: number; size: number }): Promise<'none' | 'reset' | 'head'> {
+    if (this.ino === undefined) return 'none';
+    if (st.ino !== this.ino) return 'reset';
     const born = this.birthtimeMs > 0 && st.birthtimeMs > 0 && st.birthtimeMs !== this.birthtimeMs;
     const written = st.mtimeMs !== this.mtimeMs;
-    if (!born && !written) return false;
-    if (!this.head) return false;
+    if (!born && !written) return 'none';
+    if (!this.head) return 'none';
     const curHead = await readAtAsync(fh, 0, this.head.length);
-    if (curHead.equals(this.head)) return false;
+    if (curHead.equals(this.head)) return 'none';
     const curAfter = this.afterNl ? await this.readAfterNlAsync(fh, st.size, curHead, this.headNl, this.afterNl.length) : null;
     if (isTitleOnlyRewriteMatch(this.head, this.headNl, this.afterNl, curHead, curAfter, st.size, this.offset)) {
       this.head = curHead;
-      return false;
+      return 'head';
     }
-    return true;
+    return 'reset';
   }
 
   read(): TailRead {
@@ -387,7 +389,9 @@ export class FileTail {
     try {
       const st = fstatSync(fd);
       let reset = false;
-      if (this.replaced(fd, st) || st.size < this.offset) {
+      const status = this.replaced(fd, st);
+      const headChanged = status === 'head';
+      if (status === 'reset' || st.size < this.offset) {
         this.offset = 0;
         this.pending.reset();
         this.resetHead();
@@ -401,13 +405,13 @@ export class FileTail {
       const headLen = Math.min(st.size, HEAD_BYTES);
       if (!this.head || this.head.length < headLen || this.needAfterNl(st.size)) this.captureHead(fd, st.size);
       const avail = st.size - this.offset;
-      if (avail <= 0) return { lines: [], reset, missing: false, more: false };
+      if (avail <= 0) return { lines: [], reset, missing: false, more: false, ...(headChanged ? { headChanged: true } : {}) };
       const len = Math.min(avail, this.maxChunk);
       const chunk = Buffer.allocUnsafe(len);
       const n = readSync(fd, chunk, 0, len, this.offset);
       this.offset += n;
       const lines = this.consumeChunk(chunk.subarray(0, n));
-      return { lines, reset, missing: false, more: avail > len };
+      return { lines, reset, missing: false, more: avail > len, ...(headChanged ? { headChanged: true } : {}) };
     } finally {
       closeSync(fd);
     }
@@ -425,7 +429,9 @@ export class FileTail {
     try {
       const st = await fh.stat();
       let reset = false;
-      if ((await this.replacedAsync(fh, st)) || st.size < this.offset) {
+      const status = await this.replacedAsync(fh, st);
+      const headChanged = status === 'head';
+      if (status === 'reset' || st.size < this.offset) {
         this.offset = 0;
         this.pending.reset();
         this.resetHead();
@@ -438,13 +444,13 @@ export class FileTail {
       const headLen = Math.min(st.size, HEAD_BYTES);
       if (!this.head || this.head.length < headLen || this.needAfterNl(st.size)) await this.captureHeadAsync(fh, st.size);
       const avail = st.size - this.offset;
-      if (avail <= 0) return { lines: [], reset, missing: false, more: false };
+      if (avail <= 0) return { lines: [], reset, missing: false, more: false, ...(headChanged ? { headChanged: true } : {}) };
       const len = Math.min(avail, this.maxChunk);
       const chunk = Buffer.allocUnsafe(len);
       const { bytesRead: n } = await fh.read(chunk, 0, len, this.offset);
       this.offset += n;
       const lines = this.consumeChunk(chunk.subarray(0, n));
-      return { lines, reset, missing: false, more: avail > len };
+      return { lines, reset, missing: false, more: avail > len, ...(headChanged ? { headChanged: true } : {}) };
     } finally {
       await fh.close();
     }

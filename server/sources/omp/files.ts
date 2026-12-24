@@ -72,13 +72,16 @@ export function projectDirs(agentDir: string): string[] {
 /** Índice das sessões principais de uma agent dir (varredura completa; o chamador decide a cadência). */
 export class OmpIndex {
   private files = new Map<string, OmpFile>();
+  private lastDirs: string[] | undefined;
 
   constructor(readonly agentDir: string) {}
 
   /** Varre as pastas de projeto de sessions/ atrás de arquivos com cara de sessão. Devolve os achados. */
   scan(): OmpFile[] {
     const next = new Map<string, OmpFile>();
-    for (const dir of projectDirs(this.agentDir)) {
+    const dirs = projectDirs(this.agentDir);
+    this.lastDirs = dirs;
+    for (const dir of dirs) {
       for (const name of listDir(dir)) {
         const sessionId = parseSessionName(name);
         if (!sessionId) continue;
@@ -114,7 +117,7 @@ export class OmpIndex {
 
   /** Pastas de projeto atuais (para o fs.watch). */
   dirs(): string[] {
-    return projectDirs(this.agentDir);
+    return this.lastDirs ?? projectDirs(this.agentDir);
   }
 }
 
@@ -181,18 +184,30 @@ export function endsWithExit(path: string, size: number): boolean {
 export class LivenessCache {
   private exits = new Map<string, { size: number; exited: boolean }>();
 
-  isLive(file: { path: string; mtimeMs: number; size: number }, now: number): boolean {
-    if (now - file.mtimeMs > PRESENT_MS) return false;
+  /** A última linha do arquivo é `session_exit`? Resultado em cache por (caminho, tamanho). */
+  isExited(file: { path: string; size: number }): boolean {
     let hit = this.exits.get(file.path);
     if (!hit || hit.size !== file.size) {
       hit = { size: file.size, exited: endsWithExit(file.path, file.size) };
       this.exits.set(file.path, hit);
     }
-    return !hit.exited;
+    return hit.exited;
+  }
+
+  isLive(file: { path: string; mtimeMs: number; size: number }, now: number): boolean {
+    return now - file.mtimeMs <= PRESENT_MS && !this.isExited(file);
   }
 
   /** Esquece o que não é mais acompanhado (evita crescer sem fim). */
   retain(paths: ReadonlySet<string>): void {
     for (const p of this.exits.keys()) if (!paths.has(p)) this.exits.delete(p);
+  }
+
+  get size(): number {
+    return this.exits.size;
+  }
+
+  clear(): void {
+    this.exits.clear();
   }
 }

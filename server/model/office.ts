@@ -791,9 +791,24 @@ export class Office {
     const info = rec.info;
     let changed = false;
     const set = <K extends keyof AgentInfo>(k: K, v: AgentInfo[K] | undefined) => {
-      if (JSON.stringify(info[k]) === JSON.stringify(v)) return;
+      if (info[k] === v || JSON.stringify(info[k]) === JSON.stringify(v)) return;
       if (v === undefined) delete info[k];
       else info[k] = v;
+      changed = true;
+    };
+    const setStats = (next: AgentStats) => {
+      const cur = info.stats;
+      if (
+        cur.toolCalls === next.toolCalls &&
+        cur.tokensIn === next.tokensIn &&
+        cur.tokensOut === next.tokensOut &&
+        cur.subagents === next.subagents &&
+        cur.costUSD === next.costUSD &&
+        cur.linesAdded === next.linesAdded &&
+        cur.linesRemoved === next.linesRemoved &&
+        cur.compactions === next.compactions
+      ) return;
+      info.stats = { ...next };
       changed = true;
     };
     if (info.kind === 'main') {
@@ -805,8 +820,11 @@ export class Office {
       set('title', t.title);
       if (changed && this.deps.roomTitles) this.recomputeRoomNames();
     }
-    set('tasks', t.tasks.map((x) => ({ ...x })));
-    set('stats', { ...t.stats });
+    if ((info.tasks.length > 0 || t.tasks.length > 0) && JSON.stringify(info.tasks) !== JSON.stringify(t.tasks)) {
+      info.tasks = t.tasks.map((x) => ({ ...x }));
+      changed = true;
+    }
+    setStats(t.stats);
     set('model', t.model);
     set('thinking', t.thinking);
     if (info.kind === 'main') {

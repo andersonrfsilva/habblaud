@@ -135,6 +135,32 @@ describe('FileTail', () => {
       utimesSync(file, now, now);
       expect(t.read()).toMatchObject({ reset: false, lines: [] });
     });
+
+    it('reescrever apenas o slot de título na linha 1 do OMP retorna headChanged sem reset', async () => {
+      const slot = (title: string) => {
+        const base = JSON.stringify({ type: 'title', v: 1, title, pad: '' });
+        return base + ' '.repeat(Math.max(0, 200 - Buffer.byteLength(base, 'utf8')));
+      };
+      const line2 = JSON.stringify({ type: 'session', version: 3, id: 's1', cwd: '/proj' });
+      const body = '{"type":"message","id":"1"}\n';
+      writeFileSync(file, `${slot('')}\n${line2}\n${body}`);
+      const t = new FileTail(file);
+      expect(t.read()).toMatchObject({ reset: false });
+      await tick();
+      writeFileSync(file, `${slot('Novo título')}\n${line2}\n${body}`);
+      expect(t.read()).toMatchObject({ reset: false, headChanged: true, lines: [] });
+    });
+
+    it('mudar a linha 2 mesmo com slot de título mantém reset: true', async () => {
+      const slot = (title: string) => JSON.stringify({ type: 'title', v: 1, title, pad: '' }).padEnd(200);
+      const body = '{"type":"message","id":"1"}\n';
+      writeFileSync(file, `${slot('')}\n${JSON.stringify({ type: 'session', id: 'a', cwd: '/proj' })}\n${body}`);
+      const t = new FileTail(file);
+      expect(t.read()).toMatchObject({ reset: false });
+      await tick();
+      writeFileSync(file, `${slot('Novo')}\n${JSON.stringify({ type: 'session', id: 'b', cwd: '/proj' })}\n${body}`);
+      expect(t.read().reset).toBe(true);
+    });
   });
 
   it('informa arquivo inexistente sem lançar erro', () => {

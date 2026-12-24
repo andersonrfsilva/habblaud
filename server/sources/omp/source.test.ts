@@ -3,7 +3,7 @@
 // extensão (batimento perdido com relógio manual, espelho da aprovação no terminal).
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInfo } from '../../../shared/types';
 import type { OmpEvent } from '../../../shared/omp-events';
 import { OMP_HEARTBEAT_LOST_MS, OMP_HEARTBEAT_MS } from '../../../shared/omp-events';
@@ -13,6 +13,7 @@ import { NameStore } from '../../model/names';
 import { Office } from '../../model/office';
 import { normalizeCwd } from '../../model/rooms';
 import { tempDir } from '../../test/fixtures';
+import { FileTail } from '../tail';
 import { PRESENT_MS } from './files';
 import { OmpSource, SCAN_MS, USAGE_EVERY_MS, type OmpSourceOptions } from './source';
 
@@ -348,6 +349,72 @@ describe('fonte do omp: presença pelo arquivo', () => {
     on = false;
     c.poll();
     expect(c.agent(`omp:${id}`)!.roomId).toBe(normalizeCwd('C:\\Users\\dev\\proj'));
+  });
+
+  it('subagente encerrado com session_exit ou parado após PRESENT_MS não é relido a cada poll com pai batendo; crescer reabre', () => {
+    const c = setup();
+    const path = c.path();
+    c.session(path, [L.model(c), L.user(c, 'Delegue')]);
+    c.source.boot();
+    c.event({ event: 'session_start', sessionFile: path });
+
+    const exitedSub = path.replace(/\.jsonl$/, '') + `${join('/', 'DoneSub.jsonl')}`;
+    c.session(exitedSub, [L.model(c), L.user(c, 'Fez'), L.stop(c), L.exit(c)], { id: '01a20000-0000-7000-8000-0000000000cc', parent: path });
+
+    const staleIdleSub = path.replace(/\.jsonl$/, '') + `${join('/', 'StaleSub.jsonl')}`;
+    c.session(staleIdleSub, [L.model(c), L.user(c, 'Parou'), L.stop(c)], { id: '01a20000-0000-7000-8000-0000000000dd', parent: path });
+    c.advance(PRESENT_MS + 60_000);
+    c.event({ event: 'heartbeat' });
+
+    const tailSpy = vi.spyOn(FileTail.prototype, 'read');
+    c.poll(); // primeira varredura: lê StaleSub uma vez e o marca como settled; DoneSub já tem session_exit.
+    const callsAfterFirst = tailSpy.mock.calls.filter((_, i) => true).length;
+    tailSpy.mockClear();
+
+    for (let i = 0; i < 10; i++) {
+      c.advance(5_000);
+      c.event({ event: 'heartbeat' });
+      c.poll();
+    }
+    // Nenhum subagente encerrado/ocioso pode ter sido relido nos polls seguintes.
+    const subReads = tailSpy.mock.instances.filter((inst) => {
+      const p = (inst as FileTail).path;
+      return p === exitedSub || p === staleIdleSub;
+    }).length;
+    expect(subReads).toBe(0);
+    expect(callsAfterFirst).toBeGreaterThanOrEqual(0);
+    tailSpy.mockRestore();
+
+    // Se o subagente voltar a crescer (nova tarefa), reabre normalmente.
+    c.advance(1_000);
+    c.append(staleIdleSub, [L.user(c, 'Voltou'), L.tool(c, 'toolu_r1', 'bash', { command: 'echo ok' })]);
+    utimesSync(staleIdleSub, new Date(c.now()), new Date(c.now()));
+    c.poll();
+    expect(c.agent(`${KEY}:StaleSub`)?.status).toBe('working');
+  });
+
+  it('arquivo grande com tailBytes pequeno lê o fim no boot e mescla stats/histórico do prefixo em segundo plano', async () => {
+    const c = setup({ source: { tailBytes: 600 } });
+    const path = c.path();
+    const lines = [
+      L.model(c),
+      L.user(c, 'Início longo'),
+      ...Array.from({ length: 20 }, (_, i) => [
+        L.tool(c, `toolu_p${i}`, 'bash', { command: `echo passo-${i}`, i: `Passo ${i}` }, { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 }),
+        L.result(c, `toolu_p${i}`, 'bash'),
+      ]).flat(),
+      L.stop(c),
+    ];
+    c.session(path, lines);
+    c.source.boot();
+    const before = c.agent()!;
+    expect(before.stats.toolCalls).toBeLessThan(20);
+    await c.source.idle();
+    const after = c.agent()!;
+    expect(after.stats.toolCalls).toBe(20);
+    expect(after.stats.tokensIn).toBe(20 * 10 + 2);
+    expect(after.stats.tokensOut).toBe(20 * 2 + 7);
+    expect(c.office.detail(KEY)!.history.length).toBeGreaterThan(before.recent.length);
   });
 
   it('duas agent dirs: uma conta por pasta, a sessão leva a conta da sua pasta; HABBLAUD_OMP sem pastas = sem fonte', () => {
