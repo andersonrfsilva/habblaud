@@ -28,7 +28,7 @@ private val nativeFrame = Regex("""^\d+\s+(\S+)\s+0x[0-9a-fA-F]+\s+(\S+)""")
 internal fun iosDiagnostic(error: Throwable) = buildString {
     for (cause in generateSequence(error) { it.cause }.take(6)) {
         appendLine(cause::class.qualifiedName ?: "Throwable")
-        for (frame in cause.getStackTrace().take(12)) {
+        for (frame in cause.getStackTrace().take(40)) {
             val line = kotlinFrame.find(frame)?.let { m -> m.groupValues[1] + (m.groupValues[2].takeIf(String::isNotEmpty)?.let { ":$it" } ?: "") }
                 ?: nativeFrame.find(frame)?.let { "${it.groupValues[1]} ${it.groupValues[2]}" }
                 ?: continue

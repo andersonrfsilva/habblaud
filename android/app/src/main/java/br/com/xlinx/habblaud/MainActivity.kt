@@ -1,6 +1,9 @@
 package br.com.xlinx.habblaud
 
 import android.Manifest
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -21,12 +24,26 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+// Mensagens de exceção podem conter URLs, cookies ou texto do usuário. Guarda só tipos e pontos de chamada.
+internal fun androidDiagnostic(error: Throwable): String = buildString {
+    for (cause in generateSequence(error) { it.cause }.take(6)) {
+        appendLine(cause.javaClass.name)
+        for (frame in cause.stackTrace.take(40)) {
+            appendLine("  ${frame.className}.${frame.methodName}:${frame.lineNumber}")
+        }
+    }
+}
 
 class MainActivity : ComponentActivity() {
     private lateinit var store: LocalStateStore
+    private var crashDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installErrorReporting()
         initializeStorage(applicationContext)
         openFromNotification(intent)
         enableEdgeToEdge()
@@ -84,6 +101,50 @@ class MainActivity : ComponentActivity() {
                 AndroidDownloadPermissions { AndroidMarkdownImages { ZaplaudApp(store) } }
             }
         }
+        showPendingCrashReport()
+    }
+    override fun onDestroy() {
+        crashDialog?.dismiss()
+        crashDialog = null
+        super.onDestroy()
+    }
+    private fun installErrorReporting() {
+        if (!errorHandlerInstalled.compareAndSet(false, true)) return
+        val appFilesDir = applicationContext.filesDir
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                File(appFilesDir, CRASH_REPORT_FILE).writeText(androidDiagnostic(error))
+            } catch (_: Throwable) {
+                // Melhor esforço: nunca mascarar a exceção original.
+            } finally {
+                previous?.uncaughtException(thread, error)
+            }
+        }
+    }
+    private fun showPendingCrashReport() {
+        if (isFinishing || isDestroyed) return
+        val file = File(filesDir, CRASH_REPORT_FILE)
+        val report = runCatching { if (file.isFile) file.readText() else null }.getOrNull()?.takeIf(String::isNotBlank) ?: return
+        runCatching {
+            crashDialog = AlertDialog.Builder(this)
+                .setTitle("O Zaplaud fechou com um erro")
+                .setMessage("Na última execução o aplicativo encerrou inesperadamente. O diagnóstico contém só tipos de erro e pontos do código, sem mensagens nem dados da conversa.\n\n$report")
+                .setCancelable(false)
+                .setPositiveButton("Copiar") { _, _ ->
+                    runCatching {
+                        val clipboard = getSystemService(ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("Zaplaud", report))
+                    }
+                    runCatching { file.delete() }
+                    crashDialog = null
+                }
+                .setNegativeButton("Fechar") { _, _ ->
+                    runCatching { file.delete() }
+                    crashDialog = null
+                }
+                .show()
+        }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); openFromNotification(intent) }
     override fun onStart() {
@@ -116,6 +177,8 @@ class MainActivity : ComponentActivity() {
     }
     companion object {
         private const val TAG = "MainActivity"
+        private const val CRASH_REPORT_FILE = "ultimo-erro.txt"
+        private val errorHandlerInstalled = AtomicBoolean(false)
         const val EXTRA_SESSION = "session"
         const val EXTRA_NOTIFICATION_LIST = "notification_list"
         const val EXTRA_NOTIFICATION_REQUEST = "notification_request"

@@ -231,7 +231,10 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                 )
                 key to SessionMarks(readFlag("pinned"), readFlag("favorite"))
             }
-        } catch (_: IllegalArgumentException) { return }
+        } catch (e: IllegalArgumentException) {
+            NetworkDiagnostics.record("reader", "parse_error", errorType = e::class.simpleName)
+            return
+        }
         scope.launch {
             try {
                 marksLock.withLock {
@@ -334,15 +337,20 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                         break
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
-                        if (e is ApiException && e.status == 401) throw e
+                        if (e is ApiException && e.status == 401) {
+                            NetworkDiagnostics.record("reader", "failure", status = e.status, errorType = e::class.simpleName)
+                            throw e
+                        }
                         if (e is ApiException && e.status in listOf(403, 404)) {
+                            NetworkDiagnostics.record("reader", "failure", status = e.status, errorType = e::class.simpleName)
                             mutable.update {
                                 it.copy(connection = "offline", error = if (e.status == 403) "forbidden" else "missing")
                             }
                             return@launch
                         }
-                        mutable.update { it.copy(connection = "offline", error = "network") }
                         val waitMs = maxOf(retry, retryAfterMillis((e as? ApiException)?.retryAfter))
+                        NetworkDiagnostics.record("reader", "failure", status = (e as? ApiException)?.status, errorType = e::class.simpleName, backoffMs = waitMs)
+                        mutable.update { it.copy(connection = "offline", error = "network") }
                         retry = if (awaitRetryOrWakeup(waitMs, reconnectSignal)) 2000L else (retry * 2).coerceAtMost(30000)
                     }
                 }
@@ -391,7 +399,10 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                         is StreamEvent.Data -> when (event.type) {
                             "snapshot" -> {
                                 val snapshot = try { parseReaderSnapshot(event.data) }
-                                catch (_: IllegalArgumentException) { return@collect }
+                                catch (e: IllegalArgumentException) {
+                                    NetworkDiagnostics.record("reader", "parse_error", errorType = e::class.simpleName)
+                                    return@collect
+                                }
                                 applySnapshot(snapshot)
                                 if (liveItem == null && (repository.recentStale || needsRecentOnSnapshot) && !recentLoad.value.loading && recentJob?.isActive != true) {
                                     needsRecentOnSnapshot = false
@@ -405,6 +416,7 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                NetworkDiagnostics.record("reader", "failure", status = (e as? ApiException)?.status, errorType = e::class.simpleName)
                 if (e is ApiException && e.status == 401) unauthorized()
                 else if (e is ApiException && e.status in listOf(403, 404)) {
                     mutable.update { it.copy(connection = "offline", error = if (e.status == 403) "forbidden" else "missing") }
@@ -444,6 +456,8 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
             if (active && stateJob == job && revision == snapshotRevision) applySnapshot(parseReaderSnapshot(data))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+            val event = if (e is IllegalArgumentException) "parse_error" else "failure"
+            NetworkDiagnostics.record("reader", event, status = (e as? ApiException)?.status, errorType = e::class.simpleName)
             if (!active || stateJob != job) return
             if (e is ApiException && e.status == 401) unauthorized()
             else if (revision == snapshotRevision) mutable.update { it.copy(recentRefreshFailed = true) }
@@ -780,8 +794,10 @@ class ReadingController(private val api: HabblaudApi, private val store: LocalSt
                         if (target != null && event.type == "init") terminalReady.value = true
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
+                        val oversized = e is SseLimitException || e.message == "event-too-large"
+                        NetworkDiagnostics.record("terminal", "parse_error", status = if (oversized) -1 else null, errorType = e::class.simpleName)
                         terminalReady.value = false
-                        if (e is SseLimitException || e.message == "event-too-large") {
+                        if (oversized) {
                             mutable.update { it.copy(readingError = "oversize") }
                             conversationJob?.cancel()
                         } else {

@@ -2,6 +2,7 @@ package br.com.xlinx.habblaud
 
 import br.com.xlinx.habblaud.resources.*
 import org.jetbrains.compose.resources.*
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
@@ -29,6 +31,7 @@ import br.com.xlinx.habblaud.data.AccountQuota
 import br.com.xlinx.habblaud.data.ApiException
 import br.com.xlinx.habblaud.data.HabblaudApi
 import br.com.xlinx.habblaud.data.LocalStateStore
+import br.com.xlinx.habblaud.data.NetworkDiagnostics
 import br.com.xlinx.habblaud.data.UsageLimit
 import br.com.xlinx.habblaud.data.WINDOW_FIVE_HOUR
 import br.com.xlinx.habblaud.data.WINDOW_SEVEN_DAY
@@ -561,6 +564,20 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
             TextButton(onClick = { onLogin(null) }, Modifier.padding(horizontal = 8.dp)) { Text(stringResource(Res.string.add_server)) }
             val version = appVersion()
             if (version.isNotEmpty()) Hint(stringResource(Res.string.settings_version, version))
+            val clipboard = LocalClipboardManager.current
+            var diagnosticsNotice by remember { mutableStateOf<StringResource?>(null) }
+            TextButton(onClick = {
+                val report = NetworkDiagnostics.format()
+                if (report.isBlank()) {
+                    diagnosticsNotice = Res.string.settings_network_diagnostics_empty
+                } else {
+                    clipboard.setText(AnnotatedString(report))
+                    diagnosticsNotice = Res.string.settings_network_diagnostics_copied
+                }
+            }, Modifier.padding(horizontal = 8.dp)) {
+                Text(stringResource(Res.string.settings_copy_network_diagnostics))
+            }
+            diagnosticsNotice?.let { Hint(it) }
         }
     }
 }

@@ -19,7 +19,7 @@ import javax.swing.JTextArea
 internal fun diagnostic(error: Throwable) = buildString {
     for (cause in generateSequence(error) { it.cause }.take(6)) {
         appendLine(cause.javaClass.name)
-        for (frame in cause.stackTrace.take(12)) {
+        for (frame in cause.stackTrace.take(40)) {
             appendLine("  ${frame.className}.${frame.methodName}:${frame.lineNumber}")
         }
     }

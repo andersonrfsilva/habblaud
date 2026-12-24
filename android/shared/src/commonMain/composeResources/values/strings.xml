@@ -496,4 +496,7 @@
     <string name="notes_audio_error">Não foi possível usar o áudio das anotações</string>
     <string name="notes_nothing_heard">Nenhuma fala reconhecida. Tente de novo mais perto do microfone.</string>
     <string name="notes_saved">Anotação salva</string>
+    <string name="settings_copy_network_diagnostics">Copiar diagnóstico de rede</string>
+    <string name="settings_network_diagnostics_copied">Diagnóstico de rede copiado.</string>
+    <string name="settings_network_diagnostics_empty">Nenhum evento de rede registrado.</string>
 </resources>

@@ -52,6 +52,7 @@ class ConversationRepository(private val origin: String, private val client: () 
     constructor(api: HabblaudApi) : this(api.origin, { api.sseClient() }, { api.cancelCalls(); api.cookies.clear() }) { this.api = api }
     private fun once(path: String): Flow<StreamEvent> = flow {
         require(path.startsWith("/api/") && !path.startsWith("//"))
+        val streamLabel = streamLabelForPath(path)
         var requestJob: Job? = null
         val transport = client()
         val responseAtHeaders = MutableStateFlow<HttpResponse?>(null)
@@ -71,9 +72,11 @@ class ConversationRepository(private val origin: String, private val client: () 
             }) {
                 headersSubscription.dispose()
                 responseAtHeaders.value = null
+                NetworkDiagnostics.record(streamLabel, "connected")
                 emit(StreamEvent.Connected)
                 incoming.collect { event -> event.data?.let { emit(StreamEvent.Data(event.event ?: "message", sseData(it), false)) } }
             }
+            NetworkDiagnostics.record(streamLabel, "disconnected")
             emit(StreamEvent.Failure(null))
         } catch (cause: CancellationException) { throw cause }
         catch (cause: SSEClientException) {
@@ -86,10 +89,21 @@ class ConversationRepository(private val origin: String, private val client: () 
             var root: Throwable? = cause
             var oversized = false
             while (root != null) { if (root is SseLimitException) oversized = true; root = root.cause }
-            emit(StreamEvent.Failure(if (oversized) -1 else status, response?.headers?.get(HttpHeaders.RetryAfter)))
-        } catch (_: SseLimitException) { emit(StreamEvent.Failure(-1)) }
-        catch (_: IOException) { emit(StreamEvent.Failure(null)) }
-        catch (_: Exception) { emit(StreamEvent.Failure(null)) }
+            val reportedStatus = if (oversized) -1 else status
+            NetworkDiagnostics.record(streamLabel, "failure", status = reportedStatus, errorType = cause::class.simpleName)
+            emit(StreamEvent.Failure(reportedStatus, response?.headers?.get(HttpHeaders.RetryAfter)))
+        } catch (cause: SseLimitException) {
+            NetworkDiagnostics.record(streamLabel, "parse_error", status = -1, errorType = cause::class.simpleName)
+            emit(StreamEvent.Failure(-1))
+        }
+        catch (cause: IOException) {
+            NetworkDiagnostics.record(streamLabel, "failure", errorType = cause::class.simpleName)
+            emit(StreamEvent.Failure(null))
+        }
+        catch (cause: Exception) {
+            NetworkDiagnostics.record(streamLabel, "failure", errorType = cause::class.simpleName)
+            emit(StreamEvent.Failure(null))
+        }
         finally {
             headersSubscription.dispose()
             requestJob?.cancel()
@@ -117,6 +131,7 @@ class ConversationRepository(private val origin: String, private val client: () 
             var receivedData = false
             var failure: StreamEvent.Failure? = null
             val currentPath = path()
+            val streamLabel = streamLabelForPath(currentPath)
             try {
                 once(currentPath).collect { event ->
                     when (event) {
@@ -133,7 +148,10 @@ class ConversationRepository(private val origin: String, private val client: () 
                         is StreamEvent.Reconnecting -> Unit
                     }
                 }
-            } catch (_: IOException) { failure = StreamEvent.Failure(null) }
+            } catch (cause: IOException) {
+                NetworkDiagnostics.record(streamLabel, "failure", errorType = cause::class.simpleName)
+                failure = StreamEvent.Failure(null)
+            }
             onDisconnect()
             if (receivedData || connectedAt?.elapsedNow()?.let { it >= 15.seconds } == true) {
                 delayMs = 2000L
@@ -147,9 +165,11 @@ class ConversationRepository(private val origin: String, private val client: () 
                 failures++
                 if (terminal || failures >= FAILURES_BEFORE_NOTICE) emit(it)
                 else emit(StreamEvent.Reconnecting(failures, waitMs))
+                if (!terminal) NetworkDiagnostics.record(streamLabel, "reconnecting", status = it.status, backoffMs = waitMs)
             }
             if (terminal) return@flow
             val woken = awaitRetryOrWakeup(waitMs, wakeup)
+            if (woken) NetworkDiagnostics.record(streamLabel, "wakeup")
             delayMs = if (woken) 2000L else (delayMs * 2).coerceAtMost(30000)
         }
     }

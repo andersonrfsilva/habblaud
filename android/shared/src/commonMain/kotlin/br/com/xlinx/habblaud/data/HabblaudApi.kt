@@ -66,8 +66,10 @@ internal expect fun httpClient(): HttpClient
 internal fun parseJsonObject(body: String): JsonObject = try {
     wireJson.parseToJsonElement(body).jsonObject
 } catch (e: SerializationException) {
+    NetworkDiagnostics.record("http", "parse_error", errorType = e::class.simpleName)
     throw IOException("Resposta inválida do servidor", e)
 } catch (e: IllegalArgumentException) {
+    NetworkDiagnostics.record("http", "parse_error", errorType = e::class.simpleName)
     throw IOException("Resposta inválida do servidor", e)
 }
 internal fun apiError(status: Int, retryAfter: String?, body: String): ApiException {
@@ -130,7 +132,10 @@ class HabblaudApi(val origin: String) : AutoCloseable {
         cookies.requestHeader(builder.url.buildString())?.let { builder.header(HttpHeaders.Cookie, it) }
     }
     internal fun receive(response: HttpResponse) {
-        if (response.status.value in 300..399) throw RedirectException()
+        if (response.status.value in 300..399) {
+            NetworkDiagnostics.record("http", "failure", status = response.status.value, errorType = RedirectException::class.simpleName)
+            throw RedirectException()
+        }
         if (response.status.value == 401) unauthorized(response)
     }
     internal fun unauthorized(response: HttpResponse) {
@@ -166,6 +171,9 @@ class HabblaudApi(val origin: String) : AutoCloseable {
             }
         }.execute { received = true; text(it) }
         return try { attempt() } catch (e: IOException) {
+            if (e !is RedirectException) {
+                NetworkDiagnostics.record("http", "failure", status = (e as? ApiException)?.status, errorType = e::class.simpleName)
+            }
             if (body != null || received) throw e
             attempt()
         }
@@ -192,7 +200,10 @@ class HabblaudApi(val origin: String) : AutoCloseable {
 
     private suspend fun live(action: String, body: JsonObject): JsonObject {
         val response = withTimeoutOrNull(45_000) { request("/api/live/$action", body) }
-            ?: throw IOException("Tempo esgotado no Live.")
+            ?: run {
+                NetworkDiagnostics.record("http", "timeout")
+                throw IOException("Tempo esgotado no Live.")
+            }
         return parseJsonObject(response)
     }
 
@@ -248,6 +259,9 @@ class HabblaudApi(val origin: String) : AutoCloseable {
         }
     } catch (e: Exception) {
         currentCoroutineContext().ensureActive()
+        if (e is IOException && e !is RedirectException) {
+            NetworkDiagnostics.record("http", "failure", status = (e as? ApiException)?.status, errorType = e::class.simpleName)
+        }
         // O bloco volta a código; o motivo fica no log (logcat System.out no Android).
         println("Zaplaud mermaid: pedido falhou (${e::class.simpleName})")
         null
@@ -277,6 +291,9 @@ class HabblaudApi(val origin: String) : AutoCloseable {
         }
         return try { attempt() } catch (e: IOException) {
             currentCoroutineContext().ensureActive()
+            if (e !is RedirectException) {
+                NetworkDiagnostics.record("http", "failure", status = (e as? ApiException)?.status, errorType = e::class.simpleName)
+            }
             if (received) throw e
             attempt()
         }
