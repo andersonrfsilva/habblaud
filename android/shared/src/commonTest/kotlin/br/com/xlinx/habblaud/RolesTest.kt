@@ -1,5 +1,6 @@
 package br.com.xlinx.habblaud
 
+import br.com.xlinx.habblaud.data.sessionModelGroups
 import br.com.xlinx.habblaud.data.joinRole
 import br.com.xlinx.habblaud.data.latestModelVersions
 import br.com.xlinx.habblaud.data.modelBrand
@@ -326,5 +327,17 @@ class RolesTest {
         assertEquals(listOf("a/barato", "a/caro"), modelsByPrice(listOf("a/caro"), prices, keep = "a/barato"))
         assertEquals(listOf("a/caro", "q/atual"), modelsByPrice(listOf("a/caro"), prices, keep = "q/atual"))
         assertEquals(listOf("a/caro", "q/atual"), modelsByPrice(listOf("a/caro", "q/atual"), prices, keep = "q/atual"))
+    }
+
+    @Test fun sessionPickerAcceptsBareIdsByFamilyNewestFirst() {
+        val models = listOf("claude-sonnet-4-6", "claude-sonnet-5-6", "gpt-6.2-sol", "gpt-6.1-sol", "moonshotai/kimi-k3")
+        assertEquals(listOf("claude", "gpt", "moonshotai"), sessionModelGroups(models, null, "", false).map { it.provider })
+        val merged = sessionModelGroups(models, null, "", true).single()
+        assertEquals(listOf("claude-sonnet-5-6", "gpt-6.2-sol", "moonshotai/kimi-k3"), merged.latest)
+        assertEquals(listOf("claude-sonnet-4-6", "gpt-6.1-sol"), merged.older)
+        assertEquals(listOf("gpt-6.2-sol", "gpt-6.1-sol"), sessionModelGroups(models, null, "gpt", true).single().latest)
+        assertTrue("claude-sonnet-4-6" in sessionModelGroups(models, "claude-sonnet-4-6", "", true).single().latest)
+        // Papéis do omp continuam exigindo provedor/modelo.
+        assertEquals(listOf("moonshotai"), roleModelGroups(models).map { it.first })
     }
 }

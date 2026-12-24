@@ -271,7 +271,7 @@ internal fun PermissionSheet(
             if (questions.isNotEmpty()) TextButton(onClick = { decide("answer") }, enabled = actionEnabled("answer")) { Text(stringResource(Res.string.permission_answer)) }
             else {
                 Button(onClick = { decide("allow") }, enabled = actionEnabled("allow")) { Text(stringResource(Res.string.permission_allow)) }
-                OutlinedButton(onClick = { if (showDeny) decide("deny") else showDeny = true }, enabled = actionEnabled("deny")) { Text(stringResource(Res.string.permission_deny)) }
+                OutlinedButton(onClick = { if (showDeny || provider == "commandcode") decide("deny") else showDeny = true }, enabled = actionEnabled("deny")) { Text(stringResource(Res.string.permission_deny)) }
             }
             TextButton(onClick = { decide("terminal") }, enabled = actionEnabled("terminal")) { Text(stringResource(Res.string.permission_terminal)) }
         }

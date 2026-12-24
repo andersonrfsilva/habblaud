@@ -393,19 +393,6 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             else newSessionTarget(newOriginState?.sessions.orEmpty(), previous, agentId)?.let { target -> newTarget = null; open(target) }
         }
     }
-    if (confirmNew && selected?.agentId != null) AlertDialog(
-        onDismissRequest = { confirmNew = false },
-        title = { Text(stringResource(Res.string.session_new)) },
-        text = { Text(stringResource(Res.string.session_new_confirm)) },
-        confirmButton = { TextButton(onClick = {
-            confirmNew = false
-            if (sessionControlsAvailable(selected, state) && supportsNewSession(selected.key.provider) && !composer.loading && !composer.sending && !composer.controlPending) {
-                newTarget = selected.key to selected.agentId
-                controller.messages.newSession(selected.agentId, confirmed = true)
-            }
-        }) { Text(stringResource(Res.string.confirm)) } },
-        dismissButton = { TextButton(onClick = { confirmNew = false }) { Text(stringResource(Res.string.cancel)) } }
-    )
     var menuExpanded by remember { mutableStateOf(false) }
     // Estado fora do `if`: voltar de uma conversa mantém a aba, a busca fixa acima da lista e a posição.
     var query by remember { mutableStateOf("") }
@@ -555,6 +542,21 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
         }
     }
     val cast = casts.getValue(actionOrigin)
+    if (confirmNew && selected?.agentId != null) AlertDialog(
+        onDismissRequest = { confirmNew = false },
+        title = { Text(stringResource(Res.string.session_new)) },
+        text = { Text(stringResource(Res.string.session_new_confirm)) },
+        confirmButton = { TextButton(onClick = {
+            confirmNew = false
+            if (selected.key.provider == "commandcode") {
+                if (sessionControlsAvailable(selected, state) && selected.status == "idle") cast.replaceSession(selected)
+            } else if (sessionControlsAvailable(selected, state) && supportsNewSession(selected.key.provider) && !composer.loading && !composer.sending && !composer.controlPending) {
+                newTarget = selected.key to selected.agentId
+                controller.messages.newSession(selected.agentId, confirmed = true)
+            }
+        }) { Text(stringResource(Res.string.confirm)) } },
+        dismissButton = { TextButton(onClick = { confirmNew = false }) { Text(stringResource(Res.string.cancel)) } }
+    )
     var showInfo by remember(selected?.key) { mutableStateOf(false) }
     if (showInfo && selected != null) SessionInfoSheet(api, selected, state.entries, state.truncated, onParent = { parent ->
         showInfo = false

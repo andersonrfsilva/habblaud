@@ -183,6 +183,7 @@ fun modelBrand(model: String?): String? {
 }
 
 private fun modelGroupKey(model: String): String {
+    if ('/' !in model) return model.substringBefore('-')
     val root = model.substringBefore('/')
     val rest = model.substringAfter('/')
     if (root == "openrouter" && '/' in rest) {
@@ -198,8 +199,9 @@ private fun modelGroupKey(model: String): String {
  * e os apelidos `openrouter/~...`. Some a cópia datada (`-AAAAMMDD`) de um modelo que aparece sem data. Dentro do
  * grupo, por família, com a versão mais nova primeiro. `keep` (o modelo atual) fica sempre, mesmo que fosse sumir.
  */
-fun roleModelGroups(models: List<String>, keep: String? = null, query: String = ""): List<Pair<String, List<String>>> {
-    val all = (models + listOfNotNull(keep)).filter { '/' in it }.toSet()
+fun roleModelGroups(models: List<String>, keep: String? = null, query: String = "", bare: Boolean = false): List<Pair<String, List<String>>> {
+    // Papéis do omp exigem `provedor/modelo`; a sessão também aceita ids soltos (`bare`), agrupados pela família.
+    val all = (models + listOfNotNull(keep)).filter { bare || '/' in it }.toSet()
     val terms = query.trim().lowercase().split(SPACES).filter { it.isNotEmpty() }
     val shown = all.filter { m ->
         val hiddenRouterVariant = m.startsWith("openrouter/") && (HIDDEN_VARIANT.containsMatchIn(m) || m.startsWith("openrouter/~"))
@@ -220,8 +222,15 @@ fun roleModelGroups(models: List<String>, keep: String? = null, query: String = 
 
 internal data class ModelPickerGroup(val provider: String, val latest: List<String>, val older: List<String>)
 
-internal fun modelPickerGroups(models: List<String>, keep: String?, query: String): List<ModelPickerGroup> =
-    roleModelGroups(models, keep, query).map { (provider, list) ->
+/** Seletor da sessão. O Command Code não mostra cabeçalhos, então junta tudo num grupo só, com um único "Ver mais". */
+internal fun sessionModelGroups(models: List<String>, keep: String?, query: String, commandCode: Boolean): List<ModelPickerGroup> {
+    val groups = modelPickerGroups(models, keep, query, bare = true)
+    if (!commandCode || groups.isEmpty()) return groups
+    return listOf(ModelPickerGroup("", groups.flatMap { it.latest }, groups.flatMap { it.older }))
+}
+
+internal fun modelPickerGroups(models: List<String>, keep: String?, query: String, bare: Boolean = false): List<ModelPickerGroup> =
+    roleModelGroups(models, keep, query, bare).map { (provider, list) ->
         if (query.isNotEmpty()) ModelPickerGroup(provider, list, emptyList())
         else {
             val (latest, older) = latestModelVersions(list, keep)

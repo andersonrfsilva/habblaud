@@ -91,6 +91,7 @@ import br.com.xlinx.habblaud.data.SkillDraft
 import br.com.xlinx.habblaud.data.SkillHistory
 import br.com.xlinx.habblaud.data.controlPending
 import br.com.xlinx.habblaud.data.decodeSkillDraft
+import br.com.xlinx.habblaud.data.errorReason
 import br.com.xlinx.habblaud.data.hasCommand
 import br.com.xlinx.habblaud.data.insertCommand
 import br.com.xlinx.habblaud.data.skillAgent
@@ -125,6 +126,10 @@ internal fun MessageComposer(
     val agentId = selected.agentId
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) composerArea@{
         val enabled = agentId != null && selected.canMessage && state.messagesAllowed && state.messageGuard && state.connection == "connected"
+        if (selected.key.provider == "commandcode") LaunchedEffect(selected.key, selected.status, state.entries, composer.stopAcknowledged) {
+            controller.messages.observe(selected.key, selected.status, state.entries)
+        }
+        val stopPending = composer.stopAcknowledged && selected.status == "working"
         val omp = ompTools(selected.key.provider)
         val tokens = selected.contextTokens
         val window = selected.contextWindow
@@ -169,15 +174,17 @@ internal fun MessageComposer(
         else if (!state.messageGuard) ChatBanner(stringResource(Res.string.message_guard_required))
         else if (agentId != null && !selected.canMessage) ChatBanner(stringResource(Res.string.message_unavailable))
         if (supportsSessionControl(selected.key.provider)) {
-            composer.control?.takeUnless { it.status == "delivered" }?.let { control ->
+            val controlReason = errorReason(composer.controlError?.takeUnless { it == "unknown" || it == "failed" || it == "confirm" } ?: composer.control?.error)
+            if (stopPending) Text(stringResource(Res.string.stop_ack))
+            composer.control?.takeUnless { it.status == "delivered" || (it.status == "failed" && controlReason != null) }?.let { control ->
                 Text(stringResource(when (control.status) {
                     "queued", "sent" -> Res.string.stop_pending
                     "failed" -> Res.string.stop_failed
                     else -> Res.string.stop_unknown
                 }))
             }
-            (composer.control?.error ?: composer.controlError)?.takeIf { it != "unknown" && it != "failed" && it != "confirm" }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (composer.controlError == "failed") Text(stringResource(Res.string.stop_failed), color = MaterialTheme.colorScheme.error)
+            controlReason?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (composer.controlError == "failed" && controlReason == null) Text(stringResource(Res.string.stop_failed), color = MaterialTheme.colorScheme.error)
             if (composer.controlError == "confirm") AlertDialog(
                 onDismissRequest = { controller.messages.dismissControlConfirmation() },
                 title = { Text(stringResource(stopLabel(selected.key.provider))) },
@@ -201,17 +208,18 @@ internal fun MessageComposer(
             }
         }
         composer.operation?.takeUnless { it.status == "delivered" || (it.status == "unknown" && !composer.showUnknownOperation) }?.let { operation ->
-            ChatBanner(stringResource(when (operation.status) {
+            ChatBanner(errorReason(operation.error)?.takeIf { operation.status == "failed" } ?: stringResource(when (operation.status) {
                 "queued" -> Res.string.message_queued
                 "sent" -> Res.string.message_sent
                 "failed" -> Res.string.message_failed
                 else -> Res.string.message_unknown
             }), Modifier.testTag("message-status-${operation.status}"))
         }
+        composer.queued.forEach { ChatBanner(stringResource(Res.string.message_session_queue, it.take(200))) }
         composer.commandResult?.let { result ->
             LaunchedEffect(result) { if (result.status == "sent") { delay(4000); controller.messages.dismissCommandResult() } }
             val what = stringResource(when (result.kind) { "model" -> Res.string.model_menu; "thinking" -> Res.string.thinking_menu; "compact" -> Res.string.compact; "slash" -> Res.string.slash_command; else -> Res.string.shake_short })
-            ChatBanner(stringResource(when (result.status) { "pending" -> Res.string.command_pending; "sent" -> Res.string.command_sent; "failed" -> Res.string.command_failed; else -> Res.string.command_unknown }, what))
+            ChatBanner(result.error?.let { "$what: $it" } ?: stringResource(when (result.status) { "pending" -> Res.string.command_pending; "sent" -> Res.string.command_sent; "failed" -> Res.string.command_failed; else -> Res.string.command_unknown }, what))
         }
         val inputFocus = remember(selected.key) { FocusRequester() }
         var fieldValue by remember(selected.key) { mutableStateOf(TextFieldValue()) }
@@ -255,7 +263,7 @@ internal fun MessageComposer(
         }
         composer.error?.let { error ->
             if (error != "confirm" && error != "confirm-close") {
-                Text(stringResource(when (error) { "storage" -> Res.string.storage_error; "attachment" -> Res.string.attachment_error; "attachments_expired" -> Res.string.attachments_expired; else -> Res.string.message_send_error }), color = MaterialTheme.colorScheme.error)
+                Text(composer.errorDetail ?: stringResource(when (error) { "storage" -> Res.string.storage_error; "attachment" -> Res.string.attachment_error; "attachments_expired" -> Res.string.attachments_expired; else -> Res.string.message_send_error }), color = MaterialTheme.colorScheme.error)
                 TextButton(
                     onClick = { if (error == "send-close") { agentId?.let { onStickToEnd(); controller.messages.documentAndClose(it) } } else sendDraft() },
                     enabled = enabled && !composer.loading && !composer.sending && (error == "send-close" || (composer.unavailable.isEmpty() && (composer.draft.text.isNotBlank() || composer.draft.attachments.isNotEmpty()))),
@@ -349,7 +357,7 @@ internal fun MessageComposer(
             val showStop = supportsSessionControl(selected.key.provider) &&
                 (selected.status in setOf("working", "busy", "shell") || selected.permission)
             val canStop = showStop && enabled && !composer.loading && !composer.sending &&
-                composer.control?.status !in setOf("queued", "sent")
+                composer.control?.status !in setOf("queued", "sent") && !stopPending
             val canAttach = agentId != null && state.connection == "connected" && !slash && !composer.loading && composer.draft.attachments.size < MAX_ATTACHMENTS
             fun currentSession() = controller.messages.state.value.key == selected.key
             fun attach() { if (!omp || currentSession()) onAttach() }

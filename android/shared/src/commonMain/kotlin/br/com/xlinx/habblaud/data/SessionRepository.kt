@@ -10,11 +10,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Personagem dono de uma sessão omp encerrada: o único membro do elenco cujo `last` aponta para ela. */
+/** Personagem dono de uma sessão encerrada (omp, ZeroClaw ou Command Code): o único membro do elenco cujo `last` aponta para ela. */
 internal fun castOwner(cast: List<JsonObject>, key: SessionKey): JsonObject? = cast.filter { member ->
-    (key.provider == "omp" || key.provider == "zeroclaw") &&
+    (key.provider == "omp" || key.provider == "zeroclaw" || key.provider == "commandcode") &&
         (member.string("provider") == null || member.string("provider") == key.provider) &&
-        (member.string("account") == null || member.string("account") == key.account) &&
+        (key.provider == "commandcode" || member.string("account") == null || member.string("account") == key.account) &&
         (member["last"] as? JsonObject)?.values?.any { value -> value.toString().trim('"') == key.sessionId } == true
 }.singleOrNull()
 

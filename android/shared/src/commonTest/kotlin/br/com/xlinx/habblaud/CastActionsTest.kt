@@ -71,4 +71,33 @@ class CastActionsTest {
         advanceTimeBy(20_000); runCurrent()
         assertEquals(1, requests)
     }
+
+    @Test fun commandCodeBodiesCarryOnlyWhatTheServerAccepts() {
+        val closed = br.com.xlinx.habblaud.data.SessionItem(
+            br.com.xlinx.habblaud.data.SessionKey("https://host", "commandcode", "account", "abcde123-1234"),
+            null, "title", "/project", "offline", null,
+        )
+        assertEquals("""{"runtime":"commandcode","session":"abcde123-1234","room":"/project","cast":"alice"}""", resumeCastBody(closed, true, "alice").toString())
+        assertEquals("""{"runtime":"commandcode","session":"abcde123-1234","room":"/project"}""", resumeCastBody(closed, false).toString())
+        assertEquals(true, canResumeCast(closed, "omp"))
+        assertEquals("""{"runtime":"commandcode","replace":"agent"}""", replaceCommandCodeCastBody("agent").toString())
+        assertEquals("""{"runtime":"commandcode","model":"gpt-6.2-sol","cast":"alice"}""", newCommandCodeCastBody("alice", "gpt-6.2-sol").toString())
+        assertEquals(CommandCodeModels(emptyList(), emptySet()), parseCommandCodeModels("""{"zdr":true}"""))
+        assertEquals(CommandCodeModels(listOf("a", "b"), setOf("b")), parseCommandCodeModels("""{"zdr":false,"models":["a","b"],"nonZdrModels":["b"]}"""))
+    }
+
+    @Test fun failedJobShowsTheServerReasonCappedAt300() {
+        val jobs = listOf(kotlinx.serialization.json.buildJsonObject {
+            put("cast", kotlinx.serialization.json.JsonPrimitive("alice"))
+            put("error", kotlinx.serialization.json.JsonPrimitive("x".repeat(400)))
+        })
+        assertEquals(300, castJobError(jobs, "alice")?.length)
+        assertEquals(null, castJobError(jobs, "bob"))
+    }
+
+    @Test fun closedCommandCodeSessionKeepsItsCharacterDespiteTheMemberAccount() {
+        val member = br.com.xlinx.habblaud.data.wireJson.parseToJsonElement("""{"id":"alice","account":"omp","last":{"room":"abcde123-1234"}}""") as kotlinx.serialization.json.JsonObject
+        val key = br.com.xlinx.habblaud.data.SessionKey("https://host", "commandcode", "cc", "abcde123-1234")
+        assertEquals(member, br.com.xlinx.habblaud.data.castOwner(listOf(member), key))
+    }
 }

@@ -74,12 +74,27 @@ internal fun newCastBody(catalog: CastModelCatalog, character: Boolean, model: S
     if (catalog.canChoose && model != null && catalog.models.any { it.alias == model }) put("model", model)
 }
 
-internal fun newCommandCodeCastBody(cast: String? = null): JsonObject = buildJsonObject {
+internal fun newCommandCodeCastBody(cast: String? = null, model: String? = null): JsonObject = buildJsonObject {
     put("runtime", "commandcode")
+    if (model != null) put("model", model)
     if (cast != null) put("cast", cast)
 }
 
-internal fun resumeCastBody(session: SessionItem, character: Boolean): JsonObject = buildJsonObject {
+/** Conversa nova no mesmo contato: o servidor encerra o agente e abre outro com o mesmo personagem. */
+internal fun replaceCommandCodeCastBody(agentId: String): JsonObject = buildJsonObject {
+    put("runtime", "commandcode")
+    put("replace", agentId)
+}
+
+/** [cast] só vale para o Command Code: o personagem da sessão, quando livre. O servidor recusa `account` nele. */
+internal fun resumeCastBody(session: SessionItem, character: Boolean, cast: String? = null): JsonObject = buildJsonObject {
+    if (session.key.provider == "commandcode") {
+        put("runtime", "commandcode")
+        put("session", session.key.sessionId)
+        put("room", session.resumeProject)
+        if (cast != null) put("cast", cast)
+        return@buildJsonObject
+    }
     if (character) put("mode", "resume")
     put("room", session.resumeProject)
     put("session", session.key.sessionId)
@@ -89,7 +104,7 @@ internal fun resumeCastBody(session: SessionItem, character: Boolean): JsonObjec
 private val sessionIdPattern = Regex("^[0-9a-fA-F][0-9a-fA-F-]{7,199}$")
 internal fun canResumeCast(selected: SessionItem?, runtime: String?): Boolean =
     selected != null && selected.agentId == null && supportsSessionControl(selected.key.provider) &&
-        selected.key.provider == runtime && selected.key.sessionId.matches(sessionIdPattern) && selected.resumeProject?.startsWith('/') == true
+        (selected.key.provider == "commandcode" || selected.key.provider == runtime) && selected.key.sessionId.matches(sessionIdPattern) && selected.resumeProject?.startsWith('/') == true
 
 /** Contatos abertos que o servidor aceita dispensar: do elenco ou "Novo", sem pedido em andamento. */
 internal fun dismissable(open: List<SessionItem>, castIds: Set<String>, jobs: Map<String, String>): List<SessionItem> =
@@ -98,6 +113,9 @@ internal fun dismissable(open: List<SessionItem>, castIds: Set<String>, jobs: Ma
         session.agentId != null && session.castOpened && cast != null &&
             (cast.startsWith(NEW_CAST_PREFIX) || cast in castIds) && jobs[cast] !in listOf("queued", "sent", "waiting")
     }
+
+/** Motivo do pedido do elenco que falhou. */
+internal fun castJobError(jobs: List<JsonObject>, cast: String): String? = errorReason(jobs.lastOrNull { it.string("cast") == cast }?.string("error"))
 
 internal suspend fun pollCastJobs(refresh: Channel<Unit>, poll: suspend () -> Boolean?) {
     while (true) {
@@ -114,6 +132,8 @@ internal class CastActions(
     val dismissFor: @Composable (SessionItem, () -> Unit) -> Unit,
     /** Atalho do cabeçalho: dispensar o contato da conversa aberta; nulo quando não cabe. */
     val dismissSelected: (() -> Unit)?,
+    /** "Nova sessão" do Command Code, já confirmada. */
+    val replaceSession: (SessionItem) -> Unit,
 )
 
 @Composable
@@ -196,9 +216,12 @@ internal fun castActions(
     var submittedCast by remember { mutableStateOf<String?>(null) }
     // Contato recém-chamado: a conversa dele abre sozinha quando ele entra no escritório.
     var follow by remember(api) { mutableStateOf<String?>(null) }
+    // Na conversa nova, a antiga ainda está no escritório com o mesmo personagem.
+    var followExcept by remember(api) { mutableStateOf<SessionKey?>(null) }
+    var commandCodeModels by remember(api) { mutableStateOf(CommandCodeModels(emptyList(), emptySet())) }
     LaunchedEffect(follow, openSessions) {
         val id = follow ?: return@LaunchedEffect
-        openSessions.firstOrNull { it.cast == id && !it.sub }?.let { follow = null; onStarted(it) }
+        openSessions.firstOrNull { it.cast == id && !it.sub && it.key != followExcept }?.let { follow = null; onStarted(it) }
     }
     var sending by remember { mutableStateOf(false) }
     val refresh = remember(api) { Channel<Unit>(Channel.CONFLATED) }
@@ -237,7 +260,11 @@ internal fun castActions(
                 }.toMap()
                 if (watchedCast != null && watchedCast == submittedCast) when (jobs[watchedCast]) {
                     "done" -> { pendingSubmission = false; if (result == "pending") result = "done" }
-                    "failed" -> { pendingSubmission = false; if (result == "pending") result = "failed"; follow = null }
+                    "failed" -> {
+                        pendingSubmission = false
+                        if (result == "pending") { result = "failed"; resultDetail = castJobError(jobResponse.objects("jobs"), watchedCast) }
+                        follow = null
+                    }
                     null -> { pendingSubmission = false; if (result == "pending") result = "unknown" }
                 }
                 pendingSubmission || jobs.values.any { it in listOf("queued", "sent", "waiting") }
@@ -250,20 +277,20 @@ internal fun castActions(
         }
         }
     }
-    fun submit(path: String, body: JsonObject, followStart: Boolean = false) {
+    fun submit(path: String, body: JsonObject, followStart: Boolean = false, except: SessionKey? = null) {
         if (sending) return
         sending = true; result = ""; resultDetail = null
         scope.launch {
             try {
                 val response = wireJson.parseToJsonElement(api.request(path, body)).jsonObject
                 submittedCast = (response["job"] as? JsonObject)?.string("cast")
-                if (followStart) follow = submittedCast
+                if (followStart) { followExcept = except; follow = submittedCast }
                 pendingSubmission = submittedCast != null
                 result = if (pendingSubmission) "pending" else "unknown"; dialog = ""; refresh.trySend(Unit)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (e is ApiException && e.status == 401) onUnauthorized()
-                resultDetail = (e as? ApiException)?.takeIf { it.status in 400..499 && it.status != 401 }?.detail?.takeIf { it.isNotBlank() }
+                resultDetail = (e as? ApiException)?.takeIf { it.status in 400..499 && it.status != 401 }?.detail.let(::errorReason)
                 result = when {
                     e is ApiException && e.status == 409 -> "busy"
                     e is ApiException && e.status == 403 -> "forbidden"
@@ -280,8 +307,9 @@ internal fun castActions(
     fun resumeWith(member: String?) {
         val session = latestSelection ?: return
         if (!canResumeCast(session, catalog.runtime)) return
-        val path = if (member == null) "/api/cast/new" else "/api/cast/${member.encodeURLPathPart()}/start"
-        submit(path, resumeCastBody(session, member != null))
+        val commandCode = session.key.provider == "commandcode"
+        val path = if (commandCode || member == null) "/api/cast/new" else "/api/cast/${member.encodeURLPathPart()}/start"
+        submit(path, resumeCastBody(session, member != null, member))
     }
     val current = selected?.cast?.takeIf { it in characters }
     // Quem foi chamado como "Novo" não está no elenco: o pedido e o Dispensar seguem pelo id `novo-…` do agente.
@@ -307,8 +335,9 @@ internal fun castActions(
         if (!connected) { dialog = ""; return@LaunchedEffect }
         val commandCode = dialog == "commandcode-check"
         val starting = dialog == "start-check" || commandCode
+        val commandCodeResume = !starting && latestSelection?.key?.provider == "commandcode"
         val castLoaded = try {
-            if (!commandCode) loadModels()
+            if (commandCode) commandCodeModels = loadCommandCodeModels(api::request) else if (!commandCodeResume) loadModels()
             loadMembers()
             true
         } catch (e: Exception) {
@@ -322,9 +351,11 @@ internal fun castActions(
             dialog = ""
         } else {
             val owner = if (starting) null else latestSelection?.cast
-            val member = availableCast(characters.keys, latestOpenCast, jobs, owner)
+            // Retomar no Command Code leva só o personagem da própria sessão, nunca outro livre.
+            val member = availableCast(characters.keys, latestOpenCast, jobs, owner).takeIf { !commandCodeResume || it == owner }
             dialog = ""
             when {
+                commandCode && commandCodeModels.models.isNotEmpty() -> { choice = member; dialog = "commandcode-model" }
                 commandCode -> submit("/api/cast/new", newCommandCodeCastBody(member), followStart = true)
                 !starting -> resumeWith(member)
                 member != null && catalog.canChoose -> { choice = member; dialog = "start-model" }
@@ -450,6 +481,21 @@ internal fun castActions(
     }, confirmButton = {}, dismissButton = {
         TextButton(onClick = { dialog = "" }) { Text(stringResource(Res.string.cancel)) }
     })
+    if (dialog == "commandcode-model") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(Res.string.role_pick_model)) }, text = {
+        val nonZdrLabel = stringResource(Res.string.model_non_zdr)
+        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+            (listOf<String?>(null) + commandCodeModels.models).forEach { model ->
+                Row(Modifier.fillMaxWidth().selectable(selected = model == null, enabled = !sending, role = Role.RadioButton, onClick = {
+                    submit("/api/cast/new", newCommandCodeCastBody(choice, model), followStart = true)
+                }).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RadioButton(selected = model == null, onClick = null, enabled = !sending)
+                    Text(if (model == null) stringResource(Res.string.commandcode_default_model) else modelPickerLabel(model, false, true, commandCodeModels.nonZdr, nonZdrLabel))
+                }
+            }
+        }
+    }, confirmButton = {}, dismissButton = {
+        TextButton(onClick = { dialog = "" }) { Text(stringResource(Res.string.cancel)) }
+    })
     if (dialog == "dismiss" && dismissTarget != null) AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(Res.string.cast_dismiss)) }, text = {
         Text(listOf(dismissTarget.characterName ?: dismissTarget.title, stringResource(Res.string.cast_dismiss_confirm)).joinToString("\n"))
     }, confirmButton = {
@@ -473,7 +519,10 @@ internal fun castActions(
             Unit
         }
     } else null
-    return CastActions(actions, fab, availability == "available", status, dismissFor, dismissSelected)
+    val replaceSession: (SessionItem) -> Unit = { session ->
+        session.agentId?.let { submit("/api/cast/new", replaceCommandCodeCastBody(it), followStart = true, except = session.key) }
+    }
+    return CastActions(actions, fab, availability == "available", status, dismissFor, dismissSelected, replaceSession)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
