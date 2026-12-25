@@ -136,10 +136,9 @@ Com `-- command-code …` como comando do `tmux new-session`, `/exit` e `kill -9
   `↑/↓ navigate · enter select`. Menus (`/model`, `model-menu.txt`) e a lista de comandos (`slash-menu.txt`, campo
   com `❯ /`) também não mostram a linha do campo vazio. Texto digitado aparece como `❯ <texto>` (`typed.txt`).
 
-## Decisão: canal de mensagens
+## Canal de mensagens: o que não serve
 
-**Nenhuma das três opções ficou provada. Decisão: sem canal de mensagens** neste ciclo. O "Novo agente" do plano 173
-vale; o envio de mensagens não.
+Em uso desde o plano 175: o mod (`cmd.sendUserMessage`). As provas abaixo, de 2026-12-02, são o motivo de não digitar pelo `tmux`.
 
 - **B (tmux)**, provas do plano 170:
   1. Processo certo: **provado** (`#{pane_pid}` = `command-code`, 1 pane, a sessão do `tmux` some com `/exit` e
@@ -158,10 +157,8 @@ vale; o envio de mensagens não.
      quando a aprovação fica esperando).
 - **C (`cmd -p --session`)**: não serve com o TUI aberto (bifurca a conversa sem o TUI saber) e, sem `--yolo`, não
   roda shell nem escrita.
-- **A (mod)**: não estudado (a API de mods não está documentada no `--help`).
-- **Caminho que parece certo, não testado**: `command-code acp` (Agent Client Protocol por stdio). O Habblaud seria o
-  cliente: manda prompts por protocolo, recebe pedidos de aprovação como mensagens e responde a eles, sem digitar em
-  terminal. Exige rodar o agente sob o Habblaud (sem o TUI do `tmux`). Precisa de plano próprio.
+- **`command-code acp`**: não testado e recusado por ora (2026-12-24). Perde o terminal no `tmux`, morre com o auxiliar e exigiria serviço próprio.
+  Reavaliar se a API de mods quebrar a cada versão ou se for preciso aprovar cada ferramenta por protocolo.
 
 ## Atualização de 2026-12-24 (`cmd` 1.96.2)
 
@@ -195,9 +192,32 @@ vale; o envio de mensagens não.
 - Skill com `disable-model-invocation: true` é recusada por `activate_skill`.
 - `appendCustomEntry({customType, data})` grava na hora uma linha `custom`, fora do contexto do modelo.
 
+## Sugestões da próxima mensagem (planos 227 e 228)
+
+- Decisão do dono (2026-12-24): chamada paga só com retenção zero e com teto de preço. O teto é o preço visto na escolha do modelo; só o dono o muda,
+  reescolhendo. Na dúvida (catálogo fora do ar, preço, ZDR), não chama e não troca de modelo.
+- Em 2026-12-24 nenhum modelo grátis com ZDR respondia: os marcados no catálogo estão `hidden` ("no longer available") e os 4 disponíveis são `zdr: false`.
+- Modelos que raciocinam gastam a saída antes do texto: com 300 tokens voltavam vazios; com 1 500, respondem.
+- O `--list-models` escreve o id em minúsculas (`qwen/qwen3.7-flash`) e o catálogo não (`Qwen/Qwen3.7-Flash`): compare sem diferenciar, chame com o do catálogo.
+- O catálogo não garante o modelo: `stepfun/Step-3.5-Flash` está listado e o provedor já o desligou.
+- O teto vale para o preço do catálogo do Command Code. Com chave própria (`~/.commandcode/providers.json`), o provedor cobra o preço dele.
+
+## Provar com o `cmd` real
+
+Os testes com API falsa passaram com defeitos que derrubavam o turno. Antes de publicar mudança no mod, prove assim:
+
+- Rode uma cópia (`git archive HEAD` em `/tmp`, com link para `node_modules`): o `cmd` recarrega o mod quando o arquivo muda, e uma edição no checkout
+  no meio do teste apaga o estado do mod.
+- Servidor e auxiliar em outra porta (`HABBLAUD_PORT`), com `HABBLAUD_DATA_DIR`, `HABBLAUD_CAST_FOLDER` e `TMUX_TMPDIR` próprios, `HABBLAUD_OMP=0`, `HABBLAUD_CODEX=0` e
+  `HABBLAUD_COMMANDCODE_BIN` num script que chama `command-code --mod <cópia>/mod/habblaud-commandcode/habblaud.ts "$@"`. Mantenha um leitor em `/api/stream`: sem ninguém
+  olhando, perguntas vão para o terminal.
+- Modelos grátis que chamam ferramentas adiadas (`enter_plan_mode`): `stealth/crux-alpha:free` e `reflection/beam-contributor:free`. O `stealth/glyph-cluster:free` não consegue.
+- `sleep` no começo do comando é bloqueado pelo `cmd`; para um shell demorado, use `python3 -c "import time; time.sleep(…)"` num script.
+- Ao terminar, apague `~/.commandcode/projects/<pasta do teste>`, os planos de teste em `~/.commandcode/plans` e a pasta em `trusted-projects.json`.
+
 ## Sem resposta
 
-- Subagentes (há `/agents`; não testado: o modelo grátis entrou em laço de ferramentas e foi interrompido).
+- Conversa dos subagentes: os eventos `subagent_*` chegam ao mod, mas nenhum registro deles apareceu em disco; sem ele o app só mostra que trabalham.
 - Hooks de projeto (`.commandcode/settings.json`) e se pedem confiança.
 - Comportamento com caminhos de projeto com espaço ou acentos (slug).
 - `async: true` nos hooks (não testado; o hook síncrono de 5 s não atrasou a sessão de forma perceptível).
