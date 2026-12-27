@@ -539,4 +539,19 @@
     <string name="settings_copy_network_diagnostics">Copiar diagnóstico de rede</string>
     <string name="settings_network_diagnostics_copied">Diagnóstico de rede copiado.</string>
     <string name="settings_network_diagnostics_empty">Nenhum evento de rede registrado.</string>
+    <string name="update_check">Procurar atualização</string>
+    <string name="update_checking">Procurando atualização…</string>
+    <string name="update_current">O Zaplaud está atualizado.</string>
+    <string name="update_available">Zaplaud %1$s disponível</string>
+    <string name="update_size">Tamanho: %1$s</string>
+    <string name="update_now">Atualizar</string>
+    <string name="update_later">Depois</string>
+    <string name="update_downloading">Baixando o Zaplaud %1$s</string>
+    <string name="update_progress">%1$s de %2$s</string>
+    <string name="update_ready">Download concluído. O Android pede a sua confirmação para instalar.</string>
+    <string name="update_install">Instalar</string>
+    <string name="update_in_call">Encerre a conversa por voz para instalar: a instalação fecha o app.</string>
+    <string name="update_retry">Tentar de novo</string>
+    <string name="update_mismatch">O arquivo baixado não confere com a versão anunciada e foi apagado.</string>
+    <string name="update_install_error">Não foi possível abrir o instalador do Android.</string>
 </resources>

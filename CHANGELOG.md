@@ -12,6 +12,8 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud 1.18.29 — atualização pelo app (Android):** o aplicativo procura a versão nova, baixa, confere o arquivo e abre
+  o instalador do Android, que ainda pede a sua confirmação. Configurações ganhou «Procurar atualização».
 - **Zaplaud 1.18.28 — ferramentas e pensamentos:** cada ferramenta é uma linha com o estado (concluída, falhou ou sem
   resultado) que abre no toque, com entrada e resultado em caixas para copiar; o grupo fechado conta as falhas. Pensamentos
   e comentários do advisor aparecem formatados e separados por um traço.

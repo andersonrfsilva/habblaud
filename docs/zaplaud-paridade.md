@@ -123,6 +123,7 @@ O Live usa `parec` e `pacat` no Linux (PulseAudio ou PipeWire com compatibilidad
 | Imagens locais do OMP | sim | sim | Uma imagem por linha. Até 64 KiB somados por bloco, o servidor incorpora os arquivos autorizados como `data:` ao ler a conversa. Respostas com imagens incorporadas aparecem completas, mesmo com «Resumir respostas» ligado. As demais imagens usam `/api/files/raw`. No homex, capturas e demais entregas ficam em `dados/entregas/` do projeto responsável ou, sem projeto, em `~/Desenvolvimento/_geral/dados/entregas/`. Mantenha o arquivo para reabrir o histórico. |
 | GIF animado | sim (Android 9 ou superior); iPad só o primeiro quadro | sim | Toca em loop só enquanto visível na conversa ou em tela cheia; acima de 300 quadros ou 50 MB decodificados, mostra só o primeiro quadro. Android: com «Remover animações», só após toque (o desktop não tem preferência de movimento reduzido). iPad bloqueado: falta ambiente Mac ou CI para compilar. |
 | Links para arquivos do projeto | sim | sim | O servidor troca o destino relativo à pasta da sessão (`[x](pasta/arte.png)`) pelo caminho absoluto, só se o arquivo existe e `/api/files` o serviria; tocar num arquivo que não é imagem baixa pela fila e mostra só o andamento, sem abrir a árvore; imagem já aparece desenhada e, se não abrir, oferece «Baixar original». Desktop: `%` literal no nome e caminhos do Windows funcionam. |
+| Atualização pelo próprio app | Android: sim; iPad e desktop: não | não | Consulta o Updater ao abrir (no máximo a cada 6 h) e em Configurações; baixa, confere SHA-256, pacote e versão e abre o instalador, que pede confirmação. O build debug não consulta sozinho: não aceita o APK release, que tem outra chave. iPad: depende do SideStore, ainda não provado no aparelho. Desktop: o Linux não tem versão própria e o `launch` do andersonix não está no repositório; o macOS é assinado ad hoc. |
 
 ### Diagramas no cliente Kotlin
 
@@ -222,6 +223,8 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
+- 2026-12-27: atualização pelo app (Plano 231) sem prova em aparelho. Instalar a 1.18.29 à mão e provar 1.18.29 → próxima
+  versão no M35: aviso ao abrir, download, permissão de apps desconhecidos, instalador e dados preservados.
 - 2026-12-24: alerta de segurança do Command Code respondido no app (servidor `v2026.12.24.6`, `298e5086`). Aprovar,
   recusar e decidir no terminal provados com o `cmd` 1.96.2 e um servidor falso; o toque na tela do Zaplaud não foi conferido.
 - 2026-12-24: Zaplaud iPad no macmira com o código de `v2026.12.24.7` (Planos 214–228 no iPad/Mac pela primeira vez), por `scripts/ipad-mac-install.sh`, ad hoc; compilou e reabriu. Telas não conferidas. O nome `macmira` do SSH aponta para a LAN; fora dela, use `mira@100.94.162.61`.

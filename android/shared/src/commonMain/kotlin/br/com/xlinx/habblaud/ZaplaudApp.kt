@@ -135,6 +135,7 @@ fun ZaplaudApp(store: LocalStateStore = remember { LocalStateStore() }) {
                     if (message.isEmpty()) message = strings(Res.string.storage_error)
                     false
                 }
+                LocalAppUpdateUi.current?.prompt?.invoke()
                 DisposableEffect(Unit) {
                     onDispose { apis.values.forEach { it.close() } }
                 }

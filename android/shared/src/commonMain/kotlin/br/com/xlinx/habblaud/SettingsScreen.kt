@@ -575,6 +575,7 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
             TextButton(onClick = { onLogin(null) }, Modifier.padding(horizontal = 8.dp)) { Text(stringResource(Res.string.add_server)) }
             val version = appVersion()
             if (version.isNotEmpty()) Hint(stringResource(Res.string.settings_version, version))
+            LocalAppUpdateUi.current?.settings?.invoke()
             val clipboard = LocalClipboardManager.current
             var diagnosticsNotice by remember { mutableStateOf<StringResource?>(null) }
             TextButton(onClick = {

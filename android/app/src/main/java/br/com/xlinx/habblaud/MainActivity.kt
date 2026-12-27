@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(
                 LocalNotificationPlatform provides notifications,
                 LocalArtifactPreview provides androidArtifactPreview,
+                LocalAppUpdateUi provides androidAppUpdateUi,
                 LocalCompactSessionStatus provides true,
             ) {
                 AndroidDownloadPermissions { AndroidMarkdownImages { ZaplaudApp(store) } }
@@ -150,6 +151,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         visible.value = true
+        checkAppUpdateOnStart()
         lifecycleScope.launch {
             try {
                 NotificationService.startIfConfigured(applicationContext, store) { visible.value }

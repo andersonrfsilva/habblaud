@@ -15,6 +15,10 @@ val pendingSession = MutableStateFlow<SessionKey?>(null)
 val LocalDesktopWindow = staticCompositionLocalOf<androidx.compose.ui.platform.WindowInfo?> { null }
 val LocalCompactSessionStatus = staticCompositionLocalOf { false }
 
+/** Atualização pelo próprio app: só o Android fornece. */
+class AppUpdateUi(val settings: @Composable () -> Unit, val prompt: @Composable () -> Unit)
+val LocalAppUpdateUi = staticCompositionLocalOf<AppUpdateUi?> { null }
+
 class NotificationPlatform(
     val available: Boolean,
     val setEnabled: (Boolean) -> Unit,

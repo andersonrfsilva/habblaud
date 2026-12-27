@@ -333,6 +333,22 @@ Antes de distribuir um APK release ou um IPA, some 1 ao `versionCode` em `androi
 `CURRENT_PROJECT_VERSION` nas duas configurações em `ios/Zaplaud.xcodeproj/project.pbxproj`. Ajuste `versionName`
 e `MARKETING_VERSION` e faça o commit `chore(zaplaud): versão X.Y (N)`. O `versionCode` nunca diminui nem se repete.
 
+#### Publicar a atualização do Android
+
+`scripts/publicar-zaplaud.sh` compila uma tag anotada, confere pacote, versão e assinatura e publica no Updater:
+
+```bash
+scripts/publicar-zaplaud.sh <tag> --build-only              # APK em dados/entregas/, sem publicar
+PUBLISH_TOKEN=... scripts/publicar-zaplaud.sh <tag> "notas" # publica o mesmo arquivo
+```
+
+1. Gere com `--build-only` e teste esse APK no aparelho.
+2. Publique a mesma tag: o script reaproveita o arquivo testado.
+3. Só na primeira vez, marque o app `zaplaud` como público no painel do Updater; até lá os aparelhos não o enxergam.
+
+O `versionName` só tem números e pontos, sempre sobe e nunca se repete. Para voltar atrás, publique o código antigo com
+um número **maior**: o Android não instala versão menor por cima.
+
 #### Testes instrumentados com fixture
 
 A CI Android executa a suíte instrumentada completa em emulador x86_64 isolado com KVM, Java 17, Node 22.12 e SDK
@@ -444,8 +460,13 @@ podem impedir a retomada.
 Com um servidor atualizado, o serviço recebe apenas o estado necessário aos avisos e seus eventos. Servidores
 anteriores continuam funcionando, mas ainda enviam o estado completo.
 
-O aplicativo não oferece terminal interativo, fila offline de comandos ou atualização automática. As sessões e
-conversas permanecem no servidor.
+O aplicativo não oferece terminal interativo nem fila offline de comandos. As sessões e conversas permanecem no
+servidor.
+
+**Atualização.** No Android, o aplicativo procura uma versão nova ao abrir (no máximo a cada 6 horas) ou em
+**Configurações > Procurar atualização**. Se você aceitar, ele baixa, confere o arquivo e abre o instalador; o Android
+sempre pede a sua confirmação e, na primeira vez, a permissão para instalar apps desconhecidos. A consulta vai para
+`https://updater.xlinx.com.br`, que registra o seu IP e a versão instalada. iPad e desktop não se atualizam sozinhos.
 
 ### Desktop (Linux e macOS)
 
