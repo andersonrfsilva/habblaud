@@ -3819,4 +3819,10 @@ export const EN: Readonly<Record<string, string>> = {
   "Parar agente": "Stop agent",
   "Interrompe agora o que o Command Code está fazendo": "Interrupts what Command Code is doing now",
   "Não responder: o agente segue sem a resposta": "Do not answer: the agent carries on without the answer",
+  "Nota": "Note",
+  "Dica": "Tip",
+  "Importante": "Important",
+  "Aviso": "Warning",
+  "Cuidado": "Caution",
+  "Destaque": "Insight",
 };

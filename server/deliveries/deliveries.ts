@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
+import { stripDirectives } from '../../shared/directives';
 import { tr } from '../../shared/i18n';
 import { historyWindow } from '../sources/history';
 import type { DeliveryAttachment, DeliveryInfo, Provider, RecentSession, TerminalEntry } from '../../shared/types';
@@ -118,8 +119,7 @@ function cut(s: string, max: number): string {
 }
 
 function paragraphs(text: string): string[] {
-  return text
-    .replace(/`{3}[\s\S]*?`{3}/g, '\n\n')
+  return stripDirectives(text.replace(/`{3}[\s\S]*?`{3}/g, '\n\n'))
     .split(/\n\s*\n/)
     .map((p) => p.trim())
     .filter(Boolean);

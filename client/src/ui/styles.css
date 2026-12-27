@@ -5872,6 +5872,56 @@ a.ui-md__link:hover {
   color: var(--ui-muted);
 }
 
+/* Blocos `:::` do omp. */
+.ui-md__box {
+  --tone: var(--ui-line-strong);
+  padding: 8px 12px;
+  border-left: 4px solid var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+
+.ui-md__box--note {
+  --tone: #8ab4f8;
+}
+
+.ui-md__box--tip {
+  --tone: #7ee2a0;
+}
+
+.ui-md__box--important {
+  --tone: #d2a8ff;
+}
+
+.ui-md__box--warning {
+  --tone: #f2cc60;
+}
+
+.ui-md__box--caution {
+  --tone: #ffa198;
+}
+
+.ui-md__box--insight {
+  --tone: #7dd3c7;
+}
+
+.ui-md__box--group,
+.ui-md__box--list {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.ui-md__box-title {
+  margin: 0 0 4px;
+  font-weight: 700;
+  color: #f3f6fc;
+}
+
+summary.ui-md__box-title {
+  margin: 0;
+  cursor: pointer;
+}
+
 .ui-md__rule {
   height: 2px;
   margin: 10px 0;

@@ -61,6 +61,12 @@ describe('entregas: texto', () => {
     expect(headlineOf('# Título\n\n' + 'palavra '.repeat(60))).toMatch(/…$/);
   });
 
+  it('manchete e resumo não trazem as marcas ::: do omp', () => {
+    const text = `:::warning Teste antes de orientar\nVêm da leitura.\n:::\n\n${'Resumo em linguagem simples. '.repeat(4)}\n:::`;
+    expect(headlineOf(text)).toBe('Teste antes de orientar');
+    expect(summaryOf(text, headlineOf(text))).toBe('Resumo em linguagem simples. '.repeat(4).trim());
+  });
+
   it('links para arquivos de ver: absolutos, relativos ao projeto; nada protegido', () => {
     expect(linkedFiles(REPLY, '/Users/ana/proj', () => true)).toEqual([normalize('/Users/ana/proj/relatorio.pdf')]);
     expect(linkedFiles('veja [a](telas/a.png) e [b](https://x.com/b.png) e /Users/ana/.ssh/k.png', '/Users/ana/proj', () => true)).toEqual([normalize('/Users/ana/proj/telas/a.png')]);

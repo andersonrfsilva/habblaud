@@ -3836,4 +3836,10 @@ export const FR: Readonly<Record<string, string>> = {
   "Parar agente": "Arrêter l'agent",
   "Interrompe agora o que o Command Code está fazendo": "Interrompt maintenant ce que Command Code est en train de faire",
   "Não responder: o agente segue sem a resposta": "Ne pas répondre : l'agent continue sans la réponse",
+  "Nota": "Note",
+  "Dica": "Astuce",
+  "Importante": "Important",
+  "Aviso": "Avertissement",
+  "Cuidado": "Attention",
+  "Destaque": "À retenir",
 };

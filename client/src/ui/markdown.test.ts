@@ -75,6 +75,26 @@ describe('tokenizeBlocks', () => {
     expect(tokenizeBlocks('Em\n2024. foi assim')).toEqual<MdBlock[]>([{ type: 'paragraph', text: 'Em\n2024. foi assim' }]);
   });
 
+  it('blocos ::: do omp guardam tipo, título e o markdown de dentro', () => {
+    expect(tokenizeBlocks('antes\n:::warning Título\n- a\n:::\ndepois')).toEqual<MdBlock[]>([
+      { type: 'paragraph', text: 'antes' },
+      { type: 'directive', kind: 'warning', title: 'Título', text: '- a' },
+      { type: 'paragraph', text: 'depois' },
+    ]);
+    expect(tokenizeBlocks('::::tabs\n:::tab [A]\num\n:::\n::::\nfim')).toEqual<MdBlock[]>([
+      { type: 'directive', kind: 'group', title: '', text: ':::tab [A]\num\n:::' },
+      { type: 'paragraph', text: 'fim' },
+    ]);
+  });
+
+  it('bloco ::: sem fechamento vai até o fim; em cerca de código e com nome desconhecido é texto', () => {
+    expect(tokenizeBlocks(':::note\nainda')).toEqual<MdBlock[]>([{ type: 'directive', kind: 'note', title: '', text: 'ainda' }]);
+    expect(tokenizeBlocks(':::note T\n```\n:::\n```\nx\n:::')).toEqual<MdBlock[]>([
+      { type: 'directive', kind: 'note', title: 'T', text: '```\n:::\n```\nx' },
+    ]);
+    expect(tokenizeBlocks(':::nada x\ny')).toEqual<MdBlock[]>([{ type: 'paragraph', text: ':::nada x\ny' }]);
+  });
+
   it('citação e linha horizontal', () => {
     expect(tokenizeBlocks('> dica\n> continua\n\n---\n\ntexto')).toEqual<MdBlock[]>([
       { type: 'quote', text: 'dica\ncontinua' },

@@ -5,7 +5,11 @@
 // Cobertura (o que o Claude Code costuma escrever): blocos ``` com linguagem, `código`, **negrito**, *itálico*,
 // títulos #, listas com marcador e numeradas (com aninhamento), citação >, linha horizontal, tabelas
 // (cabeçalho, alinhamento e markdown inline nas células) e links: [texto](url), <url> e endereços http(s) soltos.
+// Também os blocos `:::nome` do omp (shared/directives.ts): avisos, recolhíveis e painéis.
 // Links http(s) e mailto abrem numa aba nova; outros esquemas viram texto com o endereço na dica.
+
+import { directiveAt, directiveEnd, type DirectiveKind } from '../../../shared/directives';
+import { tr } from '../../../shared/i18n';
 
 export type MdInline =
   | { type: 'text'; text: string }
@@ -29,6 +33,8 @@ export type MdBlock =
   | { type: 'code'; lang: string; text: string }
   | { type: 'list'; ordered: boolean; items: MdListItem[] }
   | { type: 'quote'; text: string }
+  /** Bloco `:::` do omp; `text` é o markdown de dentro. */
+  | { type: 'directive'; kind: DirectiveKind; title: string; text: string }
   | { type: 'table'; align: MdAlign[]; head: string[] | null; rows: string[][] }
   | { type: 'rule' };
 
@@ -111,7 +117,7 @@ function parseTable(lines: readonly string[]): Extract<MdBlock, { type: 'table' 
 /** Uma linha que interrompe um parágrafo (começa outro bloco). */
 function startsBlock(lines: readonly string[], i: number): boolean {
   const line = lines[i];
-  if (FENCE_RE.test(line) || HEADING_RE.test(line) || QUOTE_RE.test(line) || RULE_RE.test(line)) return true;
+  if (FENCE_RE.test(line) || HEADING_RE.test(line) || QUOTE_RE.test(line) || RULE_RE.test(line) || directiveAt(line)) return true;
   const li = LIST_RE.exec(line);
   // Como no CommonMark, uma lista numerada só interrompe um parágrafo se começar em 1.
   if (li && (!/^\d/.test(li[2]) || /^1[.)]$/.test(li[2]))) return true;
@@ -164,6 +170,14 @@ export function tokenizeBlocks(src: string): MdBlock[] {
       const rows: string[] = [];
       while (i < lines.length && !blank(lines[i]) && lines[i].includes('|')) rows.push(lines[i++]);
       out.push(parseTable(rows));
+      continue;
+    }
+
+    const directive = directiveAt(line);
+    if (directive) {
+      const end = directiveEnd(lines, i, directive.colons);
+      out.push({ type: 'directive', kind: directive.kind, title: directive.title, text: lines.slice(i + 1, end).join('\n') });
+      i = end + 1;
       continue;
     }
 
@@ -427,8 +441,51 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string): HTMLEle
   return node;
 }
 
+/** Blocos aninhados além disto ficam como texto: cada nível é uma recursão. */
+const MAX_DIRECTIVE_DEPTH = 8;
+
+/** Nome do aviso, mostrado quando ele vem sem título. */
+function directiveLabel(kind: DirectiveKind): string {
+  switch (kind) {
+    case 'note':
+      return tr('Nota');
+    case 'tip':
+      return tr('Dica');
+    case 'important':
+      return tr('Importante');
+    case 'warning':
+      return tr('Aviso');
+    case 'caution':
+      return tr('Cuidado');
+    case 'insight':
+      return tr('Destaque');
+    case 'details':
+      return tr('Detalhes');
+    default:
+      return '';
+  }
+}
+
+function renderDirective(b: Extract<MdBlock, { type: 'directive' }>, depth: number): HTMLElement {
+  const fold = b.kind === 'details';
+  const box = el(fold ? 'details' : 'div', `ui-md__box ui-md__box--${b.kind}`);
+  const label = directiveLabel(b.kind);
+  if (b.title || label) {
+    const head = el(fold ? 'summary' : 'p', 'ui-md__box-title');
+    appendInline(head, tokenizeInline(b.title || label));
+    // Com título, o tipo do aviso só aparece na cor.
+    if (b.title && label && !fold) head.title = label;
+    box.append(head);
+  }
+  const body = el('div', 'ui-md');
+  if (depth < MAX_DIRECTIVE_DEPTH) body.append(renderMarkdown(b.text, depth + 1));
+  else body.textContent = b.text;
+  box.append(body);
+  return box;
+}
+
 /** Monta o markdown como nós de DOM (só textContent: seguro para texto vindo do transcript). */
-export function renderMarkdown(src: string): DocumentFragment {
+export function renderMarkdown(src: string, depth = 0): DocumentFragment {
   const frag = document.createDocumentFragment();
   for (const b of tokenizeBlocks(src)) {
     switch (b.type) {
@@ -473,6 +530,9 @@ export function renderMarkdown(src: string): DocumentFragment {
         frag.append(list);
         break;
       }
+      case 'directive':
+        frag.append(renderDirective(b, depth));
+        break;
       case 'quote': {
         const q = el('blockquote', 'ui-md__quote');
         appendInline(q, tokenizeInline(b.text));
