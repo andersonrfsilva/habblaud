@@ -12,6 +12,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud 1.18.28 — ferramentas e pensamentos:** cada ferramenta é uma linha com o estado (concluída, falhou ou sem
+  resultado) que abre no toque, com entrada e resultado em caixas para copiar; o grupo fechado conta as falhas. Pensamentos
+  e comentários do advisor aparecem formatados e separados por um traço.
 - **Zaplaud 1.18.27 — avisos do omp:** avisos e blocos recolhíveis das respostas do omp aparecem formatados, em vez das marcas
   `:::`; a leitura em voz alta e a busca também ignoram as marcas.
 - **Página web e Entregas:** avisos e blocos recolhíveis das respostas do omp aparecem formatados; manchetes e avisos não

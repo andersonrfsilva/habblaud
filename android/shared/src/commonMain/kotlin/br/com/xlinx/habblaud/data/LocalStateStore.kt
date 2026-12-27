@@ -149,7 +149,7 @@ internal fun encodeConversation(entries: List<TerminalEntry>, truncated: Boolean
             add(buildJsonObject {
                 put("id", e.id); put("kind", e.kind); put("text", e.text)
                 e.title?.let { put("title", it) }; e.toolUseId?.let { put("toolUseId", it) }
-                if (e.truncated) put("truncated", true); e.at?.let { put("at", it) }
+                if (e.truncated) put("truncated", true); if (e.error) put("error", true); e.at?.let { put("at", it) }
             })
         }
     })

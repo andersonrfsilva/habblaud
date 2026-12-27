@@ -959,28 +959,15 @@ internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<Terminal
                     Row(Modifier.fillMaxWidth().onGloballyPositioned { headerY = it.positionInWindow().y }.clickable(onClickLabel = action, role = Role.Button) { val before = headerY; keepPlace(before) { headerY }; onExpanded(!expanded) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(if (entry.kind == "tool") Icons.Default.Build else Icons.Outlined.Psychology, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val failed = tools.count { tool -> results[tool.id].orEmpty().any { it.error } }
+                        if (failed > 0) Text(pluralStringResource(Res.plurals.tools_failed, failed, failed), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                         last?.let { Text(entryTime(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (expanded) SelectionContainer(Modifier.padding(top = 8.dp)) { SelectionCopyHook();
-                        if (entry.kind != "tool") {
-                            Text(entry.text, color = MaterialTheme.colorScheme.onSurfaceVariant, fontStyle = FontStyle.Italic)
-                        } else {
-                            // Cada ferramenta do turno: nome, entrada e resultados, na ordem em que rodaram.
-                            Column(Modifier.horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                tools.forEach { tool ->
-                                    Column {
-                                        tool.title?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                                        Text(tool.text, fontFamily = FontFamily.Monospace)
-                                        results[tool.id].orEmpty().forEach {
-                                            Text(stringResource(Res.string.tool_result))
-                                            Text(it.text, fontFamily = FontFamily.Monospace)
-                                            if (it.truncated) Text(stringResource(Res.string.result_truncated))
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        if (entry.kind != "tool") ThoughtText(entry.text, api)
+                        // As ferramentas do turno, na ordem em que rodaram.
+                        else Column { tools.forEach { tool -> key(tool.id) { ToolItem(tool, results[tool.id].orEmpty(), keepPlace) } } }
                     }
                     if (expanded) CollapseAtEnd(keepPlace, { headerY }) { onExpanded(false) }
                 } else {
@@ -1072,7 +1059,7 @@ internal fun groupTurn(entries: List<TerminalEntry>): List<EntryRow> {
             count++
             at = entry.at ?: at
             if (text != null && entry.text.isNotBlank()) {
-                if (text.isNotEmpty()) text.append("\n\n")
+                if (text.isNotEmpty()) text.append("\n\n---\n\n")
                 text.append(entry.text)
             }
             tools?.add(entry)

@@ -27,7 +27,7 @@ class ConversationViewTest {
         val nextInput = input.copy(id = "user-2")
         val nextAdvisor = first.copy(id = "advisor-3", text = "Outro turno")
         val transcript = listOf(input, first, thought, tool, second, reply, nextInput, nextAdvisor)
-        val advisorGroup = EntryRow(first.copy(text = "Primeiro comentário\n\nSegundo comentário", at = 9), count = 2)
+        val advisorGroup = EntryRow(first.copy(text = "Primeiro comentário\n\n---\n\nSegundo comentário", at = 9), count = 2)
 
         val rows = groupTurn(visibleEntries(transcript, "all"))
         assertEquals(listOf(EntryRow(input), advisorGroup, EntryRow(thought), EntryRow(tool, tools = listOf(tool)),
@@ -45,7 +45,7 @@ class ConversationViewTest {
         ))
         // O resultado de uma ferramenta da lista não vira linha (fica no grupo); o de uma ferramenta fora da lista fica.
         assertEquals(listOf("t1" to 3, "x" to 2, "a" to 1, "ro" to 1, "u" to 1, "t4" to 1, "z" to 1), rows.map { it.entry.id to it.count })
-        assertEquals("um\n\ntrês", rows[0].entry.text)
+        assertEquals("um\n\n---\n\ntrês", rows[0].entry.text)
         // O grupo das ferramentas fica no lugar da primeira, leva a hora da última e lista todas, na ordem.
         assertEquals(listOf("x", "y"), rows[1].tools.map { it.id })
         assertEquals(9L, rows[1].entry.at)
@@ -54,7 +54,7 @@ class ConversationViewTest {
 
     @Test fun threeThoughtsDiscardBlankMiddleText() {
         val first = TerminalEntry("t1", "thinking", "um", at = 1)
-        assertEquals(listOf(EntryRow(first.copy(text = "um\n\ntrês", at = 3), count = 3)), groupTurn(listOf(
+        assertEquals(listOf(EntryRow(first.copy(text = "um\n\n---\n\ntrês", at = 3), count = 3)), groupTurn(listOf(
             first, TerminalEntry("t2", "thinking", " \n\t", at = 2),
             TerminalEntry("t3", "thinking", "três", at = 3),
         )))
@@ -66,7 +66,7 @@ class ConversationViewTest {
         val nextTool = TerminalEntry("y", "tool", "cat", at = 4)
         val answer = TerminalEntry("a", "assistant", "ok")
         assertEquals(listOf(
-            EntryRow(first.copy(text = "um\n\ndois", at = 3), count = 2),
+            EntryRow(first.copy(text = "um\n\n---\n\ndois", at = 3), count = 2),
             EntryRow(tool.copy(at = 4), count = 2, tools = listOf(tool, nextTool)),
             EntryRow(answer),
         ), groupTurn(listOf(
@@ -78,7 +78,7 @@ class ConversationViewTest {
     @Test fun emptyFirstThoughtAddsNoLeadingSeparator() {
         for (blank in listOf("", " \n\t")) {
             val first = TerminalEntry("t1", "thinking", blank)
-            assertEquals(listOf(EntryRow(first.copy(text = "dois\n\ntrês"), count = 3)), groupTurn(listOf(
+            assertEquals(listOf(EntryRow(first.copy(text = "dois\n\n---\n\ntrês"), count = 3)), groupTurn(listOf(
                 first, TerminalEntry("t2", "thinking", "dois"), TerminalEntry("t3", "thinking", "três"),
             )))
         }
@@ -98,7 +98,7 @@ class ConversationViewTest {
         val nextTool = TerminalEntry("y", "tool", "cat", at = 8)
         val lastTool = TerminalEntry("z", "tool", "pwd")
         assertEquals(listOf(
-            EntryRow(first.copy(text = "um\n\ndois\n\ntrês", at = 7), count = 3),
+            EntryRow(first.copy(text = "um\n\n---\n\ndois\n\n---\n\ntrês", at = 7), count = 3),
             EntryRow(tool.copy(at = 8), count = 3, tools = listOf(tool, nextTool, lastTool)),
         ), groupTurn(listOf(
             first, tool, TerminalEntry("t2", "thinking", "dois", at = 7),
@@ -113,7 +113,7 @@ class ConversationViewTest {
         val next = TerminalEntry("t3", "thinking", "", at = 5)
         val nextTool = TerminalEntry("z", "tool", "pwd", at = 6)
         assertEquals(listOf(
-            EntryRow(first.copy(text = "um\n\ndois", at = 3), count = 2),
+            EntryRow(first.copy(text = "um\n\n---\n\ndois", at = 3), count = 2),
             EntryRow(tool, tools = listOf(tool)),
             EntryRow(user),
             EntryRow(next.copy(text = "quatro"), count = 2),

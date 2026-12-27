@@ -127,6 +127,16 @@
     <string name="thinking">Pensando…</string>
     <string name="tools">Ferramentas</string>
     <string name="tool_result">Resultado</string>
+    <string name="tool_input">Entrada</string>
+    <string name="tool_done">Concluída</string>
+    <string name="tool_failed">Falhou</string>
+    <string name="tool_pending">Sem resultado</string>
+    <string name="show_all">Ver tudo</string>
+    <string name="show_less">Ver menos</string>
+    <plurals name="tools_failed">
+        <item quantity="one">%1$d falhou</item>
+        <item quantity="other">%1$d falharam</item>
+    </plurals>
     <string name="messages_blocked">Envio bloqueado pelo servidor.</string>
     <string name="message_guard_required">O servidor precisa ser atualizado para enviar mensagens.</string>
     <string name="message_unavailable">Esta sessão não está disponível para receber mensagens.</string>
