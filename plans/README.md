@@ -246,6 +246,8 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 226 | [Zaplaud: uma só caixa de texto para omp e Command Code](226-zaplaud-caixa-de-texto-unica-omp-e-commandcode.md) | P1 | M | contrato do 225 | DONE (2026-12-24, `a60fe4ec`) |
 | 227 | [Command Code: sugestões da próxima mensagem, com ZDR forçado e trava de preço](227-commandcode-sugestoes-com-zdr-e-trava-de-preco.md) | P1 | M | 225, 226 | DONE (2026-12-24, `807965b6`, `c202b164`) |
 | 228 | [Command Code: escolher o modelo das sugestões, com o preço da escolha como teto](228-commandcode-escolher-modelo-das-sugestoes.md) | P1 | M | 227 | DONE (2026-12-24, `ba3e258d`, `dabc0c75`, `e810f618`) |
+| 229 | [Zaplaud: blocos `:::` do omp desenhados na conversa, na busca e na voz](229-zaplaud-blocos-ricos-do-omp.md) | P1 | M | - | DONE (2026-12-27, `8ba442e5`) |
+| 230 | [Web e Entregas: blocos `:::` do omp sem as marcas](230-web-e-entregas-blocos-ricos-do-omp.md) | P2 | S | - | DONE (2026-12-27, `1a7a2366`) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -257,3 +259,4 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - Resiliência de rede (auditoria 2026-12-24, base `e5dc8fad`): ordem `203 → (204, 205) → 206 → (207, 208, 209) → 210`. Todos os 19 achados e 4 direções cobertos.
 - Command Code (auditoria 2026-12-24, base `d161ac37`): 211, 212, 213, 214, 215 e 216 em paralelo, separados por arquivo; depois 217 e 219 (mesmo executor, mesmo mod); por fim 218. Rejeitados: ACP agora (perde o tmux, exige serviço próprio; reavaliar se a API de mods quebrar a cada versão); catálogo de comandos `/` (depois feito no 225, com lista própria no mod); uso do plano (exigiria a credencial do `cmd`). Prova de ponta a ponta com o `cmd` 1.96.2 real achou e corrigiu: `onTurnEnd` sem retorno derrubava o turno; `replace` sem pasta; retomada de "Novo" encerrada em 60 s; STOP exibido como "Concluiu"; retomada trocando de modelo. Publicado em `v2026.12.24.2`. Sem validação: nível de raciocínio que o modelo não aceita (a API não informa).
 - Backlog sem plano (Command Code; lançamento comercial: backup, licenças e atribuições, LGPD, marca, HTTP no Zaplaud, versão mínima de cliente): seção "Achados anotados para depois" nas notas.
+- Blocos `:::` do omp (2026-12-27, base `6f6a4122`): 229 e 230 são independentes e têm patch testado em cópia. Rejeitados: converter para citação `>` (muda os deslocamentos da busca), dividir a mensagem em vários `Markdown`, tratar `> [!NOTE]` e `<details>` HTML (zero usos em 14 dias).

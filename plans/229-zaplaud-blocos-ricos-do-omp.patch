@@ -1,0 +1,751 @@
+diff --git a/android/shared/src/commonMain/composeResources/values/strings.xml b/android/shared/src/commonMain/composeResources/values/strings.xml
+index b0167477..b7b09ec9 100644
+--- a/android/shared/src/commonMain/composeResources/values/strings.xml
++++ b/android/shared/src/commonMain/composeResources/values/strings.xml
+@@ -368,6 +368,13 @@
+     <string name="summary_collapse">Mostrar o resumo</string>
+     <string name="expand">Expandir</string>
+     <string name="collapse">Recolher</string>
++    <string name="callout_note">Nota</string>
++    <string name="callout_tip">Dica</string>
++    <string name="callout_important">Importante</string>
++    <string name="callout_warning">Aviso</string>
++    <string name="callout_caution">Cuidado</string>
++    <string name="callout_insight">Destaque</string>
++    <string name="details_label">Detalhes</string>
+     <string name="files_title">Arquivos</string>
+     <string name="files_root">Pasta de trabalho</string>
+     <string name="files_loading">Carregando…</string>
+diff --git a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ArtifactPreviewContent.kt b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ArtifactPreviewContent.kt
+index 4d11f0ab..f151e2e8 100644
+--- a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ArtifactPreviewContent.kt
++++ b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ArtifactPreviewContent.kt
+@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.text.font.FontFamily
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.LifecycleStartEffect
++import br.com.xlinx.habblaud.data.chatFlavour
+ import br.com.xlinx.habblaud.data.ApiException
+ import br.com.xlinx.habblaud.data.HabblaudApi
+ import br.com.xlinx.habblaud.data.IMAGE_MAX_BYTES
+@@ -129,7 +130,7 @@ internal fun <F : Any> ArtifactPreviewContent(
+                         LazyColumn(Modifier.fillMaxSize().padding(end = if (scrollbar == null) 0.dp else 14.dp), state = scroll) {
+                             if (kind == ArtifactKind.MARKDOWN) item {
+                                 Markdown(
+-                                    lines.single(),
++                                    lines.single(), flavour = chatFlavour,
+                                     modifier = Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 800.dp).padding(16.dp),
+                                     colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
+                                     typography = chatMarkdownTypography(),
+diff --git a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/AsideSheet.kt b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/AsideSheet.kt
+index 8df1d1ad..b0bd49f0 100644
+--- a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/AsideSheet.kt
++++ b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/AsideSheet.kt
+@@ -196,7 +196,7 @@ private fun AsideTurnView(turn: AsideTurn, api: HabblaudApi, commandCode: Boolea
+             SelectionContainer { SelectionCopyHook(); Text(turn.question, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onPrimaryContainer) }
+         }
+         if (turn.answer.isNotEmpty()) SelectionContainer { SelectionCopyHook();
+-            Markdown(remember(turn.answer) { chatMarkdown(turn.answer) }, modifier = Modifier.fillMaxWidth(), colors = markdownColor(text = MaterialTheme.colorScheme.onSurface), typography = chatMarkdownTypography(), components = markdownComponents(codeFence = { MermaidCodeFence(it, api) }, codeBlock = { CopyableCodeBlock(it) }, table = wrappingTable))
++            Markdown(remember(turn.answer) { chatMarkdown(turn.answer) }, flavour = chatFlavour, modifier = Modifier.fillMaxWidth(), colors = markdownColor(text = MaterialTheme.colorScheme.onSurface), typography = chatMarkdownTypography(), components = remember(api) { conversationMarkdownComponents(api, null) })
+         }
+         if (turn.answer.isNotEmpty()) MarkdownImages(turn.answer, api)
+         // Sem TextButton: item de lista reciclado fica desligado e a semântica do Material3 quebra (ver AsidePane).
+diff --git a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ConversationFindContent.kt b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ConversationFindContent.kt
+index ffaaa088..cdb40b10 100644
+--- a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ConversationFindContent.kt
++++ b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ConversationFindContent.kt
+@@ -115,7 +115,7 @@ internal fun FindMarkedText(
+ }
+ 
+ internal fun conversationMarkdownComponents(api: HabblaudApi, find: FindRowRender?) = if (find == null) {
+-    markdownComponents(codeFence = { MermaidCodeFence(it, api) }, codeBlock = { CopyableCodeBlock(it) }, table = wrappingTable)
++    markdownComponents(codeFence = { MermaidCodeFence(it, api) }, codeBlock = { CopyableCodeBlock(it) }, table = wrappingTable, custom = { type, model -> DirectiveOrChildren(type, model, null) })
+ } else markdownComponents(
+     text = { model ->
+         val text = EntityConverter.replaceEntities(model.node.getTextInNode(model.content), true, true)
+@@ -123,6 +123,7 @@ internal fun conversationMarkdownComponents(api: HabblaudApi, find: FindRowRende
+             MarkdownText(marked, modifier, model.typography.text, onTextLayout = { result, _ -> layout(result) })
+         }
+     },
++    custom = { type, model -> DirectiveOrChildren(type, model, find) },
+     paragraph = { FindMarkdownText(it, it.typography.paragraph, find) },
+     heading1 = { FindMarkdownText(it, it.typography.h1, find, heading = true) },
+     heading2 = { FindMarkdownText(it, it.typography.h2, find, heading = true) },
+diff --git a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/LiveReply.kt b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/LiveReply.kt
+index f8a78330..46e4defe 100644
+--- a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/LiveReply.kt
++++ b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/LiveReply.kt
+@@ -1,10 +1,11 @@
+ package br.com.xlinx.habblaud
+ 
++import br.com.xlinx.habblaud.data.DIRECTIVE_LINE
+ import br.com.xlinx.habblaud.data.TerminalEntry
++import br.com.xlinx.habblaud.data.chatFlavour
+ import org.intellij.markdown.MarkdownElementTypes as Element
+ import org.intellij.markdown.MarkdownTokenTypes as Token
+ import org.intellij.markdown.ast.ASTNode
+-import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+ import org.intellij.markdown.flavours.gfm.GFMTokenTypes as Gfm
+ import com.mikepenz.markdown.utils.EntityConverter
+ import org.intellij.markdown.parser.MarkdownParser
+@@ -37,7 +38,7 @@ private fun prose(source: String, from: Int, finished: Boolean, positions: IntAr
+             Token.HARD_LINE_BREAK, Gfm.TABLE_SEPARATOR -> emit(' ', end)
+             Token.ATX_HEADER, Token.SETEXT_1, Token.SETEXT_2, Token.HORIZONTAL_RULE,
+             Token.BLOCK_QUOTE, Token.LIST_BULLET, Token.LIST_NUMBER, Gfm.CHECK_BOX,
+-            Token.EMPH, Gfm.TILDE, Token.RBRACKET -> Unit
++            Token.EMPH, Gfm.TILDE, Token.RBRACKET, DIRECTIVE_LINE -> Unit
+             Token.LBRACKET -> if (!finished && node.parent?.type != Element.LINK_TEXT &&
+                 node.parent?.type != Element.LINK_LABEL) skipUntil = source.length
+             Element.LINK_LABEL -> if (node.parent?.type == Element.SHORT_REFERENCE_LINK) {
+@@ -80,7 +81,7 @@ private fun prose(source: String, from: Int, finished: Boolean, positions: IntAr
+             }
+         }
+     }
+-    visit(MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source))
++    visit(MarkdownParser(chatFlavour).buildMarkdownTreeFromString(source))
+ }
+ 
+ private fun comesAfter(id: String?, earlier: String?): Boolean {
+diff --git a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/MarkdownDirectiveBlock.kt b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/MarkdownDirectiveBlock.kt
+new file mode 100644
+index 00000000..03187527
+--- /dev/null
++++ b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/MarkdownDirectiveBlock.kt
+@@ -0,0 +1,163 @@
++package br.com.xlinx.habblaud
++
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.ExpandLess
++import androidx.compose.material.icons.filled.ExpandMore
++import androidx.compose.material.icons.outlined.*
++import androidx.compose.material3.Icon
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.runtime.*
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.draw.drawBehind
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.luminance
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.layout.onGloballyPositioned
++import androidx.compose.ui.layout.positionInWindow
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import br.com.xlinx.habblaud.data.DIRECTIVE_LINE
++import br.com.xlinx.habblaud.data.DirectiveElementType
++import br.com.xlinx.habblaud.data.DirectiveKind
++import br.com.xlinx.habblaud.data.DirectiveKind.*
++import br.com.xlinx.habblaud.resources.*
++import com.mikepenz.markdown.compose.LocalMarkdownComponents
++import com.mikepenz.markdown.compose.LocalMarkdownTypography
++import com.mikepenz.markdown.compose.MarkdownElement
++import com.mikepenz.markdown.compose.components.MarkdownComponentModel
++import com.mikepenz.markdown.model.MarkdownTypography
++import org.intellij.markdown.IElementType
++import org.intellij.markdown.MarkdownElementTypes
++import org.intellij.markdown.MarkdownTokenTypes
++import org.intellij.markdown.ast.ASTNode
++import org.jetbrains.compose.resources.StringResource
++import org.jetbrains.compose.resources.stringResource
++
++/** Mantém o cabeçalho no lugar quando um bloco abre ou fecha: a lista da conversa cresce para cima. */
++internal val LocalKeepPlace = staticCompositionLocalOf<(before: Float, now: () -> Float) -> Unit> { { _, _ -> } }
++
++private class CalloutLook(val label: StringResource, val icon: ImageVector, val light: Color, val dark: Color)
++
++private fun look(kind: DirectiveKind): CalloutLook? = when (kind) {
++    NOTE -> CalloutLook(Res.string.callout_note, Icons.Outlined.Info, Color(0xFF0969DA), Color(0xFF8AB4F8))
++    TIP -> CalloutLook(Res.string.callout_tip, Icons.Outlined.Lightbulb, Color(0xFF1A7F37), Color(0xFF7EE2A0))
++    IMPORTANT -> CalloutLook(Res.string.callout_important, Icons.Outlined.PriorityHigh, Color(0xFF8250DF), Color(0xFFD2A8FF))
++    WARNING -> CalloutLook(Res.string.callout_warning, Icons.Outlined.WarningAmber, Color(0xFF9A6700), Color(0xFFF2CC60))
++    CAUTION -> CalloutLook(Res.string.callout_caution, Icons.Outlined.ErrorOutline, Color(0xFFCF222E), Color(0xFFFFA198))
++    INSIGHT -> CalloutLook(Res.string.callout_insight, Icons.Outlined.AutoAwesome, Color(0xFF0F766E), Color(0xFF7DD3C7))
++    DETAILS, GROUP, PANEL, LIST -> null
++}
++
++/**
++ * Componente `custom` do Markdown. A biblioteca só desce nos filhos de um tipo desconhecido quando não há `custom`;
++ * por isso o `else` faz o mesmo que ela faria.
++ */
++@Composable
++internal fun DirectiveOrChildren(type: IElementType, model: MarkdownComponentModel, find: FindRowRender?) {
++    when (type) {
++        DIRECTIVE_LINE -> Unit
++        is DirectiveElementType -> DirectiveView(type.kind, model, find)
++        else -> {
++            val components = LocalMarkdownComponents.current
++            model.node.children.forEach { MarkdownElement(it, components, model.content) }
++        }
++    }
++}
++
++@Composable
++private fun DirectiveView(kind: DirectiveKind, model: MarkdownComponentModel, find: FindRowRender?) {
++    // O título é o PARAGRAPH colado à marca; o do conteúdo vem depois de uma quebra de linha.
++    val title = model.node.children.getOrNull(1)?.takeIf { it.type == MarkdownElementTypes.PARAGRAPH }
++    val body = model.node.children.drop(if (title == null) 1 else 2).filter { it.type != MarkdownTokenTypes.EOL && it.type != DIRECTIVE_LINE }
++    val look = look(kind)
++    when {
++        look != null -> {
++            val tone = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) look.dark else look.light
++            Column(
++                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
++                    .drawBehind {
++                        drawRect(tone.copy(alpha = 0.10f))
++                        drawRect(tone, size = size.copy(width = 4.dp.toPx()))
++                    }
++                    .padding(start = 14.dp, top = 8.dp, end = 10.dp, bottom = 10.dp),
++            ) {
++                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    // Com título, o tipo do aviso só existe na cor e no ícone: o leitor de tela precisa ouvi-lo.
++                    Icon(look.icon, contentDescription = if (title == null) null else stringResource(look.label), Modifier.padding(top = 2.dp).size(18.dp), tint = tone)
++                    if (title == null) Text(stringResource(look.label), color = tone, style = MaterialTheme.typography.titleSmall)
++                    else DirectiveTitle(model, title)
++                }
++                DirectiveBody(model, body)
++            }
++        }
++        kind == DETAILS -> Details(model, title, body, find)
++        kind == PANEL -> Column(
++            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).outline().padding(horizontal = 12.dp, vertical = 8.dp),
++        ) {
++            title?.let { DirectiveTitle(model, it) }
++            DirectiveBody(model, body)
++        }
++        else -> Column(Modifier.fillMaxWidth()) {
++            title?.let { DirectiveTitle(model, it) }
++            DirectiveBody(model, body)
++        }
++    }
++}
++
++@Composable
++private fun Modifier.outline() = border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
++
++@Composable
++private fun Details(model: MarkdownComponentModel, title: ASTNode?, body: List<ASTNode>, find: FindRowRender?) {
++    var opened by rememberSaveable { mutableStateOf(false) }
++    // A busca conta também o que está recolhido; o bloco com resultado precisa estar na tela para receber a rolagem.
++    val expanded = opened || find != null && body.any { node -> find.blocks.any { it in node.startOffset until node.endOffset } }
++    var headerY by remember { mutableFloatStateOf(0f) }
++    val keepPlace = LocalKeepPlace.current
++    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).outline()) {
++        Row(
++            Modifier.fillMaxWidth().onGloballyPositioned { headerY = it.positionInWindow().y }
++                .clickable(onClickLabel = stringResource(if (expanded) Res.string.collapse else Res.string.expand), role = Role.Button) {
++                    val before = headerY
++                    keepPlace(before) { headerY }
++                    opened = !expanded
++                }
++                .heightIn(min = 48.dp).padding(horizontal = 12.dp),
++            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
++        ) {
++            Box(Modifier.weight(1f)) {
++                if (title == null) Text(stringResource(Res.string.details_label), style = MaterialTheme.typography.titleSmall)
++                else DirectiveTitle(model, title)
++            }
++            Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, Modifier.size(20.dp))
++        }
++        if (expanded) Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) { DirectiveBody(model, body) }
++    }
++}
++
++/** Passa pelo componente de parágrafo da conversa: links, negrito e destaque da busca funcionam no título. */
++@Composable
++private fun DirectiveTitle(model: MarkdownComponentModel, node: ASTNode) {
++    val typography = LocalMarkdownTypography.current
++    val bold = remember(typography) { object : MarkdownTypography by typography {
++        override val paragraph = typography.paragraph.copy(fontWeight = FontWeight.SemiBold)
++    } }
++    CompositionLocalProvider(LocalMarkdownTypography provides bold) {
++        MarkdownElement(node, LocalMarkdownComponents.current, model.content, includeSpacer = false)
++    }
++}
++
++@Composable
++private fun DirectiveBody(model: MarkdownComponentModel, body: List<ASTNode>) {
++    val components = LocalMarkdownComponents.current
++    body.forEach { MarkdownElement(it, components, model.content) }
++}
+diff --git a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ReadingScreen.kt b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ReadingScreen.kt
+index a29a8a5b..95a20e5f 100644
+--- a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ReadingScreen.kt
++++ b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/ReadingScreen.kt
+@@ -883,7 +883,7 @@ internal fun replyBrief(text: String): String {
+     var fence = false
+     fun flush() { if (lines.isNotEmpty()) paragraphs += lines; lines = mutableListOf() }
+     for (raw in text.lines()) {
+-        val line = raw.trim()
++        val line = withoutDirectiveMark(raw.trim())
+         when {
+             line.startsWith("```") -> { fence = !fence; flush() }
+             fence -> {}
+@@ -1016,17 +1016,19 @@ internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<Terminal
+                             // retainState: reprocessar o texto mantém a resposta desenhada. Sem isso, cada recomposição
+                             // voltava a resposta ao estado "carregando" (poucas linhas) por um quadro, e a lista invertida
+                             // pulava milhares de pixels.
+-                            val markdown = rememberMarkdownState(remember(entry.text) { chatMarkdown(entry.text) }, retainState = true)
++                            val markdown = rememberMarkdownState(remember(entry.text) { chatMarkdown(entry.text) }, retainState = true, flavour = chatFlavour)
+                             // Fora da busca, os componentes são os mesmos entre recomposições: o Markdown é pulado, como antes.
+                             val plainComponents = remember(api) { conversationMarkdownComponents(api, null) }
+-                            Markdown(
+-                                markdown,
+-                                modifier = Modifier.fillMaxWidth(),
+-                                colors = markdownColor(text = if (entry.kind == "user") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface),
+-                                typography = chatMarkdownTypography(),
+-                                annotator = if (find != null) conversationMarkdownAnnotator else defaultMarkdownAnnotator,
+-                                components = if (find != null) conversationMarkdownComponents(api, find) else plainComponents,
+-                            )
++                            CompositionLocalProvider(LocalKeepPlace provides keepPlace) {
++                                Markdown(
++                                    markdown,
++                                    modifier = Modifier.fillMaxWidth(),
++                                    colors = markdownColor(text = if (entry.kind == "user") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface),
++                                    typography = chatMarkdownTypography(),
++                                    annotator = if (find != null) conversationMarkdownAnnotator else defaultMarkdownAnnotator,
++                                    components = if (find != null) conversationMarkdownComponents(api, find) else plainComponents,
++                                )
++                            }
+                         }
+                         MarkdownImages(entry.text, api)
+                         if (entry.truncated) Text(stringResource(Res.string.result_truncated))
+diff --git a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/data/ConversationFind.kt b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/data/ConversationFind.kt
+index 307ccd3b..356ef2ea 100644
+--- a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/data/ConversationFind.kt
++++ b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/data/ConversationFind.kt
+@@ -15,7 +15,6 @@ import org.intellij.markdown.IElementType
+ import org.intellij.markdown.ast.ASTNode
+ import org.intellij.markdown.ast.findChildOfType
+ import org.intellij.markdown.ast.getTextInNode
+-import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+ import org.intellij.markdown.flavours.gfm.GFMTokenTypes as GfmToken
+ import org.intellij.markdown.parser.MarkdownParser
+ 
+@@ -115,7 +114,7 @@ internal fun findCodeText(source: String, node: ASTNode): String {
+ 
+ /** Reusa o anotador da conversa: o texto indexado tem as mesmas fronteiras que os blocos renderizados. */
+ internal fun findMarkdownBlocks(source: String): List<FindBlock> {
+-    val tree = MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source)
++    val tree = MarkdownParser(chatFlavour).buildMarkdownTreeFromString(source)
+     val references = ReferenceLinkHandlerImpl()
+     fun collectLinks(node: ASTNode) {
+         val label = when (node.type) {
+diff --git a/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/data/MarkdownDirectives.kt b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/data/MarkdownDirectives.kt
+new file mode 100644
+index 00000000..cb02a67b
+--- /dev/null
++++ b/android/shared/src/commonMain/kotlin/br/com/xlinx/habblaud/data/MarkdownDirectives.kt
+@@ -0,0 +1,217 @@
++package br.com.xlinx.habblaud.data
++
++import org.intellij.markdown.IElementType
++import org.intellij.markdown.MarkdownElementType
++import org.intellij.markdown.MarkdownElementTypes
++import org.intellij.markdown.MarkdownTokenTypes
++import org.intellij.markdown.flavours.commonmark.CommonMarkMarkerProcessor
++import org.intellij.markdown.flavours.gfm.GFMConstraints
++import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
++import org.intellij.markdown.flavours.gfm.GFMTokenTypes
++import org.intellij.markdown.flavours.gfm.table.GitHubTableMarkerProvider
++import org.intellij.markdown.parser.LookaheadText
++import org.intellij.markdown.parser.MarkerProcessor
++import org.intellij.markdown.parser.MarkerProcessorFactory
++import org.intellij.markdown.parser.ProductionHolder
++import org.intellij.markdown.parser.constraints.MarkdownConstraints
++import org.intellij.markdown.parser.constraints.getCharsEaten
++import org.intellij.markdown.parser.markerblocks.MarkerBlock
++import org.intellij.markdown.parser.markerblocks.MarkerBlockImpl
++import org.intellij.markdown.parser.markerblocks.MarkerBlockProvider
++import org.intellij.markdown.parser.sequentialparsers.SequentialParser
++
++/** Blocos ricos do omp (`:::nome Título` … `:::`); a gramática segue `packages/tui/src/text/markdown/directives.ts` de lá. */
++internal enum class DirectiveKind {
++    NOTE, TIP, IMPORTANT, WARNING, CAUTION, INSIGHT, DETAILS,
++    /** Abas, colunas e cartões: o grupo só agrupa, cada membro é um painel. */
++    GROUP, PANEL,
++    /** Etapas, números e árvore: uma lista com título. */
++    LIST,
++}
++
++private val kinds = mapOf(
++    "note" to DirectiveKind.NOTE, "info" to DirectiveKind.NOTE,
++    "tip" to DirectiveKind.TIP, "hint" to DirectiveKind.TIP,
++    "important" to DirectiveKind.IMPORTANT,
++    "warning" to DirectiveKind.WARNING, "warn" to DirectiveKind.WARNING,
++    "caution" to DirectiveKind.CAUTION, "danger" to DirectiveKind.CAUTION, "error" to DirectiveKind.CAUTION,
++    "insight" to DirectiveKind.INSIGHT,
++    "details" to DirectiveKind.DETAILS, "fold" to DirectiveKind.DETAILS,
++    "tabs" to DirectiveKind.GROUP, "columns" to DirectiveKind.GROUP, "cards" to DirectiveKind.GROUP, "grid" to DirectiveKind.GROUP,
++    "tab" to DirectiveKind.PANEL, "column" to DirectiveKind.PANEL, "card" to DirectiveKind.PANEL,
++    "steps" to DirectiveKind.LIST, "timeline" to DirectiveKind.LIST,
++    "stats" to DirectiveKind.LIST, "metrics" to DirectiveKind.LIST, "tree" to DirectiveKind.LIST,
++)
++
++/** Blocos aninhados além disto ficam como texto: cada nível é uma recursão no parser e na tela. */
++private const val MAX_DEPTH = 8
++
++private val opener = Regex("""^ {0,3}(:{3,})[ \t]*([A-Za-z][A-Za-z0-9-]*)(?=[ \t\[]|$)[ \t]*(.*)$""")
++private val closer = Regex("""^ {0,3}(:{3,})[ \t]*$""")
++private val fenceOpener = Regex("""^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$""")
++private val fenceCloser = Regex("""^ {0,3}(`{3,}|~{3,})[ \t]*$""")
++
++/** Linha de abertura: tipo e intervalo do título (sem os colchetes de `:::note[Título]`). Nula se o nome não é do omp. */
++private class Opening(val colons: Int, val kind: DirectiveKind?, val title: IntRange)
++
++private fun openingAt(line: String): Opening? {
++    val match = opener.matchEntire(line) ?: return null
++    val text = match.groupValues[3].trimEnd()
++    var start = line.length - match.groupValues[3].length
++    var end = start + text.length
++    if (text.length > 1 && text.startsWith('[') && text.endsWith(']')) { start++; end-- }
++    while (start < end && line[start].isWhitespace()) start++
++    while (end > start && line[end - 1].isWhitespace()) end--
++    return Opening(match.groupValues[1].length, kinds[match.groupValues[2].lowercase()], start until end)
++}
++
++/** Texto da linha sem a marca do bloco (vazio no fechamento), para prévias; a própria linha se não for marca. */
++internal fun withoutDirectiveMark(line: String): String {
++    if (!line.trimStart().startsWith(":::")) return line
++    if (closer.matches(line)) return ""
++    val opening = openingAt(line)?.takeIf { it.kind != null } ?: return line
++    return line.substring(opening.title)
++}
++
++internal class Directive(val kind: DirectiveKind, val start: Int, val lineEnd: Int, val title: IntRange) {
++    /** Início da linha de fechamento; sem ela (resposta ainda sendo escrita), o bloco vai até o fim. */
++    var closeStart = Int.MAX_VALUE
++}
++
++/** Uma passada: um fechamento encerra o bloco mais interno com o mesmo número de `:`, senão o mais interno com menos. */
++internal fun findDirectives(source: CharSequence): List<Directive> {
++    if (":::" !in source) return emptyList()
++    class Open(val colons: Int, val directive: Directive?)
++    val found = mutableListOf<Directive>()
++    val open = mutableListOf<Open>()
++    var fence: String? = null
++    var start = 0
++    while (start <= source.length) {
++        val end = source.indexOf('\n', start).let { if (it < 0) source.length else it }
++        val line = source.substring(start, end).removeSuffix("\r")
++        val lead = line.trimStart().firstOrNull()
++        val current = fence
++        if (current != null) {
++            val mark = fenceCloser.matchEntire(line)?.groupValues?.get(1)
++            if (mark != null && mark[0] == current[0] && mark.length >= current.length) fence = null
++        } else if (lead == '`' || lead == '~') {
++            fence = fenceOpener.matchEntire(line)?.groupValues?.let { it[1] + it[2] }
++        } else if (lead == ':') {
++            val colons = closer.matchEntire(line)?.groupValues?.get(1)?.length
++            if (colons != null) {
++                val at = open.indexOfLast { it.colons == colons }.let { same -> if (same >= 0) same else open.indexOfLast { it.colons < colons } }
++                if (at >= 0) {
++                    while (open.size > at) open.removeAt(open.lastIndex).directive?.closeStart = start
++                }
++            } else openingAt(line)?.let { opening ->
++                val directive = opening.kind?.takeIf { open.count { it.directive != null } < MAX_DEPTH }?.let {
++                    Directive(it, start, end, opening.title.first + start..opening.title.last + start)
++                }
++                if (directive != null) found += directive
++                open += Open(opening.colons, directive)
++            }
++        }
++        start = end + 1
++    }
++    return found
++}
++
++internal class DirectiveElementType(val kind: DirectiveKind) : MarkdownElementType("ZAPLAUD_DIRECTIVE_$kind")
++private val elementTypes = DirectiveKind.entries.associateWith(::DirectiveElementType)
++
++/** As linhas `:::`, que não aparecem na tela. O título do bloco é um PARAGRAPH dentro da linha de abertura. */
++internal val DIRECTIVE_LINE: IElementType = MarkdownElementType("ZAPLAUD_DIRECTIVE_LINE")
++
++/** GFM com os blocos `:::` do omp na mesma árvore: o conteúdo mantém os deslocamentos do texto, de que a busca depende. */
++internal val chatFlavour = object : GFMFlavourDescriptor() {
++    override val markerProcessorFactory = object : MarkerProcessorFactory {
++        override fun createMarkerProcessor(productionHolder: ProductionHolder): MarkerProcessor<*> =
++            DirectiveMarkerProcessor(productionHolder)
++    }
++}
++
++/** `GFMMarkerProcessor` é final: aqui estão as mesmas tabelas e caixas de marcar dele, mais os blocos `:::`. */
++private class DirectiveMarkerProcessor(holder: ProductionHolder) : CommonMarkMarkerProcessor(holder, GFMConstraints.BASE) {
++    private val providers = listOf(DirectiveProvider()) + super.getMarkerBlockProviders() + GitHubTableMarkerProvider()
++
++    override fun getMarkerBlockProviders(): List<MarkerBlockProvider<StateInfo>> = providers
++
++    override fun populateConstraintsTokens(pos: LookaheadText.Position, constraints: MarkdownConstraints, productionHolder: ProductionHolder) {
++        val box = if (constraints is GFMConstraints && constraints.hasCheckbox()) pos.currentLine.indexOf('[', pos.offsetInCurrentLine) else -1
++        if (box < 0) return super.populateConstraintsTokens(pos, constraints, productionHolder)
++        val type = when (constraints.types.lastOrNull()) {
++            '>' -> MarkdownTokenTypes.BLOCK_QUOTE
++            '.', ')' -> MarkdownTokenTypes.LIST_NUMBER
++            else -> MarkdownTokenTypes.LIST_BULLET
++        }
++        val line = pos.offset - pos.offsetInCurrentLine
++        val end = minOf(line + constraints.getCharsEaten(pos.currentLine), pos.nextLineOrEofOffset)
++        productionHolder.addProduction(listOf(
++            SequentialParser.Node(pos.offset..line + box, type),
++            SequentialParser.Node(line + box..end, GFMTokenTypes.CHECK_BOX),
++        ))
++    }
++}
++
++private class DirectiveProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
++    // O texto só chega com a primeira posição; o processador vive por uma análise.
++    private var directives: List<Directive>? = null
++    private var opens: Map<Int, Directive> = emptyMap()
++    private var closes: Set<Int> = emptySet()
++
++    private fun lineStart(pos: LookaheadText.Position): Int {
++        if (directives == null) directives = findDirectives(pos.originalText).also { found ->
++            opens = found.associateBy { it.start }
++            closes = found.mapTo(HashSet()) { it.closeStart }
++        }
++        return pos.offset - pos.offsetInCurrentLine
++    }
++
++    override fun createMarkerBlocks(pos: LookaheadText.Position, productionHolder: ProductionHolder, stateInfo: MarkerProcessor.StateInfo): List<MarkerBlock> {
++        val start = lineStart(pos)
++        // Dentro de lista ou citação a marca continua texto.
++        if (stateInfo.currentConstraints.types.isNotEmpty()) return emptyList()
++        opens[start]?.let { return listOf(DirectiveBlock(it, stateInfo.currentConstraints, productionHolder)) }
++        if (start in closes) return listOf(DirectiveLineBlock(stateInfo.currentConstraints, productionHolder.mark()))
++        return emptyList()
++    }
++
++    override fun interruptsParagraph(pos: LookaheadText.Position, constraints: MarkdownConstraints): Boolean {
++        val start = lineStart(pos)
++        return constraints.types.isEmpty() && (start in opens || start in closes)
++    }
++}
++
++private class DirectiveBlock(private val directive: Directive, constraints: MarkdownConstraints, holder: ProductionHolder) :
++    MarkerBlockImpl(constraints, holder.mark()) {
++    init {
++        val title = directive.title
++        val titleEnd = title.last + 1
++        holder.addProduction(if (title.isEmpty()) listOf(SequentialParser.Node(directive.start..directive.lineEnd, DIRECTIVE_LINE)) else buildList {
++            add(SequentialParser.Node(directive.start..title.first, DIRECTIVE_LINE))
++            add(SequentialParser.Node(title.first..titleEnd, MarkdownElementTypes.PARAGRAPH))
++            // O `]` de `:::note[Título]` e os espaços do fim.
++            if (titleEnd < directive.lineEnd) add(SequentialParser.Node(titleEnd..directive.lineEnd, DIRECTIVE_LINE))
++        })
++    }
++
++    override fun allowsSubBlocks() = true
++    override fun isInterestingOffset(pos: LookaheadText.Position) = pos.offsetInCurrentLine == -1
++    override fun calcNextInterestingOffset(pos: LookaheadText.Position) = pos.nextLineOrEofOffset
++    override fun getDefaultAction() = MarkerBlock.ClosingAction.DONE
++    override fun getDefaultNodeType(): IElementType = elementTypes.getValue(directive.kind)
++    // No fim da linha anterior ao fechamento, encerra também a lista, a tabela ou o parágrafo ainda abertos no conteúdo.
++    override fun doProcessToken(pos: LookaheadText.Position, currentConstraints: MarkdownConstraints) =
++        if (pos.offset + 1 >= directive.closeStart) MarkerBlock.ProcessingResult.DEFAULT else MarkerBlock.ProcessingResult.PASS
++}
++
++/** A linha de fechamento: irmã do bloco, sem conteúdo visível. */
++private class DirectiveLineBlock(constraints: MarkdownConstraints, marker: ProductionHolder.Marker) : MarkerBlockImpl(constraints, marker) {
++    override fun allowsSubBlocks() = false
++    override fun isInterestingOffset(pos: LookaheadText.Position) = true
++    override fun calcNextInterestingOffset(pos: LookaheadText.Position) = pos.nextLineOrEofOffset
++    override fun getDefaultAction() = MarkerBlock.ClosingAction.DONE
++    override fun getDefaultNodeType() = DIRECTIVE_LINE
++    override fun doProcessToken(pos: LookaheadText.Position, currentConstraints: MarkdownConstraints) =
++        if (pos.offsetInCurrentLine == -1) MarkerBlock.ProcessingResult.DEFAULT else MarkerBlock.ProcessingResult.CANCEL
++}
+diff --git a/android/shared/src/commonTest/kotlin/br/com/xlinx/habblaud/MarkdownDirectivesTest.kt b/android/shared/src/commonTest/kotlin/br/com/xlinx/habblaud/MarkdownDirectivesTest.kt
+new file mode 100644
+index 00000000..dfc8e3c8
+--- /dev/null
++++ b/android/shared/src/commonTest/kotlin/br/com/xlinx/habblaud/MarkdownDirectivesTest.kt
+@@ -0,0 +1,75 @@
++package br.com.xlinx.habblaud
++
++import br.com.xlinx.habblaud.data.TerminalEntry
++import br.com.xlinx.habblaud.data.chatFlavour
++import br.com.xlinx.habblaud.data.conversationMatches
++import br.com.xlinx.habblaud.data.findMarkdownBlocks
++import br.com.xlinx.habblaud.data.withoutDirectiveMark
++import org.intellij.markdown.ast.ASTNode
++import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
++import org.intellij.markdown.parser.MarkdownParser
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertFalse
++import kotlin.test.assertTrue
++
++class MarkdownDirectivesTest {
++    private val code = "```"
++
++    /** Blocos na ordem do texto: `WARNING(P:Título P:corpo)`; as linhas `:::` e as quebras não contam. */
++    private fun shape(source: String): String {
++        fun walk(node: ASTNode): String? {
++            val name = node.type.name
++            val text = source.substring(node.startOffset, node.endOffset)
++            return when {
++                name == "EOL" || name == "ZAPLAUD_DIRECTIVE_LINE" -> null
++                name == "PARAGRAPH" -> "P:" + text.replace('\n', '/')
++                name == "MARKDOWN_FILE" || name.startsWith("ZAPLAUD_DIRECTIVE_") ->
++                    name.removePrefix("ZAPLAUD_DIRECTIVE_") + node.children.mapNotNull(::walk).joinToString(" ", "(", ")")
++                else -> name
++            }
++        }
++        return walk(MarkdownParser(chatFlavour).buildMarkdownTreeFromString(source))!!.removePrefix("MARKDOWN_FILE")
++    }
++
++    @Test fun blocosSeparamOConteudoDoTextoEmVolta() {
++        assertEquals("(P:antes WARNING(P:Título **x** P:corpo UNORDERED_LIST) P:depois)", shape("antes\n:::warning Título **x**\ncorpo\n- a\n:::\ndepois"))
++        assertEquals("(UNORDERED_LIST NOTE(UNORDERED_LIST) UNORDERED_LIST)", shape("- a\n:::note\n- b\n:::\n- c"))
++        assertEquals("(DETAILS(P:Lista TABLE) TABLE)", shape(":::details Lista\n| a |\n|---|\n| 1 |\n:::\n| b |\n|---|\n| 2 |"))
++        assertEquals("(TIP() NOTE(P:U P:x))", shape(":::tip\n:::\n::: NOTE [U]\nx\n:::"))
++    }
++
++    @Test fun fechamentoSegueONumeroDeDoisPontos() {
++        assertEquals("(GROUP(PANEL(P:A P:um) PANEL(P:B P:dois)) P:fim)", shape("::::tabs\n:::tab A\num\n:::\n:::tab B\ndois\n:::\n::::\nfim"))
++        assertEquals("(NOTE(P:T CODE_FENCE P:x) P:y)", shape(":::note T\n$code\n:::\n$code\nx\n:::\ny"))
++        assertEquals("(NOTE(P::::nada z/w/:::) P:y)", shape(":::note\n:::nada z\nw\n:::\n:::\ny"))
++    }
++
++    @Test fun respostaAindaSendoEscritaEMarcaDesconhecida() {
++        assertEquals("(WARNING())", shape(":::warning"))
++        assertEquals("(WARNING(P:T P:ainda escrev))", shape(":::warning T\nainda escrev"))
++        assertEquals("(P::::nada x/y)", shape(":::nada x\ny"))
++        assertEquals("(CODE_FENCE)", shape("$code\n:::warning T\n:::\n$code"))
++        // Milhares de aberturas não podem travar nem estourar a pilha.
++        assertTrue(shape(":::tip\n".repeat(5_000)).startsWith("(TIP(TIP("))
++    }
++
++    @Test fun markdownSemBlocosTemAMesmaArvoreDoGfm() {
++        val source = "# T\n\n- [x] a\n  - [ ] b\n1. [x] c\n\n> q\n> - [ ] z\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n${code}sh\nls\n$code\n\n[a](b) ~~c~~\n"
++        fun tree(node: ASTNode): String = "${node.type.name}[${node.startOffset},${node.endOffset}]" + node.children.joinToString("", "(", ")", transform = ::tree)
++        assertEquals(tree(MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source)), tree(MarkdownParser(chatFlavour).buildMarkdownTreeFromString(source)))
++    }
++
++    @Test fun buscaVozEPreviaNaoTrazemAMarca() {
++        val source = ":::warning Cuidado aqui.\nNão apague.\n:::\nFim."
++        val blocks = listOf(findMarkdownBlocks(source))
++        assertEquals(1, conversationMatches(blocks, "cuidado").size)
++        assertTrue(conversationMatches(blocks, "warning").isEmpty())
++        val spoken = LiveReply(emptyList(), "Oi").take(listOf(TerminalEntry("u", "user", "Oi"), TerminalEntry("a", "assistant", source)), true)
++        assertEquals(listOf("Cuidado aqui.", "Não apague.", "Fim."), spoken)
++        assertEquals("Cuidado aqui. Não apague. Fim.", replyBrief(source))
++        assertEquals("", withoutDirectiveMark(":::"))
++        assertEquals(":::nada x", withoutDirectiveMark(":::nada x"))
++        assertFalse(":::" in replyBrief(":::details\nTexto.\n:::"))
++    }
++}
+diff --git a/android/shared/src/jvmTest/kotlin/br/com/xlinx/habblaud/MarkdownDirectiveBlockTest.kt b/android/shared/src/jvmTest/kotlin/br/com/xlinx/habblaud/MarkdownDirectiveBlockTest.kt
+new file mode 100644
+index 00000000..72f81e03
+--- /dev/null
++++ b/android/shared/src/jvmTest/kotlin/br/com/xlinx/habblaud/MarkdownDirectiveBlockTest.kt
+@@ -0,0 +1,101 @@
++package br.com.xlinx.habblaud
++
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Surface
++import androidx.compose.material3.darkColorScheme
++import androidx.compose.material3.lightColorScheme
++import androidx.compose.ui.ImageComposeScene
++import androidx.compose.ui.InternalComposeUiApi
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.semantics.SemanticsActions
++import androidx.compose.ui.semantics.SemanticsNode
++import androidx.compose.ui.semantics.SemanticsProperties
++import androidx.compose.ui.semantics.getOrNull
++import androidx.compose.ui.unit.Density
++import br.com.xlinx.habblaud.data.HabblaudApi
++import br.com.xlinx.habblaud.data.TerminalEntry
++import br.com.xlinx.habblaud.data.conversationMatches
++import br.com.xlinx.habblaud.data.findMarkdownBlocks
++import org.jetbrains.skia.EncodedImageFormat
++import java.io.File
++import kotlin.test.Test
++import kotlin.test.assertFalse
++import kotlin.test.assertNotNull
++import kotlin.test.assertTrue
++
++@OptIn(InternalComposeUiApi::class)
++class MarkdownDirectiveBlockTest {
++    private val text = """
++        Pronto.
++        :::warning Teste antes de **orientar**
++        - um
++        - dois
++        :::
++        :::note
++        Sem título.
++        :::
++        :::details Os 91 nomes
++        escondido aqui
++        :::
++        ::::columns
++        :::column Antes
++        1
++        :::
++        :::column Depois
++        2
++        :::
++        ::::
++        Fim.
++    """.trimIndent()
++
++    /** Desenha a resposta, abre o bloco recolhido se pedido e devolve os textos na tela. */
++    private fun texts(name: String, dark: Boolean = false, find: FindRowRender? = null, open: Boolean = false): List<String> {
++        val api = HabblaudApi("http://127.0.0.1:1")
++        val scene = ImageComposeScene(840, 1600, Density(2f)) {
++            MaterialTheme(if (dark) darkColorScheme() else lightColorScheme()) {
++                Surface(Modifier.fillMaxSize()) {
++                    EntryView(TerminalEntry("a", "assistant", text), emptyMap(), expanded = true, onExpanded = {}, api = api, find = find)
++                }
++            }
++        }
++        var time = 0L
++        fun nodes(): List<SemanticsNode> {
++            fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
++            return scene.semanticsOwners.flatMap { walk(it.unmergedRootSemanticsNode) }
++        }
++        fun shown() = nodes().flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
++        // O Markdown é analisado fora da thread da tela.
++        fun settle(done: () -> Boolean) {
++            repeat(200) { time += 50_000_000; scene.render(time); if (done()) return; Thread.sleep(10) }
++        }
++        try {
++            settle { "Fim." in shown() }
++            if (open) {
++                val header = nodes().first { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Expandir" }
++                assertNotNull(header.config[SemanticsActions.OnClick].action).invoke()
++                settle { "escondido aqui" in shown() }
++            }
++            System.getenv("ZAP_DIRECTIVE_SHOTS")?.let { dir ->
++                val png = assertNotNull(scene.render(time + 1).encodeToData(EncodedImageFormat.PNG))
++                File(dir).apply { mkdirs() }.resolve("$name.png").writeBytes(png.bytes)
++            }
++            return shown()
++        } finally {
++            scene.close()
++        }
++    }
++
++    @Test fun avisosAparecemSemAMarcaEDetalhesAbremNoToque() {
++        val closed = texts("claro")
++        assertTrue(closed.none { ":::" in it }, "$closed")
++        assertTrue(closed.containsAll(listOf("Teste antes de orientar", "Nota", "Sem título.", "Os 91 nomes", "Antes", "Depois", "Fim.")), "$closed")
++        assertFalse("escondido aqui" in closed)
++        assertTrue("escondido aqui" in texts("escuro", dark = true, open = true))
++    }
++
++    @Test fun buscaAbreOBlocoRecolhidoComResultado() {
++        val hit = conversationMatches(listOf(findMarkdownBlocks(chatMarkdown(text))), "escondido").single().location
++        assertTrue("escondido aqui" in texts("busca", find = FindRowRender("escondido", setOf(hit.block), hit, null)))
++    }
++}

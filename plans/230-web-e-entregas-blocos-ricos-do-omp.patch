@@ -1,0 +1,369 @@
+diff --git a/client/src/ui/markdown.test.ts b/client/src/ui/markdown.test.ts
+index ba89e288..4823dcd9 100644
+--- a/client/src/ui/markdown.test.ts
++++ b/client/src/ui/markdown.test.ts
+@@ -75,6 +75,26 @@ describe('tokenizeBlocks', () => {
+     expect(tokenizeBlocks('Em\n2024. foi assim')).toEqual<MdBlock[]>([{ type: 'paragraph', text: 'Em\n2024. foi assim' }]);
+   });
+ 
++  it('blocos ::: do omp guardam tipo, título e o markdown de dentro', () => {
++    expect(tokenizeBlocks('antes\n:::warning Título\n- a\n:::\ndepois')).toEqual<MdBlock[]>([
++      { type: 'paragraph', text: 'antes' },
++      { type: 'directive', kind: 'warning', title: 'Título', text: '- a' },
++      { type: 'paragraph', text: 'depois' },
++    ]);
++    expect(tokenizeBlocks('::::tabs\n:::tab [A]\num\n:::\n::::\nfim')).toEqual<MdBlock[]>([
++      { type: 'directive', kind: 'group', title: '', text: ':::tab [A]\num\n:::' },
++      { type: 'paragraph', text: 'fim' },
++    ]);
++  });
++
++  it('bloco ::: sem fechamento vai até o fim; em cerca de código e com nome desconhecido é texto', () => {
++    expect(tokenizeBlocks(':::note\nainda')).toEqual<MdBlock[]>([{ type: 'directive', kind: 'note', title: '', text: 'ainda' }]);
++    expect(tokenizeBlocks(':::note T\n```\n:::\n```\nx\n:::')).toEqual<MdBlock[]>([
++      { type: 'directive', kind: 'note', title: 'T', text: '```\n:::\n```\nx' },
++    ]);
++    expect(tokenizeBlocks(':::nada x\ny')).toEqual<MdBlock[]>([{ type: 'paragraph', text: ':::nada x\ny' }]);
++  });
++
+   it('citação e linha horizontal', () => {
+     expect(tokenizeBlocks('> dica\n> continua\n\n---\n\ntexto')).toEqual<MdBlock[]>([
+       { type: 'quote', text: 'dica\ncontinua' },
+diff --git a/client/src/ui/markdown.ts b/client/src/ui/markdown.ts
+index 5d5a1b0e..da89cf6d 100644
+--- a/client/src/ui/markdown.ts
++++ b/client/src/ui/markdown.ts
+@@ -5,8 +5,12 @@
+ // Cobertura (o que o Claude Code costuma escrever): blocos ``` com linguagem, `código`, **negrito**, *itálico*,
+ // títulos #, listas com marcador e numeradas (com aninhamento), citação >, linha horizontal, tabelas
+ // (cabeçalho, alinhamento e markdown inline nas células) e links: [texto](url), <url> e endereços http(s) soltos.
++// Também os blocos `:::nome` do omp (shared/directives.ts): avisos, recolhíveis e painéis.
+ // Links http(s) e mailto abrem numa aba nova; outros esquemas viram texto com o endereço na dica.
+ 
++import { directiveAt, directiveEnd, type DirectiveKind } from '../../../shared/directives';
++import { tr } from '../../../shared/i18n';
++
+ export type MdInline =
+   | { type: 'text'; text: string }
+   | { type: 'code'; text: string }
+@@ -29,6 +33,8 @@ export type MdBlock =
+   | { type: 'code'; lang: string; text: string }
+   | { type: 'list'; ordered: boolean; items: MdListItem[] }
+   | { type: 'quote'; text: string }
++  /** Bloco `:::` do omp; `text` é o markdown de dentro. */
++  | { type: 'directive'; kind: DirectiveKind; title: string; text: string }
+   | { type: 'table'; align: MdAlign[]; head: string[] | null; rows: string[][] }
+   | { type: 'rule' };
+ 
+@@ -111,7 +117,7 @@ function parseTable(lines: readonly string[]): Extract<MdBlock, { type: 'table'
+ /** Uma linha que interrompe um parágrafo (começa outro bloco). */
+ function startsBlock(lines: readonly string[], i: number): boolean {
+   const line = lines[i];
+-  if (FENCE_RE.test(line) || HEADING_RE.test(line) || QUOTE_RE.test(line) || RULE_RE.test(line)) return true;
++  if (FENCE_RE.test(line) || HEADING_RE.test(line) || QUOTE_RE.test(line) || RULE_RE.test(line) || directiveAt(line)) return true;
+   const li = LIST_RE.exec(line);
+   // Como no CommonMark, uma lista numerada só interrompe um parágrafo se começar em 1.
+   if (li && (!/^\d/.test(li[2]) || /^1[.)]$/.test(li[2]))) return true;
+@@ -167,6 +173,14 @@ export function tokenizeBlocks(src: string): MdBlock[] {
+       continue;
+     }
+ 
++    const directive = directiveAt(line);
++    if (directive) {
++      const end = directiveEnd(lines, i, directive.colons);
++      out.push({ type: 'directive', kind: directive.kind, title: directive.title, text: lines.slice(i + 1, end).join('\n') });
++      i = end + 1;
++      continue;
++    }
++
+     if (QUOTE_RE.test(line)) {
+       const body: string[] = [];
+       let m: RegExpExecArray | null;
+@@ -427,8 +441,51 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string): HTMLEle
+   return node;
+ }
+ 
++/** Blocos aninhados além disto ficam como texto: cada nível é uma recursão. */
++const MAX_DIRECTIVE_DEPTH = 8;
++
++/** Nome do aviso, mostrado quando ele vem sem título. */
++function directiveLabel(kind: DirectiveKind): string {
++  switch (kind) {
++    case 'note':
++      return tr('Nota');
++    case 'tip':
++      return tr('Dica');
++    case 'important':
++      return tr('Importante');
++    case 'warning':
++      return tr('Aviso');
++    case 'caution':
++      return tr('Cuidado');
++    case 'insight':
++      return tr('Destaque');
++    case 'details':
++      return tr('Detalhes');
++    default:
++      return '';
++  }
++}
++
++function renderDirective(b: Extract<MdBlock, { type: 'directive' }>, depth: number): HTMLElement {
++  const fold = b.kind === 'details';
++  const box = el(fold ? 'details' : 'div', `ui-md__box ui-md__box--${b.kind}`);
++  const label = directiveLabel(b.kind);
++  if (b.title || label) {
++    const head = el(fold ? 'summary' : 'p', 'ui-md__box-title');
++    appendInline(head, tokenizeInline(b.title || label));
++    // Com título, o tipo do aviso só aparece na cor.
++    if (b.title && label && !fold) head.title = label;
++    box.append(head);
++  }
++  const body = el('div', 'ui-md');
++  if (depth < MAX_DIRECTIVE_DEPTH) body.append(renderMarkdown(b.text, depth + 1));
++  else body.textContent = b.text;
++  box.append(body);
++  return box;
++}
++
+ /** Monta o markdown como nós de DOM (só textContent: seguro para texto vindo do transcript). */
+-export function renderMarkdown(src: string): DocumentFragment {
++export function renderMarkdown(src: string, depth = 0): DocumentFragment {
+   const frag = document.createDocumentFragment();
+   for (const b of tokenizeBlocks(src)) {
+     switch (b.type) {
+@@ -473,6 +530,9 @@ export function renderMarkdown(src: string): DocumentFragment {
+         frag.append(list);
+         break;
+       }
++      case 'directive':
++        frag.append(renderDirective(b, depth));
++        break;
+       case 'quote': {
+         const q = el('blockquote', 'ui-md__quote');
+         appendInline(q, tokenizeInline(b.text));
+diff --git a/client/src/ui/styles.css b/client/src/ui/styles.css
+index 57618e76..b9c32c5e 100644
+--- a/client/src/ui/styles.css
++++ b/client/src/ui/styles.css
+@@ -5872,6 +5872,56 @@ a.ui-md__link:hover {
+   color: var(--ui-muted);
+ }
+ 
++/* Blocos `:::` do omp. */
++.ui-md__box {
++  --tone: var(--ui-line-strong);
++  padding: 8px 12px;
++  border-left: 4px solid var(--tone);
++  background: color-mix(in srgb, var(--tone) 12%, transparent);
++}
++
++.ui-md__box--note {
++  --tone: #8ab4f8;
++}
++
++.ui-md__box--tip {
++  --tone: #7ee2a0;
++}
++
++.ui-md__box--important {
++  --tone: #d2a8ff;
++}
++
++.ui-md__box--warning {
++  --tone: #f2cc60;
++}
++
++.ui-md__box--caution {
++  --tone: #ffa198;
++}
++
++.ui-md__box--insight {
++  --tone: #7dd3c7;
++}
++
++.ui-md__box--group,
++.ui-md__box--list {
++  padding: 0;
++  border: 0;
++  background: none;
++}
++
++.ui-md__box-title {
++  margin: 0 0 4px;
++  font-weight: 700;
++  color: #f3f6fc;
++}
++
++summary.ui-md__box-title {
++  margin: 0;
++  cursor: pointer;
++}
++
+ .ui-md__rule {
+   height: 2px;
+   margin: 10px 0;
+diff --git a/server/deliveries/deliveries.test.ts b/server/deliveries/deliveries.test.ts
+index 47caa9ef..20ef5009 100644
+--- a/server/deliveries/deliveries.test.ts
++++ b/server/deliveries/deliveries.test.ts
+@@ -61,6 +61,12 @@ describe('entregas: texto', () => {
+     expect(headlineOf('# Título\n\n' + 'palavra '.repeat(60))).toMatch(/…$/);
+   });
+ 
++  it('manchete e resumo não trazem as marcas ::: do omp', () => {
++    const text = `:::warning Teste antes de orientar\nVêm da leitura.\n:::\n\n${'Resumo em linguagem simples. '.repeat(4)}\n:::`;
++    expect(headlineOf(text)).toBe('Teste antes de orientar');
++    expect(summaryOf(text, headlineOf(text))).toBe('Resumo em linguagem simples. '.repeat(4).trim());
++  });
++
+   it('links para arquivos de ver: absolutos, relativos ao projeto; nada protegido', () => {
+     expect(linkedFiles(REPLY, '/Users/ana/proj', () => true)).toEqual([normalize('/Users/ana/proj/relatorio.pdf')]);
+     expect(linkedFiles('veja [a](telas/a.png) e [b](https://x.com/b.png) e /Users/ana/.ssh/k.png', '/Users/ana/proj', () => true)).toEqual([normalize('/Users/ana/proj/telas/a.png')]);
+diff --git a/server/deliveries/deliveries.ts b/server/deliveries/deliveries.ts
+index cef5d8e4..98a3ce2f 100644
+--- a/server/deliveries/deliveries.ts
++++ b/server/deliveries/deliveries.ts
+@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
+ import { statSync } from 'node:fs';
+ import { homedir } from 'node:os';
+ import { isAbsolute, join, normalize } from 'node:path';
++import { stripDirectives } from '../../shared/directives';
+ import { tr } from '../../shared/i18n';
+ import { historyWindow } from '../sources/history';
+ import type { DeliveryAttachment, DeliveryInfo, Provider, RecentSession, TerminalEntry } from '../../shared/types';
+@@ -118,8 +119,7 @@ function cut(s: string, max: number): string {
+ }
+ 
+ function paragraphs(text: string): string[] {
+-  return text
+-    .replace(/`{3}[\s\S]*?`{3}/g, '\n\n')
++  return stripDirectives(text.replace(/`{3}[\s\S]*?`{3}/g, '\n\n'))
+     .split(/\n\s*\n/)
+     .map((p) => p.trim())
+     .filter(Boolean);
+diff --git a/shared/directives.ts b/shared/directives.ts
+new file mode 100644
+index 00000000..a59d8f85
+--- /dev/null
++++ b/shared/directives.ts
+@@ -0,0 +1,74 @@
++// Blocos ricos do omp nas respostas (`:::nome Título` … `:::`). A gramática segue
++// packages/tui/src/text/markdown/directives.ts do omp; o Zaplaud tem a mesma em MarkdownDirectives.kt.
++
++export type DirectiveKind = 'note' | 'tip' | 'important' | 'warning' | 'caution' | 'insight' | 'details' | 'group' | 'panel' | 'list';
++
++const KINDS = new Map<string, DirectiveKind>([
++  ['note', 'note'], ['info', 'note'], ['tip', 'tip'], ['hint', 'tip'], ['important', 'important'],
++  ['warning', 'warning'], ['warn', 'warning'], ['caution', 'caution'], ['danger', 'caution'], ['error', 'caution'],
++  ['insight', 'insight'], ['details', 'details'], ['fold', 'details'],
++  ['tabs', 'group'], ['columns', 'group'], ['cards', 'group'], ['grid', 'group'],
++  ['tab', 'panel'], ['column', 'panel'], ['card', 'panel'],
++  ['steps', 'list'], ['timeline', 'list'], ['stats', 'list'], ['metrics', 'list'], ['tree', 'list'],
++]);
++
++const OPENER_RE = /^ {0,3}(:{3,})[ \t]*([A-Za-z][A-Za-z0-9-]*)(?=[ \t[]|$)(.*)$/;
++const CLOSER_RE = /^ {0,3}(:{3,})[ \t]*$/;
++const FENCE_RE = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/;
++const FENCE_END_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
++
++/** Linha que abre um bloco do omp; nome desconhecido não abre nada. */
++export function directiveAt(line: string): { colons: number; kind: DirectiveKind; title: string } | undefined {
++  const m = OPENER_RE.exec(line);
++  const kind = m && KINDS.get(m[2].toLowerCase());
++  if (!m || !kind) return undefined;
++  const title = m[3].trim();
++  return { colons: m[1].length, kind, title: title.startsWith('[') && title.endsWith(']') ? title.slice(1, -1).trim() : title };
++}
++
++/**
++ * Índice da linha que fecha o bloco aberto em `at` com `colons` dois-pontos; `lines.length` se ele não fechou
++ * (resposta ainda sendo escrita). Um fechamento encerra o bloco mais interno com o mesmo número de `:`, senão o mais
++ * interno com menos; dentro de cercas de código nada conta.
++ */
++export function directiveEnd(lines: readonly string[], at: number, colons: number): number {
++  const open = [colons];
++  let fence: string | undefined;
++  for (let i = at + 1; i < lines.length; i++) {
++    const line = lines[i];
++    if (fence) {
++      const end = FENCE_END_RE.exec(line)?.[1];
++      if (end && end[0] === fence[0] && end.length >= fence.length) fence = undefined;
++      continue;
++    }
++    const start = FENCE_RE.exec(line);
++    if (start) {
++      fence = start[1] ?? start[2];
++      continue;
++    }
++    const n = CLOSER_RE.exec(line)?.[1].length;
++    if (n) {
++      let k = open.lastIndexOf(n);
++      if (k < 0) k = open.findLastIndex((c) => c < n);
++      if (k === 0) return i;
++      if (k > 0) open.length = k;
++    } else {
++      const m = OPENER_RE.exec(line);
++      if (m) open.push(m[1].length);
++    }
++  }
++  return lines.length;
++}
++
++/** Texto sem as linhas `:::`, para prévias de uma frase: o título vira um parágrafo próprio. */
++export function stripDirectives(text: string): string {
++  if (!text.includes(':::')) return text;
++  return text
++    .split('\n')
++    .map((line) => {
++      if (CLOSER_RE.test(line)) return '';
++      const d = directiveAt(line);
++      return d ? `\n${d.title}\n` : line;
++    })
++    .join('\n');
++}
+diff --git a/shared/locales/en.ts b/shared/locales/en.ts
+index 34e942d2..e7bdcdcd 100644
+--- a/shared/locales/en.ts
++++ b/shared/locales/en.ts
+@@ -3819,4 +3819,10 @@ export const EN: Readonly<Record<string, string>> = {
+   "Parar agente": "Stop agent",
+   "Interrompe agora o que o Command Code está fazendo": "Interrupts what Command Code is doing now",
+   "Não responder: o agente segue sem a resposta": "Do not answer: the agent carries on without the answer",
++  "Nota": "Note",
++  "Dica": "Tip",
++  "Importante": "Important",
++  "Aviso": "Warning",
++  "Cuidado": "Caution",
++  "Destaque": "Insight",
+ };
+diff --git a/shared/locales/es.ts b/shared/locales/es.ts
+index be3472b9..81c7d55f 100644
+--- a/shared/locales/es.ts
++++ b/shared/locales/es.ts
+@@ -3820,4 +3820,10 @@ export const ES: Readonly<Record<string, string>> = {
+   "Parar agente": "Detener agente",
+   "Interrompe agora o que o Command Code está fazendo": "Interrumpe ahora lo que Command Code está haciendo",
+   "Não responder: o agente segue sem a resposta": "No responder: el agente sigue sin la respuesta",
++  "Nota": "Nota",
++  "Dica": "Consejo",
++  "Importante": "Importante",
++  "Aviso": "Aviso",
++  "Cuidado": "Cuidado",
++  "Destaque": "Destacado",
+ };
+diff --git a/shared/locales/fr.ts b/shared/locales/fr.ts
+index 5ab4af06..a42c2eef 100644
+--- a/shared/locales/fr.ts
++++ b/shared/locales/fr.ts
+@@ -3836,4 +3836,10 @@ export const FR: Readonly<Record<string, string>> = {
+   "Parar agente": "Arrêter l'agent",
+   "Interrompe agora o que o Command Code está fazendo": "Interrompt maintenant ce que Command Code est en train de faire",
+   "Não responder: o agente segue sem a resposta": "Ne pas répondre : l'agent continue sans la réponse",
++  "Nota": "Note",
++  "Dica": "Astuce",
++  "Importante": "Important",
++  "Aviso": "Avertissement",
++  "Cuidado": "Attention",
++  "Destaque": "À retenir",
+ };

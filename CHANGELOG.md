@@ -12,6 +12,10 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud 1.18.27 — avisos do omp:** avisos e blocos recolhíveis das respostas do omp aparecem formatados, em vez das marcas
+  `:::`; a leitura em voz alta e a busca também ignoram as marcas.
+- **Página web e Entregas:** avisos e blocos recolhíveis das respostas do omp aparecem formatados; manchetes e avisos não
+  trazem mais as marcas `:::`.
 - **Command Code — controles (web, Android, iPad e desktop):** «Nova conversa» no mesmo personagem, retomar conversas
   encerradas, escolher o modelo ao abrir e bate-papo paralelo, respondido com um trecho recente da conversa e sem
   ferramentas. Nas sessões abertas pelo Habblaud, parar interrompe o agente na hora.
