@@ -12,6 +12,9 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
+- **Zaplaud 1.18.30 — atualização pelo app no Linux e no macOS:** o desktop procura a versão nova ao abrir e a cada
+  6 horas, baixa e confere a assinatura do pacote; «Reiniciar e atualizar» troca a versão e reabre o app. No Linux, uma
+  versão que não abre dá lugar à anterior sozinha. O computador precisa receber a 1.18.30 à mão uma vez.
 - **Zaplaud 1.18.29 — atualização pelo app (Android):** o aplicativo procura a versão nova, baixa, confere o arquivo e abre
   o instalador do Android, que ainda pede a sua confirmação. Configurações ganhou «Procurar atualização».
 - **Zaplaud 1.18.28 — ferramentas e pensamentos:** cada ferramenta é uma linha com o estado (concluída, falhou ou sem

@@ -58,7 +58,7 @@ class AppUpdateTest {
 
     @Test fun checksWithInstalledVersionAndIgnoresAnnouncedUrl() = online { server, client, origin ->
         server.enqueue(MockResponse().setBody(answer()))
-        assertEquals(AppRelease("1.18.30", hash.lowercase(), 10), client.checkAppRelease("1.18.29", origin))
+        assertEquals(AppRelease("1.18.30", hash.lowercase(), 10), client.checkAppRelease("zaplaud", "1.18.29", origin))
         val url = server.takeRequest().requestUrl!!
         assertEquals("/api/check", url.encodedPath)
         assertEquals("zaplaud", url.queryParameter("app"))
@@ -67,16 +67,16 @@ class AppUpdateTest {
 
     @Test fun olderOrUnpublishedVersionIsNoUpdate() = online { server, client, origin ->
         server.enqueue(MockResponse().setBody(answer(latest = "1.18.28")))
-        assertNull(client.checkAppRelease("1.18.29", origin))
+        assertNull(client.checkAppRelease("zaplaud", "1.18.29", origin))
         server.enqueue(MockResponse().setResponseCode(404).setBody("{}"))
-        assertNull(client.checkAppRelease("1.18.29", origin))
+        assertNull(client.checkAppRelease("zaplaud", "1.18.29", origin))
     }
 
     @Test fun reportsHttpErrors() = online { server, client, origin ->
         server.enqueue(MockResponse().setResponseCode(403).setBody("{}"))
-        assertEquals(403, assertFailsWith<ApiException> { client.checkAppRelease("1.18.29", origin) }.status)
+        assertEquals(403, assertFailsWith<ApiException> { client.checkAppRelease("zaplaud", "1.18.29", origin) }.status)
         server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "42").setBody("{}"))
-        val limited = assertFailsWith<ApiException> { client.checkAppRelease("1.18.29", origin) }
+        val limited = assertFailsWith<ApiException> { client.checkAppRelease("zaplaud", "1.18.29", origin) }
         assertEquals(429, limited.status)
         assertEquals("42", limited.retryAfter)
     }
@@ -89,7 +89,7 @@ class AppUpdateTest {
         )
         for (body in bodies) {
             server.enqueue(MockResponse().setChunkedBody(body, 1024))
-            assertFailsWith<IOException>(body.take(80)) { client.checkAppRelease("1.18.29", origin) }
+            assertFailsWith<IOException>(body.take(80)) { client.checkAppRelease("zaplaud", "1.18.29", origin) }
         }
     }
 
@@ -97,14 +97,14 @@ class AppUpdateTest {
         val old = directory.resolve("zaplaud-1.18.29.apk").apply { writeText("antigo") }
         server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
         val counts = mutableListOf<Long>()
-        val file = client.downloadAppRelease(release, directory, origin) { counts += it }
+        val file = client.downloadAppRelease("zaplaud", "apk", release, directory, origin) { counts += it }
         assertEquals(directory.resolve("zaplaud-1.18.30.apk"), file)
         assertContentEquals(bytes, file.readBytes())
         assertEquals(bytes.size.toLong(), counts.last())
         assertFalse(old.exists())
         assertEquals("/api/download/zaplaud/1.18.30", server.takeRequest().path)
 
-        assertEquals(file, client.downloadAppRelease(release, directory, origin))
+        assertEquals(file, client.downloadAppRelease("zaplaud", "apk", release, directory, origin))
         assertEquals(1, server.requestCount)
     }
 
@@ -112,7 +112,7 @@ class AppUpdateTest {
         val bodies = listOf(bytes.copyOf().also { it[0] = 9 }, bytes + 1, bytes.copyOf(bytes.size - 1))
         for (body in bodies) {
             server.enqueue(MockResponse().setChunkedBody(Buffer().write(body), 8192))
-            assertFailsWith<AppReleaseMismatch> { client.downloadAppRelease(release, directory, origin) }
+            assertFailsWith<AppReleaseMismatch> { client.downloadAppRelease("zaplaud", "apk", release, directory, origin) }
             assertEquals(emptyList(), directory.list().orEmpty().toList())
         }
     }
@@ -122,7 +122,7 @@ class AppUpdateTest {
         server.enqueue(MockResponse().setBody("x").setHeader("Content-Length", bytes.size))
         withTimeout(5_000) {
             val started = CompletableDeferred<Unit>()
-            val download = async { client.downloadAppRelease(release, directory, origin) { if (it > 0) started.complete(Unit) } }
+            val download = async { client.downloadAppRelease("zaplaud", "apk", release, directory, origin) { if (it > 0) started.complete(Unit) } }
             started.await()
             assertTrue(directory.resolve("zaplaud-1.18.30.apk.part").exists())
             download.cancelAndJoin()

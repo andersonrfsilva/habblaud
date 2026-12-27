@@ -554,4 +554,9 @@
     <string name="update_retry">Tentar de novo</string>
     <string name="update_mismatch">O arquivo baixado não confere com a versão anunciada e foi apagado.</string>
     <string name="update_install_error">Não foi possível abrir o instalador do Android.</string>
+    <string name="update_restart">Reiniciar e atualizar</string>
+    <string name="update_restart_ready">Download conferido. O Zaplaud fecha e reabre na versão nova.</string>
+    <string name="update_folder_error">Sem permissão para gravar na pasta onde o Zaplaud está instalado.</string>
+    <string name="update_translocated_error">O macOS abriu o Zaplaud de uma pasta temporária. Mova o app para Aplicativos, abra de novo e atualize.</string>
+    <string name="update_swap_error">Não foi possível trocar a versão. A atual continua instalada.</string>
 </resources>

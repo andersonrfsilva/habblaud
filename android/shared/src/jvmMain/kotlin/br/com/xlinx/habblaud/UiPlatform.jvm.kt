@@ -41,7 +41,7 @@ actual fun platformTextImeOptions(): androidx.compose.ui.text.input.PlatformImeO
     }
 }
 @Composable actual fun animationsEnabled(): Boolean = LocalDesktopWindow.current?.isWindowFocused != false
-@Composable actual fun appVersion(): String = ""
+@Composable actual fun appVersion(): String = System.getProperty("zaplaud.version").orEmpty()
 actual fun uiNowMillis(): Long = System.currentTimeMillis()
 actual fun platformEntryTime(at: Long, now: Long): String {
     val zone = ZoneId.systemDefault()

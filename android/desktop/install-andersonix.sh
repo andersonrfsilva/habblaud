@@ -32,23 +32,26 @@ cp "$repo/android/local.properties" "$build/android/"
 echo "build: $((SECONDS - start)) s"
 
 out=$build/android/desktop/build/native-linux
-rsync -a -z --compress-choice=zstd -e "ssh ${ssh_opts[*]}" --exclude app.jar --exclude pgo.sha256 "$out/" "$host:.local/opt/zaplaud-kotlin/.novo/"
+rsync -a -z --compress-choice=zstd -e "ssh ${ssh_opts[*]}" "$out/zaplaud-linux-x64.tar.gz" "$build/android/desktop/install-linux.sh" \
+  "$host:.cache/zaplaud-instalar/"
+
 ssh "${ssh_opts[@]}" "$host" bash -s -- "$tag" <<'EOF'
 set -euo pipefail
-cd ~/.local/opt/zaplaud-kotlin
-pid=$(pgrep -f "zaplaud-kotlin/zaplaud -D" | head -1 || true)
-cp -p zaplaud zaplaud.prev
-for f in .novo/*.so; do cp -p "$f" .; done
-cp -p .novo/lib/libjawt.so lib/
-mv -f .novo/zaplaud zaplaud.tmp && mv -f zaplaud.tmp zaplaud
-rm -rf .novo
+# Antes de versions/, o binário ficava direto em zaplaud-kotlin/.
+pid=$(pgrep -f "zaplaud-kotlin/(versions/[^/ ]+/)?zaplaud -D" | head -1 || true)
 if [ -n "$pid" ]; then
   kill "$pid" || true
   while kill -0 "$pid" 2>/dev/null; do sleep 0.3; done
+fi
+status=0
+bash ~/.cache/zaplaud-instalar/install-linux.sh ~/.cache/zaplaud-instalar/zaplaud-linux-x64.tar.gz || status=$?
+rm -rf ~/.cache/zaplaud-instalar
+if [ -n "$pid" ]; then
   systemd-run --user --unit="zaplaud-$(date +%s)" --setenv=DISPLAY=:0 --setenv=WAYLAND_DISPLAY=wayland-1 \
     --setenv=XDG_RUNTIME_DIR=/run/user/1000 --setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
     "$HOME/.local/opt/zaplaud-kotlin/launch" >/dev/null
 fi
-echo "andersonix: $1 instalado (anterior em zaplaud.prev)"
+[ "$status" = 0 ] || { echo "andersonix: $1 NÃO instalado; a versão anterior continua." >&2; exit "$status"; }
+echo "andersonix: $1 instalado"
 EOF
 echo "total: $((SECONDS - start)) s"

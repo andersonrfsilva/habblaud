@@ -35,7 +35,9 @@ import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import br.com.xlinx.habblaud.LocalAppUpdateUi
 import br.com.xlinx.habblaud.LocalArtifactPreview
+import br.com.xlinx.habblaud.desktopAppUpdateUi
 import br.com.xlinx.habblaud.desktopArtifactPreview
 import br.com.xlinx.habblaud.LocalDesktopWindow
 import br.com.xlinx.habblaud.LocalNotificationPlatform
@@ -127,6 +129,7 @@ private fun fontScaleStep(e: KeyEvent): Int? =
 private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
     val state = rememberWindowState(size = DpSize(1100.dp, 760.dp))
     val mac = remember { System.getProperty("os.name").startsWith("Mac", ignoreCase = true) }
+    val appUpdate = remember { desktopAppUpdateUi(::exitApplication) }
     var windowOpen by remember { mutableStateOf(true) }
     var frame by remember { mutableStateOf<ComposeWindow?>(null) }
     fun closeWindow() { if (mac) windowOpen = false else exitApplication() }
@@ -185,6 +188,7 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApp() {
         CompositionLocalProvider(
             LocalDesktopWindow provides LocalWindowInfo.current,
             LocalArtifactPreview provides desktopArtifactPreview,
+            LocalAppUpdateUi provides appUpdate,
             LocalNotificationPlatform provides remember(alerts) {
                 NotificationPlatform(available = true, setEnabled = alerts::setEnabled, openBackgroundSettings = {},
                     setEnabledFromSettings = { on, result -> alerts.setEnabled(on); result(on) }, whileOpenOnly = true)

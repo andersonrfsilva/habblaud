@@ -25,6 +25,7 @@ done
 ./gradlew --max-workers=2 :desktop:packageUberJarForCurrentOS
 out=$PWD/desktop/build/native-linux
 mkdir -p "$out/lib"
+rm -f "$out"/*.so # sobras de outro build entrariam no pacote
 cp desktop/build/compose/jars/Zaplaud-linux-*.jar "$out/app.jar"
 # As assinaturas dos JARs de origem não cobrem o manifesto agregado.
 zip -dq "$out/app.jar" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' || test $? = 12
@@ -39,3 +40,19 @@ if [[ -n $pgo_hash ]]; then
 else
     rm -f "$out/pgo.sha256"
 fi
+
+sed -n 's/^ *versionName = "\(.*\)".*/\1/p' app/build.gradle.kts > "$out/VERSION"
+cat > "$out/launch" <<'SH'
+#!/bin/sh
+set -eu
+dir=$(dirname -- "$(readlink -f -- "$0")")
+version=$(cat "$dir/VERSION")
+root=$(dirname -- "$(dirname -- "$dir")")
+# Só dentro de versions/ (install-linux.sh) o app consegue trocar a própria versão.
+case $dir in "$root/versions/"*) set -- "-Dzaplaud.install=$root" "$@" ;; esac
+export LD_LIBRARY_PATH="$dir"
+exec "$dir/zaplaud" "-Djava.home=$dir" "-Dzaplaud.version=$version" "$@"
+SH
+chmod 755 "$out/launch"
+(cd "$out" && tar -czf zaplaud-linux-x64.tar.gz --owner=0 --group=0 VERSION launch zaplaud ./*.so lib)
+echo "$out/zaplaud-linux-x64.tar.gz"

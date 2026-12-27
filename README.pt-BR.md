@@ -349,6 +349,24 @@ PUBLISH_TOKEN=... scripts/publicar-zaplaud.sh <tag> "notas" # publica o mesmo ar
 O `versionName` só tem números e pontos, sempre sobe e nunca se repete. Para voltar atrás, publique o código antigo com
 um número **maior**: o Android não instala versão menor por cima.
 
+#### Publicar a atualização do desktop
+
+`scripts/publicar-zaplaud-desktop.sh` assina o pacote de uma tag anotada, confere a assinatura e publica no Updater:
+
+```bash
+scripts/publicar-zaplaud-desktop.sh <tag> linux --build-only                      # compila, assina e confere em dados/entregas/
+scripts/publicar-zaplaud-desktop.sh <tag> macos --arquivo <zip do Mac> --build-only
+PUBLISH_TOKEN=... scripts/publicar-zaplaud-desktop.sh <tag> linux|macos "notas"   # publica o mesmo arquivo
+```
+
+1. O `.zip` do macOS sai do Mac, pela mesma tag: comandos em [docs/zaplaud-paridade.md](docs/zaplaud-paridade.md#desktop-kotlin-em-teste).
+2. Só na primeira vez, marque `zaplaud-linux-x64` e `zaplaud-macos-arm64` como públicos no painel do Updater.
+3. A versão é o mesmo `versionName` do Android. Cada plataforma tem a sua última versão: publicar só uma é permitido.
+
+A chave privada fica em `~/.config/habblaud/zaplaud-desktop.pem`, só na máquina que publica, e precisa de backup: sem ela
+nenhum desktop instalado aceita outra atualização, e cada um terá de ser reinstalado à mão. Para trocar a chave, publique
+antes uma versão assinada com a antiga que já traga a nova chave pública.
+
 #### Testes instrumentados com fixture
 
 A CI Android executa a suíte instrumentada completa em emulador x86_64 isolado com KVM, Java 17, Node 22.12 e SDK
@@ -466,12 +484,19 @@ servidor.
 **Atualização.** No Android, o aplicativo procura uma versão nova ao abrir (no máximo a cada 6 horas) ou em
 **Configurações > Procurar atualização**. Se você aceitar, ele baixa, confere o arquivo e abre o instalador; o Android
 sempre pede a sua confirmação e, na primeira vez, a permissão para instalar apps desconhecidos. A consulta vai para
-`https://updater.xlinx.com.br`, que registra o seu IP e a versão instalada. iPad e desktop não se atualizam sozinhos.
+`https://updater.xlinx.com.br`, que registra o seu IP e a versão instalada. O desktop consulta o mesmo
+endereço (veja [Desktop](#desktop-linux-e-macos)); o iPad não se atualiza sozinho.
 
 ### Desktop (Linux e macOS)
 
 O [Zaplaud desktop](docs/zaplaud-desktop.md) usa Kotlin Compose no Linux e macOS, com builds JVM e nativos via GraalVM.
 O [cliente Rust](zaplaud-rs/README.md) foi descontinuado; o código-fonte fica no repositório só para consulta.
+
+**Atualização.** O executável nativo procura uma versão nova ao abrir, a cada 6 horas e em **Configurações > Procurar
+atualização**. Ele baixa, confere a assinatura e espera: só o clique em **Reiniciar e atualizar** fecha o app, troca a
+versão e reabre. A primeira instalação é manual: no Linux, `bash android/desktop/install-linux.sh <tar.gz>`; no macOS,
+copie o `Zaplaud Nativo.app` para uma pasta em que você possa gravar. O app do Mac é assinado ad hoc, então o macOS pode
+pedir de novo a permissão do microfone depois de cada atualização.
 
 ### Aplicativo iPadOS (Zaplaud)
 

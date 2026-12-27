@@ -18,16 +18,41 @@ com o serviço de segredos desbloqueado. O aplicativo guarda a sessão, não a s
 Para o executável Linux, use JDK 21 para Gradle, `zip`, GCC e o GraalVM fixado em `android/desktop/graalvm.lock`
 (instale com `bash desktop/graalvm.sh --install`; os scripts o encontram sozinhos).
 Rode `bash desktop/native-linux.sh` (opcional: `--pgo=/caminho/perfil.iprof` gerado com `--pgo-sampling`).
-Em `desktop/build/native-linux/`, execute `LD_LIBRARY_PATH="$PWD" ./zaplaud -Djava.home="$PWD"`.
+Em `desktop/build/native-linux/`, execute `./launch`; o pacote para instalar é o `zaplaud-linux-x64.tar.gz` da mesma pasta.
 No Linux, deixe o Skiko tentar OpenGL antes de recorrer à CPU. Use `SKIKO_RENDER_API=SOFTWARE` apenas para diagnosticar problemas gráficos.
 Mantenha as bibliotecas ao lado do binário e `lib/libjawt.so`. O pacote nativo não precisa de `app.jar`.
 
 Gere o release a partir de `git archive <tag>` (copie
 `android/local.properties`); a assinatura do APK vem de `~/.gradle/gradle.properties`. No andersonix
 (`ssh -o HostKeyAlias=100.87.7.108 anderson@10.10.10.247`, shell fish: mande scripts por `bash -s`), o nativo fica
-em `~/.local/opt/zaplaud-kotlin`, aberto por `launch`; `android/desktop/install-andersonix.sh` faz a troca (anterior
-em `zaplaud.prev`) e reabre o app com `systemd-run --user`. O Wayland de lá não deixa o `xdotool` trazer a janela
+em `~/.local/opt/zaplaud-kotlin`, aberto por `launch`; `android/desktop/install-andersonix.sh` instala com o
+`install-linux.sh` e reabre o app com `systemd-run --user`. O Wayland de lá não deixa o `xdotool` trazer a janela
 para a frente: teste de teclado e clique no app real depende do usuário.
+
+No Linux, a instalação (`android/desktop/install-linux.sh <tar.gz> [destino]`, padrão `~/.local/opt/zaplaud-kotlin`) tem
+`versions/<versão>/`, o link `current` e um `launch` fixo que abre `current/launch`. O script não fecha nem abre o app; um
+`launch` antigo e diferente vira `launch.anterior`, e os arquivos da instalação plana antiga ficam ao lado, sem uso. O
+app guarda a versão em uso e a nova; para voltar à mão, `ln -sfn versions/<anterior> current`. O arquivo publicado no
+Updater tem 64 bytes de assinatura no fim: para instalá-lo com o script, tire-os com `head -c -64`.
+
+Publicação (`scripts/publicar-zaplaud-desktop.sh`): a assinatura Ed25519 cobre `"<app_id>\n<versão>\n<sha256 do pacote>\n"`,
+com a chave de `~/.config/habblaud/zaplaud-desktop.pem` e a pública em `AppUpdate.jvm.kt`. **Perder essa chave obriga a
+reinstalar cada desktop à mão: ela precisa de backup.** O Linux compila da tag; o macOS sai do Mac:
+
+```bash
+# homex: manda a árvore da tag
+ssh <mac> 'rm -rf ~/zaplaud-build && mkdir ~/zaplaud-build'
+git archive <tag> | ssh <mac> 'tar -x -C ~/zaplaud-build'
+# Mac: precisa também de ~/zaplaud-build/android/local.properties com o sdk.dir de lá
+cd ~/zaplaud-build/android
+GRAALVM_HOME=~/opt/graalvm-ce-25.7.0-dev JAVA_HOME=$(/usr/libexec/java_home -v 17) ZAPLAUD_VERSION=<tag sem o v> \
+  bash desktop/native-macos.sh
+# homex: traz o zip, assina e confere; depois publica a mesma tag sem --arquivo nem --build-only
+scp <mac>:zaplaud-build/android/desktop/build/native-macos/zaplaud-macos-arm64.zip /tmp/
+scripts/publicar-zaplaud-desktop.sh <tag> macos --arquivo /tmp/zaplaud-macos-arm64.zip --build-only
+```
+
+A assinatura do `.app` é ad hoc e muda a cada build: depois de atualizar, o macOS pode pedir o microfone de novo.
 
 Material3 `IconButton`/`TextButton`/`Surface(onClick)` em item de `LazyColumn` ou em painel que some derrubaram o
 desktop com `IllegalStateException: visitAncestors called on an unattached node` (`ChildSemanticsNode`, Compose
@@ -46,7 +71,7 @@ Para conferir layout sem aparelho, um teste descartável em `jvmTest` com `Image
 chamada de `render()` sai em branco, renderize alguns quadros antes. Se o Kotlin falhar com
 `Incremental compilation failed ... DirtyData`, rode com `-Pkotlin.incremental=false`.
 
-Para o executável macOS (arm64), no Mac: `GRAALVM_HOME` (GraalVM 25 com AWT no Darwin; no macmira, `~/opt/graalvm-ce-25.7.0-dev`), `JAVA_HOME` com JDK 17 para o Gradle e `ZAPLAUD_VERSION`. Rode `bash desktop/native-macos.sh`; sai `desktop/build/native-macos/Zaplaud Nativo.app`, assinado ad hoc, com dados em `~/Library/Application Support/Zaplaud Nativo`, sessão no Chaveiro (`security -i` pelo stdin) e stderr da última execução em `ultima-execucao.log`. A entrada `MacMain` mantém a thread principal no laço do AppKit (oracle/graal#13994). Os metadados JNI ficam em `desktop/native-macos/reachability-metadata.json`; classes que o AppKit chama de volta sem estar ali derrubam a ação (ex.: tela cheia). Depois de mudar o build, rode na sessão gráfica `bash desktop/macos-smoke/smoke.sh "<app>"`: tela cheia, zoom, redimensionar e minimizar, sem `Bad JNI lookup` nem `Java Exception` no log. Falta conferir à mão: digitar com acentos (´ ~ ç), ⌘C/⌘V, login após reabrir e Live com SoX.
+Para o executável macOS (arm64), no Mac: `GRAALVM_HOME` (GraalVM 25 com AWT no Darwin; no macmira, `~/opt/graalvm-ce-25.7.0-dev`), `JAVA_HOME` com JDK 17 para o Gradle e `ZAPLAUD_VERSION`. Rode `bash desktop/native-macos.sh`; saem `desktop/build/native-macos/Zaplaud Nativo.app`, assinado ad hoc, e o `zaplaud-macos-arm64.zip` dele, com dados em `~/Library/Application Support/Zaplaud Nativo`, sessão no Chaveiro (`security -i` pelo stdin) e stderr da última execução em `ultima-execucao.log`. A entrada `MacMain` mantém a thread principal no laço do AppKit (oracle/graal#13994). Os metadados JNI ficam em `desktop/native-macos/reachability-metadata.json`; classes que o AppKit chama de volta sem estar ali derrubam a ação (ex.: tela cheia). Depois de mudar o build, rode na sessão gráfica `bash desktop/macos-smoke/smoke.sh "<app>"`: tela cheia, zoom, redimensionar e minimizar, sem `Bad JNI lookup` nem `Java Exception` no log. Falta conferir à mão: digitar com acentos (´ ~ ç), ⌘C/⌘V, login após reabrir e Live com SoX.
 
 Consumo no macOS: `bash desktop/macos-smoke/consumo.sh "<app>" "SEM|" "LANCADOR|<flags do lançador>"` (Mac na tomada, sem uso) fecha o app, sobe cada variante com o perfil real, mede repouso, rolagem de 20 s e janela escondida (minimizada, ou fechada com `ZAPLAUD_CONSUMO_FECHAR=1`) e reabre o app. A base do script não tem as flags do Skiko: passe-as na variante. Em 2026-12-16 (macmira, janela 1100×760 Retina): o executável nativo fica em 186–232 MB em repouso contra ~300 MB do mesmo código na JVM 17 (medido na tela de login, perfil vazio); a variação vem de quantas superfícies de janela (12,5 MB cada) estão alocadas, 5 a 8. As flags do lançador baixam as acordadas de ~170/s para ~45/s em repouso e de ~890/s para ~130/s com a janela fechada, e dobram a CPU na rolagem (24% para 46–49% de um núcleo), porque sem vsync os quadros não têm limite. Não mudaram o footprint: Java2D em OpenGL ou Metal (a janela AWT já usa `CGLLayer`), cache de GPU de 24M. Skiko em software (`SOFTWARE_COMPAT`) não abre no binário nativo (falta `sun.java2d.loops.SetDrawLineANY` nos metadados). No macOS, ⌘W e o botão vermelho escondem a janela e o app segue no Dock; clique no Dock ou "Abrir" na bandeja a mostra de novo, com a conversa como estava. Esconder solta ~20 MB. Descartar a janela não serve: a `AWTWindow` descartada continua em `NSApp.windows` com suas superfícies, na JVM também, e cada reabertura somaria ~90 MB.
 
@@ -123,7 +148,7 @@ O Live usa `parec` e `pacat` no Linux (PulseAudio ou PipeWire com compatibilidad
 | Imagens locais do OMP | sim | sim | Uma imagem por linha. Até 64 KiB somados por bloco, o servidor incorpora os arquivos autorizados como `data:` ao ler a conversa. Respostas com imagens incorporadas aparecem completas, mesmo com «Resumir respostas» ligado. As demais imagens usam `/api/files/raw`. No homex, capturas e demais entregas ficam em `dados/entregas/` do projeto responsável ou, sem projeto, em `~/Desenvolvimento/_geral/dados/entregas/`. Mantenha o arquivo para reabrir o histórico. |
 | GIF animado | sim (Android 9 ou superior); iPad só o primeiro quadro | sim | Toca em loop só enquanto visível na conversa ou em tela cheia; acima de 300 quadros ou 50 MB decodificados, mostra só o primeiro quadro. Android: com «Remover animações», só após toque (o desktop não tem preferência de movimento reduzido). iPad bloqueado: falta ambiente Mac ou CI para compilar. |
 | Links para arquivos do projeto | sim | sim | O servidor troca o destino relativo à pasta da sessão (`[x](pasta/arte.png)`) pelo caminho absoluto, só se o arquivo existe e `/api/files` o serviria; tocar num arquivo que não é imagem baixa pela fila e mostra só o andamento, sem abrir a árvore; imagem já aparece desenhada e, se não abrir, oferece «Baixar original». Desktop: `%` literal no nome e caminhos do Windows funcionam. |
-| Atualização pelo próprio app | Android: sim; iPad e desktop: não | não | Consulta o Updater ao abrir (no máximo a cada 6 h) e em Configurações; baixa, confere SHA-256, pacote e versão e abre o instalador, que pede confirmação. O build debug não consulta sozinho: não aceita o APK release, que tem outra chave. iPad: depende do SideStore, ainda não provado no aparelho. Desktop: o Linux não tem versão própria e o `launch` do andersonix não está no repositório; o macOS é assinado ad hoc. |
+| Atualização pelo próprio app | Android e desktop nativo: sim; iPad: não | não | Android: consulta o Updater ao abrir (no máximo a cada 6 h) e em Configurações; baixa, confere SHA-256, pacote e versão e abre o instalador, que pede confirmação. O build debug não consulta sozinho: não aceita o APK release, que tem outra chave. iPad: depende do SideStore, ainda não provado no aparelho. Desktop: consulta ao abrir e a cada 6 h com o app aberto, só quando o lançador passa `zaplaud.version` e `zaplaud.install` (o `:desktop:run` não consulta); confere a assinatura Ed25519 antes de extrair e troca a versão só no clique em «Reiniciar e atualizar». Linux: se a versão nova sair com erro em menos de 10 s, a anterior volta sozinha. macOS: sem volta automática; o anterior fica em `.Zaplaud Nativo.previous.app`. |
 
 ### Diagramas no cliente Kotlin
 
@@ -223,6 +248,10 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
+- 2026-12-27: APK 1.18.29 (`v2026.12.27.3`) instalado no M35 por ADB sobre a 1.18.28, SHA-256 conferido, não conferido na tela.
+- 2026-12-27: atualização do desktop (Plano 232, 1.18.30) sem prova em tela: a troca foi testada com pastas e comandos
+  falsos no Linux. Falta instalar a 1.18.30 no andersonix e no macmira, publicar uma versão maior e provar aviso,
+  download, «Reiniciar e atualizar», reabertura e, no Mac, `ditto`, `codesign`, Ed25519 no executável nativo e microfone.
 - 2026-12-27: atualização pelo app (Plano 231) sem prova em aparelho. Instalar a 1.18.29 à mão e provar 1.18.29 → próxima
   versão no M35: aviso ao abrir, download, permissão de apps desconhecidos, instalador e dados preservados.
 - 2026-12-24: alerta de segurança do Command Code respondido no app (servidor `v2026.12.24.6`, `298e5086`). Aprovar,
