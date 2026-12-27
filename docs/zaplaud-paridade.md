@@ -41,14 +41,14 @@ reinstalar cada desktop à mão: ela precisa de backup.** O Linux compila da tag
 
 ```bash
 # homex: manda a árvore da tag
-ssh <mac> 'rm -rf ~/zaplaud-build && mkdir ~/zaplaud-build'
-git archive <tag> | ssh <mac> 'tar -x -C ~/zaplaud-build'
-# Mac: precisa também de ~/zaplaud-build/android/local.properties com o sdk.dir de lá
-cd ~/zaplaud-build/android
-GRAALVM_HOME=~/opt/graalvm-ce-25.7.0-dev JAVA_HOME=$(/usr/libexec/java_home -v 17) ZAPLAUD_VERSION=<tag sem o v> \
+ssh <mac> 'mkdir -p ~/.cache/zaplaud-mac/src'
+git archive <tag> | ssh <mac> 'tar -x -C ~/.cache/zaplaud-mac/src'
+# Mac: precisa também de android/local.properties com o sdk.dir de lá. Não use ~/zaplaud-build: tem material antigo
+cd ~/.cache/zaplaud-mac/src/android
+GRAALVM_HOME=~/opt/graalvm-ce-25.7.0-dev JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ZAPLAUD_VERSION=<tag sem o v> \
   bash desktop/native-macos.sh
 # homex: traz o zip, assina e confere; depois publica a mesma tag sem --arquivo nem --build-only
-scp <mac>:zaplaud-build/android/desktop/build/native-macos/zaplaud-macos-arm64.zip /tmp/
+scp <mac>:.cache/zaplaud-mac/src/android/desktop/build/native-macos/zaplaud-macos-arm64.zip /tmp/
 scripts/publicar-zaplaud-desktop.sh <tag> macos --arquivo /tmp/zaplaud-macos-arm64.zip --build-only
 ```
 
@@ -248,6 +248,9 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
+- 2026-12-27: 1.18.30 (`v2026.12.27.4`) publicada e pública no Updater para Android, Linux e macOS. Instalada no M54 por ADB
+  sobre a 1.18.26, SHA-256 conferido. Zaplaud iPad do macmira atualizado para a mesma tag, ad hoc, reaberto; telas não
+  conferidas. O Zaplaud Nativo não está instalado no macmira (só o iPad, que não se atualiza sozinho).
 - 2026-12-27: APK 1.18.29 (`v2026.12.27.3`) instalado no M35 por ADB sobre a 1.18.28, SHA-256 conferido, não conferido na tela.
 - 2026-12-27: atualização do desktop (Plano 232, 1.18.30) sem prova em tela: a troca foi testada com pastas e comandos
   falsos no Linux. Falta instalar a 1.18.30 no andersonix e no macmira, publicar uma versão maior e provar aviso,
