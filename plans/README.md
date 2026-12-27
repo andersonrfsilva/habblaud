@@ -249,6 +249,7 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 229 | [Zaplaud: blocos `:::` do omp desenhados na conversa, na busca e na voz](229-zaplaud-blocos-ricos-do-omp.md) | P1 | M | - | DONE (2026-12-27, `8ba442e5`) |
 | 230 | [Web e Entregas: blocos `:::` do omp sem as marcas](230-web-e-entregas-blocos-ricos-do-omp.md) | P2 | S | - | DONE (2026-12-27, `1a7a2366`) |
 | 231 | [Zaplaud Android: atualização pelo próprio app, hospedada no Updater](231-zaplaud-atualizacao-online-pelo-updater.md) | P1 | M | substitui a decisão do 110 | DONE (2026-12-27, `d12be70b`, `c97a9aae`); falta publicar no Updater e provar no M35 |
+| 232 | [Zaplaud no Linux e no macOS: atualização pelo próprio app, com assinatura](232-zaplaud-desktop-atualizacao-online.md) | P1 | L | 231 | DONE (2026-12-27, `37058cba`, `6ca66991`); falta gerar no Mac, publicar e provar no andersonix e no macmira |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
