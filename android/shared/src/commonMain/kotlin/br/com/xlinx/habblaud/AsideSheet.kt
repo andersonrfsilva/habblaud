@@ -196,7 +196,7 @@ private fun AsideTurnView(turn: AsideTurn, api: HabblaudApi, commandCode: Boolea
             SelectionContainer { SelectionCopyHook(); Text(turn.question, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onPrimaryContainer) }
         }
         if (turn.answer.isNotEmpty()) SelectionContainer { SelectionCopyHook();
-            Markdown(remember(turn.answer) { chatMarkdown(turn.answer) }, modifier = Modifier.fillMaxWidth(), colors = markdownColor(text = MaterialTheme.colorScheme.onSurface), typography = chatMarkdownTypography(), components = markdownComponents(codeFence = { MermaidCodeFence(it, api) }, codeBlock = { CopyableCodeBlock(it) }, table = wrappingTable))
+            Markdown(remember(turn.answer) { chatMarkdown(turn.answer) }, flavour = chatFlavour, modifier = Modifier.fillMaxWidth(), colors = markdownColor(text = MaterialTheme.colorScheme.onSurface), typography = chatMarkdownTypography(), components = remember(api) { conversationMarkdownComponents(api, null) })
         }
         if (turn.answer.isNotEmpty()) MarkdownImages(turn.answer, api)
         // Sem TextButton: item de lista reciclado fica desligado e a semântica do Material3 quebra (ver AsidePane).

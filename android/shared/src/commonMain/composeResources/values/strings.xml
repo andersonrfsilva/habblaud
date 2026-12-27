@@ -368,6 +368,13 @@
     <string name="summary_collapse">Mostrar o resumo</string>
     <string name="expand">Expandir</string>
     <string name="collapse">Recolher</string>
+    <string name="callout_note">Nota</string>
+    <string name="callout_tip">Dica</string>
+    <string name="callout_important">Importante</string>
+    <string name="callout_warning">Aviso</string>
+    <string name="callout_caution">Cuidado</string>
+    <string name="callout_insight">Destaque</string>
+    <string name="details_label">Detalhes</string>
     <string name="files_title">Arquivos</string>
     <string name="files_root">Pasta de trabalho</string>
     <string name="files_loading">Carregando…</string>

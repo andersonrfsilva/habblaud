@@ -15,7 +15,6 @@ import org.intellij.markdown.IElementType
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.findChildOfType
 import org.intellij.markdown.ast.getTextInNode
-import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes as GfmToken
 import org.intellij.markdown.parser.MarkdownParser
 
@@ -115,7 +114,7 @@ internal fun findCodeText(source: String, node: ASTNode): String {
 
 /** Reusa o anotador da conversa: o texto indexado tem as mesmas fronteiras que os blocos renderizados. */
 internal fun findMarkdownBlocks(source: String): List<FindBlock> {
-    val tree = MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source)
+    val tree = MarkdownParser(chatFlavour).buildMarkdownTreeFromString(source)
     val references = ReferenceLinkHandlerImpl()
     fun collectLinks(node: ASTNode) {
         val label = when (node.type) {

@@ -883,7 +883,7 @@ internal fun replyBrief(text: String): String {
     var fence = false
     fun flush() { if (lines.isNotEmpty()) paragraphs += lines; lines = mutableListOf() }
     for (raw in text.lines()) {
-        val line = raw.trim()
+        val line = withoutDirectiveMark(raw.trim())
         when {
             line.startsWith("```") -> { fence = !fence; flush() }
             fence -> {}
@@ -1016,17 +1016,19 @@ internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<Terminal
                             // retainState: reprocessar o texto mantém a resposta desenhada. Sem isso, cada recomposição
                             // voltava a resposta ao estado "carregando" (poucas linhas) por um quadro, e a lista invertida
                             // pulava milhares de pixels.
-                            val markdown = rememberMarkdownState(remember(entry.text) { chatMarkdown(entry.text) }, retainState = true)
+                            val markdown = rememberMarkdownState(remember(entry.text) { chatMarkdown(entry.text) }, retainState = true, flavour = chatFlavour)
                             // Fora da busca, os componentes são os mesmos entre recomposições: o Markdown é pulado, como antes.
                             val plainComponents = remember(api) { conversationMarkdownComponents(api, null) }
-                            Markdown(
-                                markdown,
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = markdownColor(text = if (entry.kind == "user") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface),
-                                typography = chatMarkdownTypography(),
-                                annotator = if (find != null) conversationMarkdownAnnotator else defaultMarkdownAnnotator,
-                                components = if (find != null) conversationMarkdownComponents(api, find) else plainComponents,
-                            )
+                            CompositionLocalProvider(LocalKeepPlace provides keepPlace) {
+                                Markdown(
+                                    markdown,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = markdownColor(text = if (entry.kind == "user") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface),
+                                    typography = chatMarkdownTypography(),
+                                    annotator = if (find != null) conversationMarkdownAnnotator else defaultMarkdownAnnotator,
+                                    components = if (find != null) conversationMarkdownComponents(api, find) else plainComponents,
+                                )
+                            }
                         }
                         MarkdownImages(entry.text, api)
                         if (entry.truncated) Text(stringResource(Res.string.result_truncated))

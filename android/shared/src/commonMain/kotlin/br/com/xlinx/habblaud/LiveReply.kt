@@ -1,10 +1,11 @@
 package br.com.xlinx.habblaud
 
+import br.com.xlinx.habblaud.data.DIRECTIVE_LINE
 import br.com.xlinx.habblaud.data.TerminalEntry
+import br.com.xlinx.habblaud.data.chatFlavour
 import org.intellij.markdown.MarkdownElementTypes as Element
 import org.intellij.markdown.MarkdownTokenTypes as Token
 import org.intellij.markdown.ast.ASTNode
-import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes as Gfm
 import com.mikepenz.markdown.utils.EntityConverter
 import org.intellij.markdown.parser.MarkdownParser
@@ -37,7 +38,7 @@ private fun prose(source: String, from: Int, finished: Boolean, positions: IntAr
             Token.HARD_LINE_BREAK, Gfm.TABLE_SEPARATOR -> emit(' ', end)
             Token.ATX_HEADER, Token.SETEXT_1, Token.SETEXT_2, Token.HORIZONTAL_RULE,
             Token.BLOCK_QUOTE, Token.LIST_BULLET, Token.LIST_NUMBER, Gfm.CHECK_BOX,
-            Token.EMPH, Gfm.TILDE, Token.RBRACKET -> Unit
+            Token.EMPH, Gfm.TILDE, Token.RBRACKET, DIRECTIVE_LINE -> Unit
             Token.LBRACKET -> if (!finished && node.parent?.type != Element.LINK_TEXT &&
                 node.parent?.type != Element.LINK_LABEL) skipUntil = source.length
             Element.LINK_LABEL -> if (node.parent?.type == Element.SHORT_REFERENCE_LINK) {
@@ -80,7 +81,7 @@ private fun prose(source: String, from: Int, finished: Boolean, positions: IntAr
             }
         }
     }
-    visit(MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source))
+    visit(MarkdownParser(chatFlavour).buildMarkdownTreeFromString(source))
 }
 
 private fun comesAfter(id: String?, earlier: String?): Boolean {

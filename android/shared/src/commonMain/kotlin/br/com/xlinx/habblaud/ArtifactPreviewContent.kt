@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
+import br.com.xlinx.habblaud.data.chatFlavour
 import br.com.xlinx.habblaud.data.ApiException
 import br.com.xlinx.habblaud.data.HabblaudApi
 import br.com.xlinx.habblaud.data.IMAGE_MAX_BYTES
@@ -129,7 +130,7 @@ internal fun <F : Any> ArtifactPreviewContent(
                         LazyColumn(Modifier.fillMaxSize().padding(end = if (scrollbar == null) 0.dp else 14.dp), state = scroll) {
                             if (kind == ArtifactKind.MARKDOWN) item {
                                 Markdown(
-                                    lines.single(),
+                                    lines.single(), flavour = chatFlavour,
                                     modifier = Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 800.dp).padding(16.dp),
                                     colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
                                     typography = chatMarkdownTypography(),

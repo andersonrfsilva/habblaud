@@ -115,7 +115,7 @@ internal fun FindMarkedText(
 }
 
 internal fun conversationMarkdownComponents(api: HabblaudApi, find: FindRowRender?) = if (find == null) {
-    markdownComponents(codeFence = { MermaidCodeFence(it, api) }, codeBlock = { CopyableCodeBlock(it) }, table = wrappingTable)
+    markdownComponents(codeFence = { MermaidCodeFence(it, api) }, codeBlock = { CopyableCodeBlock(it) }, table = wrappingTable, custom = { type, model -> DirectiveOrChildren(type, model, null) })
 } else markdownComponents(
     text = { model ->
         val text = EntityConverter.replaceEntities(model.node.getTextInNode(model.content), true, true)
@@ -123,6 +123,7 @@ internal fun conversationMarkdownComponents(api: HabblaudApi, find: FindRowRende
             MarkdownText(marked, modifier, model.typography.text, onTextLayout = { result, _ -> layout(result) })
         }
     },
+    custom = { type, model -> DirectiveOrChildren(type, model, find) },
     paragraph = { FindMarkdownText(it, it.typography.paragraph, find) },
     heading1 = { FindMarkdownText(it, it.typography.h1, find, heading = true) },
     heading2 = { FindMarkdownText(it, it.typography.h2, find, heading = true) },
