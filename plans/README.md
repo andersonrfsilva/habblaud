@@ -126,7 +126,7 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 107 | [Zaplaud: o CI móvel não empacota o desktop obsoleto e os textos nativos do Android não divergem dos compartilhados](arquivo/107-zaplaud-sem-pacote-desktop-no-ci-e-sem-textos-orfaos.md) | P3 | S | 090 (mexe no mesmo workflow; faça depois) | DONE (`b6519da`) |
 | 108 | [Zaplaud: testes para a vigilância de avisos, o login refeito e a confirmação de envio incerto na tela](arquivo/108-zaplaud-testes-dos-caminhos-sem-cobertura.md) | P3 | M | 093, 094 e 096 mesclados; autorização do dono para emulador | DONE (2026-11-18, `0370af7`) |
 | 109 | [Servidor: streams remotos fecham quando a sessão é encerrada ou vence, e quem só pode escrever no bate-papo paralelo não recebe o histórico](arquivo/109-servidor-stream-encerra-com-a-sessao.md) | P3 | M | nenhum | DONE (`ee7bb0f`); vale em produção após publicar o servidor |
-| 110 | [Spike: como o Zaplaud Android chega atualizado ao aparelho sem `adb` (canal assinado e versionado)](arquivo/110-spike-canal-de-atualizacao-assinado.md) | P3 | S | 100 (versão por release) | DONE ([110-resultado.md](arquivo/110-resultado.md)); dono: sem canal de atualização |
+| 110 | [Spike: como o Zaplaud Android chega atualizado ao aparelho sem `adb` (canal assinado e versionado)](arquivo/110-spike-canal-de-atualizacao-assinado.md) | P3 | S | 100 (versão por release) | DONE ([110-resultado.md](arquivo/110-resultado.md)); dono: sem canal de atualização, substituído pelo 231 em 2026-12-27 |
 | 111 | [Spike: tela de diagnóstico depois do login (o que esta conta pode fazer neste servidor)](arquivo/111-spike-diagnostico-depois-do-login.md) | P3 | S | nenhum | DONE ([111-resultado.md](arquivo/111-resultado.md)); opção A → 115 |
 | 112 | [Spike: entregas concluídas (resultado e arquivos de um turno) no Zaplaud](arquivo/112-spike-entregas-no-zaplaud.md) | P3 | S | nenhum | DONE ([112-resultado.md](arquivo/112-resultado.md)); opção A → 117 |
 | 113 | [Spike: avisos que chegam com o app fechado, depois de reiniciar o celular e no iPad (push ou alternativa)](arquivo/113-spike-avisos-sem-conexao-permanente.md) | P3 | M | 096 (estado real dos avisos) | DONE ([113-resultado.md](arquivo/113-resultado.md)); opção A → 131; aviso nativo no iPad fora |
@@ -248,6 +248,7 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 228 | [Command Code: escolher o modelo das sugestões, com o preço da escolha como teto](228-commandcode-escolher-modelo-das-sugestoes.md) | P1 | M | 227 | DONE (2026-12-24, `ba3e258d`, `dabc0c75`, `e810f618`) |
 | 229 | [Zaplaud: blocos `:::` do omp desenhados na conversa, na busca e na voz](229-zaplaud-blocos-ricos-do-omp.md) | P1 | M | - | DONE (2026-12-27, `8ba442e5`) |
 | 230 | [Web e Entregas: blocos `:::` do omp sem as marcas](230-web-e-entregas-blocos-ricos-do-omp.md) | P2 | S | - | DONE (2026-12-27, `1a7a2366`) |
+| 231 | [Zaplaud Android: atualização pelo próprio app, hospedada no Updater](231-zaplaud-atualizacao-online-pelo-updater.md) | P1 | M | substitui a decisão do 110 | DONE (2026-12-27, `d12be70b`, `c97a9aae`); falta publicar no Updater e provar no M35 |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
