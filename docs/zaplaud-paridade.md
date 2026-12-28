@@ -203,6 +203,7 @@ do parágrafo que a cita.
 
 - No homex, imagens e arquivos que o OMP entrega ficam em `dados/entregas/` do projeto, dentro de `~/Desenvolvimento`, que o quadlet monta só leitura. Não monte `~/projetos` nem `/tmp`. Os drop-ins de implantação estão em `deploy/podman/*.conf` (veja o cabeçalho de `habblaud.container`). Salas abertas carregam a extensão nova após `/restart`.
 - Para publicar uma tag anotada, use `(umask 022; deploy/podman/deploy.sh "$tag")`. Com `umask 077`, o `package.json` exportado ficou `600` e o Node parou com `Cannot read package config /app/package.json: permission denied`. O script reaproveita o snapshot e a imagem da tag: se já estiverem incorretos, volte à tag anterior, corrija o modo do `package.json` exportado para `644` e reconstrua a imagem antes de promover novamente. Confira `/api/health` e `habblaud-bridge.service`.
+- O `deploy.sh` não instala o quadlet: se a tag mudou `deploy/podman/habblaud.container` (volume, ambiente, fuso), instale-o a partir da tag em `~/.config/containers/systemd/` antes do `deploy.sh`, que já faz `daemon-reload` e reinicia. Sem isso o servidor novo sobe com a configuração antiga, sem erro no health.
 - HTTP 200 em `/api/files/raw` não comprova exibição. Confira a entrada `assistant` no SSE da conversa e a tela sem expandir a resposta. Um PNG de 25.798 bytes gerou uma mensagem de 34.637 caracteres: o resumo automático ocultava a imagem mesmo desligando «Resumir respostas», e o desktop dividia o base64 em texto. Teste com texto antes e depois da imagem, nos dois modos de resumo.
 - Validação do usuário: PNG visível no M35 e no andersonix (cliente Rust), clientes `v2026.12.13.7` com servidor e extensão `v2026.12.13.6`. O M54 ficou offline; não considerar a tentativa de envio da `.4` uma instalação confirmada.
 
@@ -254,6 +255,8 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
+- 2026-12-28: servidor `v2026.12.28` no homex (cota, saldo e renovação do Command Code; Plano 230). Dados reais conferidos em
+  `/api/snapshot`; falta ver no Zaplaud o cartão Command Code em Configurações e a cota semanal no fim da lista.
 - 2026-12-28: copiar e colar no Zaplaud iPad do macmira (código de `29479d21`, sem tag, ad hoc, compilado e reaberto; anterior em `~/.cache/zaplaud-mac/ipad-anterior.app`), sem prova em tela. Roteiro: (1) selecionar uma resposta, ⌘C, clicar no
   campo vazio, ⌘V; (2) abrir a conversa com imagem na área de transferência, copiar texto em outro app, ⌘V; (3) ⌘A com uma
   palavra selecionada; (4) colar só uma quebra de linha não envia; (5) selecionar na conversa e depois num painel, ⌘C copia
@@ -271,7 +274,7 @@ do parágrafo que a cita.
 - 2026-12-24: alerta de segurança do Command Code respondido no app (servidor `v2026.12.24.6`, `298e5086`). Aprovar,
   recusar e decidir no terminal provados com o `cmd` 1.96.2 e um servidor falso; o toque na tela do Zaplaud não foi conferido.
 - 2026-12-24: Zaplaud iPad no macmira com o código de `v2026.12.24.7` (Planos 214–228 no iPad/Mac pela primeira vez), por `scripts/ipad-mac-install.sh`, ad hoc; compilou e reabriu. Telas não conferidas. O nome `macmira` do SSH aponta para a LAN; fora dela, use `mira@100.94.162.61`.
-- 2026-12-27: APK 1.18.28 (`v2026.12.27.2`, blocos `:::`, ferramentas uma a uma e pensamentos formatados) instalado no M35 por ADB sobre a 1.18.27, SHA-256 conferido; não conferido na tela. Pendentes: andersonix (offline na LAN e no Tailscale; `ZAPLAUD_TESTE_AUTORIZADO=1 bash android/desktop/install-andersonix.sh v2026.12.27.2 --release`) e o servidor no homex, ainda em `v2026.12.24.7`, que leva o Plano 230 (`deploy/podman/deploy.sh v2026.12.27.2`, com autorização do dono; até lá a web, as Entregas e os avisos mostram `:::`).
+- 2026-12-27: APK 1.18.28 (`v2026.12.27.2`, blocos `:::`, ferramentas uma a uma e pensamentos formatados) instalado no M35 por ADB sobre a 1.18.27, SHA-256 conferido; não conferido na tela. Pendentes: andersonix (offline na LAN e no Tailscale; `ZAPLAUD_TESTE_AUTORIZADO=1 bash android/desktop/install-andersonix.sh v2026.12.27.2 --release`).
 - 2026-12-24: APK 1.18.26 (`v2026.12.24.7`, Planos 211–228) instalado no M35 por ADB, SHA-256 conferido; enviado ao M54 por Taildrop, instalação não confirmada. Falta ver em aparelho: teclado aberto (antes a tela subia duas vezes: `adjustPan` somado ao `imePadding`), `/` com skills e comandos, fila depois de parar, plano para aprovar, sugestões e «Modelo das sugestões». A caixa de texto e as Configurações só foram conferidas em imagem renderizada (`ComposerParityTest`, `SuggestionModelShotsTest`).
 - 2026-12-24: servidor `v2026.12.24.1` no homex (`habblaud.service` e `habblaud-bridge.service` ativos, `/api/health` OK; extensões OMP não mudaram desde `v2026.12.24`); APK 1.18.21 (`v2026.12.24.1`, `versionCode 41`, resiliência em internet lenta — Planos 203–210) instalado no M35 por ADB via Tailscale sobre a 1.18.20, SHA-256 conferido no aparelho; uso em rede lenta não conferido na tela.
 - 2026-12-21: APK 1.18.20 (`v2026.12.21`, horário da sessão na linha do avatar, título com a primeira linha inteira) instalado no M35 por ADB sobre a 1.18.19, SHA-256 conferido no aparelho; lista não conferida na tela.
