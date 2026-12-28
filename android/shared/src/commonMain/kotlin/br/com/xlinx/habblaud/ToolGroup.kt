@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -117,16 +118,18 @@ private fun ToolText(label: String, text: String, error: Boolean = false, hold: 
     var all by rememberSaveable { mutableStateOf(false) }
     var cut by remember(text) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.surfaceVariant.copy(alpha = 0.5f)).padding(horizontal = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = if (error) colors.error else colors.onSurfaceVariant)
-            Action(stringResource(Res.string.copy)) { clipboard.setText(AnnotatedString(text)) }
+        DisableSelection {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = if (error) colors.error else colors.onSurfaceVariant)
+                Action(stringResource(Res.string.copy)) { clipboard.setText(AnnotatedString(text)) }
+            }
         }
         Text(
             text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = colors.onSurface,
             maxLines = if (all) Int.MAX_VALUE else PREVIEW_LINES, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!all) cut = it.hasVisualOverflow },
         )
-        if (all || cut) Action(stringResource(if (all) Res.string.show_less else Res.string.show_all)) { hold(); all = !all }
+        if (all || cut) DisableSelection { Action(stringResource(if (all) Res.string.show_less else Res.string.show_all)) { hold(); all = !all } }
         else Spacer(Modifier.height(10.dp))
     }
 }

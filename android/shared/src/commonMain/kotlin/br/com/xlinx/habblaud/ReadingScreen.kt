@@ -13,6 +13,8 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.progressSemantics
@@ -77,6 +79,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -919,6 +923,30 @@ private fun CollapseAtEnd(keepPlace: (before: Float, now: () -> Float) -> Unit, 
     }
 }
 
+/**
+ * Clique do mouse sobre texto selecionável dentro de um `clickable`. O `clickable` tomaria o foco ao apertar o botão, e
+ * o SelectionContainer solta a seleção quando perde o foco: o botão para aqui, clicar chama [onClick] e arrastar
+ * seleciona. Toque, teclado e acessibilidade ficam com o `clickable`.
+ */
+@Composable
+private fun Modifier.clickThroughSelection(onClick: () -> Unit): Modifier {
+    val click by rememberUpdatedState(onClick)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.type != PointerType.Mouse || !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+            down.consume()
+            var dragged = false
+            while (true) {
+                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) dragged = true
+                if (!change.pressed) break
+            }
+            if (!dragged) click()
+        }
+    }
+}
+
 @Composable
 internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<TerminalEntry>>, count: Int = 1, tools: List<TerminalEntry> = emptyList(), recovered: Boolean = false, cachedSummary: String? = null, expanded: Boolean, onExpanded: (Boolean) -> Unit, summarize: (suspend (String) -> String)? = null, api: HabblaudApi, find: FindRowRender? = null, keepPlace: (before: Float, now: () -> Float) -> Unit = { _, _ -> }) {
     var headerY by remember { mutableFloatStateOf(0f) }
@@ -990,10 +1018,11 @@ internal fun EntryView(entry: TerminalEntry, results: Map<String?, List<Terminal
                     // Desligado vale mesmo onde o modelo já tinha resumido: o resumo guardado não volta.
                     val shown = brief ?: summary
                     if (summarized && !expanded) {
-                        Column(Modifier.fillMaxWidth().onGloballyPositioned { headerY = it.positionInWindow().y }.clickable { val before = headerY; keepPlace(before) { headerY }; onExpanded(true) }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val expand = { val before = headerY; keepPlace(before) { headerY }; onExpanded(true) }
+                        Column(Modifier.fillMaxWidth().onGloballyPositioned { headerY = it.positionInWindow().y }.clickable(onClick = expand), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (shown == null) Text(stringResource(Res.string.summary_loading), style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             else {
-                                Text(shown, color = MaterialTheme.colorScheme.onSurface)
+                                SelectionContainer(Modifier.clickThroughSelection(expand)) { SelectionCopyHook(); Text(shown, color = MaterialTheme.colorScheme.onSurface) }
                                 Text(stringResource(Res.string.summary_label), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
                         }

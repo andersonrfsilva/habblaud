@@ -29,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -69,8 +70,10 @@ internal fun CopyableCodeBlock(model: MarkdownComponentModel) {
 internal fun CopyableCode(source: String, content: @Composable () -> Unit) {
     val clipboard = LocalClipboardManager.current
     Column(Modifier.fillMaxWidth()) {
-        TextButton(onClick = { clipboard.setText(AnnotatedString(source)) }, modifier = Modifier.align(Alignment.End)) {
-            Text(stringResource(Res.string.copy))
+        DisableSelection {
+            TextButton(onClick = { clipboard.setText(AnnotatedString(source)) }, modifier = Modifier.align(Alignment.End)) {
+                Text(stringResource(Res.string.copy))
+            }
         }
         content()
     }

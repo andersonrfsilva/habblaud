@@ -38,6 +38,7 @@ import br.com.xlinx.habblaud.data.*
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.model.rememberMarkdownState
 
 /**
  * Bate-papo paralelo (server/asides): perguntas ao agente do omp sobre o que ele está fazendo, sem interromper nem
@@ -199,7 +200,8 @@ private fun AsideTurnView(turn: AsideTurn, api: HabblaudApi, commandCode: Boolea
             SelectionContainer { SelectionCopyHook(); Text(turn.question, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onPrimaryContainer) }
         }
         if (turn.answer.isNotEmpty()) SelectionContainer { SelectionCopyHook();
-            Markdown(remember(turn.answer) { chatMarkdown(turn.answer) }, flavour = chatFlavour, modifier = Modifier.fillMaxWidth(), colors = markdownColor(text = MaterialTheme.colorScheme.onSurface), typography = chatMarkdownTypography(), components = remember(api) { conversationMarkdownComponents(api, null) })
+            // retainState: sem ele, cada trecho novo volta ao estado "carregando" e derruba a seleção.
+            Markdown(rememberMarkdownState(remember(turn.answer) { chatMarkdown(turn.answer) }, retainState = true, flavour = chatFlavour), modifier = Modifier.fillMaxWidth(), colors = markdownColor(text = MaterialTheme.colorScheme.onSurface), typography = chatMarkdownTypography(), components = remember(api) { conversationMarkdownComponents(api, null) })
         }
         if (turn.answer.isNotEmpty()) MarkdownImages(turn.answer, api)
         // Sem TextButton: item de lista reciclado fica desligado e a semântica do Material3 quebra (ver AsidePane).
