@@ -70,6 +70,66 @@ class MessageForegroundTest {
         controller.stop()
     }
 
+    /** Aplica a gravação e só devolve o resultado quando [written] completar. */
+    private class SlowStore : MessageStore {
+        var local = MessageLocalState()
+        var blockNext: (MessageLocalState) -> Boolean = { false }
+        val writing = CompletableDeferred<Unit>()
+        val written = CompletableDeferred<Unit>()
+        override suspend fun message(key: SessionKey) = local
+        override suspend fun updateMessage(key: SessionKey, update: (MessageLocalState) -> MessageLocalState): MessageLocalState {
+            val next = update(local)
+            local = next
+            if (blockNext(next)) {
+                blockNext = { false }
+                writing.complete(Unit)
+                withContext(NonCancellable) { written.await() }
+            }
+            return next
+        }
+    }
+
+    @Test fun textEditedWhileReopeningSurvives() = runTest {
+        // Com a operação confirmada, reabrir limpa o rascunho enviado, e a limpeza empata em revisão com a edição.
+        for (cleared in listOf(false, true)) {
+            val store = SlowStore()
+            val controller = MessageController({ path, _ -> error("Pedido inesperado: $path") }, store, this, { _, _ -> true }, {}, {})
+            controller.start(); controller.open(key); controller.state.first { !it.loading }
+            controller.edit("pedido"); runCurrent()
+            controller.stop()
+            if (cleared) store.local = store.local.copy(operation = MessageOperation("op", "delivered", store.local.draft.revision))
+            store.blockNext = { true }
+            controller.start(); store.writing.await()
+            controller.edit("colado"); runCurrent()
+            store.written.complete(Unit); runCurrent()
+            controller.state.first { !it.loading && (!cleared || it.operation?.id == "op") }
+            assertEquals("colado", controller.state.value.draft.text, "cleared=$cleared")
+            assertEquals("colado", store.local.draft.text, "cleared=$cleared")
+            controller.edit("colado e mais"); runCurrent()
+            assertEquals("colado e mais", store.local.draft.text, "cleared=$cleared")
+            controller.stop()
+        }
+    }
+
+    @Test fun textEditedWhileSendFinishesSurvivesAndOtherwiseClears() = runTest {
+        for (edited in listOf(true, false)) {
+            val store = SlowStore()
+            val controller = MessageController({ _, _ -> """{"id":"op","status":"delivered"}""" }, store, this, { _, _ -> true }, {}, {})
+            controller.start(); controller.open(key); controller.state.first { !it.loading }
+            controller.edit("pedido"); runCurrent()
+            store.blockNext = { it.operation?.id == "op" && it.draft.text.isEmpty() }
+            controller.send("agent"); store.writing.await()
+            if (edited) { controller.edit("colado"); runCurrent() }
+            store.written.complete(Unit)
+            controller.state.first { !it.sending }
+            val expected = if (edited) "colado" else ""
+            assertEquals(expected, controller.state.value.draft.text)
+            assertEquals(expected, store.local.draft.text)
+            assertEquals("op", controller.state.value.operation?.id)
+            controller.stop()
+        }
+    }
+
     @Test fun oldControlPollCannotReplaceTheNextOperation() = runTest {
         for (missing in listOf(false, true)) {
             val old = MessageOperation("old")

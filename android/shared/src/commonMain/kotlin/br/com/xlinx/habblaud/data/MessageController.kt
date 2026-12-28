@@ -165,6 +165,21 @@ class MessageController(
             mutable.value = state.value.copy(commandResult = state.value.commandResult?.copy(status = "unknown"))
         }
     }
+    /**
+     * Publica o rascunho que [saved] deixou no disco, a menos que o usuário tenha editado durante a gravação: aí fica o
+     * editado. A limpeza após o envio e a edição empatam na revisão; o mantido sobe a dele para vencer no disco.
+     */
+    private suspend fun settleDraft(key: SessionKey, saved: MessageDraft): MessageDraft {
+        val edited = drafts[key]?.takeIf { it.revision >= saved.revision && it != saved }
+        val draft = edited?.copy(revision = maxOf(edited.revision, saved.revision + 1)) ?: saved
+        drafts[key] = draft
+        // Junto do mapa, antes de suspender: a próxima edição parte da revisão publicada.
+        if (state.value.key == key) mutable.value = state.value.copy(draft = draft)
+        if (edited != null) withContext(NonCancellable) {
+            store.updateMessage(key) { if (it.draft.revision < draft.revision) it.copy(draft = draft) else it }
+        }
+        return drafts.getValue(key)
+    }
     fun open(key: SessionKey) {
         generation++
         val token = generation
@@ -187,10 +202,12 @@ class MessageController(
                     } else latest
                     local.copy(draft = draft)
                 }
-                releaseUnused(cleared)
-                val draft = saved.draft.also { drafts[key] = it }
-                val unavailable = withContext(Dispatchers.IO) { draft.attachments.filter { attachments != null && ((!attachments.persisted(it) && it.uri !in transientUris) || !attachments.available(it)) }.map { it.uri }.toSet() }
+                val settled = settleDraft(key, saved.draft)
+                releaseUnused(cleared.filter { item -> settled.attachments.none { it.uri == item.uri } })
+                val missing = withContext(Dispatchers.IO) { settled.attachments.filter { attachments != null && ((!attachments.persisted(it) && it.uri !in transientUris) || !attachments.available(it)) }.map { it.uri }.toSet() }
                 if (token != generation) return@launch
+                val draft = drafts.getValue(key)
+                val unavailable = missing.filterTo(mutableSetOf()) { uri -> draft.attachments.any { it.uri == uri } }
                 mutable.value = mutable.value.copy(draft = draft, operation = saved.operation, control = saved.control, stopAcknowledged = saved.control?.let { it.revision > 0 && stopConfirmed(key, it) } == true, loading = false, unavailable = unavailable)
                 if (visible) { poll(key, saved.operation); pollControl(key, saved.control) }
             } catch (e: Exception) {
@@ -361,17 +378,14 @@ class MessageController(
                 if (status == "delivered") delivered(key, id)
                 val saved = withContext(NonCancellable) {
                     store.updateMessage(key) { it.copy(operation = op) }
-                    if (documentAndClose) null else store.updateMessage(key) { local ->
+                    if (documentAndClose) null else settleDraft(key, store.updateMessage(key) { local ->
                         val latest = drafts[key]?.takeIf { it.revision > local.draft.revision } ?: local.draft
                         val next = if (latest.revision == draft.revision) latest.copy(text = "", attachments = emptyList(), revision = latest.revision + 1) else latest
                         local.copy(draft = next)
-                    }
+                    }.draft)
                 }
-                if (saved != null) {
-                    drafts[key] = saved.draft
-                    if (saved.draft.attachments.isEmpty()) releaseUnused(draft.attachments)
-                }
-                if (state.value.key == key) mutable.value = state.value.copy(draft = saved?.draft ?: state.value.draft, operation = op)
+                if (saved != null && saved.attachments.isEmpty()) releaseUnused(draft.attachments)
+                if (state.value.key == key) mutable.value = state.value.copy(operation = op)
                 if (visible && state.value.key == key) poll(key, op)
             } catch (e: Exception) {
                 val conflict = e is ApiException && e.code == "session_changed"
