@@ -312,8 +312,10 @@ internal fun NotesScreen(api: HabblaudApi, revision: Long?, liveActive: Boolean,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item(key = "draft") {
-                    OutlinedTextField(draft.text, draft::edit, Modifier.fillMaxWidth(), enabled = !saving,
-                        label = { Text(stringResource(Res.string.notes_new)) }, minLines = 2, maxLines = 4)
+                    var overLimit by remember(draft.text) { mutableStateOf(false) }
+                    OutlinedTextField(draft.text, { if (it.length > NOTE_MAX_TEXT) overLimit = true else draft.edit(it) }, Modifier.fillMaxWidth(), enabled = !saving,
+                        label = { Text(stringResource(Res.string.notes_new)) }, minLines = 2, maxLines = 4,
+                        supportingText = if (overLimit) { { Text(stringResource(Res.string.text_limit, NOTE_MAX_TEXT)) } } else null, isError = overLimit)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (media != null) {
                             val wave = recording
@@ -379,8 +381,10 @@ internal fun NotesScreen(api: HabblaudApi, revision: Long?, liveActive: Boolean,
             title = { Text(stringResource(Res.string.notes_edit)) },
             text = {
                 Column {
-                    OutlinedTextField(editText, { if (it.length <= NOTE_MAX_TEXT) editText = it }, enabled = !saving,
-                        label = { Text(stringResource(Res.string.notes_text)) }, minLines = 2, maxLines = 6)
+                    var overLimit by remember(editText) { mutableStateOf(false) }
+                    OutlinedTextField(editText, { if (it.length <= NOTE_MAX_TEXT) editText = it else overLimit = true }, enabled = !saving,
+                        label = { Text(stringResource(Res.string.notes_text)) }, minLines = 2, maxLines = 6,
+                        supportingText = if (overLimit) { { Text(stringResource(Res.string.text_limit, NOTE_MAX_TEXT)) } } else null, isError = overLimit)
                     error?.let { NotesError(it) }
                 }
             },

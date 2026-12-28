@@ -143,10 +143,13 @@ private fun AsideContent(asides: AsideController, api: HabblaudApi, commandCode:
             if (state.topics.isNotEmpty()) state.error?.let { Text(if (it == "network") stringResource(Res.string.reading_offline) else it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             val busy = turns.any { it.running }
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                var overLimit by remember(state.agentId, topic?.id, draft) { mutableStateOf(false) }
                 TextField(
-                    draft, { if (it.length <= ASIDE_QUESTION_MAX) draft = it },
+                    draft, { if (it.length <= ASIDE_QUESTION_MAX) draft = it else overLimit = true },
                     Modifier.weight(1f).testTag("aside-input").focusRequester(inputFocus),
                     placeholder = { Text(stringResource(Res.string.aside_input)) },
+                    supportingText = if (overLimit) { { Text(stringResource(Res.string.text_limit, ASIDE_QUESTION_MAX)) } } else null,
+                    isError = overLimit,
                     maxLines = 4, shape = RoundedCornerShape(24.dp), colors = pillFieldColors(),
                 )
                 if (busy) {

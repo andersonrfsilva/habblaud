@@ -2,6 +2,8 @@ package br.com.xlinx.habblaud
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.semantics.AccessibilityAction
@@ -9,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import br.com.xlinx.habblaud.data.ComposerState
 import br.com.xlinx.habblaud.data.HabblaudApi
@@ -28,6 +31,7 @@ import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -45,7 +49,8 @@ class ComposerParityTest {
         ).jsonObject, "https://host.invalid", null, 0,
     )).copy(contextTokens = 120_000, contextWindow = 200_000)
 
-    private fun composer(provider: String, status: String, text: String, check: (ImageComposeScene, () -> Unit) -> Unit) {
+    /** Sem [text], o rascunho é o do controlador, que muda com a edição. */
+    private fun composer(provider: String, status: String, text: String?, check: (ImageComposeScene, () -> Unit) -> Unit) {
         val selected = item(provider, status)
         val state = ReadingState(
             sessions = listOf(selected), selected = selected, connection = "connected",
@@ -57,10 +62,11 @@ class ComposerParityTest {
         val controller = ReadingController(api, store, scope) {}
         controller.messages.open(selected.key)
         val scene = ImageComposeScene(780, 900, Density(2f)) {
+            val live by controller.messages.state.collectAsState()
             MaterialTheme {
                 Surface {
                     MessageComposer(
-                        selected, state, ComposerState(selected.key, MessageDraft(text)), controller, api, store, scope,
+                        selected, state, text?.let { ComposerState(selected.key, MessageDraft(it)) } ?: live, controller, api, store, scope,
                         loginRequired = false, conversationVisible = true, findOpen = false, pickerOpen = false,
                         onAttach = {}, onUnauthorized = {}, onStickToEnd = {},
                     )
@@ -116,6 +122,27 @@ class ComposerParityTest {
             }
             assertTrue(trees[0].any { "<liberar>" in it }, "$name: ${trees[0]}")
             assertEquals(trees[0], trees[1], name)
+        }
+    }
+
+    @Test
+    fun textOverTheLimitWarnsAndKeepsTheDraft() {
+        val warning = "O texto passaria de 20000 caracteres e não foi inserido."
+        composer("omp", "idle", null) { scene, settle ->
+            fun input() = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == "message-input" }
+            fun set(text: String): String {
+                assertNotNull(input().config[SemanticsActions.SetText].action).invoke(AnnotatedString(text))
+                settle()
+                return input().config[SemanticsProperties.EditableText].text
+            }
+            assertEquals("oi", set("oi"))
+            assertEquals("oi", set("a".repeat(20_001)))
+            assertTrue(warning in texts(scene), "${texts(scene)}")
+            assertEquals("oi!", set("oi!"))
+            assertFalse(warning in texts(scene))
+            assertEquals(20_000, set("a".repeat(20_000)).length)
+            assertFalse(warning in texts(scene))
+            set("")
         }
     }
 

@@ -394,6 +394,8 @@ internal fun MessageComposer(
             // iOS/Mac: o Return do teclado físico chega pelo comando de tecla do AppDelegate (Shift+Return e colar não passam por ele).
             var inputFocused by remember { mutableStateOf(false) }
             PlatformShortcut(KeyShortcut.Send, enabled = inputFocused && skillKey == null && platformImeSends()) { send() }
+            // Preso ao rascunho: qualquer mudança aceita, inclusive o envio, tira o aviso.
+            var overLimit by remember(selected.key, draftText) { mutableStateOf(false) }
             val onInput: (TextFieldValue) -> Unit = { value ->
                 if (value.text == draft.body) fieldValue = value
                 else if (currentSession() && value.text.length <= MESSAGE_TEXT_LIMIT - (draftText.length - draft.body.length)) {
@@ -403,7 +405,7 @@ internal fun MessageComposer(
                         (skillCommand(value.text, value.selection.end) != null ||
                             (value.text.startsWith('/') && value.selection.end == value.text.length))
                     skillStorageError = false
-                }
+                } else if (currentSession()) overLimit = true
             }
             MessageCursor(inputValue) { focusModifier, fieldColors ->
                 TextField(
@@ -442,7 +444,9 @@ internal fun MessageComposer(
                     }),
                     enabled = !composer.loading,
                     label = { Text(stringResource(Res.string.message_text)) },
-                    supportingText = if (composer.draft.text.length >= 18000) { { Text("${composer.draft.text.length}/$MESSAGE_TEXT_LIMIT") } } else null,
+                    supportingText = if (overLimit) { { Text(stringResource(Res.string.text_limit, MESSAGE_TEXT_LIMIT)) } }
+                    else if (composer.draft.text.length >= 18000) { { Text("${composer.draft.text.length}/$MESSAGE_TEXT_LIMIT") } } else null,
+                    isError = overLimit,
                     maxLines = if (skillKey != null) 2 else 6,
                     shape = RoundedCornerShape(24.dp),
                     colors = fieldColors,
