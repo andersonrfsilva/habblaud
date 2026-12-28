@@ -10,6 +10,8 @@ import androidx.compose.foundation.text.selection.LocalSelectionRegistrar
 import androidx.compose.foundation.text.selection.SelectionRegistrarImpl
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.layout.findRootCoordinates
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.iOSAppOnMac
@@ -18,7 +20,10 @@ import platform.UIKit.UIPasteboard
 
 private val runsOnMac: Boolean = NSProcessInfo.processInfo.let { it.macCatalystApp || it.iOSAppOnMac }
 
-/** Registros dos SelectionContainer na tela; só a thread principal mexe (composição e menu do UIKit). */
+/**
+ * Registros dos SelectionContainer na tela, o da seleção mais recente por último; só a thread principal mexe
+ * (composição e menu do UIKit).
+ */
 private val registrars = mutableSetOf<SelectionRegistrarImpl>()
 
 @Composable
@@ -29,6 +34,11 @@ actual fun SelectionCopyHook() {
         registrars += registrar
         onDispose { registrars -= registrar }
     }
+    LaunchedEffect(registrar) {
+        snapshotFlow { registrar.subselections }.collect {
+            if (it.isNotEmpty() && registrars.remove(registrar)) registrars += registrar
+        }
+    }
 }
 
 /**
@@ -37,7 +47,7 @@ actual fun SelectionCopyHook() {
  * no lugar das coordenadas do container (o gancho fica dentro dele e não as vê).
  */
 private fun selectedText(): String? {
-    for (registrar in registrars) {
+    for (registrar in registrars.reversed()) {
         val subselections = registrar.subselections
         if (subselections.isEmpty()) continue
         val root = registrar.selectables.firstNotNullOfOrNull { it.getLayoutCoordinates()?.takeIf { c -> c.isAttached } }

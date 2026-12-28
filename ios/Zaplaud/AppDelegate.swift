@@ -92,13 +92,39 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             guard let input = FirstResponder.current as? UITextInput, input.markedTextRange == nil else { return false }
             return MainViewControllerKt.shortcutReady(name: "Send")
         }
-        if action == #selector(copy(_:)), SelectionCopy_iosKt.canCopySelection() { return true }
+        // Resposta explícita: o super aceita toda ação que esta classe implementa.
+        if action == #selector(copy(_:)) { return SelectionCopy_iosKt.canCopySelection() }
+        if action == #selector(paste(_:)) { return macTextInput != nil && UIPasteboard.general.hasStrings }
+        if action == #selector(selectAll(_:)) { return macTextInput?.hasText == true }
         return super.canPerformAction(action, withSender: sender)
     }
 
     // Editar › Copiar (⌘C) no Mac chega aqui quando nenhum responder do UIKit copia: copia a seleção do Compose.
+    // Não repassa ao super: a seleção pode sumir entre a validação e a ação, e o UIResponder não garante implementação.
     override func copy(_ sender: Any?) {
-        if !SelectionCopy_iosKt.performCopySelection() { super.copy(sender) }
+        _ = SelectionCopy_iosKt.performCopySelection()
+    }
+
+    // Campo de texto focado no Mac. O Compose 1.12.2 recusa Colar no campo vazio refocado e Selecionar tudo com seleção
+    // parcial; a ação recusada pela view sobe até aqui. Copiar e recortar do campo ficam só com o Compose (senha).
+    private var macTextInput: UITextInput? {
+        let process = ProcessInfo.processInfo
+        guard process.isMacCatalystApp || process.isiOSAppOnMac else { return nil }
+        return FirstResponder.current as? UITextInput
+    }
+
+    override func paste(_ sender: Any?) {
+        guard let input = macTextInput, let text = UIPasteboard.general.string, !text.isEmpty else { return }
+        if input.markedTextRange != nil { input.unmarkText() }
+        // insertText("\n") executa a ação do teclado e enviaria a mensagem.
+        if text == "\n" {
+            if let range = input.selectedTextRange { input.replace(range, withText: text) }
+        } else { input.insertText(text) }
+    }
+
+    override func selectAll(_ sender: Any?) {
+        guard let input = macTextInput else { return }
+        input.selectedTextRange = input.textRange(from: input.beginningOfDocument, to: input.endOfDocument)
     }
 
     @objc private func escapeBack() { MainViewControllerKt.performEscapeBack() }
