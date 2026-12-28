@@ -250,7 +250,7 @@ Narrativa de execução, medições, auditorias e achados rejeitados retirados d
 | 230 | [Web e Entregas: blocos `:::` do omp sem as marcas](230-web-e-entregas-blocos-ricos-do-omp.md) | P2 | S | - | DONE (2026-12-27, `1a7a2366`) |
 | 231 | [Zaplaud Android: atualização pelo próprio app, hospedada no Updater](231-zaplaud-atualizacao-online-pelo-updater.md) | P1 | M | substitui a decisão do 110 | DONE (2026-12-27, `d12be70b`, `c97a9aae`); 1.18.30 pública no Updater (`v2026.12.27.4`); falta provar 1.18.29 → 1.18.30 no M35 |
 | 232 | [Zaplaud no Linux e no macOS: atualização pelo próprio app, com assinatura](232-zaplaud-desktop-atualizacao-online.md) | P1 | L | 231 | DONE (2026-12-27, `37058cba`, `6ca66991`); Linux e macOS 1.18.30 públicos no Updater (`v2026.12.27.4`); falta a primeira instalação no andersonix e, se o dono quiser o Nativo, no macmira |
-| 233 | [Zaplaud no Mac: copiar e colar funciona sempre](233-zaplaud-mac-copiar-colar-confiavel.md) | P1 | M | — | IN PROGRESS (2026-12-28, `81967bdd`..`645987a2`: código e testes Kotlin revisados; falta compilar o Swift no Mac, instalar e o roteiro manual) |
+| 233 | [Zaplaud no Mac: copiar e colar funciona sempre](233-zaplaud-mac-copiar-colar-confiavel.md) | P1 | M | — | IN PROGRESS (2026-12-28, `81967bdd`..`645987a2`: código e testes Kotlin revisados; compilado e instalado no macmira; falta o roteiro manual) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

@@ -254,7 +254,7 @@ do parágrafo que a cita.
 
 ### Conferência manual pendente
 
-- 2026-12-28: copiar e colar no Zaplaud iPad do Mac, sem prova em tela. Roteiro: (1) selecionar uma resposta, ⌘C, clicar no
+- 2026-12-28: copiar e colar no Zaplaud iPad do macmira (código de `29479d21`, sem tag, ad hoc, compilado e reaberto; anterior em `~/.cache/zaplaud-mac/ipad-anterior.app`), sem prova em tela. Roteiro: (1) selecionar uma resposta, ⌘C, clicar no
   campo vazio, ⌘V; (2) abrir a conversa com imagem na área de transferência, copiar texto em outro app, ⌘V; (3) ⌘A com uma
   palavra selecionada; (4) colar só uma quebra de linha não envia; (5) selecionar na conversa e depois num painel, ⌘C copia
   a do painel; (6) arrastar numa resposta recolhida seleciona, clicar expande; (7) ⌘C no campo de senha não copia;
