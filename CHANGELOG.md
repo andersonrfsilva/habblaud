@@ -151,6 +151,10 @@ do meio (0.**3**.0).
 ### Corrigido
 
 - **Desempenho do servidor (omp):** corrigido o loop que relia sincronamente arquivos inteiros de subagentes `omp` já encerrados a cada ciclo quando o agente principal continuava enviando heartbeat (consumo de 100% de CPU e lentidão em `/api/health`). O `LivenessCache` dos subagentes agora fica separado do cache dos principais, o `fs.watch` em pastas de projeto não dispara varredura completa do histórico a cada escrita, a leitura inicial de sessões grandes do `omp` usa `seekTail` com prefixo assíncrono, trocas apenas do slot de título na linha 1 atualizam sem reler o corpo, e o `codex-bridge` não reporta mais o `403` do spawn desligado como recusa geral quando o elenco responde normalmente.
+- **Zaplaud — copiar e colar:** no Mac, ⌘V funciona ao voltar para um campo vazio, ⌘A seleciona tudo mesmo com um trecho já
+  selecionado, e ⌘C copia a seleção mais recente. Em todos os aparelhos, o texto colado ao reabrir a conversa ou logo após
+  um envio não some mais, um texto acima do limite mostra um aviso em vez de ser ignorado, dá para selecionar o texto de
+  uma resposta recolhida, e «Copiar» não entra mais no texto selecionado.
 - **Zaplaud no iPad/Mac — notificações recusadas:** quando o sistema recusa as notificações (ex.: desligadas nos Ajustes), Configurações avisa e mostra a opção desligada, em vez de parecer ligada sem nunca avisar.
 - **Zaplaud 1.18.18 no Android:** na lista de sessões, «Trabalhando» mostra um indicador fixo e só atualiza o tempo a cada minuto, como no desktop. Dentro da conversa, o cronômetro continua em segundos.
 - **Zaplaud 1.18.17 — tabela com separador errado:** quando o modelo escreve a linha `|---|` com mais ou menos colunas que o cabeçalho (ex.: 9 títulos e 10 `---`), a tabela é desenhada em vez de aparecer como texto corrido. Vale na conversa, na busca e no bate-papo paralelo.

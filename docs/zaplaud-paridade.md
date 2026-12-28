@@ -244,10 +244,21 @@ do parágrafo que a cita.
 - `LocalTextToolbar` não é chamado com o menu de contexto novo do Compose; prover `LocalTextContextMenuDropdownProvider` na raiz (mesmo nulo) desliga o menu do clique direito, porque o padrão entra por `providesDefault`.
 - Fechamentos de 16:37 e 16:49: `checkScrollableContainerConstraints` (rolagem medida com altura infinita) sob padding → `width(IntrinsicSize.Max)` → `verticalScroll`, a mesma cadeia do conteúdo do `DropdownMenu`; que fosse um menu é inferência pela cadeia, e qual tela abriu não foi identificado. Proteção, não correção confirmada: todos os `DropdownMenu` levam `heightIn(max = MENU_MAX_HEIGHT)`. O diagnóstico do `IosErrors.kt` guarda só 12 quadros por causa, que não chegam ao código do app.
 - `scripts/ios-build.sh`: `unzip | grep -q` com `pipefail` acusava "IPA executable missing" num build bom (SIGPIPE do unzip).
-- Diagnóstico de sleep e de teclas (`NSLog "Zaplaud sono:"`, janela que registra ⌘ e alvos de copy:/paste:) saiu do código; está em `dados/diagnostico-mac-2026-12-18.patch` para reaplicar.
+- Diagnóstico de sleep e de teclas (`NSLog "Zaplaud sono:"`, janela que registra ⌘ e alvos de copy:/paste:) saiu do código; está em `dados/diagnostico-mac-2026-12-18.patch`, que não aplica mais inteiro no código atual: use como referência.
+- Copiar e colar intermitente (2026-12-28, Compose 1.12.2): cada foco cria uma view de entrada nova, e o campo vazio
+  refocado recusa `paste:`; `selectAll:` só vale sem seleção. O `AppDelegate`, fim da cadeia de responders, atende
+  `paste:` e `selectAll:` que a view recusou, só no Mac. `"\n"` sozinho entra por `replace(_:withText:)`, porque
+  `insertText("\n")` envia a mensagem. Copiar e recortar do campo não têm essa alternativa de propósito (senha).
+- `SelectionContainer` dentro de `clickable`: o `clickable` toma o foco ao apertar o botão do mouse e a seleção se perde.
+  Na resposta recolhida, `clickThroughSelection` (`ReadingScreen.kt`) segura o botão antes dele.
 
 ### Conferência manual pendente
 
+- 2026-12-28: copiar e colar no Zaplaud iPad do Mac, sem prova em tela. Roteiro: (1) selecionar uma resposta, ⌘C, clicar no
+  campo vazio, ⌘V; (2) abrir a conversa com imagem na área de transferência, copiar texto em outro app, ⌘V; (3) ⌘A com uma
+  palavra selecionada; (4) colar só uma quebra de linha não envia; (5) selecionar na conversa e depois num painel, ⌘C copia
+  a do painel; (6) arrastar numa resposta recolhida seleciona, clicar expande; (7) ⌘C no campo de senha não copia;
+  (8) colar com um acento (´) pendente.
 - 2026-12-27: 1.18.30 (`v2026.12.27.4`) publicada e pública no Updater para Android, Linux e macOS. Instalada no M54 por ADB
   sobre a 1.18.26, SHA-256 conferido. Zaplaud iPad do macmira atualizado para a mesma tag, ad hoc, reaberto; telas não
   conferidas. O Zaplaud Nativo não está instalado no macmira (só o iPad, que não se atualiza sozinho).
