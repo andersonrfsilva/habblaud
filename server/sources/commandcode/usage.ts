@@ -1,6 +1,7 @@
-// Uso do plano do Command Code (janelas de 5 h e 7 d), pela mesma API que o `/usage` do `cmd` consulta. Única parte do
+// Uso do plano do Command Code (janelas de 5 h e 7 d e saldo do mês), pela mesma API do `/usage` do `cmd`. Única parte do
 // Habblaud que lê <pasta>/auth.json: a chave só vai no cabeçalho para COMMANDCODE_USAGE_URL, nunca a logs ou clientes.
 import type { AccountUsage, UsageWindow } from '../../../shared/types';
+import { intlLocale, tr } from '../../../shared/i18n';
 
 // shortcut: só conta pessoal; conta de organização precisa de `?orgId=` (vem de /alpha/whoami).
 export const COMMANDCODE_USAGE_URL = 'https://api.commandcode.ai/alpha/billing/credits';
@@ -21,13 +22,19 @@ function parseWindow(raw: unknown): UsageWindow | undefined {
 
 /** Undefined = resposta fora do contrato; plano sem limites vira uso sem janelas. */
 export function parseCommandCodeUsage(raw: string, now: number): AccountUsage | undefined {
-  let limits: { fiveHour?: unknown; weekly?: unknown } | null | undefined;
-  try { limits = JSON.parse(raw)?.windowLimits; } catch { return undefined; }
+  let data: { credits?: { monthlyCredits?: unknown } | null; windowLimits?: { fiveHour?: unknown; weekly?: unknown } | null } | null;
+  try { data = JSON.parse(raw); } catch { return undefined; }
+  const limits = data?.windowLimits;
   if (!limits || typeof limits !== 'object') return undefined;
   const usage: AccountUsage = { source: 'commandcode', fetchedAt: now };
   const fiveHour = parseWindow(limits.fiveHour);
   const sevenDay = parseWindow(limits.weekly);
   if (fiveHour) usage.fiveHour = fiveHour;
   if (sevenDay) usage.sevenDay = sevenDay;
+  const balance = data?.credits?.monthlyCredits;
+  if (typeof balance === 'number') {
+    const usd = Math.max(0, balance).toLocaleString(intlLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    usage.note = tr('Créditos do mês: US$ {0} restantes', [usd]);
+  }
   return usage;
 }

@@ -19,9 +19,9 @@ const body = {
 
 afterEach(() => vi.restoreAllMocks());
 
-it('converte as janelas em percentual, com teto de 100', () => {
+it('converte as janelas em percentual, com teto de 100, e mostra o saldo do mês', () => {
   expect(parseCommandCodeUsage(JSON.stringify(body), NOW)).toEqual({
-    source: 'commandcode', fetchedAt: NOW,
+    source: 'commandcode', fetchedAt: NOW, note: 'Créditos do mês: US$ 8,20 restantes',
     fiveHour: { utilization: 20.1, resetsAt: NOW + 1000 },
     sevenDay: { utilization: 100, resetsAt: NOW + 2000 },
   });
@@ -31,6 +31,10 @@ it('janela ausente ou sem teto fica de fora; janela não aberta não tem renova�
   const windowLimits = { fiveHour: null, weekly: { used: 0, cap: 6, resetAt: null } };
   expect(parseCommandCodeUsage(JSON.stringify({ windowLimits }), NOW)).toEqual({ source: 'commandcode', fetchedAt: NOW, sevenDay: { utilization: 0 } });
   expect(parseCommandCodeUsage(JSON.stringify({ windowLimits: { weekly: { used: 1, cap: 0 } } }), NOW)).toEqual({ source: 'commandcode', fetchedAt: NOW });
+});
+
+it.each([[0, '0,00'], [-0.5, '0,00'], [1234.567, '1.234,57']])('saldo do mês %d vira US$ %s', (monthlyCredits, text) => {
+  expect(parseCommandCodeUsage(JSON.stringify({ credits: { monthlyCredits }, windowLimits: {} }), NOW)?.note).toBe(`Créditos do mês: US$ ${text} restantes`);
 });
 
 it.each(['{', 'null', '{}', '{"windowLimits":null}'])('recusa resposta fora do contrato: %s', (raw) => {

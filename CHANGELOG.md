@@ -12,8 +12,8 @@ do meio (0.**3**.0).
 
 ### Adicionado
 
-- **Command Code — uso do plano:** o uso de 5 horas e semanal aparece no escritório e no Zaplaud, consultado a cada
-  5 min com o login do `cmd`. `HABBLAUD_COMMANDCODE_USAGE=0` desliga.
+- **Command Code — uso do plano:** o uso de 5 horas e semanal e o saldo de créditos do mês aparecem no escritório e no
+  Zaplaud, consultados a cada 5 min com o login do `cmd`. `HABBLAUD_COMMANDCODE_USAGE=0` desliga.
 - **Zaplaud 1.18.30 — atualização pelo app no Linux e no macOS:** o desktop procura a versão nova ao abrir e a cada
   6 horas, baixa e confere a assinatura do pacote; «Reiniciar e atualizar» troca a versão e reabre o app. No Linux, uma
   versão que não abre dá lugar à anterior sozinha. O computador precisa receber a 1.18.30 à mão uma vez.

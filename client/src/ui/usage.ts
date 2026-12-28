@@ -315,7 +315,9 @@ export function ompUsageNote(a: Pick<AccountInfo, 'usage' | 'usageStatus' | 'pro
 /** Explicação do cartão de uma conta do Command Code; '' nas outras. */
 export function commandCodeUsageNote(a: Pick<AccountInfo, 'provider' | 'usage'>): string {
   if (providerOf(a) !== 'commandcode') return '';
-  return a.usage ? tr('Uso do plano consultado na API do Command Code a cada 5 min.') : tr('O Command Code não informa o uso do plano ao Habblaud.');
+  if (!a.usage) return tr('O Command Code não informa o uso do plano ao Habblaud.');
+  const how = tr('Uso do plano consultado na API do Command Code a cada 5 min.');
+  return a.usage.note ? `${a.usage.note}. ${how}` : how;
 }
 
 export class UsageCards {

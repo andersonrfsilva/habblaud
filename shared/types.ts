@@ -472,7 +472,10 @@ export interface AccountUsage {
   ompProvider?: string;
   /** Só 'omp': todos os provedores do omp desta conta, com todos os limites (lista no cartão de uso). */
   ompProviders?: OmpProviderUsage[];
-  /** Só 'omp': explicação do próprio omp quando o provedor não tem janelas de 5 h/7 d (ex.: Ollama), como veio (inglês). */
+  /**
+   * 'omp': explicação do próprio omp quando o provedor não tem janelas de 5 h/7 d (ex.: Ollama), como veio (inglês).
+   * 'commandcode': saldo de créditos do mês, no idioma do servidor.
+   */
   note?: string;
   /**
    * Conta sem cota nem créditos para usar agora (Codex: `rate_limits.primary` nulo, ex.: créditos do workspace

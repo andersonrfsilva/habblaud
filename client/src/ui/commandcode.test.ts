@@ -43,7 +43,7 @@ describe('textos por ferramenta', () => {
     expect(delivered('steer')).toContain('muda direção');
     expect(delivered('followUp')).toContain('após o turno atual');
     expect(usageMessage({ provider: 'commandcode', usageStatus: 'disabled' })[0]).toBe('uso do plano não informado');
-    expect(commandCodeUsageNote({ provider: 'commandcode', usage: { source: 'commandcode', fetchedAt: 0, sevenDay: { utilization: 5 } } })).toContain('a cada 5 min');
+    expect(commandCodeUsageNote({ provider: 'commandcode', usage: { source: 'commandcode', fetchedAt: 0, note: 'Saldo' } })).toMatch(/^Saldo\. .*a cada 5 min/);
     expect(emptyOfficeHint([{ short: 'Q', provider: 'commandcode' }])).toContain('Command Code');
     expect(emptyOfficeHint([{ short: 'C', provider: 'claude' }])).not.toContain('Command Code');
   });
