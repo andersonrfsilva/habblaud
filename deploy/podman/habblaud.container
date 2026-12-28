@@ -37,8 +37,10 @@ Volume=%h/.habblaud:%h/.habblaud:rw
 # Sessões do omp (leitura) e credenciais do `omp usage` (ele renova tokens no agent.db).
 Volume=%h/.omp:%h/.omp:rw
 Volume=%h/.local/bin/omp:%h/.local/bin/omp:ro
-# Sessões do Command Code (leitura): só projects/, com as conversas e os .meta.json; o auth.json fica fora.
+# Sessões do Command Code (leitura): projects/, com as conversas e os .meta.json, e o login, só para o uso do plano.
+# O auth.json precisa existir (`command-code login`); depois de novo login, reinicie o serviço se o uso parar.
 Volume=%h/.commandcode/projects:%h/.commandcode/projects:ro
+Volume=%h/.commandcode/auth.json:%h/.commandcode/auth.json:ro
 # Só para a sala por projeto conferir se o cwd é repositório git.
 # shortcut: sessões fora de ~/Desenvolvimento contam como sem git; montar a outra pasta (ro) se precisar.
 Volume=%h/Desenvolvimento:%h/Desenvolvimento:ro
