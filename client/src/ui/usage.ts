@@ -27,6 +27,7 @@ export const SOURCE_LABEL: Record<NonNullable<AccountInfo['usage']>['source'], s
   statusline: tr('ao vivo (statusline do Claude Code)'),
   codex: tr('arquivos do Codex'),
   omp: tr('omp usage'),
+  commandcode: tr('API do Command Code'),
 };
 
 /** Origem para mostrar: o arquivo ao vivo pode ter sido gravado pelo mod do Habblaud ou pelo tap. */
@@ -312,8 +313,9 @@ export function ompUsageNote(a: Pick<AccountInfo, 'usage' | 'usageStatus' | 'pro
 }
 
 /** Explicação do cartão de uma conta do Command Code; '' nas outras. */
-export function commandCodeUsageNote(a: Pick<AccountInfo, 'provider'>): string {
-  return providerOf(a) === 'commandcode' ? tr('O Command Code não informa o uso do plano ao Habblaud.') : '';
+export function commandCodeUsageNote(a: Pick<AccountInfo, 'provider' | 'usage'>): string {
+  if (providerOf(a) !== 'commandcode') return '';
+  return a.usage ? tr('Uso do plano consultado na API do Command Code a cada 5 min.') : tr('O Command Code não informa o uso do plano ao Habblaud.');
 }
 
 export class UsageCards {

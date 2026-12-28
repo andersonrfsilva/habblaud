@@ -28,7 +28,10 @@ nunca entra no escritório — e usa o texto depois de `</fork-boilerplate>` com
 
 ### Command Code (`cmd`)
 
-A fonte lê só conversas em `projects/`; não lê credenciais. Com `HABBLAUD_COMMANDCODE_DIRS`, informe uma lista
+A fonte lê só conversas em `projects/`. O uso de 5 horas e semanal vem da API do Command Code a cada 5 min (1 min depois
+de uma falha), com a chave de `auth.json`, que só vai a `api.commandcode.ai`; `HABBLAUD_COMMANDCODE_USAGE=0` desliga a
+consulta e a leitura da chave (no Docker e com a cota por HTTP, sempre desligadas). Só contas pessoais.
+Com `HABBLAUD_COMMANDCODE_DIRS`, informe uma lista
 de pastas separadas por vírgula (substitui `~/.commandcode`). `HABBLAUD_COMMANDCODE=0` desliga a fonte.
 As sessões aparecem com o selo `CMD`; a letra padrão do chip é `Q`.
 
@@ -880,6 +883,7 @@ em `shared/world/city.ts` (fonte da verdade; o servidor do mundo guarda a cópia
 | `HABBLAUD_OMP_USAGE` | ligado (Docker: desligado) | `0` desliga o `omp usage --json` (uso do plano das contas do omp) |
 | `HABBLAUD_OMP_BIN` | `omp` do PATH, senão `~/.bun/bin/omp` | executável do omp para o uso do plano (caminho ou nome no PATH) |
 | `HABBLAUD_COMMANDCODE` | ligado | `0` desliga a fonte somente leitura do Command Code |
+| `HABBLAUD_COMMANDCODE_USAGE` | ligado (Docker: desligado) | `0` desliga a consulta do uso do plano do Command Code com o login do `cmd` |
 | `HABBLAUD_COMMANDCODE_DIRS` | `~/.commandcode` | pastas separadas por vírgula, cada uma com `projects/`; substitui a pasta padrão |
 | `HABBLAUD_QUOTA_URL` | — | endpoint HTTP(S) completo da cota do tenant; exige arquivo de token e desliga a coleta por `omp usage` |
 | `HABBLAUD_QUOTA_TOKEN_FILE` | — | arquivo absoluto contendo somente o bearer do tenant, montado RO; exige URL |

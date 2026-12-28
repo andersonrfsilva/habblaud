@@ -3800,6 +3800,8 @@ export const ES: Readonly<Record<string, string>> = {
   "{0} · responda no Command Code: este pedido não chegou ao Habblaud ou passou do tempo de espera": "{0} · responde en Command Code: esta solicitud no llegó a Habblaud o superó el tiempo de espera",
   "uso do plano não informado": "uso del plan no informado",
   "O Command Code não informa o uso do plano ao Habblaud.": "Command Code no informa a Habblaud el uso del plan.",
+  "Uso do plano consultado na API do Command Code a cada 5 min.": "Uso del plan consultado en la API de Command Code cada 5 min.",
+  "API do Command Code": "API de Command Code",
   "SSE: cliente lento desconectado por excesso de buffer.": "SSE: cliente lento desconectado por exceso de búfer.",
   "SSE gzip: erro ao comprimir stream ({0}).": "SSE gzip: error al comprimir el flujo ({0}).",
   "SSE gzip: cliente lento desconectado por excesso de buffer.": "SSE gzip: cliente lento desconectado por exceso de búfer.",

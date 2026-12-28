@@ -1147,7 +1147,9 @@ avec `no-new-privileges`. Les métadonnées des comptes (lettre, e-mail, organis
   Avec [omp](#omp-oh-my-pi), Habblaud lance `omp usage --json` pour la carte d'utilisation du compte : c'est omp qui
   interroge les fournisseurs (Anthropic, OpenAI…), avec ses propres identifiants et son cache ; Habblaud ne fait que
   lire la réponse et écarte les e-mails et identifiants qui l'accompagnent. `HABBLAUD_OMP_USAGE=0` la désactive.
-- **Identifiants par intégration :** Habblaud n'extrait pas les identifiants privés des fournisseurs utilisés par les CLI.
+- **Identifiants par intégration :** Habblaud n'extrait pas les identifiants privés des fournisseurs utilisés par les CLI,
+  à une exception près : la clé de Command Code (`~/.commandcode/auth.json`), envoyée uniquement à son API pour afficher
+  l'utilisation du forfait. `HABBLAUD_COMMANDCODE_USAGE=0` la désactive.
   Du `.claude.json` de chaque compte Claude Code, il utilise l'e-mail, l'organisation et le cache de `/usage` ;
   l'utilisation en direct vient du mod ou de la dérivation de statusline. Les intégrations HTTP configurées lisent
   `HABBLAUD_SUMMARY_TOKEN_FILE` et `HABBLAUD_QUOTA_TOKEN_FILE`. La configuration Telegram reçoit un token fourni

@@ -1470,7 +1470,9 @@ das contas (letra, e-mail, organização) são lidos no host pelo `docker:up` e 
   Com o [omp](#omp-oh-my-pi), o Habblaud roda `omp usage --json` para o cartão de uso da conta: é o omp que consulta
   os provedores (Anthropic, OpenAI…), com as credenciais e o cache dele; o Habblaud só lê a resposta e descarta os
   e-mails e ids que vêm junto. `HABBLAUD_OMP_USAGE=0` desliga.
-- **Credenciais por integração:** o Habblaud não extrai as credenciais privadas dos provedores usadas pelos CLIs.
+- **Credenciais por integração:** o Habblaud não extrai as credenciais privadas dos provedores usadas pelos CLIs, com
+  uma exceção: a chave do Command Code (`~/.commandcode/auth.json`), enviada só à API dele para mostrar o uso do plano.
+  `HABBLAUD_COMMANDCODE_USAGE=0` desliga.
   Do `.claude.json` de cada conta Claude Code, aproveita e-mail, organização e cache do `/usage`; o uso ao vivo vem
   do mod ou tap. As integrações HTTP configuradas leem `HABBLAUD_SUMMARY_TOKEN_FILE` e `HABBLAUD_QUOTA_TOKEN_FILE`.
   A configuração Telegram recebe um token fornecido pelo operador e o grava localmente. Veja o [guia do servidor](server/README.md).

@@ -1131,7 +1131,9 @@ los pasa al contenedor.
   Con [omp](#omp-oh-my-pi), Habblaud ejecuta `omp usage --json` para la tarjeta de uso de la cuenta: es omp quien
   consulta a los proveedores (Anthropic, OpenAI…), con sus propias credenciales y caché; Habblaud solo lee la respuesta
   y descarta los correos e ids que vienen con ella. `HABBLAUD_OMP_USAGE=0` lo desactiva.
-- **Credenciales por integración:** Habblaud no extrae las credenciales privadas de proveedores utilizadas por los CLI.
+- **Credenciales por integración:** Habblaud no extrae las credenciales privadas de proveedores utilizadas por los CLI,
+  con una excepción: la clave de Command Code (`~/.commandcode/auth.json`), enviada solo a su API para mostrar el uso
+  del plan. `HABBLAUD_COMMANDCODE_USAGE=0` lo desactiva.
   Del `.claude.json` de cada cuenta Claude Code usa correo, organización y caché de `/usage`; el uso en vivo viene
   del mod o tap. Las integraciones HTTP configuradas leen `HABBLAUD_SUMMARY_TOKEN_FILE` y `HABBLAUD_QUOTA_TOKEN_FILE`.
   La configuración Telegram recibe un token del operador y lo guarda localmente. Consulta la [guía del servidor](server/README.md).

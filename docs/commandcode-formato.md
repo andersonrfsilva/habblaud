@@ -11,7 +11,10 @@ sessão trocados por UUIDs fixos e coerentes entre arquivos).
 - Login: `command-code login` abre `https://commandcode.ai/studio/auth/cli?callback=http://127.0.0.1:<porta>/callback…`.
   O site só aceita retorno em `localhost` ("Only localhost URLs are allowed for security"). Fora do navegador da
   própria máquina, use um túnel SSH (`ssh -N -L <porta>:127.0.0.1:<porta> <host>`) e o link original. A credencial
-  fica em `~/.commandcode/auth.json` (modo 600). O Habblaud nunca deve ler esse arquivo.
+  fica em `~/.commandcode/auth.json` (modo 600). O Habblaud não deve ler esse arquivo, com uma exceção autorizada pelo
+  dono em 2026-12-28: `server/sources/commandcode/usage.ts` usa a chave só para consultar o uso do plano em
+  `https://api.commandcode.ai/alpha/billing/credits` (a API do `/usage`, sem contrato público: pode mudar sem aviso).
+  A chave nunca vai a logs, clientes ou outro endereço.
 - Na primeira vez numa pasta, o TUI pergunta "Do you trust the files in this folder?" (`-t/--trust` pula).
 
 ## Arquivos

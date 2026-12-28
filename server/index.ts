@@ -55,6 +55,7 @@ import { CodexSource } from './sources/codex/source';
 import { OmpSource } from './sources/omp/source';
 import { UsageHistory } from './sources/omp/usage-history';
 import { CommandCodeSource } from './sources/commandcode/source';
+import { COMMANDCODE_USAGE_URL, commandCodeKey, parseCommandCodeUsage } from './sources/commandcode/usage';
 import { CommandCodeSettings } from './sources/commandcode/settings';
 import type { OmpLive } from './sources/omp/live';
 import { ZeroClawConnector } from './sources/zeroclaw/connector';
@@ -260,6 +261,12 @@ if (zeroclawConnector && zeroclawMirror) {
 }
 const commandcode = config.commandcodeDirs.length ? new CommandCodeSource({ accounts, office, dirs: config.commandcodeDirs, onCatalog: (c) => commandcodeSettings.setCatalog(c), suggestions: commandcodeSettings }) : undefined;
 if (commandcode) agents.add(commandcode);
+const commandcodeUsage = config.commandcodeUsage
+  ? accounts.entriesOf('commandcode').map((e) => new QuotaCollector({
+      url: COMMANDCODE_USAGE_URL, tokenFile: join(e.dir, 'auth.json'), name: 'Command Code',
+      readToken: commandCodeKey, parse: parseCommandCodeUsage, onResult: (usage) => accounts.setUsage(e.id, usage),
+    }))
+  : [];
 late.office = office;
 if (config.artificialAnalysisKey) office.setModelIntelligence((models) => intelligence.lookup(models));
 late.agents = agents;
@@ -478,6 +485,7 @@ if (config.demo) office.setDemo(true);
 void agents.start();
 accounts.start();
 quota?.start();
+for (const c of commandcodeUsage) c.start();
 if (quota) log.info('Consulta de cota ligada.');
 hub.start();
 if (timeline) {
@@ -786,6 +794,7 @@ function shutdown(signal: string): void {
     () => stats.stop(),
     () => agents.stop(),
     () => quota?.stop(),
+    () => commandcodeUsage.forEach((c) => c.stop()),
     () => accounts.stop(),
     () => hub.stop(),
     () => terminals?.stop(),

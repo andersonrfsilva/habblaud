@@ -462,9 +462,10 @@ export interface AccountUsage {
    * - 'cache': `cachedUsageUtilization` gravado pelo próprio Claude Code (atualiza quando alguém roda /usage);
    * - 'codex': `rate_limits` dos arquivos de sessão do Codex (só se renovam enquanto alguma sessão roda);
    * - 'omp': janelas de 5 h e 7 d do provedor do modelo em uso, lidas de `omp usage --json` (o omp
-   *   consulta o provedor com as credenciais dele e o cache dele; o Habblaud só roda o comando).
+   *   consulta o provedor com as credenciais dele e o cache dele; o Habblaud só roda o comando);
+   * - 'commandcode': API do Command Code, consultada pelo servidor com o login do `cmd`.
    */
-  source: 'cache' | 'statusline' | 'codex' | 'omp';
+  source: 'cache' | 'statusline' | 'codex' | 'omp' | 'commandcode';
   /** Quem gravou o arquivo ao vivo ('statusline'): o mod do Habblaud no Claude Code ou o tap de statusline. */
   via?: 'mod' | 'tap';
   /** Só 'omp': provedor do omp de onde vieram as janelas (`anthropic`, `openai-codex`, `google-antigravity`…). */

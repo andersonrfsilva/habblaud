@@ -3,9 +3,9 @@
 //   scripts/statusline-tap.mjs (recomendado: ao vivo);
 // - 'cache': cachedUsageUtilization gravado pelo próprio Claude Code (quando alguém roda /usage);
 // - 'codex': rate_limits dos arquivos de sessão do Codex, empurrados pela fonte do Codex (AccountsService.setUsage);
-// - 'omp': janelas de `omp usage --json`, empurradas pela fonte do omp (sources/omp/usage.ts).
-// Vale sempre a fonte com os números mais recentes (maior fetchedAt). Nenhuma delas lê credenciais; só a do omp
-// envolve rede, e quem a faz é o próprio omp (o Habblaud só roda o comando).
+// - 'omp': janelas de `omp usage --json`, empurradas pela fonte do omp (sources/omp/usage.ts); a rede é do próprio omp;
+// - 'commandcode': API do Command Code, a única que usa uma credencial do CLI (sources/commandcode/usage.ts).
+// Vale sempre a fonte com os números mais recentes (maior fetchedAt).
 import type { AccountInfo, AccountUsage, UsageWindow } from '../../shared/types';
 
 export type UsageSource = AccountUsage['source'];

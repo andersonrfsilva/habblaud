@@ -35,6 +35,12 @@ export function parseTenantQuota(raw: string, now: number): AccountUsage | undef
 export interface QuotaCollectorOptions {
   url: string;
   tokenFile: string;
+  /** Nome no aviso de falha; ausente = cota do tenant. */
+  name?: string;
+  /** Extrai o token do conteúdo do arquivo (padrão: o arquivo inteiro). */
+  readToken?: (raw: string) => string;
+  /** Padrão: parseTenantQuota. */
+  parse?: (raw: string, now: number) => AccountUsage | undefined;
   onResult: (usage: AccountUsage) => void;
   fetch?: typeof fetch;
   now?: () => number;
@@ -72,7 +78,8 @@ export class QuotaCollector {
     controller.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
     try {
       const usage = await Promise.race([aborted, (async () => {
-        const token = (await readFile(this.opts.tokenFile, 'utf8')).trim();
+        const raw = await readFile(this.opts.tokenFile, 'utf8');
+        const token = (this.opts.readToken?.(raw) ?? raw).trim();
         if (!token || controller.signal.aborted) throw new Error('token');
         category = 'rede';
         const response = await (this.opts.fetch ?? fetch)(this.opts.url, {
@@ -83,7 +90,7 @@ export class QuotaCollector {
           throw new Error('http');
         }
         category = 'resposta inválida';
-        const parsed = parseTenantQuota(await response.text(), (this.opts.now ?? Date.now)());
+        const parsed = (this.opts.parse ?? parseTenantQuota)(await response.text(), (this.opts.now ?? Date.now)());
         if (!parsed) throw new Error('response');
         return parsed;
       })()]);
@@ -93,7 +100,8 @@ export class QuotaCollector {
       }
     } catch {
       if (this.running && this.controller === controller) {
-        log.warnOnce('tenant-quota', `Falha na consulta de cota (${controller.signal.aborted ? 'timeout' : category}).`);
+        const { name } = this.opts;
+        log.warnOnce(name ? `quota:${name}` : 'tenant-quota', `Falha na consulta de cota (${name ? `${name}: ` : ''}${controller.signal.aborted ? 'timeout' : category}).`);
       }
     } finally {
       clearTimeout(timeout);

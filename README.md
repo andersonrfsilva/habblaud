@@ -1131,7 +1131,9 @@ metadata (letter, email, organization) is read on the host by `docker:up` and pa
   With [omp](#omp-oh-my-pi), Habblaud runs `omp usage --json` for the account's usage card: omp is the one querying the
   providers (Anthropic, OpenAI…), with its own credentials and cache; Habblaud only reads the reply and drops the
   e-mails and ids that come with it. `HABBLAUD_OMP_USAGE=0` turns it off.
-- **Integration credentials:** Habblaud does not extract the CLIs' private provider credentials. From each Claude Code
+- **Integration credentials:** Habblaud does not extract the CLIs' private provider credentials, with one exception:
+  the Command Code key (`~/.commandcode/auth.json`), sent only to its own API to show plan usage.
+  `HABBLAUD_COMMANDCODE_USAGE=0` turns it off. From each Claude Code
   account's `.claude.json`, it uses email, organization and the `/usage` cache; live usage comes from the mod or tap.
   Configured HTTP integrations do read `HABBLAUD_SUMMARY_TOKEN_FILE` and `HABBLAUD_QUOTA_TOKEN_FILE`.
   Telegram setup accepts a token supplied by the operator and stores it locally. See [the server guide](server/README.md).

@@ -3816,6 +3816,8 @@ export const FR: Readonly<Record<string, string>> = {
   "{0} · responda no Command Code: este pedido não chegou ao Habblaud ou passou do tempo de espera": "{0} · répondez dans Command Code : cette demande n'est pas arrivée à Habblaud ou a expiré",
   "uso do plano não informado": "utilisation du forfait non communiquée",
   "O Command Code não informa o uso do plano ao Habblaud.": "Command Code ne communique pas l'utilisation du forfait à Habblaud.",
+  "Uso do plano consultado na API do Command Code a cada 5 min.": "Utilisation du forfait lue via l'API de Command Code toutes les 5 min.",
+  "API do Command Code": "API de Command Code",
   "SSE: cliente lento desconectado por excesso de buffer.": "SSE : client lent déconnecté pour excès de tampon.",
   "SSE gzip: erro ao comprimir stream ({0}).": "SSE gzip : erreur de compression du flux ({0}).",
   "SSE gzip: cliente lento desconectado por excesso de buffer.": "SSE gzip : client lent déconnecté pour excès de tampon.",

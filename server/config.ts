@@ -106,6 +106,8 @@ export interface ServerConfig {
   commandcode: boolean;
   /** Pastas com projects/ (HABBLAUD_COMMANDCODE_DIRS ou ~/.commandcode); vazio com a fonte desligada. */
   commandcodeDirs: string[];
+  /** Consulta o uso do plano do Command Code com o login do `cmd`; HABBLAUD_COMMANDCODE_USAGE=0 desliga; sempre desligado no Docker. */
+  commandcodeUsage: boolean;
   /** Cota global do tenant consultada por HTTP, sem processo OMP. */
   quota?: { url: string; tokenFile: string };
   /** Segunda porta, com login, para o celular na rede local (http/remote.ts); ausente = desligada. */
@@ -357,6 +359,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] 
     ompUsage: !quota && omp && !inDocker && (!env.HABBLAUD_OMP_USAGE?.trim() || isTruthy(env.HABBLAUD_OMP_USAGE)),
     commandcode,
     commandcodeDirs: commandcode ? discoverCommandCodeDirs(env, home) : [],
+    commandcodeUsage: !quota && commandcode && !inDocker && (!env.HABBLAUD_COMMANDCODE_USAGE?.trim() || isTruthy(env.HABBLAUD_COMMANDCODE_USAGE)),
     quota,
     remote: remote.config,
     remoteWarning: remote.warning,
