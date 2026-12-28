@@ -28,7 +28,8 @@ nunca entra no escritório — e usa o texto depois de `</fork-boilerplate>` com
 
 ### Command Code (`cmd`)
 
-A fonte lê só conversas em `projects/`. O uso de 5 horas e semanal e o saldo de créditos do mês (`usage.note`) vêm da API
+A fonte lê só conversas em `projects/`. O uso de 5 horas e semanal, o saldo de créditos do mês e a renovação dele
+(`usage.note`; sem assinatura ativa ou se essa consulta falhar, a nota sai só com o saldo) vêm da API
 do Command Code a cada 5 min (1 min depois de uma falha), com a chave de `auth.json`, que só vai a
 `api.commandcode.ai`; `HABBLAUD_COMMANDCODE_USAGE=0` desliga a
 consulta e a leitura da chave (no Docker e com a cota por HTTP, sempre desligadas). Só contas pessoais.

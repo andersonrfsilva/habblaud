@@ -474,7 +474,7 @@ export interface AccountUsage {
   ompProviders?: OmpProviderUsage[];
   /**
    * 'omp': explicação do próprio omp quando o provedor não tem janelas de 5 h/7 d (ex.: Ollama), como veio (inglês).
-   * 'commandcode': saldo de créditos do mês, no idioma do servidor.
+   * 'commandcode': saldo de créditos do mês e dia da renovação, no idioma e no fuso do servidor.
    */
   note?: string;
   /**

@@ -39,8 +39,10 @@ export interface QuotaCollectorOptions {
   name?: string;
   /** Extrai o token do conteúdo do arquivo (padrão: o arquivo inteiro). */
   readToken?: (raw: string) => string;
+  /** Consulta complementar, com o mesmo token; se falhar, `parse` recebe undefined e a cota sai sem ela. */
+  detailUrl?: string;
   /** Padrão: parseTenantQuota. */
-  parse?: (raw: string, now: number) => AccountUsage | undefined;
+  parse?: (raw: string, now: number, detail?: string) => AccountUsage | undefined;
   onResult: (usage: AccountUsage) => void;
   fetch?: typeof fetch;
   now?: () => number;
@@ -82,15 +84,21 @@ export class QuotaCollector {
         const token = (this.opts.readToken?.(raw) ?? raw).trim();
         if (!token || controller.signal.aborted) throw new Error('token');
         category = 'rede';
-        const response = await (this.opts.fetch ?? fetch)(this.opts.url, {
-          method: 'GET', headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: controller.signal,
+        const get = (url: string, signal: AbortSignal) => (this.opts.fetch ?? fetch)(url, {
+          method: 'GET', headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal,
         });
+        const { detailUrl } = this.opts;
+        // Prazo menor que o da coleta: complemento lento não derruba a cota.
+        const detail = detailUrl
+          ? get(detailUrl, AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)])).then((r) => (r.ok ? r.text() : undefined)).catch(() => undefined)
+          : undefined;
+        const response = await get(this.opts.url, controller.signal);
         if (!response.ok) {
           category = `HTTP ${response.status}`;
           throw new Error('http');
         }
         category = 'resposta inválida';
-        const parsed = (this.opts.parse ?? parseTenantQuota)(await response.text(), (this.opts.now ?? Date.now)());
+        const parsed = (this.opts.parse ?? parseTenantQuota)(await response.text(), (this.opts.now ?? Date.now)(), await detail);
         if (!parsed) throw new Error('response');
         return parsed;
       })()]);

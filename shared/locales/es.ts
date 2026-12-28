@@ -3803,6 +3803,7 @@ export const ES: Readonly<Record<string, string>> = {
   "Uso do plano consultado na API do Command Code a cada 5 min.": "Uso del plan consultado en la API de Command Code cada 5 min.",
   "API do Command Code": "API de Command Code",
   "Créditos do mês: US$ {0} restantes": "Créditos del mes: quedan US$ {0}",
+  "Créditos do mês: US$ {0} restantes, renovam em {1}": "Créditos del mes: quedan US$ {0}, se renuevan el {1}",
   "SSE: cliente lento desconectado por excesso de buffer.": "SSE: cliente lento desconectado por exceso de búfer.",
   "SSE gzip: erro ao comprimir stream ({0}).": "SSE gzip: error al comprimir el flujo ({0}).",
   "SSE gzip: cliente lento desconectado por excesso de buffer.": "SSE gzip: cliente lento desconectado por exceso de búfer.",

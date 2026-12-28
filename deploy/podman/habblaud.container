@@ -24,6 +24,8 @@ Network=host
 # O mesmo uid do host dentro do container: ~/.habblaud e ~/.omp continuam do usuário.
 UserNS=keep-id
 Environment=HOME=%h
+# Sem isto o contêiner fica em UTC, e datas e viradas de dia do servidor saem do fuso do host.
+Timezone=local
 Environment=HABBLAUD_IN_DOCKER=0
 Environment=HABBLAUD_HOST=127.0.0.1
 Environment=HABBLAUD_PORT=4747

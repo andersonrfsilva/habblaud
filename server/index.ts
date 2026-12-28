@@ -55,7 +55,7 @@ import { CodexSource } from './sources/codex/source';
 import { OmpSource } from './sources/omp/source';
 import { UsageHistory } from './sources/omp/usage-history';
 import { CommandCodeSource } from './sources/commandcode/source';
-import { COMMANDCODE_USAGE_URL, commandCodeKey, parseCommandCodeUsage } from './sources/commandcode/usage';
+import { COMMANDCODE_SUBSCRIPTION_URL, COMMANDCODE_USAGE_URL, commandCodeKey, parseCommandCodeUsage } from './sources/commandcode/usage';
 import { CommandCodeSettings } from './sources/commandcode/settings';
 import type { OmpLive } from './sources/omp/live';
 import { ZeroClawConnector } from './sources/zeroclaw/connector';
@@ -263,7 +263,7 @@ const commandcode = config.commandcodeDirs.length ? new CommandCodeSource({ acco
 if (commandcode) agents.add(commandcode);
 const commandcodeUsage = config.commandcodeUsage
   ? accounts.entriesOf('commandcode').map((e) => new QuotaCollector({
-      url: COMMANDCODE_USAGE_URL, tokenFile: join(e.dir, 'auth.json'), name: 'Command Code',
+      url: COMMANDCODE_USAGE_URL, detailUrl: COMMANDCODE_SUBSCRIPTION_URL, tokenFile: join(e.dir, 'auth.json'), name: 'Command Code',
       readToken: commandCodeKey, parse: parseCommandCodeUsage, onResult: (usage) => accounts.setUsage(e.id, usage),
     }))
   : [];
