@@ -14,7 +14,7 @@ bash "$repo/scripts/device-guard.sh" andersonix
 GRAALVM_HOME=${GRAALVM_HOME:-$(bash "$repo/android/desktop/graalvm.sh")}  # fora do export: falha aqui encerra o script
 export GRAALVM_HOME JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}
 [[ ${2:-} == --release ]] || export ZAPLAUD_RAPIDO=1
-host=anderson@10.10.10.247
+host=${ZAPLAUD_HOST:-anderson@10.10.10.247}  # fora da LAN: ZAPLAUD_HOST=anderson@100.87.7.108 (Tailscale)
 ssh_opts=(-o BatchMode=yes -o HostKeyAlias=100.87.7.108)
 cache=${XDG_CACHE_HOME:-$HOME/.cache}
 build=$cache/zaplaud-build
