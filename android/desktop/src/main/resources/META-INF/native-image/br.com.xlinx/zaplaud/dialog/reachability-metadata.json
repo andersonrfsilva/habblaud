@@ -1,6 +1,36 @@
 {
   "reflection": [
     {
+      "type": "sun.awt.X11.GtkFileDialogPeer",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "widget"
+        }
+      ],
+      "methods": [
+        {
+          "name": "filenameFilterCallback",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "setFileInternal",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "setWindow",
+          "parameterTypes": [
+            "long"
+          ]
+        }
+      ]
+    },
+    {
       "type": "java.awt.event.KeyEvent",
       "jniAccessible": true,
       "fields": [

@@ -10,6 +10,10 @@ do meio (0.**3**.0).
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Zaplaud no Linux:** anexar arquivo abre o seletor em vez de «Erro no Zaplaud Kotlin».
+
 ### Adicionado
 
 - **Command Code — uso do plano:** o uso de 5 horas e semanal e o saldo de créditos do mês, com a data de renovação,
