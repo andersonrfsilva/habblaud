@@ -266,6 +266,7 @@ do parágrafo que a cita.
 - 2026-12-27: 1.18.30 (`v2026.12.27.4`) publicada e pública no Updater para Android, Linux e macOS. Instalada no M54 por ADB
   sobre a 1.18.26, SHA-256 conferido. Zaplaud iPad do macmira atualizado para a mesma tag, ad hoc, reaberto; telas não
   conferidas. O Zaplaud Nativo não está instalado no macmira (só o iPad, que não se atualiza sozinho).
+- 2026-12-29: `v2026.12.29.1` (seletor de anexo no Linux, 1.18.30) instalado no andersonix pelo Tailscale e reaberto. Falta provar o anexo em tela.
 - 2026-12-29: Zaplaud 1.18.30 (`v2026.12.29`) instalado no andersonix pelo Tailscale (`ZAPLAUD_HOST`) e reaberto; processo ativo em `versions/1.18.30`, telas não conferidas. Cobre a instalação manual pendente da 1.18.30 no andersonix.
 - 2026-12-27: APK 1.18.29 (`v2026.12.27.3`) instalado no M35 por ADB sobre a 1.18.28, SHA-256 conferido, não conferido na tela.
 - 2026-12-27: atualização do desktop (Plano 232, 1.18.30) sem prova em tela: a troca foi testada com pastas e comandos
