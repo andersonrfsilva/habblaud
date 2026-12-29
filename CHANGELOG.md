@@ -153,6 +153,8 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud — bate-papo paralelo:** no Mac, no iPad com teclado e no desktop, Enter envia a pergunta e Shift+Enter quebra a linha,
+  como no campo de mensagem.
 - **Desempenho do servidor (omp):** corrigido o loop que relia sincronamente arquivos inteiros de subagentes `omp` já encerrados a cada ciclo quando o agente principal continuava enviando heartbeat (consumo de 100% de CPU e lentidão em `/api/health`). O `LivenessCache` dos subagentes agora fica separado do cache dos principais, o `fs.watch` em pastas de projeto não dispara varredura completa do histórico a cada escrita, a leitura inicial de sessões grandes do `omp` usa `seekTail` com prefixo assíncrono, trocas apenas do slot de título na linha 1 atualizam sem reler o corpo, e o `codex-bridge` não reporta mais o `403` do spawn desligado como recusa geral quando o elenco responde normalmente.
 - **Zaplaud — copiar e colar:** no Mac, ⌘V funciona ao voltar para um campo vazio, ⌘A seleciona tudo mesmo com um trecho já
   selecionado, e ⌘C copia a seleção mais recente. Em todos os aparelhos, o texto colado ao reabrir a conversa ou logo após

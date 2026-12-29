@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -26,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -145,9 +148,26 @@ private fun AsideContent(asides: AsideController, api: HabblaudApi, commandCode:
             val busy = turns.any { it.running }
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 var overLimit by remember(state.agentId, topic?.id, draft) { mutableStateOf(false) }
+                val canSend = draft.isNotBlank() && !busy && !state.sending
+                fun send() {
+                    if (!canSend) return
+                    val sent = draft
+                    asides.ask(sent) { if (draft == sent) draft = "" }
+                    following = true
+                }
+                // iPad/Mac: o Return do teclado físico chega pelo AppDelegate, como no campo de mensagem.
+                var inputFocused by remember { mutableStateOf(false) }
+                PlatformShortcut(KeyShortcut.Send, enabled = inputFocused && platformImeSends()) { send() }
                 TextField(
                     draft, { if (it.length <= ASIDE_QUESTION_MAX) draft = it else overLimit = true },
-                    Modifier.weight(1f).testTag("aside-input").focusRequester(inputFocus),
+                    Modifier.weight(1f).testTag("aside-input").onFocusChanged { inputFocused = it.isFocused }
+                        .focusRequester(inputFocus).onPreviewKeyEvent { event ->
+                            val enter = platformSendsOnEnter() && event.type == KeyEventType.KeyDown && !event.isShiftPressed &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                            if (enter) send()
+                            enter
+                        },
+                    keyboardOptions = KeyboardOptions(platformImeOptions = platformTextImeOptions()),
                     placeholder = { Text(stringResource(Res.string.aside_input)) },
                     supportingText = if (overLimit) { { Text(stringResource(Res.string.text_limit, ASIDE_QUESTION_MAX)) } } else null,
                     isError = overLimit,
@@ -160,7 +180,7 @@ private fun AsideContent(asides: AsideController, api: HabblaudApi, commandCode:
                     }
                 } else {
                     val sendLabel = stringResource(Res.string.aside_send)
-                    FilledIconButton(onClick = { val sent = draft; asides.ask(sent) { if (draft == sent) draft = "" }; following = true }, enabled = draft.isNotBlank() && !state.sending, modifier = Modifier.testTag("aside-send").semantics { contentDescription = sendLabel }) {
+                    FilledIconButton(onClick = ::send, enabled = canSend, modifier = Modifier.testTag("aside-send").semantics { contentDescription = sendLabel }) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
                     }
                 }
