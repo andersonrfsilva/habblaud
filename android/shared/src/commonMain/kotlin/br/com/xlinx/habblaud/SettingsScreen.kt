@@ -1,5 +1,7 @@
 package br.com.xlinx.habblaud
 
+import kotlin.math.roundToInt
+import androidx.compose.runtime.saveable.rememberSaveable
 import br.com.xlinx.habblaud.data.roleModelGroups
 import br.com.xlinx.habblaud.data.modelsByPrice
 import br.com.xlinx.habblaud.data.usd
@@ -112,7 +114,6 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
     var origin by remember { mutableStateOf(apis.keys.first()) }
     LaunchedEffect(apis.keys) { if (origin !in apis) origin = apis.keys.first() }
     val api = apis[origin] ?: apis.values.first()
-    PlatformBackHandler(onBack = onClose)
     val scope = rememberCoroutineScope()
     val theme by store.theme.collectAsState(initial = null)
     val summarize by store.summarize.collectAsState(initial = null)
@@ -352,84 +353,139 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
             } finally { savingShortcut = false }
         }
     }
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text(stringResource(Res.string.settings)) },
-            navigationIcon = { val label = stringResource(Res.string.back); IconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = label }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) } },
-        )
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            if (apis.size > 1) Row(Modifier.padding(horizontal = 16.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                apis.keys.forEach { server ->
-                    FilterChip(selected = origin == server, onClick = { origin = server }, label = { Text(serverLabel(server)) })
-                }
-            }
-            Section(Res.string.settings_appearance)
-            theme?.let { current ->
-                listOf("system" to Res.string.theme_system, "light" to Res.string.theme_light, "dark" to Res.string.theme_dark).forEach { (value, label) ->
-                    RadioRow(stringResource(label), current == value) { scope.launch { store.setTheme(value) } }
-                }
-            }
+    val themes = listOf("system" to Res.string.theme_system, "light" to Res.string.theme_light, "dark" to Res.string.theme_dark)
+    var selectedPage by rememberSaveable { mutableStateOf<String?>(null) }
+    val pages = SettingsPage.entries.filter { it != SettingsPage.Notifications || notificationsPlatform.available }
+    val version = appVersion()
+    val notificationsOn = notifications == true && notificationsDeliverable
+    val mainModel = roles?.get("default")?.let { splitRole(it).first }?.let { modelLabel(it) }
+    val highestUse = quotas?.flatMap { account -> account.groups.flatMap { it.limits } }?.mapNotNull { it.utilization }?.maxOrNull()
 
-            Section(Res.string.settings_view_default)
+    @Composable
+    fun summary(page: SettingsPage): String? = when (page) {
+        SettingsPage.Chat -> themes.firstOrNull { it.first == theme }?.let { stringResource(it.second) }
+        SettingsPage.Notifications -> notifications?.let { stringResource(if (notificationsOn) Res.string.settings_on else Res.string.settings_off) }
+        SettingsPage.Voice -> stringResource(Res.string.settings_page_voice_hint)
+        SettingsPage.Models -> mainModel ?: stringResource(Res.string.settings_page_models_hint)
+        SettingsPage.Usage -> highestUse?.let { stringResource(Res.string.settings_usage_max, "${it.roundToInt()}%") }
+        SettingsPage.Server -> serverLabel(origin)
+        SettingsPage.About -> version.takeIf { it.isNotEmpty() }?.let { stringResource(Res.string.settings_version, it) }
+    }
+
+    @Composable
+    fun ServerPicker() {
+        if (apis.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            apis.keys.forEach { server -> FilterChip(selected = origin == server, onClick = { origin = server }, label = { Text(serverLabel(server)) }) }
+        }
+    }
+
+    @Composable
+    fun ChatPage() {
+        SettingsGroup(Res.string.settings_appearance) {
+            theme?.let { current -> ChoiceRow(themes.map { it.first to stringResource(it.second) }, current) { scope.launch { store.setTheme(it) } } }
+        }
+        SettingsGroup(Res.string.settings_view_default) {
             view?.let { current ->
-                listOf("all" to Res.string.view_all, "prompts" to Res.string.view_prompts, "no_tools" to Res.string.view_no_tools).forEach { (value, label) ->
-                    RadioRow(stringResource(label), current == value) { view = value; scope.launch { store.setDefaultView(value) } }
+                ChoiceRow(listOf("all" to stringResource(Res.string.view_all), "prompts" to stringResource(Res.string.view_prompts), "no_tools" to stringResource(Res.string.view_no_tools)), current) {
+                    view = it; scope.launch { store.setDefaultView(it) }
                 }
             }
-
-            Section(Res.string.settings_deliver_default)
+        }
+        SettingsGroup(Res.string.settings_deliver_default, footer = stringResource(Res.string.settings_per_session)) {
             deliver?.let { current ->
                 listOf("aside" to Res.string.deliver_aside, "followUp" to Res.string.deliver_follow_up, "steer" to Res.string.deliver_steer).filter { it.first in deliveryModes(runtime) }.forEach { (value, label) ->
                     RadioRow(stringResource(label), messageDelivery(runtime, current) == value) { deliver = value; scope.launch { store.setDeliverAs(value) } }
                 }
             }
-            Hint(Res.string.settings_per_session)
+        }
+    }
 
-            LiveVoiceSettings(api)
-            Section(Res.string.settings_summaries)
-            // Sem modelo escolhido para o papel Tiny não há resumo (o servidor recusa): o interruptor fica desligado.
-            val hasTiny = authenticated && summaryAvailable(summaryHttp, roles.takeIf { ompTools(runtime) })
-            summarize?.let { on -> SwitchRow(stringResource(Res.string.settings_summarize), on && hasTiny, enabled = hasTiny) { scope.launch { store.setSummarize(!on) } } }
-            Hint(if (hasTiny) Res.string.settings_summarize_hint else if (ompTools(runtime)) Res.string.settings_summarize_needs_tiny else Res.string.settings_summarize_unavailable)
-
-            if (ompTools(runtime) && authenticated) {
-            Section(Res.string.settings_roles)
-            when (rolesStatus) {
-                "loading" -> Hint(Res.string.quota_loading)
-                "forbidden" -> Hint(Res.string.cast_forbidden)
-                "error" -> Hint(Res.string.roles_load_error)
-                else -> {
-                    EDITABLE_ROLES.forEach { role ->
-                        val current = roles?.get(role)
-                        ModelSettingRow(stringResource(roleLabel(role)), current, Res.string.role_default,
-                            enabled = rolesStatus == "available" && !rolesPending && !submittingRole) {
-                            rolesError = false; editingRole = role
+    @Composable
+    fun NotificationsPage() {
+        SettingsGroup {
+            notifications?.let { saved ->
+                val on = saved && notificationsDeliverable
+                SwitchRow(stringResource(Res.string.settings_notify_agents), on, enabled = !notificationsPending) {
+                    notificationsPending = true
+                    scope.launch {
+                        // A vigilância lê a preferência ao iniciar, então a gravação precisa terminar primeiro.
+                        if (!saveNotificationPreference(!on)) {
+                            notificationsPending = false
+                            return@launch
+                        }
+                        notificationsPlatform.setEnabledFromSettings(!on) { started ->
+                            notifications = started
+                            notificationsDeliverable = notificationsPlatform.deliverable()
+                            if (!on && !started) {
+                                scope.launch {
+                                    saveNotificationPreference(false)
+                                    notificationsPending = false
+                                }
+                            } else notificationsPending = false
                         }
                     }
-                    if (rolesStatus == "unavailable") Hint(Res.string.cast_unavailable)
-                    if (rolesPending) Hint(Res.string.roles_saving)
-                    if (rolesError) Hint(Res.string.roles_error)
-                    Hint(Res.string.roles_hint)
-
-                    Section(Res.string.settings_presets)
-                    val canEditPresets = rolesStatus == "available" && !rolesPending && !submittingPreset
-                    val active = activePreset(roles, presets)
-                    if (presets.isNullOrEmpty()) Hint(Res.string.presets_empty)
-                    presets?.forEach { (name, preset) ->
-                        val count = pluralStringResource(Res.plurals.preset_roles, preset.roles.size, preset.roles.size)
-                        val detail = listOfNotNull(count, preset.thinking?.let { thinkingLabel(it) }, stringResource(Res.string.preset_active).takeIf { name == active }).joinToString(" · ")
-                        Column(Modifier.fillMaxWidth().clickable(enabled = canEditPresets, role = Role.Button) { presetError = false; openPreset = name }
-                            .padding(horizontal = 16.dp, vertical = 10.dp).testTag("preset-$name")) {
-                            Text(name, style = MaterialTheme.typography.bodyLarge)
-                            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Text(stringResource(Res.string.preset_save_current), Modifier.fillMaxWidth().clickable(enabled = canEditPresets && roles != null, role = Role.Button) { presetError = false; savingPreset = true }
-                        .padding(horizontal = 16.dp, vertical = 12.dp).testTag("preset-save"), color = if (canEditPresets) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f), style = MaterialTheme.typography.labelLarge)
-                    if (presetError) Hint(Res.string.preset_error)
-                    Hint(Res.string.presets_hint)
                 }
+                // iPad/Mac: a recusa ao ligar grava a preferência como desligada; o aviso segue a resposta do sistema.
+                if (!notificationsDeliverable && (saved || notificationsPlatform.whileOpenOnly)) Hint(notificationsPlatform.blockedHint)
+                notificationRules?.let { (permission, done, minTurn) ->
+                    SwitchRow(stringResource(Res.string.settings_notify_permission), permission, enabled = on) { scope.launch { store.setNotifyEvents(!permission, done) } }
+                    SwitchRow(stringResource(Res.string.settings_notify_done), done, enabled = on) { scope.launch { store.setNotifyEvents(permission, !done) } }
+                    SwitchRow(stringResource(Res.string.settings_notify_min_turn), minTurn, enabled = on && done) { scope.launch { store.setNotifyMinTurn(!minTurn) } }
+                }
+            }
+            if (notificationStorageError) Hint(Res.string.storage_error)
+            if (notificationStorageError) Hint(Res.string.storage_error)
+        }
+        if (!notificationsPlatform.whileOpenOnly) SettingsGroup {
+            ActionRow(stringResource(Res.string.background_settings), onClick = notificationsPlatform.openBackgroundSettings)
+        }
+    }
+
+    @Composable
+    fun ModelsPage() {
+        ServerPicker()
+        // Sem modelo escolhido para o papel Tiny não há resumo (o servidor recusa): o interruptor fica desligado.
+        val hasTiny = authenticated && summaryAvailable(summaryHttp, roles.takeIf { ompTools(runtime) })
+        SettingsGroup(Res.string.settings_summaries, footer = stringResource(if (hasTiny) Res.string.settings_summarize_hint else if (ompTools(runtime)) Res.string.settings_summarize_needs_tiny else Res.string.settings_summarize_unavailable)) {
+            summarize?.let { on -> SwitchRow(stringResource(Res.string.settings_summarize), on && hasTiny, enabled = hasTiny) { scope.launch { store.setSummarize(!on) } } }
+        }
+
+        if (ompTools(runtime) && authenticated) {
+            val loaded = rolesStatus != "loading" && rolesStatus != "forbidden" && rolesStatus != "error"
+            SettingsGroup(Res.string.settings_roles, footer = stringResource(Res.string.roles_hint).takeIf { loaded }) {
+                when (rolesStatus) {
+                    "loading" -> Hint(Res.string.quota_loading)
+                    "forbidden" -> Hint(Res.string.cast_forbidden)
+                    "error" -> Hint(Res.string.roles_load_error)
+                    else -> {
+                        EDITABLE_ROLES.forEach { role ->
+                            ModelSettingRow(stringResource(roleLabel(role)), roles?.get(role), Res.string.role_default,
+                                enabled = rolesStatus == "available" && !rolesPending && !submittingRole) {
+                                rolesError = false; editingRole = role
+                            }
+                        }
+                        if (rolesStatus == "unavailable") Hint(Res.string.cast_unavailable)
+                        if (rolesPending) Hint(Res.string.roles_saving)
+                        if (rolesError) Hint(Res.string.roles_error)
+                    }
+                }
+            }
+            if (loaded) SettingsGroup(Res.string.settings_presets, footer = stringResource(Res.string.presets_hint)) {
+                val canEditPresets = rolesStatus == "available" && !rolesPending && !submittingPreset
+                val active = activePreset(roles, presets)
+                if (presets.isNullOrEmpty()) Hint(Res.string.presets_empty)
+                presets?.forEach { (name, preset) ->
+                    val count = pluralStringResource(Res.plurals.preset_roles, preset.roles.size, preset.roles.size)
+                    val detail = listOfNotNull(count, preset.thinking?.let { thinkingLabel(it) }, stringResource(Res.string.preset_active).takeIf { name == active }).joinToString(" · ")
+                    Column(Modifier.fillMaxWidth().clickable(enabled = canEditPresets, role = Role.Button) { presetError = false; openPreset = name }
+                        .padding(horizontal = 16.dp, vertical = 10.dp).testTag("preset-$name")) {
+                        Text(name, style = MaterialTheme.typography.bodyLarge)
+                        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Text(stringResource(Res.string.preset_save_current), Modifier.fillMaxWidth().clickable(enabled = canEditPresets && roles != null, role = Role.Button) { presetError = false; savingPreset = true }
+                    .padding(horizontal = 16.dp, vertical = 12.dp).testTag("preset-save"), color = if (canEditPresets) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f), style = MaterialTheme.typography.labelLarge)
+                if (presetError) Hint(Res.string.preset_error)
             }
             openPreset?.let { name -> presets?.get(name)?.let { preset ->
                 AlertDialog(onDismissRequest = { if (!submittingPreset) openPreset = null }, title = { Text(name) },
@@ -480,14 +536,14 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                     onDismiss = { if (!submittingRole) editingRole = null },
                 ) { value -> saveRole(role, value) }
             }
-            }
+        }
 
-            commandcode?.let { settings ->
-                CommandCodeBlock(settings, commandcodeSaving, commandcodeErrors, ::toggleCommandCode, ::chooseSuggestionModel)
-            }
+        commandcode?.let { settings ->
+            CommandCodeBlock(settings, commandcodeSaving, commandcodeErrors, ::toggleCommandCode, ::chooseSuggestionModel)
+        }
 
-            Section(Res.string.settings_model_shortcuts)
-            val savedShortcuts = shortcuts
+        val savedShortcuts = shortcuts
+        SettingsGroup(Res.string.settings_model_shortcuts, footer = stringResource(Res.string.model_shortcuts_hint)) {
             MODEL_SHORTCUT_SLOTS.forEach { slot ->
                 ModelSettingRow(stringResource(Res.string.model_shortcut_n, slot + 1), savedShortcuts?.get(slot),
                     Res.string.model_shortcut_empty, enabled = savedShortcuts != null && !savingShortcut) {
@@ -495,68 +551,43 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                     editingShortcut = slot
                 }
             }
-            Hint(Res.string.model_shortcuts_hint)
             if (shortcutError && editingShortcut == null) Hint(Res.string.storage_error)
-            editingShortcut?.let { slot ->
-                val current = savedShortcuts?.get(slot)
-                RoleDialog(
-                    stringResource(Res.string.model_shortcut_n, slot + 1), current, models,
-                    saveError = Res.string.storage_error.takeIf { shortcutError },
-                    onDismiss = { if (!savingShortcut) { editingShortcut = null; shortcutError = false } },
-                    onClear = if (current == null) null else { { saveShortcut(slot, null) } },
-                ) { value -> saveShortcut(slot, value) }
-            }
+        }
+        editingShortcut?.let { slot ->
+            val current = savedShortcuts?.get(slot)
+            RoleDialog(
+                stringResource(Res.string.model_shortcut_n, slot + 1), current, models,
+                saveError = Res.string.storage_error.takeIf { shortcutError },
+                onDismiss = { if (!savingShortcut) { editingShortcut = null; shortcutError = false } },
+                onClear = if (current == null) null else { { saveShortcut(slot, null) } },
+            ) { value -> saveShortcut(slot, value) }
+        }
+    }
 
-            if (notificationsPlatform.available) {
-            Section(Res.string.notifications)
-            notifications?.let { saved ->
-                val on = saved && notificationsDeliverable
-                SwitchRow(stringResource(Res.string.settings_notify_agents), on, enabled = !notificationsPending) {
-                    notificationsPending = true
-                    scope.launch {
-                        // A vigilância lê a preferência ao iniciar, então a gravação precisa terminar primeiro.
-                        if (!saveNotificationPreference(!on)) {
-                            notificationsPending = false
-                            return@launch
-                        }
-                        notificationsPlatform.setEnabledFromSettings(!on) { started ->
-                            notifications = started
-                            notificationsDeliverable = notificationsPlatform.deliverable()
-                            if (!on && !started) {
-                                scope.launch {
-                                    saveNotificationPreference(false)
-                                    notificationsPending = false
-                                }
-                            } else notificationsPending = false
-                        }
-                    }
-                }
-                // iPad/Mac: a recusa ao ligar grava a preferência como desligada; o aviso segue a resposta do sistema.
-                if (!notificationsDeliverable && (saved || notificationsPlatform.whileOpenOnly)) Hint(notificationsPlatform.blockedHint)
-                notificationRules?.let { (permission, done, minTurn) ->
-                    SwitchRow(stringResource(Res.string.settings_notify_permission), permission, enabled = on) { scope.launch { store.setNotifyEvents(!permission, done) } }
-                    SwitchRow(stringResource(Res.string.settings_notify_done), done, enabled = on) { scope.launch { store.setNotifyEvents(permission, !done) } }
-                    SwitchRow(stringResource(Res.string.settings_notify_min_turn), minTurn, enabled = on && done) { scope.launch { store.setNotifyMinTurn(!minTurn) } }
+    @Composable
+    fun UsagePage() {
+        ServerPicker()
+        when {
+            quotas == null -> SettingsGroup { Hint(if (quotaError) Res.string.quota_error else Res.string.quota_loading) }
+            quotas!!.isEmpty() -> SettingsGroup { Hint(Res.string.quota_none) }
+            else -> quotas!!.forEach { QuotaCard(it) }
+        }
+        if (quotas != null && quotaError) Hint(Res.string.quota_error)
+    }
+
+    @Composable
+    fun ServerPage() {
+        SettingsGroup(Res.string.settings_server) {
+            apis.keys.forEach { server ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(serverLabel(server), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    TextButton(onClick = { onLogout(server) }) { Text(stringResource(Res.string.logout), color = MaterialTheme.colorScheme.error) }
                 }
             }
-            if (notificationStorageError) Hint(Res.string.storage_error)
-            if (!notificationsPlatform.whileOpenOnly) {
-                TextButton(onClick = notificationsPlatform.openBackgroundSettings, Modifier.padding(horizontal = 8.dp)) {
-                    Text(stringResource(Res.string.background_settings))
-                }
-            }
-
-            }
-            Section(Res.string.settings_quotas)
-            when {
-                quotas == null && !quotaError -> Hint(Res.string.quota_loading)
-                quotas == null -> Hint(Res.string.quota_error)
-                quotas!!.isEmpty() -> Hint(Res.string.quota_none)
-                else -> quotas!!.forEach { QuotaCard(it) }
-            }
-            if (quotas != null && quotaError) Hint(Res.string.quota_error)
-
-            Section(Res.string.access_title)
+            ActionRow(stringResource(Res.string.add_server)) { onLogin(null) }
+        }
+        ServerPicker()
+        SettingsGroup(Res.string.access_title) {
             val selectedAccess = access
             when {
                 !authenticated -> Hint(Res.string.access_login_required)
@@ -564,21 +595,17 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                 selectedAccess == null -> Hint(Res.string.access_loading)
                 else -> ServerAccessDetails(selectedAccess)
             }
+        }
+    }
 
-            Section(Res.string.settings_server)
-            apis.keys.forEach { server ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(serverLabel(server), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    TextButton(onClick = { onLogout(server) }) { Text(stringResource(Res.string.logout), color = MaterialTheme.colorScheme.error) }
-                }
-            }
-            TextButton(onClick = { onLogin(null) }, Modifier.padding(horizontal = 8.dp)) { Text(stringResource(Res.string.add_server)) }
-            val version = appVersion()
-            if (version.isNotEmpty()) Hint(stringResource(Res.string.settings_version, version))
+    @Composable
+    fun AboutPage() {
+        val clipboard = LocalClipboardManager.current
+        var diagnosticsNotice by remember { mutableStateOf<StringResource?>(null) }
+        SettingsGroup {
+            if (version.isNotEmpty()) Text(stringResource(Res.string.settings_version, version), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
             LocalAppUpdateUi.current?.settings?.invoke()
-            val clipboard = LocalClipboardManager.current
-            var diagnosticsNotice by remember { mutableStateOf<StringResource?>(null) }
-            TextButton(onClick = {
+            ActionRow(stringResource(Res.string.settings_copy_network_diagnostics)) {
                 val report = NetworkDiagnostics.format()
                 if (report.isBlank()) {
                     diagnosticsNotice = Res.string.settings_network_diagnostics_empty
@@ -586,10 +613,51 @@ fun SettingsScreen(apis: Map<String, HabblaudApi>, store: LocalStateStore, onClo
                     clipboard.setText(AnnotatedString(report))
                     diagnosticsNotice = Res.string.settings_network_diagnostics_copied
                 }
-            }, Modifier.padding(horizontal = 8.dp)) {
-                Text(stringResource(Res.string.settings_copy_network_diagnostics))
             }
             diagnosticsNotice?.let { Hint(it) }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 720.dp
+        val shown = pages.firstOrNull { it.name == selectedPage } ?: if (wide) pages.first() else null
+        val back = { if (!wide && selectedPage != null) selectedPage = null else onClose() }
+        PlatformBackHandler(onBack = back)
+        Scaffold(topBar = {
+            TopAppBar(title = { Text(stringResource(if (wide || shown == null) Res.string.settings else shown.title)) },
+                navigationIcon = { val label = stringResource(Res.string.back); IconButton(onClick = back, modifier = Modifier.semantics { contentDescription = label }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) } },
+            )
+        }) { padding ->
+            Row(Modifier.fillMaxSize().padding(padding)) {
+                if (wide) {
+                    Column(Modifier.width(272.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        pages.forEach { page ->
+                            NavigationDrawerItem(label = { Text(stringResource(page.title)) }, selected = page == shown, onClick = { selectedPage = page.name },
+                                icon = { Icon(page.icon, contentDescription = null) }, modifier = Modifier.testTag("settings-page-${page.name}"))
+                        }
+                    }
+                    VerticalDivider()
+                }
+                // Cada página começa no topo: a rolagem de uma não passa para a outra.
+                key(shown) {
+                    Box(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+                        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(top = 8.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            when (shown) {
+                                null -> SettingsGroup {
+                                    pages.forEach { page -> PageRow(page, summary(page)) { selectedPage = page.name } }
+                                }
+                                SettingsPage.Chat -> ChatPage()
+                                SettingsPage.Notifications -> NotificationsPage()
+                                SettingsPage.Voice -> { ServerPicker(); SettingsGroup { LiveVoiceSettings(api) } }
+                                SettingsPage.Models -> ModelsPage()
+                                SettingsPage.Usage -> UsagePage()
+                                SettingsPage.Server -> ServerPage()
+                                SettingsPage.About -> AboutPage()
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -602,18 +670,17 @@ internal fun CommandCodeBlock(
     errors: Map<CommandCodeOption, String>,
     onToggle: (CommandCodeOption, Boolean) -> Unit,
     onChooseModel: (SuggestionModel) -> Unit,
-) = Column(Modifier.fillMaxWidth()) {
+) = SettingsGroup(Res.string.settings_commandcode) {
     @Composable
     fun Failure(option: CommandCodeOption, fallback: StringResource) {
         errors[option]?.let { Hint(it.ifBlank { stringResource(fallback) }) }
     }
-    Section(Res.string.settings_commandcode)
     SwitchRow(stringResource(Res.string.settings_commandcode_zdr), settings.zdr, enabled = CommandCodeOption.Zdr !in saving) {
         onToggle(CommandCodeOption.Zdr, !settings.zdr)
     }
     Hint(Res.string.settings_commandcode_zdr_hint)
     Failure(CommandCodeOption.Zdr, Res.string.settings_commandcode_zdr_error)
-    val on = settings.suggestions ?: return@Column
+    val on = settings.suggestions ?: return@SettingsGroup
     SwitchRow(stringResource(Res.string.settings_commandcode_suggestions), on, enabled = CommandCodeOption.Suggestions !in saving) {
         onToggle(CommandCodeOption.Suggestions, !on)
     }
@@ -624,7 +691,7 @@ internal fun CommandCodeBlock(
     // O aviso de preço com os valores fica junto da linha do modelo.
     val priceDetail = settings.blocked == "price" && model != null
     if (!priceDetail) suggestionsBlockedReason(settings.blocked)?.let { Hint(it) }
-    if (model == null) return@Column
+    if (model == null) return@SettingsGroup
     var picking by remember { mutableStateOf(false) }
     val enabled = CommandCodeOption.Model !in saving
     Column(
@@ -706,9 +773,6 @@ private fun SuggestionModelDialog(
 }
 
 @Composable
-private fun Section(label: StringResource) = Text(stringResource(label), Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-
-@Composable
 private fun Hint(label: StringResource) = Hint(stringResource(label))
 
 @Composable
@@ -748,7 +812,6 @@ private fun AccessRow(label: StringResource, allowed: Boolean?) {
         Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Text(
             stringResource(status),
-            Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             color = if (allowed == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.End,

@@ -323,7 +323,7 @@
     <string name="context_usage">Contexto em uso: %1$d% (%2$d mil de %3$d mil tokens)</string>
     <string name="settings">Configurações</string>
     <string name="settings_appearance">Tema</string>
-    <string name="theme_system">Seguir o sistema</string>
+    <string name="theme_system">Sistema</string>
     <string name="theme_light">Claro</string>
     <string name="theme_dark">Escuro</string>
     <string name="settings_view_default">Visualização padrão</string>
@@ -560,4 +560,15 @@
     <string name="update_folder_error">Sem permissão para gravar na pasta onde o Zaplaud está instalado.</string>
     <string name="update_translocated_error">O macOS abriu o Zaplaud de uma pasta temporária. Mova o app para Aplicativos, abra de novo e atualize.</string>
     <string name="update_swap_error">Não foi possível trocar a versão. A atual continua instalada.</string>
+    <string name="settings_page_chat">Aparência e conversa</string>
+    <string name="settings_page_voice">Voz do Live</string>
+    <string name="settings_page_voice_hint">Voz, velocidade e silêncio</string>
+    <string name="settings_page_models">Modelos</string>
+    <string name="settings_page_models_hint">Papéis, resumos e atalhos</string>
+    <string name="settings_page_usage">Cotas de uso</string>
+    <string name="settings_page_server">Servidor e acesso</string>
+    <string name="settings_page_about">Sobre</string>
+    <string name="settings_usage_max">Maior uso: %1$s</string>
+    <string name="settings_on">Ligadas</string>
+    <string name="settings_off">Desligadas</string>
 </resources>

@@ -12,6 +12,7 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud — Configurações redesenhadas:** ajustes separados em categorias, em duas colunas no desktop e no tablet e em telas próprias no celular.
 - **Zaplaud 1.18.31 — Android:** o anexo escolhido não se perde quando o sistema recria a tela com o seletor aberto.
 - **Zaplaud no Linux:** anexar arquivo abre o seletor em vez de «Erro no Zaplaud Kotlin».
 

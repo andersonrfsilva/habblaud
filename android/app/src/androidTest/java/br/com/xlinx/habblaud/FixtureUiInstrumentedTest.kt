@@ -371,6 +371,8 @@ class FixtureUiInstrumentedTest {
         compose.onNodeWithContentDescription(text(R.string.menu)).performClick()
         compose.onNodeWithText(text(R.string.logout)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.settings)).performClick()
+        compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("settings-page-Server")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("settings-page-Server").performClick()
         await(R.string.settings_server)
         compose.onAllNodes(hasText(text(R.string.logout)))[0].performScrollTo().performClick()
         await(R.string.confirm)
@@ -908,8 +910,12 @@ class FixtureUiInstrumentedTest {
         compose.onNodeWithContentDescription(text(R.string.back_sessions)).performClick()
         compose.onNodeWithContentDescription(text(R.string.menu)).performClick()
         compose.onNodeWithText(text(R.string.settings)).performClick()
+        compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("settings-page-Chat")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("settings-page-Chat").performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(hasText(text(R.string.deliver_follow_up))).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text(R.string.deliver_aside)).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Voltar").performClick()
+        compose.onNodeWithTag("settings-page-Models").performClick()
         compose.onNodeWithText(text(R.string.settings_roles)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.settings_summarize)).performScrollTo().assertIsEnabled().performClick()
         compose.awaitFixture { LocalStateStore(context).summarize.first() }
