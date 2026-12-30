@@ -12,6 +12,7 @@ do meio (0.**3**.0).
 
 ### Corrigido
 
+- **Zaplaud no Android:** o anexo escolhido não se perde quando o sistema recria a tela com o seletor aberto.
 - **Zaplaud no Linux:** anexar arquivo abre o seletor em vez de «Erro no Zaplaud Kotlin».
 
 ### Adicionado

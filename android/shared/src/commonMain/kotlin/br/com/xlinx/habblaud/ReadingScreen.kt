@@ -1,5 +1,8 @@
 package br.com.xlinx.habblaud
 
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.compose.runtime.collectAsState
 import br.com.xlinx.habblaud.resources.*
 import org.jetbrains.compose.resources.*
 import androidx.compose.ui.platform.testTag
@@ -365,11 +368,9 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             idempotencySupported = permissionState.idempotency,
         ) { permissionSession = null }
     }
-    var pickerKey by remember { mutableStateOf<SessionKey?>(null) }
-    val picker = rememberAttachmentPicker { uris ->
-        if (pickerKey == controller.messages.state.value.key) controller.messages.select(uris)
-        pickerKey = null
-    }
+    val composerKey by remember(controller) { controller.messages.state.map { it.key }.distinctUntilChanged() }
+        .collectAsState(controller.messages.state.value.key)
+    val picker = rememberSessionAttachmentPicker(composerKey, { controller.messages.select(it) })
     val selected = state.selected
     val catalogCache = remember(apis) { mutableStateMapOf<Pair<String, String>, ModelCatalog>() }
     val catalogKey = selected?.modelCatalog?.let { selected.key.origin to it }
@@ -694,8 +695,8 @@ internal fun ReadingScreen(apis: Map<String, HabblaudApi>, downloadCenter: (Stri
             conversationUriHandler = conversationUriHandler,
             fileDownloader = fileDownloader,
             loginRequired = item.key.origin in needsLogin,
-            pickerOpen = pickerKey != null,
-            onAttach = { pickerKey = item.key; picker() },
+            pickerOpen = picker.open,
+            onAttach = { picker.pick(item.key) },
             onPermissionSession = { permissionSession = it },
             onUnauthorized = { onUnauthorized(item.key.origin) },
         )
