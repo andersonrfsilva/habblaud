@@ -33,8 +33,7 @@ Ce dépôt est le fork [andersonrfsilva/habblaud](https://github.com/andersonrfs
 facultatif ZeroClaw et les clients natifs Zaplaud. Guides techniques, actuellement en portugais :
 
 - [Serveur, configuration et contrats des intégrations](server/README.md).
-- Zaplaud : [Android](README.pt-BR.md#aplicativo-android-zaplaud), [iPadOS](README.pt-BR.md#aplicativo-ipados-zaplaud),
-  [bureau](docs/zaplaud-desktop.md). Le client Rust est abandonné ; son code reste seulement comme référence.
+- Zaplaud : [dépôt de l'application](https://github.com/andersonrfsilva/zaplaud).
 - [Fonctionnalités des clients et limites de validation](docs/zaplaud-paridade.md).
 - [Plans de révision documentaire et état de leur mise en œuvre](plans/README.md).
 

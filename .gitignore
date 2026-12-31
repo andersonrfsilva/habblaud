@@ -9,19 +9,12 @@ scripts/assets/.cache/
 # Configurações locais do Claude Code e caches de geração
 .claude/
 
-# Android build outputs and local signing secrets
-android/**/build/
-android/build/
-android/.gradle/
-android/.kotlin/
-android/local.properties
+# Local signing secrets
 *.jks
 *.keystore
 keystore.properties
 
 # Xcode outputs, per-user state, and local Apple signing material
-ios/build/
-ios/**/xcuserdata/
 *.xcuserstate
 *.mobileprovision
 *.p12

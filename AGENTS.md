@@ -5,16 +5,14 @@ do omp estão fazendo: servidor Node sem dependências de runtime (`server/`), p
 (`shared/`). Todo texto visível passa por `tr('texto em PT')`, com as traduções em `shared/locales/` (`npm run
 i18n:check`), e toda mudança visível entra em "Não lançado" no `CHANGELOG.md`. O resto está no `CONTRIBUTING.md`.
 
-Zaplaud: desenvolvimento em Kotlin (`android/shared/src/commonMain`) para Android, iPad e desktop Compose.
-Rust bloqueado por decisão do dono (2026-12-16): `zaplaud-rs/` fica só como fonte de consulta; não altere, compile
-nem instale. Limites em [`docs/zaplaud-paridade.md`](docs/zaplaud-paridade.md).
+Zaplaud: o aplicativo Kotlin fica em `../zaplaud` (repositório próprio desde 2026-12-31), com as regras de teste em
+aparelhos no `AGENTS.md` de lá. Ele usa daqui a API, `scripts/android-smoke.ts` e `server/test/android-fixture.ts`; mudança
+de rota precisa continuar servindo os apps já instalados. A cópia antiga está em `../../abandonado/zaplaud-habblaud`.
+Rust bloqueado por decisão do dono (2026-12-16): `zaplaud-rs/` fica só como fonte de consulta; não altere, compile nem
+instale. Notas antigas em [`docs/zaplaud-paridade.md`](docs/zaplaud-paridade.md).
 
-Testes em emulador, simulador, Xvfb, na sessão gráfica ou nos aparelhos e máquinas do dono (M35, M54, andersonix,
-macmira) só com autorização expressa dele nesta sessão, que nomeie o alvo; "confere aí" ou pedido de mudança não é
-autorização. Pedido de mudança: implementar e compilar. Com a autorização, rode o roteiro com
-ZAPLAUD_TESTE_AUTORIZADO=1 e, no Android, ANDROID_SERIAL=<serial> (aparelho físico também exige
-ZAPLAUD_APARELHO_FISICO=<serial>). Nunca injete toque, tecla ou mouse (`adb shell input`, `uiautomator`,
-`launchctl asuser`, `xdotool`) na sessão real do dono sem essa autorização.
+Testes em emulador, simulador, Xvfb, na sessão gráfica ou nos aparelhos e máquinas do dono só com autorização expressa
+dele nesta sessão, que nomeie o alvo. Nunca injete toque, tecla ou mouse na sessão real do dono sem essa autorização.
 
 Abrir quando:
 - mexer na divisão de contexto do omp, `/shake` ou snapcompact: `docs/contexto-omp.md`;

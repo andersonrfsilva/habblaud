@@ -10,6 +10,10 @@ do meio (0.**3**.0).
 
 ## [Não lançado]
 
+### Alterado
+
+- **Zaplaud:** o aplicativo passa a ter repositório próprio, [andersonrfsilva/zaplaud](https://github.com/andersonrfsilva/zaplaud).
+
 ### Corrigido
 
 - **Zaplaud 1.18.32 — configurações redesenhadas:** ajustes separados em categorias, em duas colunas no desktop e no tablet e em telas próprias no celular.

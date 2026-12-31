@@ -1,5 +1,8 @@
 # Paridade entre os clientes Zaplaud
 
+**Histórico.** O Zaplaud tem repositório próprio desde 2026-12-31 (`../zaplaud`). Os caminhos `android/`, `ios/` e os
+scripts do app citados aqui são de lá; `install-andersonix.sh` virou `install-ssh.sh`.
+
 **Rust bloqueado (2026-12-16).** Novas funcionalidades vão para `android/shared/src/commonMain` (Android, iPad e desktop
 Compose). Textos ficam no `strings.xml` comum. Integrações do sistema, metadados do Native Image e builds
 por plataforma continuam específicos. A tabela registra o histórico mobile/Rust, não certifica o desktop Kotlin.
@@ -192,9 +195,9 @@ do parágrafo que a cita.
 
 ### Workflows do GitHub
 
-- [Android](../.github/workflows/android.yml): testes de host, lint e builds debug e release; instrumentação em
+- Android (repositório do Zaplaud): testes de host, lint e builds debug e release; instrumentação em
   emulador API 35 quando há KVM, com artefatos de diagnóstico.
-- [iPadOS](../.github/workflows/ios.yml): build, testes nativos e smoke no simulador Apple Silicon; IPA sem assinatura.
+- iPadOS (repositório do Zaplaud): build, testes nativos e smoke no simulador Apple Silicon; IPA sem assinatura.
 - [Zaplaud Rust](../.github/workflows/zaplaud-rs.yml): bloqueado com o cliente; não reativar.
 - [CI](../.github/workflows/ci.yml): tipos, traduções TypeScript, testes e build do projeto Node no Ubuntu e no Windows.
   O gate de traduções não verifica Markdown.

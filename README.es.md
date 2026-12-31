@@ -33,8 +33,7 @@ Este es el fork [andersonrfsilva/habblaud](https://github.com/andersonrfsilva/ha
 ZeroClaw y clientes nativos Zaplaud. Guías técnicas, actualmente en portugués:
 
 - [Servidor, configuración y contratos de las integraciones](server/README.md).
-- Zaplaud: [Android](README.pt-BR.md#aplicativo-android-zaplaud), [iPadOS](README.pt-BR.md#aplicativo-ipados-zaplaud),
-  [escritorio](docs/zaplaud-desktop.md). El cliente Rust está descontinuado; su código queda solo como referencia.
+- Zaplaud: [repositorio de la aplicación](https://github.com/andersonrfsilva/zaplaud).
 - [Funciones de los clientes y límites de la validación](docs/zaplaud-paridade.md).
 - [Planes de revisión documental y estado de implementación](plans/README.md).
 
