@@ -4,7 +4,8 @@
 #   install -Dm644 deploy/podman/habblaud.container ~/.config/containers/systemd/habblaud.container
 #   systemctl --user daemon-reload && systemctl --user start habblaud
 # (precisa de `loginctl enable-linger` para subir no boot sem login.)
-# Drop-ins opcionais (habblaud.container.d/): live.conf (install-live.sh), pasta-elenco.conf (HABBLAUD_CAST_FOLDER) e
+# Drop-ins opcionais (habblaud.container.d/): live.conf (install-live.sh), pasta-elenco.conf (HABBLAUD_CAST_FOLDER),
+# commandcode-off.conf (HABBLAUD_COMMANDCODE=0) e
 # artificial-analysis.conf (EnvironmentFile com ARTIFICIAL_ANALYSIS_API_KEY, fora do repositório):
 #   install -Dm644 -t ~/.config/containers/systemd/habblaud.container.d deploy/podman/<nome>.conf
 #
